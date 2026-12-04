@@ -989,6 +989,7 @@
       "mark"
     ],
     "ui/screens/transcript/TranscriptLine.tsx": [
+      "BylineWords",
       "SenderFace",
       "TranscriptLine",
       "face"

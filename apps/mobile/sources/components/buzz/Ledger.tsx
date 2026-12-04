@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { YStack } from 'tamagui';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { ContentTarget } from './IndexRow';
 import { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useMessageReveal } from '@/buzz/message-reveal';
@@ -112,13 +113,16 @@ export function LedgerEntryFrame({
   testID?: string;
   children: React.ReactNode;
 }) {
+  // A split row's head carries the top air, its body the bottom; together
+  // they are the whole frame.
+  const part = useContext(TranscriptRowPartContext);
   return (
     <YStack
       width="100%"
       minWidth={0}
-      paddingTop={hasByline && !precededByDayCaption ? '5' : '2'}
-      paddingBottom="1"
-      testID={testID}
+      paddingTop={part === 'body' ? 0 : hasByline && !precededByDayCaption ? '5' : '2'}
+      paddingBottom={part === 'head' ? 0 : '1'}
+      testID={part === 'head' ? undefined : testID}
     >
       {children}
     </YStack>

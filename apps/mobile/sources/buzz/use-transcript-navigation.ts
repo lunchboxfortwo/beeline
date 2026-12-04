@@ -67,13 +67,16 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const jump = ++jumpRef.current;
     jumpingRef.current = true;
     setPinned(false);
+    // The list draws each message as a head row and a body row; a jump shows
+    // the head, so the day caption and byline come into view with the text.
+    const head = 2 * index;
     const visible = () => {
       const { startIndex, endIndex } = list.computeVisibleIndices();
-      return index >= startIndex && index <= endIndex;
+      return head + 1 >= startIndex && head <= endIndex;
     };
-    void list.scrollToIndex({ index, viewPosition, animated: false })
+    void list.scrollToIndex({ index: head, viewPosition, animated: false })
       // Rows above can still be estimated: one more pass after they measure.
-      .then(() => (jump === jumpRef.current && !visible() ? list.scrollToIndex({ index, viewPosition, animated: false }) : undefined))
+      .then(() => (jump === jumpRef.current && !visible() ? list.scrollToIndex({ index: head, viewPosition, animated: false }) : undefined))
       .catch(() => undefined)
       .then(() => {
         if (jump !== jumpRef.current) return;

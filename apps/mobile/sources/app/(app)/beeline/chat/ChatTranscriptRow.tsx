@@ -1,4 +1,5 @@
 import React from 'react';
+import { splitsTranscriptRow } from '@/buzz/transcript-row-part';
 import { YStack } from 'tamagui';
 import { router } from 'expo-router';
 import { Modal } from '@/modal';
@@ -91,6 +92,9 @@ export type TranscriptRowExtras = {
 };
 
 const pick = <T,>(a: T | undefined, b: T): T => (a === undefined ? b : a);
+
+// Prose splits its day caption and byline into a list row of their own.
+splitsTranscriptRow(OrdinaryLedgerMessage);
 
 export function renderTranscriptMessage(
   item: ChatDisplayMessage,

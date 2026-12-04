@@ -355,8 +355,10 @@ it('streams through the composer and native list without rendering a sibling cel
   vi.mocked(renderTranscriptMessage).mockClear();
   act(() => tree.update(<Chat rows={[kept, { ...draft, text: 'Streamed' }]} />));
   expect(store.getState().orderedIds).toBe(ids);
-  expect(calls).toEqual(['draft']);
-  expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft']);
+  // Each message is a head row and a body row; only the draft's two render,
+  // and a row that does not split draws in its body row alone.
+  expect(calls).toEqual(['draft', 'draft']);
+  expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft', 'draft']);
   expect(tree.root.findAllByType('message-row').map((node: any) => node.children[0])).toEqual(['Kept', 'Streamed']);
   act(() => tree.unmount());
 });

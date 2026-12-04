@@ -83,7 +83,8 @@ it('waits for the destination read on a warm room, jumps to the exact loaded mes
     await act(async () => {
       renderer.update(<Transcript rows={[m1, m2, m3]} messageAnchorId="m3" notificationMessageId="m3" notificationResponseId="tap-1" />);
     });
-    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 2, viewPosition: 0, animated: false });
+    // m3's head row: each message is a head row then a body row.
+    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 4, viewPosition: 0, animated: false });
     expect(flash).toHaveBeenCalledExactlyOnceWith('m3');
     expect(nav().initialRowId).toBe('m3');
     list.scrollToIndex.mockClear();

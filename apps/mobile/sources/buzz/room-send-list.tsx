@@ -8,6 +8,7 @@ import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
 import { hasCardBody, isPillMessage } from './transcript-pills';
+import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds } from './transcript-row-part';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
 export type TranscriptItemType = 'prose' | 'pill' | 'activity' | 'card';
@@ -44,8 +45,11 @@ type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableIte
 export const TranscriptCell = memo(function TranscriptCell({ store, rowId, renderItem }: {
   store: RoomTranscriptStore; rowId: string; renderItem: RenderItemFn;
 }) {
-  const row = useStore(store, state => state.rowsById.get(rowId));
-  return row ? <TranscriptRowIdentity.Provider value={rowId}>{renderItem({ item: row })}</TranscriptRowIdentity.Provider> : null;
+  const owner = transcriptHeadOwner(rowId);
+  const row = useStore(store, state => state.rowsById.get(owner ?? rowId));
+  return row ? <TranscriptRowIdentity.Provider value={owner ?? rowId}>
+    <TranscriptCellPart.Provider value={owner ? 'head' : 'body'}>{renderItem({ item: row })}</TranscriptCellPart.Provider>
+  </TranscriptRowIdentity.Provider> : null;
 });
 
 /** The transcript: one plain FlashList that owns landing, tail follow and older-page anchoring. */
@@ -59,7 +63,9 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     if (typeof ref === 'function') ref(node);
     else if (ref) ref.current = node;
   }, [ref]);
-  const ids = useStore(store, state => state.orderedIds);
+  const rowIds = useStore(store, state => state.orderedIds);
+  // Every message is a head row (day caption, byline) and then a body row.
+  const ids = useMemo(() => transcriptListIds(rowIds), [rowIds]);
   const isEmpty = ids.length === 0;
   // The keyboard's bottom inset, and the last offset: rows under the keyboard are not read.
   const inset = useRef(0);
@@ -103,7 +109,8 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     autoscrollToBottomThreshold: followThreshold,
     animateAutoScrollToBottom: false,
   }), [followThreshold]);
-  const initialIndex = initialRowId ? ids.indexOf(store.key(initialRowId)) : -1;
+  // A jump opens on the target's head, so its caption and byline show too.
+  const initialIndex = initialRowId ? ids.indexOf(store.key(initialRowId)) - 1 : -1;
 
   return <ContainedList
     {...props}
@@ -115,6 +122,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     data={ids}
     keyExtractor={(id: string) => id}
     getItemType={(id: string) => {
+      if (transcriptHeadOwner(id)) return 'head';
       const row = store.getState().rowsById.get(id);
       return row ? transcriptItemType(row) : 'prose';
     }}

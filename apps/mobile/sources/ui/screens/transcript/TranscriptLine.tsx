@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useContext } from 'react';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { XStack, YStack } from 'tamagui';
 import { HEIGHT, T } from '@/ui/grammar';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
@@ -63,6 +64,23 @@ function SenderFace({ sender }: { sender: TranscriptSender }) {
     );
 }
 
+/** The name, time and report marker beside the face. */
+function BylineWords({ sender }: { sender: TranscriptSender }) {
+    return (
+        <XStack height={TRANSCRIPT_FACE_SIZE} alignItems="center" minWidth={0}>
+            <XStack gap="2" alignItems="baseline" minWidth={0} testID="chat-byline-words">
+                {sender.name ? (
+                    <T v="metaStrong" color={sender.isViewer ? 'needsYou' : 'ink'} numberOfLines={1} testID="chat-byline-name">{sender.name}</T>
+                ) : null}
+                <T v="meta" color="secondary" numberOfLines={1} testID="chat-byline-stamp">{sender.stamp}</T>
+                {sender.feedbackReported ? (
+                    <T v="meta" color="secondary" aria-label="Reported to Beeline" testID="chat-reported-marker">Reported</T>
+                ) : null}
+            </XStack>
+        </XStack>
+    );
+}
+
 /**
  * One transcript line: the same rule for people and agents. The face, the name
  * (metaStrong) and the time (meta, secondary) open a sender group; follow-ups
@@ -75,26 +93,32 @@ export function TranscriptLine({ sender, faceOnly = false, children, testID }: {
     children?: React.ReactNode;
     testID?: string;
 }) {
+    const part = useContext(TranscriptRowPartContext);
+    const byline = sender && !faceOnly ? sender : undefined;
+    // A split row draws the byline in its head row and everything else in its
+    // body row, so the body keeps its height when an older page makes the
+    // byline redundant.
+    if (part === 'head') {
+        if (!byline) return null;
+        return (
+            <XStack gap="0" alignItems="flex-start" width="100%" minWidth={0} testID={testID}>
+                {/* The face's 44 px tap area reaches into the body row, as it does in a whole line. */}
+                <YStack height={TRANSCRIPT_FACE_SIZE} overflow="visible"><SenderFace sender={byline} /></YStack>
+                <YStack flex={1} minWidth={0} gap="2">
+                    <BylineWords sender={byline} />
+                    <YStack />
+                </YStack>
+            </XStack>
+        );
+    }
+    const face = part === 'body' && byline ? undefined : sender;
     return (
         // The 28 px face sits at the column edge inside its 44 px tap area, which
         // also spaces the words from it.
         <XStack gap="0" alignItems="flex-start" width="100%" minWidth={0} testID={testID}>
-            {sender ? <SenderFace sender={sender} /> : <YStack width={HEIGHT.control} />}
+            {face ? <SenderFace sender={face} /> : <YStack width={HEIGHT.control} />}
             <YStack flex={1} minWidth={0} gap="2">
-                {sender && !faceOnly ? (
-                    // The name and time sit centred on the face; the meta line (at most 22) fits its 28.
-                    <XStack height={TRANSCRIPT_FACE_SIZE} alignItems="center" minWidth={0}>
-                        <XStack gap="2" alignItems="baseline" minWidth={0} testID="chat-byline-words">
-                            {sender.name ? (
-                                <T v="metaStrong" color={sender.isViewer ? 'needsYou' : 'ink'} numberOfLines={1} testID="chat-byline-name">{sender.name}</T>
-                            ) : null}
-                            <T v="meta" color="secondary" numberOfLines={1} testID="chat-byline-stamp">{sender.stamp}</T>
-                            {sender.feedbackReported ? (
-                                <T v="meta" color="secondary" aria-label="Reported to Beeline" testID="chat-reported-marker">Reported</T>
-                            ) : null}
-                        </XStack>
-                    </XStack>
-                ) : null}
+                {face && !faceOnly ? <BylineWords sender={face} /> : null}
                 {/* Holds the row's text, so the list can keep it in place when the byline above goes. */}
                 <YStack gap="2" minWidth={0}>{children}</YStack>
             </YStack>

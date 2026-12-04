@@ -1,6 +1,7 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
@@ -81,7 +82,13 @@ function SwipeAction({ side, icon, label, accessibilityLabel, shown, testID }: {
   );
 }
 
-export function SwipeToReply({
+/** A split row's head has no gestures of its own; its body row swipes. */
+export function SwipeToReply(props: React.ComponentProps<typeof SwipeToReplyLine>) {
+  const part = useContext(TranscriptRowPartContext);
+  return part === 'head' ? <>{props.children}</> : <SwipeToReplyLine {...props} />;
+}
+
+function SwipeToReplyLine({
   children,
   messageId,
   onLongPress,

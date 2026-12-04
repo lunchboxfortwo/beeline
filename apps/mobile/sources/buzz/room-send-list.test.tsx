@@ -152,14 +152,15 @@ it('opens a message jump on its row', () => {
   const store = createRoomTranscriptStore();
   store.projectTranscriptRows([message('a'), message('b'), message('c')]);
   act(() => { renderer = create(<RoomSendList store={store} initialRowId="b" followThreshold={0} renderItem={() => null} />); });
-  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 3, initialScrollIndex: 1 });
+  // It opens on the target's head row, then its body.
+  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 6, initialScrollIndex: 2 });
 });
 
 it('starts a cold room on its first page when it arrives', () => {
   const store = createRoomTranscriptStore();
   act(() => { renderer = create(<RoomSendList store={store} followThreshold={0} renderItem={() => null} />); });
   act(() => store.projectTranscriptRows(Array.from({ length: 50 }, (_, index) => message(String(index)))));
-  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 50, initialScrollIndex: undefined });
+  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 100, initialScrollIndex: undefined });
   expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
 });
 

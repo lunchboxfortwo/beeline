@@ -1,0 +1,116 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import React from 'react';
+// @ts-expect-error react-test-renderer has no declarations in this workspace.
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import type { ChatDisplayMessage } from './room-view-presentation';
+
+
+vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'KeyboardChatScrollView' }));
+vi.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
+  Keyboard: { addListener: () => ({ remove() {} }) },
+  PixelRatio: { getPixelSizeForLayoutSize: (size: number) => Math.round(size * 2) },
+  Platform: { OS: 'android' },
+  StyleSheet: {
+    flatten: (style: unknown) => {
+      if (!style) return {};
+      if (Array.isArray(style)) return Object.assign({}, ...style.filter(Boolean));
+      return style;
+    },
+  },
+  View: (props: Record<string, unknown>) => React.createElement('view', props),
+}));
+
+vi.mock('@shopify/flash-list', async () => {
+  const ReactMod = await import('react');
+  const FlashList = ReactMod.forwardRef((props: Record<string, unknown>, _ref: React.Ref<unknown>) => {
+    const render = props.renderItem as (info: { item: string; index: number }) => React.ReactNode;
+    return ReactMod.createElement('flash-list', props, (props.data as string[]).map((item, index) =>
+      ReactMod.createElement('cell', { key: item, id: item }, render({ item, index }))));
+  });
+  return { FlashList };
+});
+
+vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
+vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+
+vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
+vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: (props: Record<string, unknown>) => React.createElement('Pressable', props, props.children as React.ReactNode) }));
+vi.mock('@/components/buzz/MonoMarkdown', () => ({ MonoMarkdown: ({ markdown, testID }: { markdown: string; testID?: string }) => React.createElement('Text', { testID }, markdown) }));
+
+import { LedgerEntry } from '@/components/buzz/Ledger';
+import { isLedgerDayOpener } from './message-dates';
+import { useRoomMessageRenderItem, type RoomMessageRenderContext, type RoomMessageRenderer } from './room-message-cell';
+import { RoomSendList } from './room-send-list';
+import { createRoomTranscriptStore } from './room-transcript-store';
+import { splitsTranscriptRow } from './transcript-row-part';
+
+let tree: ReactTestRenderer | undefined;
+
+/** The host elements a cell draws, with their layout props: what its height comes from. */
+function drawn(node: any): unknown {
+  if (typeof node === 'string') return node;
+  const children = node.children.map(drawn).flat();
+  if (typeof node.type !== 'string') return children;
+  const props = Object.fromEntries(Object.entries(node.props).filter(([key, value]) =>
+    key !== 'children' && typeof value !== 'function'));
+  return { type: node.type, props, children };
+}
+afterEach(() => { if (tree) act(() => tree!.unmount()); tree = undefined; });
+
+const at = new Date(2026, 11, 3, 10, 0).getTime() / 1000;
+const said = (id: string, minutes: number, text: string): ChatDisplayMessage =>
+  ({ id, text, timestamp: at + minutes * 60, isUser: false, pubkey: 'ruby' });
+
+// Prose drawn as the transcript draws it: the byline only opens a speaker run.
+const Prose = React.memo(function Prose({ item, ctx }: { item: ChatDisplayMessage; ctx: RoomMessageRenderContext }) {
+  return (
+    <LedgerEntry
+      itemId={item.id}
+      byline={ctx.continued ? undefined : { name: 'Ruby', stamp: '10:00' }}
+      continued={ctx.continued}
+      precededByDayCaption={isLedgerDayOpener(item.timestamp, ctx.immediatelyPrecedingMessage?.timestamp)}
+      bodyText={item.text}
+      bodyTestID={`chat-message-text-${item.id}`}
+    />
+  );
+});
+splitsTranscriptRow(Prose);
+const render: RoomMessageRenderer = (item, ctx) => <Prose item={item} ctx={ctx} />;
+
+function Transcript({ store, rows }: { store: ReturnType<typeof createRoomTranscriptStore>; rows: ChatDisplayMessage[] }) {
+  // The page join is a speaker run: every row after the first continues it.
+  const continuedIds = React.useMemo(() => new Set(rows.slice(1).map(row => row.id)), [rows]);
+  const precedingMessageById = React.useMemo(() => new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])), [rows]);
+  const messageById = React.useMemo(() => new Map(rows.map(row => [row.id, row])), [rows]);
+  const renderItem = useRoomMessageRenderItem({ store, render, continuedIds, precedingMessageById, messageById });
+  React.useLayoutEffect(() => store.projectTranscriptRows(rows), [rows, store]);
+  return <RoomSendList store={store} followThreshold={0} renderItem={renderItem} />;
+}
+
+it('drops the caption and name an older page makes redundant, and leaves the message row under the reader unchanged', () => {
+  const store = createRoomTranscriptStore();
+  const newest = [said('send', 0, 'I’ll send it now.')];
+  store.projectTranscriptRows(newest);
+  act(() => { tree = create(<Transcript store={store} rows={newest} />); });
+  const cell = (id: string) => tree!.root.find((node: any) => node.type === 'cell' && node.props.id === id);
+  const captions = () => tree!.root.findAll((node: any) => node.props.testID === 'ledger-day-caption' && typeof node.type === 'string');
+  const names = () => tree!.root.findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string');
+  expect(captions()).toHaveLength(1);
+  expect(names()).toHaveLength(1);
+  const bodyBefore = JSON.stringify(drawn(cell('send')));
+  expect(bodyBefore).toContain('I’ll send it now.');
+
+  // The older page ends with the same speaker on the same day.
+  const joined = [said('draft', -5, 'The draft is ready.'), ...newest];
+  act(() => tree!.update(<Transcript store={store} rows={joined} />));
+  expect(captions()).toHaveLength(1);
+  expect(names()).toHaveLength(1);
+  // The caption and name now open the group, above the older message.
+  expect(cell('draft#head').findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string')).toHaveLength(1);
+  expect(cell('send#head').findAll((node: any) => node.props.testID === 'chat-byline-name' && typeof node.type === 'string')).toHaveLength(0);
+  // The message the reader was on draws exactly as before, so its height and
+  // the list's anchor on it do not move.
+  expect(JSON.stringify(drawn(cell('send')))).toBe(bodyBefore);
+});
