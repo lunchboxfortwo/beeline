@@ -2,9 +2,8 @@ import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, u
 import { Keyboard, Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
-import { KeyboardChatScrollView } from 'react-native-keyboard-controller';
 import { useStore } from 'zustand';
-import { AndroidChatScrollView } from '@/ui/grammar-chat-keyboard';
+import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
 import { Btn, HEIGHT, T, ContainedList, STEP } from '@/ui/grammar';
 import { scheduleAnimationFrame, cancelScheduledAnimationFrame } from './host-scheduler';
 import type { TranscriptLanding } from './transcript-landing';
@@ -73,7 +72,13 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const [footerHeight, setFooterHeight] = useState(0);
   const trailingOffset = tailPadding + (ListFooterComponent ? footerHeight : 0);
   const hostHeight = useRef(0);
+  const hostWidth = useRef(0);
   const contentHeight = useRef(0);
+  const contentWidth = useRef(0);
+  const reconciling = useRef(false);
+  const reconcileTail = useRef(false);
+  const contentReflowed = useRef(false);
+  const hasObservedScroll = useRef(false);
   const [short, setShort] = useState(false);
   const showEarlier = Boolean(loadEarlier && short);
   function checkSize() {
@@ -122,6 +127,24 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     };
   }, [publishVisible]);
 
+  const isAtTail = (
+    viewportH: number,
+    contentH: number,
+    insetBottom: number,
+    scrollOffset: number,
+  ) => {
+    const visibleH = Math.max(0, viewportH - insetBottom);
+    if (!hasObservedScroll.current || contentH <= visibleH + 1) return true;
+    return Math.max(0, contentH - visibleH - scrollOffset) <= keyboardPinThreshold;
+  };
+  const clearReconcileIfShort = () => {
+    if (!reconciling.current || !contentReflowed.current) return;
+    const visibleH = Math.max(0, hostHeight.current - inset.current);
+    if (contentHeight.current > 0 && contentHeight.current <= visibleH + 1) {
+      reconciling.current = false;
+      reconcileTail.current = false;
+    }
+  };
   const settle = () => {
     settleFrame.current = false;
     moving.current = false;
@@ -181,27 +204,61 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       getItemLeadingOffset: transcriptRowLeadingOffset,
     }}
     {...(Platform.OS !== 'web' && {
-      renderScrollComponent: KeyboardChatScrollView,
+      renderScrollComponent: ChatKeyboardScrollView,
       ...(Platform.OS === 'android' && { ScrollViewComponent: AndroidChatScrollView }),
       keyboardLiftBehavior: 'whenAtEnd',
       inverted: false, offset: keyboardOffset,
       onContentInsetChange: (value: { bottom: number }) => {
+        const prevInset = inset.current;
+        const changed = Math.abs(prevInset - value.bottom) > 0.5;
         inset.current = value.bottom;
         measure();
+        if (changed && reconciling.current && reconcileTail.current) {
+          onHostShrink?.();
+        }
+        clearReconcileIfShort();
       },
     })}
     onLayout={(event: Parameters<NonNullable<Props['onLayout']>>[0]) => {
-      const height = event.nativeEvent.layout.height;
-      const shrink = hostHeight.current > height;
+      const { width, height } = event.nativeEvent.layout;
+      const prevHeight = hostHeight.current;
+      const prevWidth = hostWidth.current;
+      const widthChanged = typeof width === 'number' && width > 0 && prevWidth > 0 && Math.abs(prevWidth - width) > 1;
+      const heightChanged = prevHeight > 0 && Math.abs(prevHeight - height) > 1;
+      const wasAtTail = prevHeight > 0 && isAtTail(prevHeight, contentHeight.current, inset.current, offset.current);
       hostHeight.current = height;
-      if (shrink) onHostShrink?.();
+      if (typeof width === 'number' && width > 0) hostWidth.current = width;
+      if (widthChanged) {
+        // Preserve the reader's pre-rotation tail position across arbitrarily
+        // delayed layout, content-size, and inset updates instead of guessing a frame window.
+        if (!reconciling.current) reconcileTail.current = wasAtTail;
+        reconciling.current = true;
+        contentReflowed.current = false;
+        if (reconcileTail.current) onHostShrink?.();
+        clearReconcileIfShort();
+      } else if (heightChanged) {
+        if (!reconciling.current || reconcileTail.current) onHostShrink?.();
+        clearReconcileIfShort();
+      }
       checkSize();
       measure();
       props.onLayout?.(event);
     }}
     onContentSizeChange={(width: number, height: number) => {
+      const prevContentHeight = contentHeight.current;
+      const prevContentWidth = contentWidth.current;
+      contentWidth.current = width;
       contentHeight.current = height;
       checkSize();
+      if (reconciling.current && (Math.abs(prevContentHeight - height) > 1 || Math.abs(prevContentWidth - width) > 1)) {
+        contentReflowed.current = true;
+        if (reconcileTail.current) {
+          onHostShrink?.();
+          clearReconcileIfShort();
+        } else {
+          reconciling.current = false;
+        }
+      }
       props.onContentSizeChange?.(width, height);
     }}
     onScroll={(event: ListScrollEvent) => {
@@ -211,11 +268,31 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         measure();
       }
       offset.current = native.contentOffset.y;
+      if (reconciling.current && !moving.current) {
+        const visibleH = Math.max(0, native.layoutMeasurement.height - inset.current);
+        const dist = Math.max(0, native.contentSize.height - visibleH - native.contentOffset.y);
+        const layoutMatches = hostHeight.current <= 0 || Math.abs(native.layoutMeasurement.height - hostHeight.current) <= 1;
+        if (reconcileTail.current) {
+          if (!contentReflowed.current || !layoutMatches || dist > keyboardPinThreshold) {
+            if (layoutMatches && contentReflowed.current) onHostShrink?.();
+            return;
+          }
+          if (Math.abs(native.contentSize.height - contentHeight.current) > 1) return;
+          reconciling.current = false;
+          reconcileTail.current = false;
+        } else {
+          if (!layoutMatches || !contentReflowed.current) return;
+          reconciling.current = false;
+        }
+      }
+      hasObservedScroll.current = true;
       const height = Math.max(0, native.layoutMeasurement.height - inset.current);
       onScroll?.(!inset.current ? event : { ...event, nativeEvent: { ...native, layoutMeasurement: { ...native.layoutMeasurement, height } } });
     }}
     onScrollBeginDrag={event => {
       if (settleFrame.current !== false) cancelScheduledAnimationFrame(settleFrame.current);
+      reconciling.current = false;
+      reconcileTail.current = false;
       moving.current = true;
       props.onScrollBeginDrag?.(event);
     }}

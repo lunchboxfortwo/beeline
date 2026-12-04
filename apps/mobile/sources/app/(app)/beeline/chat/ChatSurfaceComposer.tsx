@@ -19,7 +19,7 @@ import { type BuiltInSlashVerbId } from '@/buzz/slash-verbs';
 import { type MessageReplyTarget } from '@/buzz/message-reply';
 import { splitComposerTags } from '@/buzz/composer-tags';
 import { isBareStarterTemplate } from '@/buzz/starter-prompts';
-import { mentionKeyboardAction } from '@/buzz/composer-keyboard';
+import { mentionKeyboardAction, useComposerHeightSync } from '@/buzz/composer-keyboard';
 import { TurnProgressLine } from '@/components/buzz/TurnProgressLine';
 import { ChannelSuggestionMenu, MentionSuggestionMenu } from '@/components/buzz/MentionSuggestionMenu';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
@@ -203,14 +203,13 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
     slashMenuVisible, mentionSlashAgentPubkey, slashVerbs, currentSlashQuery, mentionSlash,
     mentionAgentCommands, mentionAgentLacksCommands, selectAgentCommand, paletteItemCount,
   } = commandController;
-  // RN-web measures content when its input ref attaches. Keep this callback
-  // stable so a height update cannot reattach the ref and measure in a loop.
-  const handleContentSizeChange = React.useCallback<
-    React.ComponentProps<typeof ConversationComposer>['onContentSizeChange']
-  >((event) => {
-    const contentHeight = Math.ceil(event.nativeEvent.contentSize.height);
-    setComposerHeight(Math.min(COMPOSER_MAX_HEIGHT, Math.max(COMPOSER_MIN_HEIGHT, contentHeight)));
-  }, [setComposerHeight]);
+  const { handleContentSizeChange, handleChangeText } = useComposerHeightSync(
+    inputTextRef,
+    setInputText,
+    setComposerHeight,
+    COMPOSER_MIN_HEIGHT,
+    COMPOSER_MAX_HEIGHT,
+  );
   const roomName = composerRoom?.name?.trim().replace(/^#+/, '').trim();
   const hasAgentMembers = Boolean(composerRoom?.hasAgentMembers);
   let composerPlaceholder: string | undefined;
@@ -527,10 +526,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                           : undefined
                       }
                       onDesktopPaste={desktopExperience ? handleDesktopPaste : undefined}
-                      onChangeText={(value) => {
-                        inputTextRef.current = value;
-                        setInputText(value);
-                      }}
+                      onChangeText={handleChangeText}
                       onContentSizeChange={handleContentSizeChange}
                       onFocus={() => setComposerFocused(true)}
                       onBlur={() => setComposerFocused(false)}

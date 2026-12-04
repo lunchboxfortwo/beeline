@@ -7,8 +7,14 @@ import { expect, it, vi } from 'vitest';
 // when controls follow directly), and staged file thumbnails keep 8 px above
 // and below them, with or without a reply.
 vi.mock('react-native-worklets', () => ({ runOnUISync: (fn: Function, ...args: unknown[]) => fn(...args) }));
-vi.mock('react-native-reanimated', () => ({ useAnimatedRef: () => () => null, useEvent: () => ({}), useSharedValue: () => ({ value: -1 }) }));
-vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {} }));
+vi.mock('react-native-reanimated', () => ({
+  default: { View: 'AnimatedView' },
+  useAnimatedRef: () => () => null,
+  useAnimatedStyle: (fn: () => unknown) => fn(),
+  useEvent: () => ({ workletEventHandler: { registerForEvents: () => {}, unregisterFromEvents: () => {} } }),
+  useSharedValue: (initial: unknown) => ({ value: initial }),
+}));
+vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: () => {} }, Linking: {}, findNodeHandle: () => null }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));

@@ -1,3 +1,6 @@
+import * as React from 'react';
+import type { NativeSyntheticEvent, TextInputContentSizeChangeEventData } from 'react-native';
+
 /**
  * The mention picker is the only composer feature allowed to consume a key.
  * Keeping this whitelist separate from the TextInput event makes printable
@@ -55,4 +58,41 @@ export function composerBottomPadding(
       : Math.max(safeAreaBottom, COMPOSER_EDGE_GAP);
   const progress = Math.max(0, Math.min(keyboardProgress, 1));
   return closedPadding + (COMPOSER_EDGE_GAP - closedPadding) * progress;
+}
+
+/**
+ * Keeps composer height aligned with the live draft text:
+ * - Clearing the draft collapses height immediately instead of waiting on a late native layout pass.
+ * - Stale oversized native content-size events arriving while the draft is empty cannot re-expand it.
+ * - The content-size callback stays referentially stable so RN-web does not reattach and measure in a loop.
+ */
+export function useComposerHeightSync(
+  inputTextRef: React.MutableRefObject<string>,
+  setInputText: React.Dispatch<React.SetStateAction<string>>,
+  setComposerHeight: React.Dispatch<React.SetStateAction<number>>,
+  minHeight: number,
+  maxHeight: number,
+) {
+  const handleContentSizeChange = React.useCallback(
+    (event: NativeSyntheticEvent<TextInputContentSizeChangeEventData>) => {
+      if (!inputTextRef.current) {
+        setComposerHeight(minHeight);
+        return;
+      }
+      const contentHeight = Math.ceil(event.nativeEvent.contentSize.height);
+      setComposerHeight(Math.min(maxHeight, Math.max(minHeight, contentHeight)));
+    },
+    [inputTextRef, maxHeight, minHeight, setComposerHeight],
+  );
+
+  const handleChangeText = React.useCallback(
+    (value: string) => {
+      inputTextRef.current = value;
+      setInputText(value);
+      if (!value) setComposerHeight(minHeight);
+    },
+    [inputTextRef, minHeight, setComposerHeight, setInputText],
+  );
+
+  return { handleContentSizeChange, handleChangeText };
 }

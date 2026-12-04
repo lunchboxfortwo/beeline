@@ -4,7 +4,6 @@ import type { DictationTiming } from '@/buzz/dictation-timing';
 import * as React from 'react';
 import {
   type TextInput,
-  findNodeHandle,
   Keyboard,
   Linking,
   Platform,
@@ -14,12 +13,10 @@ import {
   type TextInputKeyPressEventData,
   type TextInputSelectionChangeEventData,
 } from 'react-native';
-import { getComposerInput } from '../../../modules/composer-input';
-import { runOnUISync } from 'react-native-worklets';
-import { dispatchCommand, useAnimatedRef, useEvent, useSharedValue } from 'react-native-reanimated';
+import { useNativeComposerInput, type ComposerInputRevision } from '@/buzz/use-native-composer-input';
 import { useWindowDimensions } from '@/ui/window-dimensions';
 import { ScrollView, XStack, YStack, useTheme } from 'tamagui';
-import { Spinner, typeStyle, useTextSize } from '@/ui/grammar';
+import { Motion, Spinner, typeStyle, useTextSize } from '@/ui/grammar';
 import { NativeTypeInput } from '@/ui/grammar-root';
 import { typeRoles } from '@beeline/design-tokens';
 import { HullDialog } from './HullDialog';
@@ -50,66 +47,7 @@ import {
  */
 export type DictatedSend = { cancelled: boolean; committed: boolean; timing?: DictationTiming; removeDictation?(text: string): string };
 
-export type ComposerInputRevision = React.RefObject<number> & { replaceNativeText?(text: string): void };
-
-/** Native changes can cross a render in either direction. Record the edit
- * count when replacing text so the callback can identify the current draft. */
-function useNativeInputEvents(
-  input: React.RefObject<TextInput | null>,
-  revision: ComposerInputRevision | undefined,
-  consumed: React.RefObject<number>,
-  fieldMounted: boolean,
-) {
-  const nativeInput = useAnimatedRef<TextInput>();
-  const replacedRevision = React.useRef<number | null>(null);
-  const count = useSharedValue(-1);
-  const handler = useEvent<{ eventCount: number }>(event => {
-    'worklet';
-    count.value = event.eventCount;
-  }, ['onChange']);
-  React.useLayoutEffect(() => {
-    if (Platform.OS === 'web' || !revision || !fieldMounted) return;
-    const tag = findNodeHandle(input.current);
-    if (tag == null) return;
-    const androidInput = Platform.OS === 'android' ? getComposerInput() : null;
-    if (androidInput) {
-      revision.replaceNativeText = text => {
-        const applied = androidInput.replaceText(tag, text);
-        if (applied === null) return;
-        consumed.current = applied;
-        replacedRevision.current = revision.current;
-      };
-      return () => {
-        replacedRevision.current = null;
-        delete revision.replaceNativeText;
-      };
-    }
-    nativeInput(input.current);
-    count.value = 0;
-    // Register on the existing TextInput, as Reanimated's useScrollOffset does.
-    const { workletEventHandler } = handler as unknown as {
-      workletEventHandler: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void };
-    };
-    workletEventHandler.registerForEvents(tag);
-    revision.replaceNativeText = text => {
-      // Read the watermark and issue the same command as TextInput.clear()
-      // together on the UI thread. A following IME edit has a higher count.
-      consumed.current = runOnUISync((lastSeen: number) => {
-        'worklet';
-        const boundary = Math.max(0, lastSeen, count.value);
-        dispatchCommand(nativeInput, 'setTextAndSelection', [boundary, text, text.length, text.length]);
-        return boundary;
-      }, consumed.current);
-      replacedRevision.current = revision.current;
-    };
-    return () => {
-      replacedRevision.current = null;
-      delete revision.replaceNativeText;
-      workletEventHandler.unregisterFromEvents(tag);
-    };
-  }, [input, revision, consumed, count, handler, fieldMounted, nativeInput]);
-  return replacedRevision;
-}
+export type { ComposerInputRevision };
 
 type Props = {
   voice?: VoiceCallState;
@@ -255,8 +193,8 @@ function ConversationComposerContent({
   // and cap height 700. Center the caps within the natural line fragment.
   const capOffset = em * (700 - 984 + 292) / 2000;
   const lineHeight = Platform.OS === 'android' ? em * 1.276 : body.lineHeight * fontScale;
-  const inputHeight = Platform.OS === 'android' ? Math.max(height, Math.ceil(lineHeight)) : height;
-  const multiline = height > Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
+  const singleLineInputHeight = Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
+  const multiline = Boolean(value) && height > singleLineInputHeight;
   const webLineHeight = 20;
   const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
     : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
@@ -361,7 +299,15 @@ function ConversationComposerContent({
   const sendDisabled = disabled || sendingSpeech || (!hasSomethingToSend && !isListening);
   const dailyLimitError = voice?.error?.startsWith('Calls resume at ') ? voice.error : null;
   const conversationActive = Boolean(!voice?.connecting && voice?.call);
-  const replacedRevision = useNativeInputEvents(ownInputRef, nativeInputRevision, latestNativeEvent, !conversationActive);
+  const { replacedRevision, androidEmptyBounds } = useNativeComposerInput({
+    input: ownInputRef,
+    revision: nativeInputRevision,
+    consumed: latestNativeEvent,
+    fieldMounted: !conversationActive,
+    value,
+    singleLineHeight: singleLineInputHeight,
+    maxHeight,
+  });
   React.useEffect(() => {
     if (Platform.OS !== 'web' || !showConversation || conversationActive) return;
     containerRef.current?.querySelector(`[data-testid="${testIDPrefix}-conversation"]`)
@@ -463,6 +409,7 @@ function ConversationComposerContent({
           </ComposerButton>
         )}
         <YStack flex={1} position="relative" minWidth={0} justifyContent="center" minHeight={44} paddingVertical="1" paddingLeft={viewerPill ? '2' : undefined}>
+          <Motion motion={Platform.OS === 'android' ? androidEmptyBounds : undefined}>
           <NativeTypeInput
             ref={setInputRef}
             autoFocus={focused}
@@ -472,13 +419,14 @@ function ConversationComposerContent({
             // starts the text span mid-line and Android's partial relayout then
             // drops the tag's line from the measured height on alternate keystrokes.
             line={Platform.OS === 'ios' ? 'type' : Platform.OS === 'android' ? 'unset' : webLineHeight}
-            centered={Platform.OS === 'android'}
+            centered={Platform.OS === 'android' && !multiline}
+            trimFontPadding={Platform.OS === 'android'}
             // Web sets the changing height on the element (growth loop note above).
-            // Native layout measures the wrapped placeholder at the actual field width.
+            // Native layout measures wrapped text and placeholders intrinsically at the
+            // field's current width so orientation changes never carry a stale height.
             box={{
               minHeight: COMPOSER_SINGLE_LINE_INPUT_HEIGHT,
               maxHeight: Platform.OS === 'android' ? maxHeight : COMPOSER_MAX_INPUT_HEIGHT,
-              height: Platform.OS === 'android' && value ? inputHeight : undefined,
             }}
             translateY={drawingOffset}
             // The input stays mounted under the listening line; its typed text
@@ -524,18 +472,19 @@ function ConversationComposerContent({
               selectionRef.current = event.nativeEvent.selection;
               onSelectionChange?.(event);
             }}
-            placeholder={placeholderText}
+            placeholder={Platform.OS === 'android' && multiline ? undefined : placeholderText}
             multiline
             // Android keyboards otherwise take the whole screen in landscape and
             // type into the OS extract editor instead of this composer. The prop
             // sets IME_FLAG_NO_FULLSCREEN; it is a no-op on the other platforms.
             disableFullscreenUI
             returnKeyType="default"
-            scrollEnabled={height >= maxHeight}
+            scrollEnabled={Boolean(value) && height >= maxHeight}
             submitBehavior="newline"
             testID={`${testIDPrefix}-input`}
             accessibilityLabel="Message"
           />
+          </Motion>
           {dictationBusy ? (
             <ComposerListening
               tags={tagSplit.tags.length > 0 ? tagSplit.prefix.trimEnd() : undefined}

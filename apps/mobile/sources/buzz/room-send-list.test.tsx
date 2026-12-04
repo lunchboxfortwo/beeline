@@ -282,6 +282,105 @@ it('recycles the row host while clearing its disclosure and ignoring a late upda
   expect(renderer!.root.findByType('disclosure').props.open).toBe(false);
 });
 
+it('reconciles rotation reflow from geometry updates even after many delayed frames, preserves scrolled-up position, and cancels on drag', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('older'), message('tail')]);
+  const onHostShrink = vi.fn();
+  const onScroll = vi.fn();
+  act(() => {
+    renderer = create(
+      <RoomSendList store={store} onHostShrink={onHostShrink} onScroll={onScroll} renderItem={() => null} />,
+    );
+  });
+  const list = renderer!.root.findByType('flash-list' as never);
+
+  // Initial landscape layout with keyboard inset, reader pinned at tail.
+  // Ordinary keyboard inset changes outside rotation must not call onHostShrink.
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
+    list.props.onContentSizeChange(815, 1100);
+    list.props.onContentInsetChange({ bottom: 240 });
+  });
+  expect(onHostShrink).not.toHaveBeenCalled();
+
+  // Rotate landscape -> portrait: host height grows and width narrows.
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 411, height: 567 } } });
+  });
+  expect(onHostShrink).toHaveBeenCalledTimes(1);
+
+  // Advance well beyond any fixed 3-frame window (20 frames / 320ms) before native reflow settles.
+  act(() => { vi.advanceTimersByTime(320); });
+
+  // An intermediate scroll with the new portrait viewport height and OLD landscape
+  // content height looks like dist === 0, but must NOT end reconciliation before
+  // delayed content reflow arrives.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).not.toHaveBeenCalled();
+
+  // A delayed transient off-tail scroll arriving after 20 frames must also not unpin the reader.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).not.toHaveBeenCalled();
+
+  // Delayed content reflow and delayed inset update still trigger tail follow.
+  act(() => {
+    list.props.onContentSizeChange(411, 2400);
+    list.props.onContentInsetChange({ bottom: 287 });
+  });
+  expect(onHostShrink).toHaveBeenCalledTimes(3);
+
+  // Once the scroll arrives at the settled portrait tail, geometry reconciliation completes and scrolls resume.
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 2120 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).toHaveBeenCalledTimes(1);
+
+  // Reader scrolls up into history; rotating again must NOT pull them back to the tail.
+  onHostShrink.mockClear();
+  onScroll.mockClear();
+  act(() => {
+    list.props.onScrollBeginDrag({ nativeEvent: {} });
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 400 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+    list.props.onScrollEndDrag({ nativeEvent: { velocity: { y: 0 } } });
+  });
+  expect(onScroll).toHaveBeenCalledTimes(1);
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 176 } } });
+    list.props.onContentSizeChange(815, 1100);
+    list.props.onContentInsetChange({ bottom: 240 });
+  });
+  expect(onHostShrink).not.toHaveBeenCalled();
+
+  // A user drag cancels an active tail rotation reconciliation immediately.
+  onScroll.mockClear();
+  act(() => {
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 1100 }, contentSize: { height: 1100 }, layoutMeasurement: { height: 176 } },
+    });
+    list.props.onLayout({ nativeEvent: { layout: { width: 411, height: 567 } } });
+    list.props.onScrollBeginDrag({ nativeEvent: {} });
+    list.props.onScroll({
+      nativeEvent: { contentOffset: { y: 400 }, contentSize: { height: 2400 }, layoutMeasurement: { height: 567 } },
+    });
+  });
+  expect(onScroll).toHaveBeenCalledTimes(2);
+});
+
 it.each([
   { name: 'chat', headAligned: false, initialScrollIndex: undefined },
   { name: 'long thread', headAligned: true, initialScrollIndex: 49 },

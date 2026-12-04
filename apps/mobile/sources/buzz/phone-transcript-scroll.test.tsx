@@ -136,7 +136,15 @@ it('preserves the opening landing target across mount reset on a cached phone op
   act(() => list.props.onLayout({ nativeEvent: { layout: { height: 520 } } }));
   expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
   act(() => phone.observePhoneTailOffset(100));
-  act(() => list.props.onLayout({ nativeEvent: { layout: { height: 450 } } }));
+  act(() => list.props.onLayout({ nativeEvent: { layout: { width: 390, height: 450 } } }));
+  expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
+  // Rotating while scrolled up in history must not yank the reader back to the bottom.
+  act(() => {
+    list.props.onLayout({ nativeEvent: { layout: { width: 815, height: 220 } } });
+    list.props.onContentSizeChange(815, 1200);
+    list.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+    list.props.onContentSizeChange(390, 2200);
+  });
   expect(flashMock.scrollToEnd).toHaveBeenCalledOnce();
   act(() => list.props.onContentInsetChange({ bottom: 180 }));
   void phone.flatListRef.current!.scrollToIndex({ index: 2, viewPosition: 0.5 });

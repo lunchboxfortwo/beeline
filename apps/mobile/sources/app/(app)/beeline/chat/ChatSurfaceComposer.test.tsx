@@ -276,3 +276,31 @@ it('reserves the same desktop row for delivery, working and settled status', () 
     expect(slot().props.flexShrink).toBe(0);
   }
 });
+
+it('collapses composer height when emptied and ignores stale oversized reports on an empty draft', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  function Room() {
+    const [height, setHeight] = React.useState(96);
+    const [text, setText] = React.useState('line 1\nline 2\nline 3');
+    const inputTextRef = React.useRef(text);
+    const props = {
+      commandController: {}, desktopExperience: false, pendingAttachments: [], pendingAttachmentsRef: { current: [] },
+      composerTagHandles: new Set(), insertedStarterRef: { current: null }, voice: {},
+      composerRoom: { hasAgentMembers: false, canSend: true }, composerInputRevisionRef: { current: 0 },
+      composerHeight: height, setComposerHeight: setHeight, inputText: text, inputTextRef, setInputText: setText,
+    } as unknown as Props;
+    return <ChatSurfaceComposer {...props} />;
+  }
+  act(() => { renderer = create(<Room />); });
+  const composer = () => renderer!.root.findByType('Composer');
+  act(() => composer().props.onContentSizeChange({ nativeEvent: { contentSize: { height: 96 } } }));
+  expect(composer().props.height).toBe(96);
+
+  // Clearing text immediately resets height to single-line minimum.
+  act(() => composer().props.onChangeText(''));
+  expect(composer().props.height).toBe(26);
+
+  // A stale native contentSize report from the cleared multiline draft cannot re-expand the empty box.
+  act(() => composer().props.onContentSizeChange({ nativeEvent: { contentSize: { height: 96 } } }));
+  expect(composer().props.height).toBe(26);
+});
