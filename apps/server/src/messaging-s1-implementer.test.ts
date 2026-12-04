@@ -20,7 +20,7 @@ describe('S1: repair wakes keep the recorded implementer after another person ta
     } else if(cause==='checks') {
       rootFixture.githubApp.readCommitCheckRollup.mockResolvedValueOnce({state:'failed',total:1,failing:['typecheck'],checks:[{name:'typecheck',status:'failed'}]});
       await fixtureScope18().checkRun(thread,'typecheck','failure');
-    } else await advanceCorner(rootFixture.db,thread,{kind:'merge-refused',headSha:SHA,reason:'Provider refused the merge'});
+    } else await advanceCorner(rootFixture.db,thread,{kind:'merge-refused',pullRequest:7,headSha:SHA,reason:'Provider refused the merge'});
     expect(await pending()).toEqual([{agent_id:A,room_id:thread,reason:{conflict:'corner_merge_conflict',checks:'corner_check',refusal:'corner_merge_refused'}[cause]}]);
   });
   it('review findings are delivered only to the implementer at the thread address',async()=>{

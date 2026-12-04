@@ -74,7 +74,7 @@ export type CornerEvent =
   | { kind: 'hold-released' }
   /** The configured reviewer's PASS on this head; the server lands after commit. */
   | { kind: 'approval'; headSha: string; by: 'reviewer' }
-  | { kind: 'merge-refused'; headSha: string; reason: string; confirmedUnmerged?: boolean }
+  | { kind: 'merge-refused'; pullRequest: number; headSha: string; reason: string; confirmedUnmerged?: boolean }
   | { kind: 'merged'; contents: Record<string, unknown>; merge?: CornerMergeSummary }
   | { kind: 'closed'; preserveTurn?: { agentId: string; requestId?: string }; closedBy?: CornerClosedBy }
   /** update_work or open_thread moved the thread into (true) or out of (false) Backlog. */
@@ -93,7 +93,7 @@ export type CornerGithubFact =
   | { kind: 'pr-discovered'; branch: string; pr: NonNullable<CornerLifecycleView['pr']> }
   | { kind: 'pr-forgotten'; number: number }
   | { kind: 'merge-queued'; headSha: string; combinedSha?: string }
-  | { kind: 'merge-queue-removed'; headSha: string }
+  | { kind: 'merge-queue-removed'; number: number; headSha: string }
   | { kind: 'merged'; locked: boolean; pr?: NonNullable<CornerLifecycleView['pr']>;
       mergedAt?: string; mergeCommitSha?: string; mergedBy?: string }
   | { kind: 'zero-checks-confirmed'; fetchStartedAt: number };

@@ -439,6 +439,11 @@ const scope9 = fixtureScope9();
     expect(await currentState(cornerId)).toBe('idle');
 
     expect(await reasons(cornerId, A)).not.toContain('corner_land');
+    const approvals = async () => (await commands(A, cornerId)).filter(command => command.reason === 'report' && command.source.body === 'PASS');
+    expect(await approvals()).toHaveLength(1);
+    await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,headSha}',to_jsonb($2::text))
+      WHERE corner_id=$1`, [cornerId, '8'.repeat(40)]);
+    expect(await approvals()).toHaveLength(0);
   });
 
 

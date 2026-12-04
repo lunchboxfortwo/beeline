@@ -79,26 +79,35 @@ export interface PlaceHomeInput {
   readonly parentRoomId?: string;
   /** Authoritative corner reviewer state from the latest queue item, when known. */
   readonly isReviewer?: boolean;
+  readonly roomStorage: { runtimeDir: string; placeId: string };
   /** The session's private home now, when it has one; else the configured agent home is used. */
-  readonly privateHomeRoot: () => string | undefined;
+  readonly homeRoot: () => string | undefined;
   readonly resources: SessionResources;
+}
+
+export function placeHomeOptions(input: PlaceHomeInput, root: string) {
+  const { config } = input;
+  return {
+    root,
+    roomStorage: input.roomStorage,
+    failClosed: true,
+    operatorHome: config.operatorHome,
+    agentKind: config.agentKind,
+    sharedSkills: config.sharedSkills,
+    agentEnv: config.agentEnv,
+    cliProxy: machineCliProxyEndpoint(),
+    isReviewer: input.isReviewer ?? input.resources.context.configuration?.isReviewer === true,
+  };
 }
 
 /** Prepare the agent home once optional configuration has loaded. */
 export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> {
   const { config } = input;
-  const homeRoot = input.privateHomeRoot() ?? config.agentHomeRoot;
+  const homeRoot = input.homeRoot();
   const configuration = input.resources.context.configuration;
   if (homeRoot)
     await prepareRoomAgentHome({
-      root: homeRoot,
-      failClosed: true,
-      operatorHome: config.operatorHome,
-      agentKind: config.agentKind,
-      sharedSkills: config.sharedSkills,
-      agentEnv: config.agentEnv,
-      cliProxy: machineCliProxyEndpoint(),
-      isReviewer: input.isReviewer ?? configuration?.isReviewer === true,
+      ...placeHomeOptions(input, homeRoot),
       ...openRouterRoutingInput(
         config,
         { model: configuration?.model ?? config.modelSelection?.model },
@@ -126,7 +135,7 @@ export function resolveHostBinary(name: string, pathEnv = process.env.PATH ?? ''
 /** Install the corner's git and gh wrappers in its agent home. */
 export async function prepareGitHubLaunchers(input: PlaceHomeInput): Promise<void> {
   const { config, parentRoomId, placeId } = input;
-  const homeRoot = input.privateHomeRoot() ?? config.agentHomeRoot;
+  const homeRoot = input.homeRoot();
   if (parentRoomId && config.runtimeConfigPath && homeRoot) {
     const [gitBinary, ghBinary] = await Promise.all([
       resolveHostBinary('git'),
@@ -166,8 +175,8 @@ export async function refreshFeatureBranch(input: {
     await syncCornerBranch({
       worktreePath: folder,
       featureBranch: branch,
-      ...(input.observedHeadSha ? { observedHeadSha: input.observedHeadSha } : {}),
-      ...(input.requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
+      observedHeadSha: input.observedHeadSha,
+      requiresAuthoritativeFetch: input.requiresAuthoritativeFetch,
       resolveEnv: async () => {
         const remote = (await runOwnedFile('git', ['-C', folder, 'remote', 'get-url', 'origin']))
           .stdout

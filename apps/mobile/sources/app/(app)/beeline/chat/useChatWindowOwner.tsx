@@ -14,10 +14,9 @@ import { cornerObjectiveItems } from '@/buzz/corner-context';
 import { useStore } from 'zustand';
 import { createRoomTranscriptStore, displayOutboxMessages } from '@/buzz/room-transcript-store';
 import { draftReceiptsFor, indexDraftReceipts, liveDraftMessages, projectActiveTurnStream, sameDraftSlots, sameStreamTurns } from '@/buzz/live-turn-stream';
-import { createTranscriptRowFolder, useRoomMessageStore } from '@/buzz/room-message-store';
+import { createTranscriptRowFolder } from '@/buzz/room-message-store';
 import { useTranscriptContentEdits } from '@/buzz/transcript-content-edits';
-import type { RoomPageEdits } from '@/buzz/room-message-pages';
-import { useRoomMessageRecords } from '@/buzz/room-store';
+import { createTranscriptPositions } from '@/buzz/transcript-positions';
 import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 import { EMPTY_TRANSCRIPT_ARRIVAL_STATE, observeTranscriptArrivals } from '@/buzz/transcript-motion';
 import { messageBoundaryIds, newestTranscriptRowId } from '@/buzz/room-new-message-boundary';
@@ -51,7 +50,7 @@ import { useTitleBlockVisibility } from '@/ui/screens/thread/useTitleBlockVisibi
 import {
   TAIL_PIN_THRESHOLD, knownAgentPubkeysFor,
 } from './chat-surface-values';
-import type { RoomSurfaceSessionBindings } from './useRoomSurfaceSession';
+import type { RoomBindings } from './useRoom';
 import { useSendConfirmationReceipts, useSendConfirmationState } from './send-confirmation';
 import { requestAgentTurnStop } from './stop-agent-turn';
 import {
@@ -84,7 +83,7 @@ export function useChatWindowOwner({
   bindingsRef,
 }: {
   room: ChatRoomOwner;
-  bindingsRef: React.MutableRefObject<RoomSurfaceSessionBindings>;
+  bindingsRef: React.MutableRefObject<RoomBindings>;
 }) {
   const {
     decodedId, isCorner, isArchived, isDirectMessage, isDesktop,
@@ -93,16 +92,11 @@ export function useChatWindowOwner({
     messageAnchorId, notificationMessageId, notificationResponseId,
     advanceReadCursor, isFocused,
   } = room;
-  const store = useRoomMessageStore({
-    roomId: decodedId,
-    tailMessages: roomSurface?.room.id === decodedId ? roomSurface.messages : undefined,
-    roomClient,
-    enabled: Boolean(cacheViewerPubkey),
-  });
-  const contentEdits = useRef<RoomPageEdits | null>(null);
-  const [tailRows, historyRows] = useRoomMessageRecords(room.messageRecordScope, decodedId, [
-    room.serverTailRows, store.rows,
-  ], contentEdits);
+  const store = room.history;
+  const tailRows = room.serverTailRows;
+  const historyRows = store.rows;
+  // The thread header observes reader travel without rendering the room on every scroll.
+  const transcriptPositions = useMemo(createTranscriptPositions, [decodedId]);
   const receipts = useMemo(() => indexDraftReceipts([tailRows, historyRows]), [tailRows, historyRows]);
   const hydrated = Boolean(roomSurface);
   const turns = roomSurface?.latestAgentTurns;
@@ -123,7 +117,7 @@ export function useChatWindowOwner({
   const { append: addMessages, remove: removeOptimistic, clear: clearOptimistic } = transcriptStore;
 
   bindingsRef.current = {
-    resetTranscript: () => { store.reset(); clearOptimistic(); },
+    resetTranscript: () => { transcriptPositions.reset(); clearOptimistic(); },
     restoreOutboxMessages: addMessages,
     dismissOptimisticMessage: removeOptimistic,
     observeRoomSurface: () => undefined,
@@ -243,8 +237,7 @@ export function useChatWindowOwner({
   const immediatelyPrecedingVisibleMessageById = rawIndexes.preceding;
   const contentLists = useMemo(() => [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages],
     [durableRows, durableMessages, combinedMessages, foldedMessages, unprojectedMessages, visibleMessages]);
-  useTranscriptContentEdits(contentEdits, transcriptStore, cacheViewerPubkey, contentLists, liveMessages, currentDrafts,
-    rawIndexes);
+  useTranscriptContentEdits(transcriptStore, contentLists, liveMessages, currentDrafts, rawIndexes);
   const bylineOpeners = useStable(useMemo(() => transcriptBylineOpeners(visibleMessages), [visibleMessages]), sameStringSet);
   const { pendingCornerRequest, pendingTargetBranchProposal } = useMemo(
     () => derivePendingRequests(combinedMessages, roomRepository),
@@ -448,7 +441,6 @@ export function useChatWindowOwner({
   isPinnedRef.current = navigation.isPinnedToTail;
 
   const threadLoaded = Boolean(roomSurface && threadHeaderData);
-  const transcriptPositions = store.positions;
   const canShowInitialBlock = useCallback(() => {
     if (navigation.isReaderScrolling() || navigation.initialRowId) return true;
     // The list can report its rows before it reaches the newest one.
@@ -510,7 +502,7 @@ export function useChatWindowOwner({
 
   return {
     transcriptStore, transcriptMessages, visibleMessages, combinedMessages, unprojectedMessages,
-    chronologicalMessagesRef, transcriptPositions: store.positions,
+    chronologicalMessagesRef, transcriptPositions,
     continuedAttributionIds, bylineOpeners, answerByMessageId,
     visibleMessageById, immediatelyPrecedingVisibleMessageById, pendingCornerRequest,
     pendingTargetBranchProposal, openCurrentBrief, transcriptHistoryLine, transcriptForwardLine,

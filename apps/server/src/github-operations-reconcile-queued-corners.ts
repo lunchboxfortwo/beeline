@@ -66,9 +66,9 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
           : `Removed from the merge queue: ${rollup?.failing.join(', ') || 'GitHub removed the entry before merging'}`;
         await ctx.database.transaction(async db => {
           await lockCornerLifecycle(db, row.corner_id);
-          const changed = await recordCornerGithubFact(db, row.corner_id, { kind: 'merge-queue-removed', headSha: row.head_sha });
+          const changed = await recordCornerGithubFact(db, row.corner_id, { kind: 'merge-queue-removed', number: row.number, headSha: row.head_sha });
           if (!changed) return;
-          await advanceCorner(db, row.corner_id, { kind: 'merge-refused', headSha: row.head_sha, confirmedUnmerged: true, reason });
+          await advanceCorner(db, row.corner_id, { kind: 'merge-refused', pullRequest: row.number, headSha: row.head_sha, confirmedUnmerged: true, reason });
         });
         ctx.onRoomChanged?.(row.corner_id);
       } catch (error) {

@@ -440,7 +440,7 @@ function reviewerWakeFromFacts(input: {
         return { status: 'refused', reason };
       }
       await advanceCorner(ctx.database, cornerId, {
-        kind: 'merge-refused',
+        kind: 'merge-refused', pullRequest: target.number,
         headSha: status.headSha,
         confirmedUnmerged: confirmedUnqueued && pr?.merged === false
           && pr.headSha === status.headSha && pr.headRef === target.branch,

@@ -1,6 +1,6 @@
 import { RoomSendList } from '@/buzz/room-send-list';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import { renderTranscriptMessage } from './ChatTranscriptRow';
+import { renderMessageRow } from './MessageRow';
 import { createRoomTranscriptStore } from '@/buzz/room-transcript-store';
 import React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
@@ -35,21 +35,7 @@ vi.mock('react-native-reanimated', () => ({
   Easing: { out: () => () => {}, poly: () => () => {}, linear: () => {} },
 }));
 vi.mock('@/components/buzz/MonoHull', () => ({ NewMessageMaterialize: () => null, PixelLoader: () => null }));
-vi.mock('./RoomMessageVariants', () => ({
-  GitHubEventCard: () => null,
-  DaemonFactCard: () => null,
-  WritePermissionCard: () => null,
-  GrantRequestCard: () => null,
-  GrantRequestPill: () => null,
-  SquireApprovalCard: () => null,
-  AppSignInCard: () => null,
-  ConnectorOfferCard: () => null,
-  WalletCards: () => null,
-  TargetBranchProposalCard: () => null,
-  CornerOpenedMarkers: () => null,
-  SwipeToReply: ({ children }: any) => children,
-}));
-vi.mock('./RoomMessageVariants-ordinary-ledger-message', () => ({ OrdinaryLedgerMessage: () => null }));
+
 vi.mock('./RepositoryOnboardingCard', () => ({ RepositoryOnboardingCard: () => null }));
 vi.mock('@/buzz/app-sign-in', () => ({ openAppSignIn: vi.fn() }));
 vi.mock('@/components/buzz/TranscriptPills', () => ({ TranscriptPills: () => null, TranscriptSystemBody: () => null }));
@@ -57,8 +43,12 @@ vi.mock('@/components/buzz/VaultSaveCard', () => ({ VaultSaveCard: () => null })
 vi.mock('@/components/buzz/AgentSignInCard', () => ({ AgentSignInCard: () => null }));
 vi.mock('@/components/buzz/ComputerSession', () => ({ ComputerSessionCard: () => null }));
 vi.mock('@/components/buzz/Ledger', () => ({ LedgerRoomUpdate: () => null, withLedgerDayCaption: (node: unknown) => node }));
-vi.mock('./ChatTranscriptRow', () => ({
-  renderTranscriptMessage: vi.fn((item: ChatDisplayMessage) => React.createElement('message-row', null, item.text)),
+vi.mock('./MessageRow-card', () => ({ renderCardRow: () => null }));
+vi.mock('./MessageRow-ordinary', () => ({ OrdinaryRow: () => null }));
+vi.mock('./MessageRow-swipe', () => ({ SwipeToReply: () => null }));
+vi.mock('./MessageRow', async importOriginal => ({
+  ...await importOriginal<typeof import('./MessageRow')>(),
+  renderMessageRow: vi.fn((item: ChatDisplayMessage) => React.createElement('message-row', null, item.text)),
 }));
 vi.mock('@shopify/flash-list', () => ({
   FlashList: ({ data, renderItem }: { data: string[]; renderItem: (info: { item: string; index: number }) => React.ReactNode }) =>
@@ -352,13 +342,13 @@ it('streams through the composer and native list without rendering a sibling cel
   act(() => { tree = create(<Chat rows={[kept, draft]} />); });
   const ids = store.getState().orderedIds;
   calls.length = 0;
-  vi.mocked(renderTranscriptMessage).mockClear();
+  vi.mocked(renderMessageRow).mockClear();
   act(() => tree.update(<Chat rows={[kept, { ...draft, text: 'Streamed' }]} />));
   expect(store.getState().orderedIds).toBe(ids);
   // Each message is a head row and a body row; only the draft's two render,
   // and a row that does not split draws in its body row alone.
   expect(calls).toEqual(['draft', 'draft']);
-  expect(vi.mocked(renderTranscriptMessage).mock.calls.map(([row]) => row.id)).toEqual(['draft', 'draft']);
+  expect(vi.mocked(renderMessageRow).mock.calls.map(([row]) => row.id)).toEqual(['draft', 'draft']);
   expect(tree.root.findAllByType('message-row').map((node: any) => node.children[0])).toEqual(['Kept', 'Streamed']);
   act(() => tree.unmount());
 });

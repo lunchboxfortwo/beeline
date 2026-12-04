@@ -40,11 +40,11 @@ test('rejects an update that turns a member message into a deletion notice outsi
 });
 
 test('rejects a standalone system body and an extra pill call in the transcript', () => {
-  const file = 'apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptRow.tsx';
-  const good = `const renderSystemBody = () => <SquireApprovalCard />;
+  const file = 'apps/mobile/sources/app/(app)/beeline/chat/MessageRow-card.tsx';
+  const good = `const renderSystemBody = () => <GenericCard />;
     const renderPills = () => <TranscriptPills renderBody={renderSystemBody} />;`;
   assert.deepEqual(inspectSystemRenders(file, good), []);
-  for (const bypass of ['<LedgerSystemLine />', '<SquireApprovalCard />', '<TranscriptPills />',
+  for (const bypass of ['<LedgerSystemLine />', '<GenericCard />', '<TranscriptPills />',
     'renderSystemBody(message)', 'React.createElement(LedgerSystemLine)']) {
     assert.ok(inspectSystemRenders(file, `${good}\n${bypass};`).length, bypass);
   }
@@ -57,7 +57,7 @@ test('also rejects a bare body when imported under an alias', () => {
 });
 
 test('rejects a system row rendered with ordinary Text beside the pill call', () => {
-  const file = 'apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptRow.tsx';
+  const file = 'apps/mobile/sources/app/(app)/beeline/chat/MessageRow-card.tsx';
   const code = `const renderSystemBody = () => <Text>Opened notice</Text>;
     const renderPills = () => <TranscriptPills renderBody={renderSystemBody} />;`;
   for (const bypass of [
@@ -72,10 +72,10 @@ test('rejects a system row rendered with ordinary Text beside the pill call', ()
 });
 
 test('allows a standalone body only for the row checked by the card predicate', () => {
-  const file = 'apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptRow.tsx';
+  const file = 'apps/mobile/sources/app/(app)/beeline/chat/MessageRow-card.tsx';
   const body = '<TranscriptSystemBody message={item} renderBody={renderSystemBody} />';
   const check = statement => inspectSystemRenders(file, `
-    const renderSystemBody = () => <SquireApprovalCard />;
+    const renderSystemBody = () => <GenericCard />;
     const renderPills = () => <TranscriptPills renderBody={renderSystemBody} />;
     function render(item) { ${statement} }
   `);

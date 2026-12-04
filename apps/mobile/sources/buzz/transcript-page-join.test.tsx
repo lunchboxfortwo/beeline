@@ -35,6 +35,10 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
+// The row's own drawing is replaced by each test's render function.
+vi.mock('@/app/(app)/beeline/chat/MessageRow-card', () => ({ renderCardRow: () => null }));
+vi.mock('@/app/(app)/beeline/chat/MessageRow-ordinary', () => ({ OrdinaryRow: () => null }));
+vi.mock('@/app/(app)/beeline/chat/MessageRow-swipe', () => ({ SwipeToReply: () => null }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
 vi.mock('@/components/buzz/IndexRow', () => ({ ContentTarget: (props: Record<string, unknown>) => React.createElement('Pressable', props, props.children as React.ReactNode) }));
 vi.mock('@/components/buzz/MonoMarkdown', () => ({ MonoMarkdown: ({ markdown, testID }: { markdown: string; testID?: string }) => React.createElement('Text', { testID }, markdown) }));
@@ -42,7 +46,8 @@ vi.mock('@/components/buzz/MonoMarkdown', () => ({ MonoMarkdown: ({ markdown, te
 import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { LedgerEntry } from '@/components/buzz/Ledger';
 import { isLedgerDayOpener } from './message-dates';
-import { useRoomMessageRenderItem, type RoomMessageRenderContext, type RoomMessageRenderer } from './room-message-cell';
+import { useMessageRowRenderItem } from '@/app/(app)/beeline/chat/MessageRow';
+import type { RoomMessageRenderContext, RoomMessageRenderer } from '@/app/(app)/beeline/chat/message-row-types';
 import { RoomSendList } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
 import { splitsTranscriptRow } from './transcript-row-part';
@@ -94,7 +99,7 @@ function Transcript({ store, rows, render }: { store: ReturnType<typeof createRo
   const continuedIds = React.useMemo(() => new Set(rows.slice(1).map(row => row.id)), [rows]);
   const precedingMessageById = React.useMemo(() => new Map(rows.slice(1).map((row, index) => [row.id, rows[index]!])), [rows]);
   const messageById = React.useMemo(() => new Map(rows.map(row => [row.id, row])), [rows]);
-  const renderItem = useRoomMessageRenderItem({ store, render, continuedIds, precedingMessageById, messageById });
+  const renderItem = useMessageRowRenderItem({ store, render, continuedIds, precedingMessageById, messageById });
   React.useLayoutEffect(() => store.projectTranscriptRows(rows), [rows, store]);
   return <RoomSendList store={store} followThreshold={0} renderItem={renderItem} />;
 }

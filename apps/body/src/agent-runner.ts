@@ -288,13 +288,12 @@ export class AgentRunner {
     };
   }
 
-  private place(item: AgentCommand): Place {
-    const place = this.places.get(item.roomId);
+  private place({ roomId: placeId, parentRoomId }: AgentCommand): Place {
+    const place = this.places.get(placeId);
     if (place) return place;
-    const placeId = item.roomId;
     const resetId = this.resetIds.get(placeId);
     const retirement = new AbortController();
-    const config = this.placeConfig(placeId, Boolean(item.parentRoomId));
+    const config = this.placeConfig(placeId, Boolean(parentRoomId));
     const capabilityFile = resolve(config.workspaceRoot!, 'session-capability.json');
     const created: Place = {
       waiting: [],
@@ -302,6 +301,7 @@ export class AgentRunner {
       resetId,
       retirement,
       session: new PlaceSession({
+        runtimeDir: dirname(this.configPath),
         agent: this.agent,
         runtime: this.runtime,
         config,
@@ -310,7 +310,7 @@ export class AgentRunner {
         placeId,
         resetId,
         retirement: retirement.signal,
-        ...(item.parentRoomId ? { parentRoomId: item.parentRoomId } : {}),
+        parentRoomId,
         workspaceId: this.runtime.communityId,
         onExit: () => this.sessionExited(placeId, created),
         cancelGrantedCommands: () => this.grantRunner.cancel(placeId),

@@ -198,19 +198,27 @@ vi.mock('@/app/(app)/beeline/chat/chat-surface-values', () => ({
   knownAgentPubkeysFor: (agents: Map<string, unknown>) => new Set(agents.keys()),
   rosterAgent: () => undefined, durableFactLine: () => '',
 }));
-vi.mock('@/buzz/room-message-cell', () => ({
-  messageFailureGroups: () => new Map(), archiveActionPresentation: () => ({}),
-  liveCardPresentation: () => ({}), messageRosterPresentation: () => ({}),
-  useRoomMessageRenderItem: ({ render }: any) => ({ item }: any) => render(item, {}),
+vi.mock('@/app/(app)/beeline/chat/MessageRow-ordinary', async () => {
+  const { Text } = await import('react-native');
+  return { OrdinaryRow: ({ message }: any) => <Text>{message.text}</Text> };
+});
+vi.mock('@/app/(app)/beeline/chat/MessageRow-swipe', () => ({ SwipeToReply: ({ children }: any) => <>{children}</> }));
+vi.mock('@/app/(app)/beeline/chat/MessageRow', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/(app)/beeline/chat/MessageRow')>(),
+  useMessageRowRenderItem: ({ render }: any) => ({ item }: any) => render(item, {}),
 }));
-vi.mock('@/app/(app)/beeline/chat/RoomMessageVariants', async () => {
-  const { agentCommandTranscriptMessage } = await import('@/buzz/agent-command-transcript');
+vi.mock('@/app/(app)/beeline/chat/message-card-models', async importOriginal => {
   const { Text } = await import('react-native');
   return {
-    agentCommandTranscriptMessage,
-    OrdinaryLedgerMessage: ({ message }: any) => <Text>{message.text}</Text>,
-    SwipeToReply: ({ children }: any) => <>{children}</>,
-    GitHubEventCard: () => null, NotificationLifecycleCard: () => null,
+    ...await importOriginal<typeof import('@/app/(app)/beeline/chat/message-card-models')>(),
+    // A card shows its id and the actions it offers.
+    GenericCard: ({ model }: any) => <Text testID={model.testID}>{(model.actions ?? []).map((action: any) => action.testID).join(' ')}</Text>,
+  };
+});
+vi.mock('@/components/buzz/LifecycleCard', async () => {
+  const { Text } = await import('react-native');
+  return {
+    GitHubEventCard: () => null,
     DaemonFactCard: ({ message, onOpenCorner, onOpenBacklog }: any) =>
       message.daemonFact?.type === 'backlog-added'
         ? React.createElement('Pressable', {
@@ -221,23 +229,21 @@ vi.mock('@/app/(app)/beeline/chat/RoomMessageVariants', async () => {
             testID: `corner-open-${message.id}`,
             onPress: () => onOpenCorner?.(message.daemonFact?.cornerId),
           }, React.createElement(Text, {}, `Opened ${message.daemonFact?.name ?? ''}`)),
-    GrantRequestCard: () => null, SquireApprovalCard: ({ message, viewerPubkey }: any) =>
-      <Text testID={`approval-${message.id}`}>{viewerPubkey === message.squireApproval.owner?.pubkey
-        ? message.squireApproval.approvalUrl : message.squireApproval.title}</Text>,
-    ConnectorOfferCard: () => null,
-    AppSignInCard: () => null, ChoiceCard: () => null, WalletCards: () => null,
-    TargetBranchProposalCard: () => null, WritePermissionCard: () => null,
   };
 });
+vi.mock('@/components/buzz/GrantRequestCard', () => ({ GrantRequestCard: () => null }));
+vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
+vi.mock('@/ui/screens/transcript/cards/RequestMedia', () => ({ RequestMedia: () => null }));
+vi.mock('@/components/buzz/AppMark', () => ({ AppMark: () => null }));
 vi.mock('@/components/buzz/RoomReviewerActions', () => ({ RoomReviewerAutoMergeNotice: () => null, RoomReviewerSurfaceNotice: () => null }));
 vi.mock('@/components/buzz/EmptyLedgerState', () => ({ EmptyLedgerState: () => null, cornerNeedsStarter: () => false }));
-import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
+import { renderMessageRow, useMessageRowRenderItem } from '@/app/(app)/beeline/chat/MessageRow';
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
+  messageFailureGroups,
   resolvePillIdentityFor,
-} from '@/app/(app)/beeline/chat/ChatTranscriptPresentation';
-import { renderTranscriptMessage } from '@/app/(app)/beeline/chat/ChatTranscriptRow';
+} from '@/app/(app)/beeline/chat/message-row-presentation';
 
 function useTestTranscriptRenderer(args: any) {
   const knownAgents = new Set<string>(args.agentByPubkey?.keys?.() ?? []);
@@ -253,13 +259,16 @@ function useTestTranscriptRenderer(args: any) {
       dismiss: args.outbox?.dismiss ?? (() => {}),
     },
   };
-  const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
-  const renderItem = useRoomMessageRenderItem({
+  const win = {
+    speakerRoleByPubkey: new Map(), agentProfileModelByPubkey: new Map(), personProfileByPubkey: new Map(),
+    agentByPubkey: new Map(), roomParticipants: [], ...args, visibleMessageById: args.visibleMessageById ?? new Map(),
+  };
+  const renderItem = useMessageRowRenderItem({
     store: React.useMemo(createRoomTranscriptStore, []),
-    render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
-    presentationForMessage: (item) =>
-      buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
-    pendingContext: (item) => buildPendingMessageContext(item, args.visibleMessages ?? [], knownAgents),
+    render: (item: any, ctx: any) => renderMessageRow(item, ctx, { room, win, ex: { ...args, resolvePillIdentity } } as any),
+    presentationForMessage: (item: any) =>
+      buildMessagePresentation(item, { room, win } as any, failureGroups, args.cornerProposalAction ?? null),
+    pendingContext: (item: any) => buildPendingMessageContext(item, args.visibleMessages ?? [], knownAgents),
     continuedIds: args.continuedAttributionIds ?? new Set(),
     precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
     messageById: args.visibleMessageById ?? new Map(),
@@ -385,7 +394,7 @@ const systemCases: { name: string; patch: Partial<RoomViewMessage>; opened: stri
   { name: 'approval', visibleOnArrival: true, patch: { presentation: 'card', systemTranscript: card, squireApproval: {
     agent, owner: person, title: 'Approve the request', detail: 'Example request', tool: 'operate_login',
     linkKind: 'approval', approvalUrl,
-  } }, opened: `approval-${noticeId}`, copy: approvalUrl },
+  } }, opened: 'squire-approval-card', copy: 'squire-approval-open' },
   { name: 'sign-in', visibleOnArrival: true, patch: { presentation: 'card', systemTranscript: card, agentSignIn: {
     agentId: agent.pubkey, ownerId: person.pubkey, harness: 'pi', status: 'pending',
     kind: 'api-key', provider: 'openrouter',

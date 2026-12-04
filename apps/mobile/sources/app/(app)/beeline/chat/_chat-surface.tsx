@@ -4,9 +4,9 @@ import { KeyboardChatFooter } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
 import {
-  type RoomSurfaceSessionBindings,
-  type UseRoomSurfaceSessionResult,
-} from './useRoomSurfaceSession';
+  type RoomBindings,
+  type UseRoomResult,
+} from './useRoom';
 import { BuzzCommunityShell } from '@/components/buzz/CommunityRail';
 import { RoomActionsBackground } from '@/components/buzz/RoomRepositoryChoice';
 export { ChatOpeningSurface } from '@/components/buzz/ChatOpeningSurface';
@@ -36,8 +36,8 @@ export function BuzzChatSurface({
   bindingsRef,
 }: {
   anchor: NotificationAnchor;
-  session: UseRoomSurfaceSessionResult;
-  bindingsRef: MutableRefObject<RoomSurfaceSessionBindings>;
+  session: UseRoomResult;
+  bindingsRef: MutableRefObject<RoomBindings>;
 }) {
   // Strictly one-way ownership: room -> window -> composer.
   const room = useChatRoomOwner({ anchor, session });

@@ -21,15 +21,13 @@ import { applyChatListCorners, cornerStoreClock, getRoomCornerSummary } from './
 import { registerCornerSummaryViewer } from './room-corner-storage';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 import { observeRoomLiveState } from './room-live-state';
+import { flushPersistedRooms } from './room-query';
 
 registerCornerSummaryViewer(() => peekBuzzViewerContext());
-observeRoomLiveState(mobileSurfaceCache, () => peekBuzzViewerContext(), {
-  onBackground: (flush) => {
-    const subscription = AppState.addEventListener?.('change', (state) => {
-      if (state === 'background' || state === 'inactive') flush();
-    });
-    return () => subscription?.remove();
-  },
+observeRoomLiveState(() => peekBuzzViewerContext());
+// A Room page written before the app suspends is saved there.
+AppState.addEventListener?.('change', (state) => {
+  if (state === 'background' || state === 'inactive') flushPersistedRooms();
 });
 
 export type ChatListKey = {

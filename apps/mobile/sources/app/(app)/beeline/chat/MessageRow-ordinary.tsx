@@ -1,0 +1,566 @@
+import { localizeReportTimes } from '@beeline/api-contract/report-time';
+import { useReaderZone } from '@/buzz/report-time';
+import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { AttachmentReference } from '@beeline/api-contract/phone';
+import { YStack } from 'tamagui';
+import { agentActivityReplyExcerpt, canBeginReply, replyPreviewTarget } from '@/buzz/message-reply';
+import { resolvePendingAgentDisplay } from '@/buzz/agent-display';
+import { fallbackMemberName } from '@/buzz/member-display';
+import { CHANNEL_MENTION_HANDLE, SYSTEM_MENTION_HANDLE, hasChannelMentionToken } from '@/buzz/room-participants';
+import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
+import { shouldShowReplyReference } from '@/buzz/reply-reference';
+import { useDraftSettle } from '@/buzz/use-draft-settle';
+import { splitLedgerText } from '@/buzz/ledger-text';
+import { splitViewerContext } from '@/buzz/viewer-conversation';
+import { parseConnectorReceipt } from '@/buzz/connector-receipt';
+import { ledgerStamp } from '@/buzz/relative-time';
+import { AppState } from 'react-native';
+import { isLedgerDayOpener, transcriptStamp } from '@/buzz/message-dates';
+import { messageArtifactGroup } from '@/buzz/artifact-group';
+import { TranscriptReference } from '@/components/buzz/TranscriptReference';
+import { ArtifactCard } from '@/components/buzz/ArtifactCard';
+import { CORNER_LABEL } from '@/buzz/vocabulary';
+import { ActivityTimeline, TurnStepsLine } from '@/components/buzz/ActivityTimeline';
+import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
+import { parseCornerProposal } from '@/buzz/corner-proposal';
+import { LedgerEntry, LedgerGhostLine, LedgerSteer, type LedgerByline } from '@/components/buzz/Ledger';
+import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
+import { TranscriptCard } from '@/components/buzz/TranscriptCard';
+import { RequestFrame } from '@/ui/screens/transcript/cards/RequestCard';
+import { forwardedMessageParts } from '@/buzz/message-forward';
+import { agentMessageJsonMarkdown } from '@/buzz/agent-message-json';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { SwipeToReply } from './MessageRow-swipe';
+import { ConnectorReceiptCard, ExpiredAttachmentRow, MessageFooter, ViewerContextReference } from './MessageRow-parts';
+import { rosterAgent } from './chat-surface-values';
+import type { MessageRowEnv, RoomMessageRenderContext } from './message-row-types';
+
+
+
+/** A byline stamp that turns from a time into a day name at local midnight. */
+export function useTranscriptStamp(
+  timestamp: number | undefined,
+  firstBylineOfDay = true,
+): string {
+  const [now, setNow] = useState(() => new Date().setHours(0, 0, 0, 0));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    const refresh = () => {
+      cancel();
+      const current = Date.now();
+      setNow(new Date(current).setHours(0, 0, 0, 0));
+      if (!isLedgerDayOpener(timestamp, current / 1000) && timestamp) {
+        const midnight = new Date(current);
+        midnight.setHours(24, 0, 0, 0);
+        timer = setTimeout(refresh, midnight.getTime() - current);
+      }
+    };
+    if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') refresh();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+      else cancel();
+    });
+    return () => {
+      cancel();
+      subscription?.remove();
+    };
+  }, [timestamp, firstBylineOfDay]);
+  return transcriptStamp(timestamp, firstBylineOfDay, now);
+}
+
+/**
+ * A message in prose: the byline, the words, and what hangs under them. The
+ * Room's handlers come from `env`; this row's paint comes from `ctx`.
+ */
+export function OrdinaryRow({ message, ctx, env }: {
+  message: ChatDisplayMessage;
+  ctx: RoomMessageRenderContext;
+  env: MessageRowEnv;
+}) {
+  const { room, win, ex } = env;
+  // A row painted before its presentation existed reads the roster maps.
+  const rosterFromProps = ctx.participantsHydrated !== undefined;
+  const participantsHydrated = rosterFromProps ? ctx.participantsHydrated! : win.participantsHydrated;
+  const personName = rosterFromProps
+    ? ctx.personName
+    : message.pubkey ? win.personProfileByPubkey.get(message.pubkey)?.name : undefined;
+  const personAvatar = rosterFromProps ? ctx.personAvatar : undefined;
+  const personFace = rosterFromProps ? ctx.personFace : undefined;
+  const agent = rosterAgent(message.pubkey, ctx, win.agentByPubkey);
+  const viewerPubkey = room.cacheViewerPubkey;
+  const { continued, immediatelyPrecedingMessage, firstBylineOfDay, sendState, sendFailureIds } = ctx;
+  const untaggedHint = ctx.untaggedHint ?? false;
+  const deliveryFailed = ctx.deliveryFailed ?? false;
+  const desktopLayout = ctx.desktopLayout ?? false;
+  const cornerProposalAnswer = ctx.cornerProposalAnswer ?? null;
+  const cornerProposalAction = ctx.cornerProposalAction ?? null;
+  const announcementFeed = room.isReadOnlyDirectMessage;
+  const referencedTarget = ctx.referencedMessage
+    ? ex.replyTargetForMessage(ctx.referencedMessage)
+    : replyPreviewTarget(message);
+  const participantHandles = win.roomParticipants;
+  const channelIndex = room.channelReferenceIndex;
+  const onChannelReference = ex.rowActions.handleOpenChannelReference;
+  const codeRoomId = room.decodedId;
+  const onOpenSource = win.handleOpenMessageSource;
+  const onMessageActions = ex.openMessageActions;
+  const onTapOutsideComposer = win.dismissComposerKeyboard;
+  const archived = ctx.roomArchived === true;
+  const onForwardToNewCorner =
+    (ctx.cornerSwipeEnabled ?? (!room.isDirectMessage && !room.isArchived && !room.viewerIsAgent)) && !archived
+      ? ex.rowActions.handleForwardToNewCorner
+      : undefined;
+  const proposalsOpen = !room.isCorner && !room.isArchived && !room.viewerIsAgent &&
+    !room.isReadOnlyDirectMessage && !ctx.cornerProposalAnswer;
+  const onCornerProposalDecision = (ctx.cornerProposalEnabled ?? proposalsOpen) && !archived
+    ? ex.handleCornerProposalDecision
+    : undefined;
+  const zone = useReaderZone();
+  const artifactVisible = useArtifactRowVisible(message.id, Boolean(message.attachments?.some(attachment => !attachment.expired)));
+  const replyAvailable = canBeginReply(message, codeRoomId ?? message.reference?.channelId ?? '');
+  const isOwn = message.isUser;
+  const indexedAuthor = message.authorIdentity;
+  // A loaded roster entry is the current identity. Historical rows may still
+  // carry the face or generated avatar that was current when they were cached,
+  // including artwork the agent has since removed.
+  const speakerFace = agent ? agent.face : (personFace ?? indexedAuthor?.face);
+  const speakerAvatar = agent ? agent.avatar : (personAvatar ?? indexedAuthor?.avatar);
+  const currentAgent =
+    indexedAuthor?.kind === 'agent'
+      ? {
+          pubkey: indexedAuthor.pubkey,
+          displayName: indexedAuthor.name,
+          ...(indexedAuthor.avatar ? { avatar: indexedAuthor.avatar } : {}),
+          // This row's own server identity names the face first; the roster
+          // entry fills it in for a row the index has not identified.
+          ...(speakerFace ? { face: speakerFace } : {}),
+        }
+      : agent;
+  const isAgent =
+    indexedAuthor?.kind === 'agent' ||
+    message.isAgentAuthor ||
+    message.isAgentActivity ||
+    Boolean(currentAgent);
+  const cornerProposal =
+    isAgent && !message.isAgentActivity && !message.isAgentDraft
+      ? parseCornerProposal(message.text)
+      : null;
+  const display = isAgent
+    ? resolvePendingAgentDisplay(
+        message.pubkey ?? indexedAuthor?.pubkey ?? 'unknown-agent',
+        currentAgent,
+        participantsHydrated,
+      )
+    : null;
+  const isSelfSteer = isOwn && !isAgent;
+  const dayOpener = isLedgerDayOpener(message.timestamp, immediatelyPrecedingMessage?.timestamp);
+  const bylineOpener = firstBylineOfDay ?? dayOpener;
+  const stamp = useTranscriptStamp(message.timestamp, bylineOpener && !message.isAgentActivity);
+  const continuedRun = continued && !bylineOpener;
+  const voiceName = isAgent
+    ? (indexedAuthor?.name ??
+      display?.name ??
+      personName ??
+      fallbackMemberName(message.pubkey ?? ''))
+    : (indexedAuthor?.name ??
+      personName ??
+      (message.pubkey ? fallbackMemberName(message.pubkey) : 'SOMEONE'));
+  const markSeed = message.pubkey ?? (isSelfSteer ? viewerPubkey || 'self' : 'unknown-person');
+  const byline: LedgerByline | undefined =
+    // The same rule for people and agents: follow-ups sit under the sender line.
+    continuedRun &&
+    !announcementFeed &&
+    !message.feedbackReported
+      ? undefined
+      : {
+          // The viewer's name is brass; their body is ink like everyone's.
+          name: voiceName,
+          onOpenProfile:
+            !announcementFeed && message.pubkey
+              ? () =>
+                  isAgent ? room.handleOpenProfile(message.pubkey!) : room.handleOpenProfile(message.pubkey!, 'human')
+              : undefined,
+          // The byline is a nested profile Pressable. Giving that Pressable
+          // the row's long-press action makes React Native cancel its onPress
+          // on release instead of navigating behind the actions sheet.
+          onLongPress: onMessageActions ? () => onMessageActions(message) : undefined,
+          stamp,
+          isViewer: isSelfSteer,
+          feedbackReported: message.feedbackReported,
+          ...(announcementFeed
+            ? {}
+            : {
+                mark: {
+                  seed: markSeed,
+                  kind: isAgent ? ('agent' as const) : ('human' as const),
+                  ...(speakerFace ? { face: speakerFace } : {}),
+                  ...(speakerAvatar ? { avatarUrl: speakerAvatar } : {}),
+                },
+              }),
+        };
+  // A row with no activity of its own still has its text to show, so it is
+  // lifted into one `output` item — which `buildTurnActivity` renders as
+  // narration, at the settled tier. A LIVE DRAFT is the one row that must
+  // never take that path: its words are provisional, they are already rendered
+  // in the provisional face through `messageDraft`, and promoting them here
+  // printed the same unfinished sentence twice, the first copy dressed as the
+  // durable reply.
+  const activity = useMemo(
+    () =>
+      message.activity?.length
+        ? message.activity
+        : message.isAgentDraft
+          ? []
+          : [{ kind: 'output' as const, title: 'Output', text: message.text }],
+    [message.activity, message.isAgentDraft, message.text],
+  );
+  const settleFrom = useDraftSettle(message, isAgent);
+  const taggedMentionPubkeys = useMemo(
+    () => new Set(message.mentionPubkeys ?? []),
+    [message.mentionPubkeys],
+  );
+  const mentionHandles = useMemo(() => {
+    const handles = participantHandles
+      .filter((participant) => taggedMentionPubkeys.has(participant.pubkey) ||
+        (isAgent && message.text.toLocaleLowerCase().includes(`@${participant.handle.toLocaleLowerCase()}`)))
+      .map((participant) => participant.handle);
+    // `@channel` is sent as one literal token, never expanded into names, so
+    // it is highlighted by its own reserved handle rather than a roster hit.
+    if (hasChannelMentionToken(message.text)) handles.push(CHANNEL_MENTION_HANDLE);
+    if (message.text.toLocaleLowerCase().includes('@system')) handles.push(SYSTEM_MENTION_HANDLE);
+    return handles;
+  }, [participantHandles, taggedMentionPubkeys, message.text, isAgent]);
+  const viewerHandle = useMemo(
+    () => participantHandles.find((participant) => participant.pubkey === viewerPubkey)?.handle,
+    [participantHandles, viewerPubkey],
+  );
+  const handleMention = useCallback(
+    (handle: string) => {
+      if (handle === SYSTEM_MENTION_HANDLE) {
+        void ex.rowActions.handleOpenMention(SYSTEM_IDENTITY_PUBKEY);
+        return;
+      }
+      const participant = participantHandles.find(
+        (candidate) =>
+          candidate.pubkey !== viewerPubkey &&
+          (taggedMentionPubkeys.has(candidate.pubkey) || isAgent) &&
+          candidate.handle.normalize('NFKC').toLocaleLowerCase() === handle,
+      );
+      if (participant) void ex.rowActions.handleOpenMention(participant.pubkey);
+    },
+    [ex.rowActions, participantHandles, taggedMentionPubkeys, viewerPubkey, isAgent],
+  );
+  const stepLookup = useMemo(
+    () => ({
+      participants: participantHandles,
+      channelIndex,
+      speakerName: voiceName,
+    }),
+    [participantHandles, channelIndex, voiceName],
+  );
+  if (message.isAgentActivity) {
+    const excerpt = agentActivityReplyExcerpt(message);
+    return (
+      <YStack width="100%" minWidth={0} testID="corner-activity">
+        <SwipeToReply
+          messageId={message.id}
+          onLongPress={() => room.handleCopyLedgerMessage(excerpt)}
+          onActions={onMessageActions ? () => onMessageActions(message) : undefined}
+          {...(onTapOutsideComposer ? { onPress: onTapOutsideComposer } : {})}
+          onReply={replyAvailable ? () => ex.beginReply(message) : undefined}
+          onReact={() => undefined}
+          onForward={() => undefined}
+          isDesktop={desktopLayout}
+          replyOnly
+        >
+          <ActivityTimeline
+            active={message.isAgentLiveTurn === true}
+            activeTool={message.activeTool}
+            chronological={desktopLayout}
+            handle={!continuedRun && isAgent ? voiceName : undefined}
+            lookup={stepLookup}
+            mark={
+              !continuedRun && isAgent
+                ? {
+                    seed: markSeed,
+                    kind: 'agent',
+                    // Same axes the settled byline mark renders (its creature
+                    // and avatar): the streaming lane is the same speaker, so
+                    // it must not wear a different animal for the length of
+                    // the turn.
+                    ...(speakerFace ? { face: speakerFace } : {}),
+                    ...(speakerAvatar ? { avatarUrl: speakerAvatar } : {}),
+                  }
+                : undefined
+            }
+            items={activity}
+            messageDraft={message.agentMessageDraft}
+            messageDraftKey={message.agentMessageDraftKey}
+            stamp={ledgerStamp(message.timestamp)}
+            testID="corner-activity-timeline"
+          />
+        </SwipeToReply>
+      </YStack>
+    );
+  }
+
+  const showReplyReference = shouldShowReplyReference({
+    replyToId: message.replyToId,
+    speaksAsAgent: isAgent,
+    immediatelyPrecedingMessage,
+  });
+  const replySourceRoomId = message.reference?.channelId ?? codeRoomId;
+  const replySourceMessageId = message.replyToId;
+  const replyReference = showReplyReference ? (
+    <TranscriptReference
+      accessibilityLabel="Open original message"
+      onPress={replySourceRoomId && replySourceMessageId
+        ? () => onOpenSource(replySourceRoomId, replySourceMessageId) : undefined}
+      testID={`reply-reference-${message.id}`}
+    >
+      ↳ {referencedTarget?.authorName ?? 'ORIGINAL MESSAGE'} ·{' '}
+      {referencedTarget ? localizeReportTimes(referencedTarget.preview, zone) : 'Message not loaded'}
+    </TranscriptReference>
+  ) : null;
+  // An ask keeps its stored card shape; only the transcript reads it as prose.
+  // Preserve the separate question after the agent's supporting text.
+  const question = message.choice?.mode === 'question' ? message.choice.prompt : undefined;
+  const messageText = question && !message.text.includes(question)
+    ? [message.text, question].filter(Boolean).join('\n\n')
+    : message.text;
+  const forwarded = forwardedMessageParts(messageText);
+  const forwardSource = forwarded.source;
+  const forwardBodyAction =
+    forwardSource
+      ? {
+          accessibilityLabel: 'Open original forwarded message',
+          onPress: () => onOpenSource(forwardSource.roomId, forwardSource.messageId),
+          testID: `forward-source-${message.id}`,
+        }
+      : undefined;
+  const connectorReceipt = parseConnectorReceipt(forwarded.body);
+  const receiptBody = connectorReceipt ? connectorReceipt.prose : forwarded.body;
+  const viewerMessage = !isAgent ? splitViewerContext(receiptBody) : { body: receiptBody };
+  const ledgerText = isSelfSteer ? undefined : splitLedgerText(viewerMessage.body);
+  const proseBody = ledgerText ? ledgerText.prose : viewerMessage.body;
+  const renderedBody = isAgent ? (agentMessageJsonMarkdown(proseBody) ?? proseBody) : proseBody;
+  const receiptCard =
+    connectorReceipt && !isSelfSteer ? (
+      <ConnectorReceiptCard receipt={connectorReceipt.receipt} identity={message.authorIdentity} />
+    ) : null;
+  const ghostLine = ledgerText?.machine ? (
+    <LedgerGhostLine
+      body={ledgerText.machine}
+      label={`${ledgerText.machineLines} lines of tool output`}
+      testID={`chat-machine-noise-${message.id}`}
+    />
+  ) : null;
+  // A Room reply carries its turn's steps — tool calls and the text written
+  // before the answer — and shows them folded under the prose.
+  const stepsLine =
+    isAgent && message.activity?.length ? (
+      <TurnStepsLine
+        items={message.activity}
+        lookup={stepLookup}
+        testID={`reply-steps-${message.id}`}
+      />
+    ) : null;
+  const machineNoise =
+    ghostLine || stepsLine ? (
+      <>
+        {ghostLine}
+        {stepsLine}
+      </>
+    ) : null;
+  // The first attachment of a "Viewing artifact" message is the viewed file,
+  // already named by the viewer reference line.
+  const viewerContext = viewerMessage.context;
+  const viewedAttachment = useCallback((attachment: AttachmentReference, index: number) =>
+    Boolean(viewerContext) && index === 0 &&
+    (viewerContext!.startsWith('Viewing artifact:') || attachment.name === 'browser-screen.jpg'), [viewerContext]);
+  // Two or more live files share one stacked card at the first file's place.
+  // Memoized so the memoized card is not redrawn by an unrelated row update.
+  // Every live file is one artifact card; the file's own url/mime/name/size
+  // decides, never the optional server decoration that used to flip the shape.
+  const artifactGroup = useMemo(() => messageArtifactGroup(message.attachments, viewedAttachment),
+    [message.attachments, viewedAttachment]);
+  const firstGroupArtifact = artifactGroup?.[0];
+  const command = message.agentCommand;
+  const askingViewer = command?.kind === 'report' && command.status === 'needs-decision' &&
+    Boolean(viewerPubkey) && command.recipient.id === viewerPubkey ? command : null;
+  const attachments = message.attachments?.map((attachment, index) => {
+    if (viewedAttachment(attachment, index)) return null;
+    if (!attachment.expired) {
+      if (artifactGroup && attachment !== firstGroupArtifact) return null;
+      return (
+        <ArtifactCard
+          visible={!message.attachmentUploadPending && artifactVisible}
+          attachment={attachment}
+          authorHandle={
+            attachment.author ??
+            (message.authorIdentity?.kind === 'agent'
+              ? (message.authorIdentity.handle ?? message.authorIdentity.name).replace(/^@/, '')
+              : undefined)
+          }
+          isDesktop={desktopLayout}
+          key={`${message.id}-${attachment.url}`}
+          {...(artifactGroup ? { groupAttachments: artifactGroup } : {})}
+        />
+      );
+    }
+    return (
+      <ExpiredAttachmentRow
+        attachment={attachment}
+        key={`${message.id}-${attachment.url}`}
+      />
+    );
+  });
+
+  const viewerReference = viewerMessage.context ? (
+    <ViewerContextReference context={viewerMessage.context} attachment={message.attachments?.[0]}
+      roomId={codeRoomId} timestamp={message.timestamp} isDesktop={desktopLayout}
+      testID={`viewer-context-${message.id}`} />
+  ) : null;
+  const messageReference = viewerReference ? (
+    <>{replyReference}{viewerReference}</>
+  ) : (
+    replyReference
+  );
+
+  // A local send is tap feedback; never hide it behind the arrival fade.
+  const content = (
+    <NewMessageMaterialize roomId={codeRoomId} enabled={Boolean(message.isNew) && !message.isUser} messageId={message.id}>
+      <>
+        {isSelfSteer ? (
+          <LedgerSteer
+            itemId={message.id}
+            continued={continuedRun}
+            chronological={desktopLayout}
+            precededByDayCaption={dayOpener}
+            byline={byline}
+            bodyText={viewerMessage.body}
+            pending={Boolean(sendState)}
+            mentionHandles={mentionHandles}
+            viewerHandle={viewerHandle}
+            onMention={handleMention}
+            channelIndex={channelIndex}
+            onChannelReference={onChannelReference}
+            codeRoomId={codeRoomId}
+            onOpenCode={win.handleOpenCode}
+            bodyTestID={`chat-message-text-${message.id}`}
+            bodyAction={forwardBodyAction}
+            replyReference={messageReference}
+            attachments={attachments}
+          />
+        ) : cornerProposal ? (
+          // On the prose column, with the agent's face in the speaker gutter.
+          <AgentCardLine gutter continued={continuedRun} precededByDayCaption={dayOpener} sender={byline}>
+          <TranscriptCard
+            tier={onCornerProposalDecision && !cornerProposalAnswer ? 'ask' : 'record'}
+            testID={`corner-proposal-${message.id}`}
+            title={`Proposed ${CORNER_LABEL}: ${cornerProposal.title}`}
+            wrapTitle
+            subline={cornerProposal.objective}
+            stamp={ledgerStamp(message.timestamp)}
+            body={cornerProposal.warnings.length ? cornerProposal.warnings.join('\n') : undefined}
+            quietBody
+            choices={(
+              [
+                ['open', 'A', `Open ${CORNER_LABEL}`],
+                ['cancel', 'B', 'Cancel'],
+              ] as const
+            ).map(([decision, letter, label]) => ({
+              id: `corner-proposal-${decision}-${message.id}`,
+              letter,
+              label,
+              selected: (cornerProposalAnswer?.decision ?? cornerProposalAction) === decision,
+              ...(onCornerProposalDecision && !cornerProposalAnswer && !cornerProposalAction
+                ? { onPress: () => onCornerProposalDecision(message, decision) }
+                : {}),
+            }))}
+            footerNote={
+              cornerProposalAnswer
+                ? `${
+                    cornerProposalAnswer.decision === 'open'
+                      ? 'opened'
+                      : cornerProposalAnswer.decision === 'cancel'
+                        ? 'cancelled'
+                        : 'answered'
+                  } · @${cornerProposalAnswer.handle}`
+                : undefined
+            }
+            footerNoteTestID={`corner-proposal-footer-${message.id}`}
+          />
+          </AgentCardLine>
+        ) : askingViewer ? (
+          // A decision report to you reads as the agent's question (build spec, thread frame).
+          <LedgerEntry
+            itemId={message.id}
+            byline={byline}
+            continued={continuedRun}
+            chronological={desktopLayout}
+            precededByDayCaption={dayOpener}
+            bodyText=""
+            bodyTestID={`chat-message-text-${message.id}`}
+            replyReference={messageReference}
+            attachments={<RequestFrame ask={askingViewer.text} testID={`request-${message.id}`}>{attachments}</RequestFrame>}
+          />
+        ) : (
+          <LedgerEntry
+            itemId={message.id}
+            byline={byline}
+            continued={continuedRun}
+            chronological={desktopLayout}
+            precededByDayCaption={dayOpener}
+            typewriter={isAgent && !announcementFeed && Boolean(message.isNew)}
+            settleFrom={settleFrom}
+            bodyText={renderedBody}
+            mentionHandles={mentionHandles}
+            viewerHandle={viewerHandle}
+            onMention={handleMention}
+            channelIndex={channelIndex}
+            onChannelReference={onChannelReference}
+            codeRoomId={codeRoomId}
+            onOpenCode={win.handleOpenCode}
+            bodyTestID={`chat-message-text-${message.id}`}
+            bodyAction={forwardBodyAction}
+            replyReference={messageReference}
+            machineNoise={machineNoise}
+            attachments={attachments}
+          />
+        )}
+        <MessageFooter message={message} ctx={ctx} env={env} receipt={receiptCard} forwarded={forwarded} selfSteer={isSelfSteer} />
+      </>
+    </NewMessageMaterialize>
+  );
+  // Card rows use the transcript's shared wrapper, including parser fallbacks.
+  if (announcementFeed || (message.presentation === 'card' && !question)) return content;
+  return (
+    <SwipeToReply
+      messageId={message.id}
+      onLongPress={() => room.handleCopyLedgerMessage(messageText)}
+      onActions={onMessageActions ? () => onMessageActions(message) : undefined}
+      {...(sendState && onMessageActions
+        ? { onPress: () => onMessageActions(message) }
+        : onTapOutsideComposer ? { onPress: onTapOutsideComposer } : {})}
+      onReply={replyAvailable ? () => ex.beginReply(message) : undefined}
+      onReact={(emoji) => void ex.handleReactToMessage(message, emoji)}
+      onForward={() => void ex.rowActions.beginForward(message)}
+      {...(!message.isAgentDraft && !message.isAgentActivity
+        ? { onReportIssue: () => void ex.handleReportMessage(message) }
+        : {})}
+      {...(onForwardToNewCorner && !message.isAgentDraft
+        ? // A message someone else wrote can carry the swipe-to-corner tip.
+          { onSwipeThread: () => onForwardToNewCorner(message) }
+        : {})}
+      isDesktop={desktopLayout}
+    >
+      {content}
+    </SwipeToReply>
+  );
+}

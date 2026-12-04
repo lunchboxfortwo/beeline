@@ -11,8 +11,6 @@ const coverageWatermarks = new Map<string, string>();
 /** Rooms whose access ended, with the surface stamp of the purge. A read
  * that started after it admits the Room again. */
 const purgedRooms = new Map<string, number>();
-/** Advances when a Room is purged or re-read, so deferred work started before can tell. */
-const roomEpochs = new Map<string, number>();
 /** The stamp of each Room's latest purge. It outlives readmission: a row read
  * before it never shows or re-enters the store, whenever it arrives. */
 const purgeCutoffs = new Map<string, number>();
@@ -20,7 +18,6 @@ const purgeCutoffs = new Map<string, number>();
 subscribeClientReset(() => {
   coverageWatermarks.clear();
   purgedRooms.clear();
-  roomEpochs.clear();
   purgeCutoffs.clear();
 });
 
@@ -28,16 +25,8 @@ export function purgeCutoff(key: string): number {
   return purgeCutoffs.get(key) ?? 0;
 }
 
-export function roomEpoch(key: string): number {
-  return roomEpochs.get(key) ?? 0;
-}
-
 export function isRoomPurged(key: string): boolean {
   return purgedRooms.has(key);
-}
-
-export function advanceRoomEpoch(key: string): void {
-  roomEpochs.set(key, roomEpoch(key) + 1);
 }
 
 /** An authoritative read admitted this Room again after a purge. */
@@ -51,7 +40,6 @@ export function readmitRoom(scope: string | null, roomId: string, readStamp: num
 export function fenceRoom(key: string, stamp: number): void {
   purgedRooms.set(key, stamp);
   purgeCutoffs.set(key, stamp);
-  advanceRoomEpoch(key);
   coverageWatermarks.delete(key);
 }
 

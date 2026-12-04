@@ -1,3 +1,4 @@
+import { stalePrNoticeSql } from './pr-notice.js';
 import { createHash } from 'node:crypto';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import type { CommandRow } from './agent-command.js';
@@ -51,6 +52,13 @@ DECLARE ended agent_commands%ROWTYPE;
 BEGIN
   IF outcome NOT IN ('complete','failed','cancelled') THEN
     RAISE EXCEPTION 'invalid terminal item outcome';
+  END IF;
+  IF outcome='cancelled' AND terminal_reason='stale_review_head' THEN
+    SELECT command.* INTO ended FROM agent_commands command WHERE command.id=command_id FOR UPDATE;
+    IF NOT FOUND THEN RETURN; END IF;
+    IF ended.state<>'pending' THEN RETURN NEXT ended; RETURN; END IF;
+    -- A turn may have started while the first eligibility read waited for this lock.
+    IF NOT EXISTS(SELECT 1 FROM agent_commands item WHERE item.id=command_id AND ${stalePrNoticeSql('item')}) THEN RETURN; END IF;
   END IF;
   UPDATE agent_commands command SET
     report_outcome=outcome,state=CASE WHEN outcome='cancelled' THEN 'cancelled' ELSE 'complete' END,completed_at=clock_timestamp(),

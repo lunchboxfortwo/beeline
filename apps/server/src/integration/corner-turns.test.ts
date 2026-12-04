@@ -763,14 +763,25 @@ const fixture = monolithFixture();
         .rows[0]?.name,
     ).toBe('bright-river-corner');
 
+    const leave = await fixture.operation('leaveRoom', { roomId: cornerId });
+    expect(leave.status).toBe(409);
+    expect(await leave.json()).toEqual({ error: 'room lifecycle cannot target a corner' });
+
     const visibility = await fixture.operation('updateRoom', {
       roomId: cornerId,
       visibility: 'invite-only',
     });
-    expect(visibility.status).toBe(500);
+    expect(visibility.status).toBe(409);
     expect(await visibility.json()).toEqual({ error: 'room lifecycle cannot target a corner' });
   });
 
+
+  it('refuses leaving an archived chat', async () => {
+    await fixture.database.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [ROOM]);
+    const leave = await fixture.operation('leaveRoom', { roomId: ROOM });
+    expect(leave.status).toBe(409);
+    expect(await leave.json()).toEqual({ error: 'room is archived' });
+  });
 
   it('never closes a corner from a helper remote-state heartbeat', async () => {
     const created = await fixture.operation('createHumanCorner', { roomId: ROOM, title: 'Gone-branch' });

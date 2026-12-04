@@ -27,7 +27,7 @@ import type { ForwardTarget } from '@/buzz/message-forward';
 import type { ComposerInputRevision, DictatedSend } from '@/components/buzz/ConversationComposer';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { sameRecordValueMap, shallowEqualRecord, useScopedCallbacks, useStable } from '@/buzz/use-stable';
-import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
+import { useMessageRowRenderItem, renderMessageRow } from './MessageRow';
 import { roomStarterIntro, roomStarterPrompts } from '@/buzz/starter-prompts';
 import {
   createComposerInput,
@@ -48,10 +48,10 @@ import {
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
-  renderChatEmptyLedger,
+  messageFailureGroups,
   resolvePillIdentityFor,
-} from './ChatTranscriptPresentation';
-import { renderTranscriptMessage } from './ChatTranscriptRow';
+} from './message-row-presentation';
+import { renderChatEmptyLedger } from './ChatEmptyLedger';
 import type { ChatRoomOwner } from './useChatRoomOwner';
 import type { ChatWindowOwner } from './useChatWindowOwner';
 
@@ -449,8 +449,8 @@ export function useChatComposerOwner({
     [agentByPubkey, personProfileByPubkey],
   );
   const renderMessage = useCallback(
-    (item: ChatDisplayMessage, context: Parameters<typeof renderTranscriptMessage>[1]) =>
-      renderTranscriptMessage(item, context, room, win, {
+    (item: ChatDisplayMessage, context: Parameters<typeof renderMessageRow>[1]) =>
+      renderMessageRow(item, context, { room, win, ex: {
         resolvePillIdentity,
         rowActions,
         handleChoiceAnswer: actions.handleChoiceAnswerWithFocus,
@@ -460,7 +460,7 @@ export function useChatComposerOwner({
         handleReactToMessage,
         handleReportMessage,
         handleCornerProposalDecision: actions.handleCornerProposalDecision,
-      }),
+      } }),
     [actions, handleReactToMessage, handleReportMessage, openMessageActions, resolvePillIdentity, room, rowActions, win],
   );
   const failureGroups = useStable(
@@ -468,7 +468,7 @@ export function useChatComposerOwner({
     sameRecordValueMap,
   );
   const presentationForMessage = useCallback(
-    (item: ChatDisplayMessage) => buildMessagePresentation(item, room, win, failureGroups, cornerProposalAction),
+    (item: ChatDisplayMessage) => buildMessagePresentation(item, { room, win }, failureGroups, cornerProposalAction),
     // Only fields consumed by buildMessagePresentation invalidate mounted cells.
     [cornerProposalAction, failureGroups, room.roomRepository?.targetBranch, room.outbox.failedIds, room.outbox.states,
       room.isDesktop, room.isArchived, room.isDirectMessage, room.isCorner,
@@ -484,7 +484,7 @@ export function useChatComposerOwner({
     (item: ChatDisplayMessage) => buildPendingMessageContext(item, visibleMessages, knownAgentPubkeys),
     [knownAgentPubkeys, visibleMessages],
   );
-  const renderItem = useRoomMessageRenderItem({
+  const renderItem = useMessageRowRenderItem({
     store: win.transcriptStore,
     render: renderMessage,
     presentationForMessage,

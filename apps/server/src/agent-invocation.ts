@@ -9,9 +9,9 @@ export async function beginAgentInvocation(database: SqlDatabase, agent: string,
   if (!id || id.length > 128) throw new ExpectedRefusalError('invalid invocation');
   await database.transaction(async db => {
     await db.query(`SELECT command.id FROM agent_commands command
-      WHERE command.agent_id=$1 AND command.room_id=$2 AND command.turn_request_id=$3
-        AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id)
-      ORDER BY command.id FOR UPDATE OF command`, [agent,room,request]);
+      WHERE command.agent_id=$1 AND command.room_id=$2
+        AND (command.turn_request_id=$3 OR command.id=ANY($4::text[]))
+      ORDER BY command.id FOR UPDATE OF command`, [agent,room,request,batchedCommandIds]);
     const saved = await db.query(`INSERT INTO agent_invocations(command_id,invocation_id,batched_command_ids,reset_id)
       SELECT command.id,$4,ARRAY(SELECT batch.id FROM agent_commands batch WHERE batch.room_id=$2 AND batch.agent_id=$1
         AND batch.action='input' AND batch.state='pending' AND batch.id=ANY($5::text[])),$6

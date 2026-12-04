@@ -73,6 +73,29 @@ describe('STATE-UPGRADE gate — server-indexed surface storage', () => {
     expect(responseStore.get('surface.bad-json')).toBe('unrelated');
   });
 
+  it('moves an earlier build\'s saved Room response into the Room query cache and retires the old copy', async () => {
+    const responseStore = mmkv.stores.get('buzz-surface-responses')!;
+    const roomId = '11111111-1111-4111-8111-111111111111';
+    const viewer = 'b'.repeat(64);
+    const legacyKey = `surface.${encodeURIComponent(surfaceCacheKey(surfaceAddress('https://usebeeline.app', viewer, `/room/${roomId}`)))}`;
+    const saved = {
+      room: { id: roomId, workspaceId: '22222222-2222-4222-8222-222222222222', name: 'Room', archived: false, createdAt: 1, updatedAt: 1 },
+      messages: [{ id: '1'.repeat(64), text: 'saved before the upgrade', createdAt: 1, presentation: 'message',
+        author: { pubkey: 'c'.repeat(64), kind: 'human', name: 'Ada' } }],
+      members: [], latestAgentTurns: [], repositoryResolution: 'none', watchFilters: [{ '#h': [roomId] }],
+      viewer: { identity: { pubkey: viewer, kind: 'human', name: 'Captain' }, role: 'owner', permissions: { send: true, manage: true } },
+    };
+    responseStore.set(legacyKey, JSON.stringify(saved));
+    vi.resetModules();
+    await import('./surface-storage');
+    const { readPersistedRoom } = await import('./room-query');
+    const { identityScope } = await import('./identity-records');
+    expect(responseStore.has(legacyKey)).toBe(false);
+    const restored = readPersistedRoom(identityScope('https://usebeeline.app', viewer), roomId);
+    expect(restored?.pages[0]?.kind === 'tail' && restored.pages[0].view.messages.map(row => row.text))
+      .toEqual(['saved before the upgrade']);
+  });
+
   it('boots beside the release-v3 WorkspaceSnapshot without reading or rewriting it', async () => {
     const legacy = mmkv.stores.get(LEGACY_STORE) ?? new Map<string, string>();
     legacy.set(LEGACY_KEY, legacyFixture);
