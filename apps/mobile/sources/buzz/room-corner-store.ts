@@ -92,14 +92,6 @@ function write(roomId: string, next: Entry, persistSummary = true): void {
   }
 }
 
-/** Seed a cached/persisted corner summary (at stamp -1) without overriding any live summary. */
-export function seedRoomCornerSummary(roomId: string, summary: RoomCornerSummary): void {
-  const current = entry(roomId);
-  if (current.summary !== undefined) return;
-  const next = withSummary(current, summary, -1);
-  if (next !== current) write(roomId, next, false);
-}
-
 /** Purge one revoked room's corner summary immediately. */
 export function purgeRoomCornerSummary(roomId: string): void {
   const current = records.get(roomId);

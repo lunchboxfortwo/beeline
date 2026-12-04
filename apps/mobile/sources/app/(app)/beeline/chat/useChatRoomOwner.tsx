@@ -38,7 +38,7 @@ import { isDesktopShell } from '@/utils/isDesktopShell';
 import { ROOM_TITLE } from '@/buzz/vocabulary';
 import type { OwnerGrantNeeded } from '@/components/buzz/OwnerGrantNeededCard';
 import type { RoomActionsSheetHandle, RoomRepositoryOptions } from '@/components/buzz/RoomRepositoryChoice';
-import type { UseRoomSurfaceSessionResult } from './useRoomSurfaceSession';
+import type { UseRoomResult } from './useRoom';
 import { createChatRoomActions, type ChatRoomActionContext } from './chat-room-actions';
 import { createChatRoomCardActions, type ChatRoomCardContext } from './chat-room-card-actions';
 import { createChatRoomRepoActions, type ChatRoomRepoContext, type RoomRepoAccessIssue } from './chat-room-repo-actions';
@@ -62,7 +62,7 @@ export function useChatRoomOwner({
   session,
 }: {
   anchor: NotificationAnchor;
-  session: UseRoomSurfaceSessionResult;
+  session: UseRoomResult;
 }) {
   const { notificationMessageId, notificationResponseId } = anchor;
   const isDesktop = useIsDesktop();

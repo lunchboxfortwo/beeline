@@ -84,29 +84,6 @@ export function saveStoredRoomCornerSummary(
   }
 }
 
-export function readStoredRoomCornerSummary(
-  relayOrigin: string,
-  viewerPubkey: string,
-  roomId: string,
-): RoomCornerSummary | null {
-  try {
-    const raw = backingStore.getString(summaryKey(relayOrigin, viewerPubkey, roomId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as { cornerCount?: unknown; openCorners?: unknown };
-    if (typeof candidate.cornerCount !== 'number' || !Number.isInteger(candidate.cornerCount) || candidate.cornerCount < 0) {
-      return null;
-    }
-    return {
-      cornerCount: candidate.cornerCount,
-      openCorners: Array.isArray(candidate.openCorners) ? candidate.openCorners : [],
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function removeStoredRoomCornerSummary(
   relayOrigin: string,
   viewerPubkey: string,

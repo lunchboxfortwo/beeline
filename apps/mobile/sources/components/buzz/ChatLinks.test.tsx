@@ -23,10 +23,11 @@ vi.mock('expo-router', () => ({ router: { navigate } }));
 vi.mock('@/auth/buzz-identity-storage', () => ({
   loadBuzzIdentity: async () => ({}), getEffectiveRelayUrl: async () => 'http://local.test',
 }));
-vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { resolveChatLinks = resolveChatLinks; resolveMessageLink = resolveMessageLink; } }));
+const pages = vi.hoisted(() => ({ history: vi.fn() }));
+vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { resolveChatLinks = resolveChatLinks; resolveMessageLink = resolveMessageLink; history = pages.history; } }));
 vi.mock('@/sync/transport/live-connection', () => ({ sharedLiveConnection: () => ({ subscribeConnected: vi.fn() }) }));
 import { openExternalUrl } from '@/utils/open-external-url';
-import { useRoomMessageStore } from '@/buzz/room-message-store';
+import { readOlderRoomPage } from '@/buzz/room-read';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { createChatLinkStore, sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { ChatLinkProvider } from './ChatLinkProvider';
@@ -115,17 +116,16 @@ it('commits paged prose and Markdown labels together without a resolver request'
     text: `Earlier report: ¶bbc-118 [Notes](#beeline/thread/${skirmishId}) [Missing](#beeline/thread/${missing})`,
   };
   const tail = Array.from({ length: 30 }, (_, i) => ({ ...row, id: String(i), text: `Recent message ${i}`, createdAt: i + 2 }));
-  const roomClient = { history: async () => ({
-    roomId: 'room-1', messages: [row], chatLinks: { ...LINKS, [missing]: null },
-  }) };
+  pages.history.mockResolvedValueOnce({ roomId: 'room-1', messages: [row], chatLinks: { ...LINKS, [missing]: null } });
   const commits: string[] = [];
   let tree: any;
   let load!: () => void;
   function History() {
-    const page = useRoomMessageStore({ roomId: 'room-1', roomClient, enabled: true, tailMessages: tail });
-    load = () => page.loadOlder();
+    // An older page's links are stored before the page reaches the Room query.
+    const [older, setOlder] = React.useState<readonly RoomViewMessage[]>([]);
+    load = () => void readOlderRoomPage('scope', 'room-1', { createdAt: 2, id: '0' }).then(page => setOlder(page.messages));
     return <ChatLinkProvider roomId="room-1" store={store} onOpenThread={vi.fn()} onOpenMessage={vi.fn()}>
-      {[...page.rows, ...tail].map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
+      {[...older, ...tail].map(message => <MonoMarkdown key={message.id} markdown={message.text} textStyle={{}} />)}
     </ChatLinkProvider>;
   }
   await act(async () => {
