@@ -7,9 +7,8 @@ import {MachineLink} from './machine-link.js';
 class Socket extends EventEmitter{
   readyState=0;onopen?:()=>void;onclose?:()=>void;onmessage?:(event:{data:string})=>void;
   frames:Record<string,any>[]=[];
-  pings: string[] = [];
+  ping = vi.fn();
   send(raw:string){this.frames.push(JSON.parse(raw));}
-  ping(payload: string) { this.pings.push(payload); }
   open(){this.readyState=1;this.onopen?.();}
   close(){this.readyState=3;this.onclose?.();}
   terminate(){this.close();}
@@ -55,7 +54,9 @@ it('terminates a socket that accepts writes but goes silent and registers on its
   register(original);
 
   await vi.advanceTimersByTimeAsync(inboundTimeoutMs - 1);
-  expect(original.pings).toEqual(Array(inboundTimeoutMs / pingIntervalMs - 1).fill('{"type":"ping"}'));
+  const pingsBeforeDeadline = Math.floor((inboundTimeoutMs - 1) / pingIntervalMs);
+  expect(original.ping.mock.calls).toEqual(Array.from({ length: pingsBeforeDeadline }, () => []));
+  expect(original.frames.map(frame => frame.type)).toEqual(['register-machine']);
   expect(terminate).not.toHaveBeenCalled();
   expect(sockets).toHaveLength(1);
 
@@ -69,7 +70,7 @@ it('terminates a socket that accepts writes but goes silent and registers on its
   register(sockets[1]!);
   expect(opened).toHaveBeenCalledTimes(4);
   await vi.advanceTimersByTimeAsync(pingIntervalMs);
-  expect(sockets[1]!.pings).toEqual(['{"type":"ping"}']);
+  expect(sockets[1]!.ping.mock.calls).toEqual([[]]);
   expect(terminate).toHaveBeenCalledOnce();
 });
 
@@ -85,9 +86,9 @@ it.each(['pong', 'ping', 'message'])('keeps a quiet socket open with intermitten
   for (let reply = 0; reply < 4; reply++) {
     await vi.advanceTimersByTimeAsync(responseDelay);
     if (frame === 'message') socket.receive({ type: 'hello' });
-    else socket.emit(frame, socket.pings.at(-1));
+    else socket.emit(frame, Buffer.alloc(0));
   }
-  expect(socket.pings.length).toBe(4 * responseDelay / pingIntervalMs);
+  expect(socket.ping).toHaveBeenCalledTimes(4 * responseDelay / pingIntervalMs);
   expect(terminate).not.toHaveBeenCalled();
   expect(sockets).toHaveLength(1);
   expect(machine.link.state).toBe('connected');

@@ -14,7 +14,7 @@ class Socket extends EventEmitter {
   send(raw: string) {
     this.frames.push(JSON.parse(raw));
   }
-  ping(payload: string) {
+  ping(payload = '') {
     this.emit('pong', Buffer.from(payload));
   }
   receive(frame: Record<string, unknown>) {

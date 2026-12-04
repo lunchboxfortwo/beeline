@@ -4,7 +4,6 @@ export { isNetworkFailure } from './network-failure.js';
 
 export type LiveLinkState = 'connected' | 'disconnected';
 export type LiveSocketFactory = (url: string, protocols: string[], options: WebSocket.ClientOptions) => WebSocket;
-const LIVE_PING_FRAME = '{"type":"ping"}';
 export interface LiveLinkTiming {
   keepAliveDelayMs: number;
   pingIntervalMs: number;
@@ -120,7 +119,7 @@ export class LiveLink {
           return;
         }
         // The machine endpoint automatically answers WebSocket control pings.
-        socket.ping(LIVE_PING_FRAME);
+        socket.ping();
       }, pingIntervalMs).unref();
       this.options.onOpen();
     };
