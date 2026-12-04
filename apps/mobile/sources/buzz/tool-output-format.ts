@@ -8,6 +8,7 @@ import {
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
+import { extractJsonProseBlock, jsonToSheetBlock } from './tool-output-json';
 import {
   parseCodeReadBlock,
   parseUnifiedDiffFile,
@@ -20,14 +21,11 @@ import {
 import {
   cleanToolOutputText,
   formatBytesCompact,
-  formatProseLinkLabel,
-  formatScalarValue,
   humanizeFieldKey,
   parseInputObject,
   parseReadableProse,
   parseStrictSearchMatches,
   parseTolerantJson,
-  summarizeCardItem,
   type ParsedJsonResult,
   type SheetItemCard,
   type SheetMatchGroup,
@@ -181,109 +179,6 @@ function formatCodeRangeSubtitle(block: SheetCodeBlock): string | undefined {
   return parts.length ? parts.join(' · ') : undefined;
 }
 
-function jsonToSheetBlock(
-  json: ParsedJsonResult,
-  opts: {
-    shownReceipt?: string;
-    title?: string;
-    inputObj?: Record<string, unknown>;
-    lookup?: ToolIdentityLookup;
-    explicitTruncated?: boolean;
-    explicitOmitted?: number;
-  },
-): ToolSheetBody {
-  const omittedCount = opts.explicitOmitted ?? json.omittedCount;
-  const truncated = Boolean(opts.explicitTruncated || json.truncated || json.bounded || omittedCount);
-
-  if (Array.isArray(json.value)) {
-    const items = json.value.filter(
-      (entry) =>
-        !(
-          entry &&
-          typeof entry === 'object' &&
-          !Array.isArray(entry) &&
-          Object.keys(entry as Record<string, unknown>).length === 1 &&
-          '_omittedCount' in (entry as Record<string, unknown>)
-        ),
-    );
-    if (items.length === 0) {
-      return { kind: 'empty', heading: 'No items returned' };
-    }
-    return {
-      kind: 'array-cards',
-      receipt: opts.shownReceipt,
-      itemNoun: 'items',
-      cards: items.map((item) => summarizeCardItem(item, opts.lookup)),
-      ...(omittedCount ? { omittedCount } : {}),
-      ...(truncated ? { truncated: true } : {}),
-    };
-  }
-
-  if (json.value && typeof json.value === 'object') {
-    const obj = json.value as Record<string, unknown>;
-    const visibleEntries = Object.entries(obj).filter(
-      ([k]) => k !== '_omittedCount' && k !== 'receipt',
-    );
-    if (visibleEntries.length === 0) {
-      return {
-        kind: 'empty',
-        heading: opts.shownReceipt ?? 'No data returned',
-      };
-    }
-    if (
-      visibleEntries.length === 1 &&
-      Array.isArray(visibleEntries[0]![1]) &&
-      (visibleEntries[0]![1] as unknown[]).length === 0
-    ) {
-      const key = visibleEntries[0]![0];
-      const noun = humanizeFieldKey(key).toLowerCase();
-      const query = key === 'tools' && typeof opts.inputObj?.app === 'string' &&
-        typeof opts.inputObj.query === 'string' ? opts.inputObj.query.trim() : undefined;
-      return {
-        kind: 'empty',
-        heading: key === 'tools' ? 'No matching tools returned' : `No ${noun} returned`,
-        ...(query ? { query } : {}),
-      };
-    }
-    const arrayEntries = visibleEntries.filter(
-      ([, v]) => Array.isArray(v) && v.length > 0 && v.some((item) => item && typeof item === 'object'),
-    );
-    if (arrayEntries.length === 1 && visibleEntries.length <= 4) {
-      const [arrKey, arrVal] = arrayEntries[0]!;
-      const list = arrVal as unknown[];
-      return {
-        kind: 'array-cards',
-        receipt: opts.shownReceipt,
-        itemNoun: humanizeFieldKey(arrKey).toLowerCase(),
-        cards: list.map((item) => summarizeCardItem(item, opts.lookup)),
-        ...(omittedCount ? { omittedCount } : {}),
-        ...(truncated ? { truncated: true } : {}),
-      };
-    }
-    const receiptInTitle = Boolean(opts.shownReceipt && opts.title?.toLowerCase().includes(opts.shownReceipt.toLowerCase()));
-    const rows: SheetKvRow[] = visibleEntries.flatMap(([key, value]) => {
-      if (receiptInTitle && /(?:^id$|Id$|_id$)/.test(key)) return [];
-      const formatted = formatScalarValue(value, opts.lookup);
-      if (receiptInTitle && typeof value === 'string' && formatted.text &&
-        opts.title?.toLowerCase().includes(formatted.text.toLowerCase())) return [];
-      return [{
-        key: humanizeFieldKey(key),
-        value: formatted.text,
-        ...(formatted.mono ? { mono: true } : {}),
-        ...(formatted.muted ? { muted: true } : {}),
-        ...(formatted.text.length > 42 ? { stacked: true } : {}),
-      }];
-    });
-    return {
-      kind: 'kv-card',
-      receipt: receiptInTitle ? undefined : opts.shownReceipt,
-      rows,
-    };
-  }
-
-  return { kind: 'mono', text: String(json.value) };
-}
-
 function buildCopyLabel(opts: {
   boundedOrTruncated: boolean;
   sanitized?: boolean;
@@ -297,57 +192,13 @@ function buildCopyLabel(opts: {
   return 'Copy';
 }
 
-function extractJsonProseBlock(
-  obj: Record<string, unknown>,
-  opts: { shownReceipt?: string; isWebSearch?: boolean; truncated?: boolean },
-): Extract<ToolSheetBody, { kind: 'prose' }> | undefined {
-  const keys = Object.keys(obj).filter((k) => k !== '_omittedCount' && k !== 'receipt');
-  if (keys.length === 0 || keys.length > 4) return undefined;
-  const textKey = ['summary', 'answer', 'response'].find(
-    (k) => typeof obj[k] === 'string' && (obj[k] as string).trim().length >= 40,
-  );
-  if (!textKey) return undefined;
-  const parsedProse = parseReadableProse(String(obj[textKey]), { isWebSearch: opts.isWebSearch || true });
-  if (!parsedProse) return undefined;
-  const links: SheetProseLink[] = [...(parsedProse.links ?? [])];
-  const seen = new Set(links.map((l) => l.url.toLowerCase()));
-  const linkArrayKey = ['citations', 'sources', 'urls', 'links', 'results'].find((k) =>
-    Array.isArray(obj[k]),
-  );
-  if (linkArrayKey) {
-    for (const entry of obj[linkArrayKey] as unknown[]) {
-      if (typeof entry === 'string' && /^https?:\/\//i.test(entry.trim())) {
-        const url = entry.trim();
-        if (!seen.has(url.toLowerCase())) {
-          seen.add(url.toLowerCase());
-          links.push({ label: formatProseLinkLabel(url), url });
-        }
-      } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-        const rec = entry as Record<string, unknown>;
-        const url = typeof rec.url === 'string' ? rec.url.trim() : typeof rec.href === 'string' ? rec.href.trim() : '';
-        if (url && /^https?:\/\//i.test(url) && !seen.has(url.toLowerCase())) {
-          seen.add(url.toLowerCase());
-          const label = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : undefined;
-          links.push({ label: formatProseLinkLabel(url, label), url });
-        }
-      }
-    }
-  }
-  return {
-    kind: 'prose',
-    ...(opts.shownReceipt ? { receipt: opts.shownReceipt } : {}),
-    paragraphs: parsedProse.paragraphs,
-    ...(links.length ? { links } : {}),
-    ...(opts.truncated ? { truncated: true } : {}),
-  };
-}
+export type ToolSheetCommand = string | { grantedCommand: string };
 
 export function buildToolSheetPresentation(params: {
   title: string;
   subtitle?: string;
   searchScope?: 'web' | 'code' | 'history' | 'memory' | 'tools';
-  command?: string | null;
-  grantedCommand?: boolean;
+  command?: ToolSheetCommand | null;
   input?: string | null;
   summary?: string | null;
   receipt?: string | null;
@@ -379,7 +230,9 @@ export function buildToolSheetPresentation(params: {
   const inputObj = parseInputObject(params.input);
   const rawSource = params.rawOutput ?? params.detail ?? '';
   const cleanedRaw = rawSource ? cleanToolOutputText(rawSource) : '';
-  const cleanedSource = params.grantedCommand
+  const grant = typeof params.command === 'object' ? params.command : undefined;
+  const command = grant?.grantedCommand ?? (typeof params.command === 'string' ? params.command : undefined);
+  const cleanedSource = grant
     ? cleanedRaw.replace(/^ran under grant [0-9a-f-]+:\s*/i, '')
     : cleanedRaw;
   const shownReceipt =
@@ -411,7 +264,7 @@ export function buildToolSheetPresentation(params: {
     subtitle = 'web search';
   }
   const allowProseFormatting =
-    !params.command?.trim() &&
+    !command?.trim() &&
     params.outcome !== 'failure' &&
     !params.signal &&
     !(typeof params.exitCode === 'number' && params.exitCode !== 0);
@@ -450,7 +303,7 @@ export function buildToolSheetPresentation(params: {
   }
 
   const rawSections: string[] = [];
-  if (params.command?.trim()) rawSections.push(params.command.trim());
+  if (command?.trim()) rawSections.push(command.trim());
   if (params.input?.trim()) {
     try {
       rawSections.push(JSON.stringify(JSON.parse(params.input.trim()), null, 2));
@@ -480,7 +333,7 @@ export function buildToolSheetPresentation(params: {
       opts.badge || params.outputTruncated || opts.isDiffBounded || params.omittedCount,
     );
     const finalTitle = opts.titleOverride ?? title;
-    const blocks = withCaptureGap(opts.blocks, params).map(block => {
+    const blocks = withCaptureGap(opts.blocks, { ...params, command }).map(block => {
       if ('receipt' in block && block.receipt && finalTitle.toLowerCase().includes(block.receipt.toLowerCase())) {
         return { ...block, receipt: undefined };
       }
@@ -501,7 +354,7 @@ export function buildToolSheetPresentation(params: {
       finalStatus = undefined;
     }
     if (statusLine === 'Running' && primary?.kind === 'empty') {
-      const heading = params.command || params.commandMissing
+      const heading = command || params.commandMissing
         ? primary.heading.charAt(0).toLowerCase() + primary.heading.slice(1)
         : primary.heading;
       blocks[0] = { ...primary, heading: `Running · ${heading}`, detail: undefined };
@@ -519,7 +372,7 @@ export function buildToolSheetPresentation(params: {
       blocks[0] = { ...empty, heading: `web search · ${empty.heading}` };
       finalSubtitle = undefined;
     }
-    const finalRaw = opts.silentCommandOnly ? params.command?.trim() : opts.rawTextOverride ?? rawText;
+    const finalRaw = opts.silentCommandOnly ? command?.trim() : opts.rawTextOverride ?? rawText;
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
@@ -604,7 +457,7 @@ export function buildToolSheetPresentation(params: {
           } else {
             const codeBlock = parseCodeReadBlock({
               title,
-              command: params.command,
+              command,
               fileChange: params.fileChange,
               inputObj,
               files: params.files,
@@ -706,7 +559,7 @@ export function buildToolSheetPresentation(params: {
         blocks: rendered,
         badge,
         isDiffBounded: anyDiffTruncated,
-        isJson: anyJson && !params.command,
+        isJson: anyJson && !command,
         zone1ShowsMonoVerbatim: onlyMono || Boolean(onlyCode) || onlyMatches || onlyDiff,
         ...(onlyCode
           ? {
@@ -715,10 +568,10 @@ export function buildToolSheetPresentation(params: {
               rawTextOverride: onlyCode.copyText,
             }
           : {}),
-        rawLabel: onlyCode || onlyMatches || onlyDiff || (onlyMono && params.command?.trim())
+        rawLabel: onlyCode || onlyMatches || onlyDiff || (onlyMono && command?.trim())
           ? 'Arguments'
           : anyJson
-            ? params.command?.trim()
+            ? command?.trim()
               ? 'Parameters & Raw JSON'
               : 'Raw JSON'
             : 'Raw output',
@@ -817,7 +670,7 @@ export function buildToolSheetPresentation(params: {
         });
       }
     }
-    const rawLabel = params.command?.trim() ? 'Raw command & JSON' : 'Raw JSON';
+    const rawLabel = command?.trim() ? 'Raw command & JSON' : 'Raw JSON';
     const block = jsonToSheetBlock(json, {
       shownReceipt,
       title,
@@ -830,7 +683,7 @@ export function buildToolSheetPresentation(params: {
       blocks: [block],
       badge,
       rawLabel,
-      isJson: !params.command?.trim(),
+      isJson: !command?.trim(),
     });
   }
 
@@ -843,13 +696,13 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
-    if (params.outcome === 'running' && !params.command?.trim() && !params.input?.trim()) {
+    if (params.outcome === 'running' && !command?.trim() && !params.input?.trim()) {
       return finalize({
         blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],
         rawLabel: 'Raw output',
       });
     }
-    if (params.exitCode === 0 && params.command?.trim()) {
+    if (params.exitCode === 0 && command?.trim()) {
       return finalize({
         blocks: [
           ...(summaryAddsDetail ? [{ kind: 'caption' as const, text: shownSummary! }] : []),
@@ -867,12 +720,12 @@ export function buildToolSheetPresentation(params: {
       return finalize({
         blocks: [{ kind: 'caption', text: shownSummary! }],
         zone1ShowsMonoVerbatim: true,
-        silentCommandOnly: Boolean(params.command?.trim() && !params.input?.trim()),
+        silentCommandOnly: Boolean(command?.trim() && !params.input?.trim()),
         rawLabel: 'Arguments',
         rawTextOverride: rawText || shownSummary,
       });
     }
-    const gapOptions = emptyCaptureOptions(params);
+    const gapOptions = emptyCaptureOptions({ ...params, command });
     if (gapOptions) return finalize(gapOptions);
     const heading = params.signal
       ? 'No output'
@@ -885,7 +738,7 @@ export function buildToolSheetPresentation(params: {
             : 'No output captured for this step.';
     return finalize({
       blocks: [{ kind: 'empty', heading }],
-      silentCommandOnly: Boolean(params.command?.trim()),
+      silentCommandOnly: Boolean(command?.trim()),
       rawLabel: 'Arguments',
     });
   }
@@ -910,7 +763,7 @@ export function buildToolSheetPresentation(params: {
   const isTruncatedText = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
   const codeBlock = parseCodeReadBlock({
     title,
-    command: params.command,
+    command,
     fileChange: params.fileChange,
     inputObj,
     files: params.files,

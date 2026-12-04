@@ -487,8 +487,6 @@ export type McpCallDescription = {
   object: string;
   observational?: boolean;
   namedTool?: boolean;
-  /** Stored argv for the details sheet. The row still uses the action's object. */
-  sheetCommand?: string;
   /** Structured post-condition receipt from a completed beeline-agent tool result. */
   receipt?: string;
   /** Keep generous label width for resolved targets / handoffs. */
@@ -617,7 +615,7 @@ export function extractMcpReceipt(
   return raw ? sanitizeIdsInText(oneLine(raw.split('\n')[0] ?? raw), lookup) : undefined;
 }
 
-function mcpArgs(input?: string): Record<string, unknown> | undefined {
+export function mcpArgs(input?: string): Record<string, unknown> | undefined {
   const data = parsedJson(input);
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
   const rec = data as Record<string, unknown>;
@@ -628,7 +626,7 @@ function mcpArgs(input?: string): Record<string, unknown> | undefined {
   return rec;
 }
 
-function normalizedServer(server: string): string {
+export function normalizedServer(server: string): string {
   return server.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
 
@@ -870,12 +868,7 @@ export function describeMcpCall(
       if (mode === 'list') return { verb: 'listed', object: 'grants', observational: true };
       return withOutput({ verb: 'requested', object: readField(args, ['action', 'target']) || 'grant' });
     }
-    if (tool === 'run_granted_command') {
-      const argv = args?.argv;
-      const sheetCommand = Array.isArray(argv) && argv.every(part => typeof part === 'string')
-        ? argv.join(' ').trim() : undefined;
-      return { verb: 'ran', object: safeTarget || 'granted command', sheetCommand };
-    }
+    if (tool === 'run_granted_command') return { verb: 'ran', object: safeTarget || 'granted command' };
     if (tool === 'report_feedback') return withOutput({ verb: 'reported', object: 'feedback' });
     if (tool === 'stop') {
       const parsed = parseAgentAddress(rawTarget, lookup);

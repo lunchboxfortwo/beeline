@@ -7,9 +7,7 @@ import { ScrollView, XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { typeRoles } from '@beeline/design-tokens';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
-import {
-  buildToolSheetPresentation,
-} from '@/buzz/tool-output-format';
+import { buildToolSheetPresentation, type ToolSheetCommand } from '@/buzz/tool-output-format';
 import { HULL_SHEET_INSET, HullActionSheetModal } from './HullActionSheet';
 import { Button } from './Button';
 import { CodeHighlighter } from './CodeHighlighter';
@@ -30,8 +28,7 @@ export type ToolOutputSheetProps = {
   title: string;
   subtitle?: string;
   searchScope?: 'web' | 'code' | 'history' | 'memory' | 'tools';
-  command?: string | null;
-  grantedCommand?: boolean;
+  command?: ToolSheetCommand | null;
   input?: string | null;
   summary?: string | null;
   receipt?: string | null;
@@ -106,7 +103,6 @@ export function ToolOutputBody({
   subtitle,
   searchScope,
   command,
-  grantedCommand,
   input,
   summary,
   receipt,
@@ -149,7 +145,6 @@ export function ToolOutputBody({
         subtitle,
         searchScope,
         command,
-        grantedCommand,
         input,
         summary,
         receipt,
@@ -176,7 +171,6 @@ export function ToolOutputBody({
       subtitle,
       searchScope,
       command,
-      grantedCommand,
       input,
       summary,
       receipt,
@@ -225,7 +219,8 @@ export function ToolOutputBody({
   const isLoading = detail === 'Loading…';
   const canCopy = Boolean(presentation.canCopy && copyPayload && !outputHidden && !isLoading && !error);
   const highlight = language !== undefined;
-  const shownCommand = !outputHidden && command?.trim() ? command.trim() : undefined;
+  const commandText = typeof command === 'string' ? command : command?.grantedCommand;
+  const shownCommand = !outputHidden ? commandText?.trim() || undefined : undefined;
   const formattedInput = !outputHidden ? formatToolInput(input, shownCommand) : undefined;
   const shownInput =
     formattedInput && (!shownCommand || formattedInput !== shownCommand) ? formattedInput : undefined;

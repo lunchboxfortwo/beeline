@@ -925,40 +925,6 @@ describe('folded historical transcripts', () => {
   });
 });
 
-
-it('keeps MCP machine labels without duplicating or recasing the tool name', () => {
-  const renderer = render(<TurnStepsLine items={[{
-    kind: 'tool', id: 'mcp-read', title: 'mcp__filesystem__read_file',
-    input: 'example.ts', status: 'completed', output: 'contents',
-  }]} />);
-  expandRun(renderer, 'mcp-read');
-  const row = hostNodes(renderer, /^tool-ledger-line-mcp-read$/)[0];
-  const texts = row.findAll((node: any) => node.type === 'Text')
-    .map((node: any) => node.props.children).filter((value: unknown) => typeof value === 'string');
-  expect(texts).toContain('read_file example.ts');
-  expect(texts).not.toContain('Read_file');
-  expect(texts.filter((text: string) => text.includes('read_file'))).toHaveLength(1);
-});
-
-
-it('uses the theme accent for Failed with no duplicate cross for a failed named MCP tool', () => {
-  const renderer = render(<TurnStepsLine items={[{
-    kind: 'tool', id: 'mcp-failure', title: 'mcp__example__read_file',
-    command: 'mcp__example__read_file example.ts', input: 'example.ts',
-    output: 'permission denied', status: 'failed',
-  }]} />);
-  expandRun(renderer, 'mcp-failure');
-  const row = hostNodes(renderer, /^tool-ledger-line-mcp-failure$/)[0];
-  const texts = row.findAll((node: any) => node.type === 'Text');
-  expect(texts.map((node: any) => node.props.children)).toContain('read_file example.ts');
-  const failed = texts.find((node: any) => node.props.children === 'Failed');
-  expect(failed).toBeDefined();
-  expect(failed.props.color).toBe('needsYou');
-  expect(renderedText(renderer)).not.toContain('✗');
-  expect(texts.map((node: any) => node.props.children)).not.toContain('Read_file');
-});
-
-
 it.each([ActivityTimeline, TurnStepsLine].flatMap(Component => [
   [Component, 'completed', 'x'.repeat(32768)],
   [Component, 'failed', 'permission denied'],

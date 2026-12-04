@@ -2,6 +2,7 @@ import type { ActionWeight, TurnActivityAction, TurnActivityFile } from '@/buzz/
 import { ACTIVE_TOOL_LABELS, type ActiveToolStep } from '@beeline/api-contract/helper-overlay';
 import { displayFilePath, extractMcpReceipt } from './tool-call-classify';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
+import { hasSentMessageBody, parseGrantedCommand } from './tool-output-parsers';
 import {
   isTerminalOnlyOutput,
   TOOL_CALL_DURATION_FLOOR_MS,
@@ -66,9 +67,8 @@ export type ToolLedgerLine = {
   stat?: ToolRowStat;
   /** Semantic search scope when the call is a search or tool lookup. */
   searchScope?: ToolSearchScope;
-  /** Full un-truncated action heading for ToolOutputSheet. */
-  sheetTitle?: string;
-  sheetCommand?: string;
+  /** Detail sheet data, kept separate from the transcript label. */
+  sheet?: { title: string; grantedCommand?: string };
   verb?: string;
   /** True for an edit or write step, whose sheet shows the change or says it was not captured. */
   fileChange?: true;
@@ -119,23 +119,6 @@ export function liveToolLedgerLine(step: ActiveToolStep): ToolLedgerLine {
     ...(!step.command && (step.kind === 'command' || step.kind === 'build') ? { commandMissing: true as const } : {}),
     ...(step.progress !== undefined ? { summary: `${step.progress}% complete` } : {}),
   };
-}
-
-function hasSentMessageBody(input: string | undefined): boolean {
-  if (!input?.trim()) return false;
-  try {
-    const parsed = JSON.parse(input.trim()) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    return (
-      typeof parsed.text === 'string' &&
-      parsed.text.trim().length > 0 &&
-      (typeof parsed.address === 'string' ||
-        typeof parsed.recipient === 'string' ||
-        typeof parsed.type === 'string')
-    );
-  } catch {
-    return false;
-  }
 }
 
 function normalizeOneLine(value: string): string {
@@ -227,7 +210,8 @@ export function toolLedgerLines(
     const inspectable =
       !step.rollupOnly &&
       (step.kind === 'note' ? Boolean(step.startupWarning && hasUnseenFact) : hasUnseenFact);
-    const sheetCommand = outputHidden ? undefined : rowModel?.sheetCommand;
+    const grantedCommand = !outputHidden && rowModel?.verb === 'ran'
+      ? parseGrantedCommand(step.title, step.command, step.input) : undefined;
 
     return {
       id: step.id,
@@ -242,8 +226,7 @@ export function toolLedgerLines(
       ...(rowModel?.subjectMono ? { subjectMono: true } : {}),
       ...(rowModel?.stat ? { stat: rowModel.stat } : {}),
       ...(rowModel?.searchScope ? { searchScope: rowModel.searchScope } : {}),
-      ...(rowModel ? { sheetTitle: rowModel.sheetTitle } : {}),
-      ...(sheetCommand ? { sheetCommand } : {}),
+      ...(rowModel ? { sheet: { title: rowModel.sheetTitle, grantedCommand } } : {}),
       verb: rowModel?.verb,
       ...(fileChange ? { fileChange: true as const } : {}),
       outcome,

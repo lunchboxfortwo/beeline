@@ -266,7 +266,7 @@ function inspectorStepTitle(line: ToolLedgerLine): string {
     const extra = (files?.length ?? 1) - 1;
     return filename + (extra ? ` (+${extra})` : '');
   }
-  const label = line.sheetCommand ?? line.sheetTitle ?? line.command ?? line.label;
+  const label = (!line.outputHidden ? line.sheet?.grantedCommand : undefined) ?? line.sheet?.title ?? line.command ?? line.label;
   if (line.receipt && label.toLowerCase().includes(line.receipt.toLowerCase())) return line.receipt;
   if (line.plan) return line.label.replace(/^plan\b/, 'Plan');
   if (line.verb === 'fetched') {
@@ -313,8 +313,10 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
         setSaved({
           ...next,
           label: full.label ?? next.label,
-          sheetTitle: full.sheetTitle ?? next.sheetTitle,
-          sheetCommand: full.sheetCommand ?? next.sheetCommand,
+          sheet: full.sheet ? {
+            title: full.sheet.title,
+            grantedCommand: full.sheet.grantedCommand ?? next.sheet?.grantedCommand,
+          } : next.sheet,
           verb: full.verb ?? next.verb,
           subjectMono: full.subjectMono ?? next.subjectMono,
           stat: full.stat ?? next.stat,
@@ -350,7 +352,8 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
     return () => { active = false; };
   }, [step.id, ref?.roomId, ref?.anchor, ref?.messageId, ref?.itemIndex]);
   const line = ref ? saved ?? step : step;
-  return <ToolOutputBody embedded {...line} command={line.sheetCommand ?? line.command} grantedCommand={Boolean(line.sheetCommand)}
+  const grantedCommand = !line.outputHidden ? line.sheet?.grantedCommand : undefined;
+  return <ToolOutputBody embedded {...line} command={grantedCommand ? { grantedCommand } : line.command}
     detail={line.detail} lookup={lookup}
     subtitle={line.outcome === 'failure' ? line.reason : line.requester}
     title={inspectorStepTitle(line)} error={ref ? error : null} onClose={onClose} />;
