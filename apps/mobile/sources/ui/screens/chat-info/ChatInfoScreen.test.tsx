@@ -119,6 +119,7 @@ describe('Chat info', () => {
         data.room.room.parentId = CORNER;
         const thread = render();
         expect(flat(thread)).not.toContain('Visibility');
+        expect(flat(thread)).not.toContain('Leave chat');
     });
 
     it('keeps all 25 reviewers in the sheet scroll body and selects the last agent or None', async () => {

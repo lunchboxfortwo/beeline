@@ -15,8 +15,7 @@ import { createHash } from 'node:crypto';
 import { withKernelLock } from '../kernel-lock.js';
 import { pidAlive, readState, hasLocalDelivery, stateDir } from './store.js';
 import type { Runner } from './bridge.js';
-import { notifyBridgeSessions } from './bridge.js';
-import { bridgeOwnerKey, bridgeSocketPath } from './bridge-socket.js';
+import { bridgeOwnerKey, bridgeSocketPath, notifyBridgeSessions } from './bridge-socket.js';
 import { answer, launchDetached, runOwnedFile, tryLock } from '../wait.js';
 
 export function bridgeRunning(dir: string): boolean {
