@@ -312,13 +312,19 @@
       "NewMessageMaterialize"
     ],
     "components/buzz/MonoMarkdown.tsx": [
-      "InlineMarkdown",
-      "MarkdownTable",
-      "MathBlock",
-      "MathInlineRun",
+      "Code",
+      "Heading",
+      "List",
+      "ListItem",
       "MonoMarkdown",
-      "ViewerMention",
-      "linkLabel"
+      "Paragraph",
+      "Quote",
+      "Rule",
+      "Table",
+      "TaskMark",
+      "TranscriptRenderer",
+      "blocks",
+      "nodes"
     ],
     "components/buzz/OwnerGrantNeededCard.tsx": [
       "OwnerGrantNeededCard"
@@ -549,10 +555,9 @@
       "KeyboardShortcutsProvider"
     ],
     "components/layout.ts": [],
-    "components/markdown/parseMarkdown.ts": [],
-    "components/markdown/parseMarkdownBlock.ts": [],
-    "components/markdown/parseMarkdownSpans.ts": [],
-    "components/markdown/parseMath.ts": [],
+    "components/markdown/markdown-tokens.ts": [
+      "ChatTokenizer"
+    ],
     "components/ShortcutHints.tsx": [
       "ShortcutHintsContext",
       "ShortcutHintsProvider"

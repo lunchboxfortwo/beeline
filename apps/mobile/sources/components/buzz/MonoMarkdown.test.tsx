@@ -16,27 +16,37 @@ vi.mock('expo-router', () => ({ router: { navigate: routerNavigate } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn().mockResolvedValue(undefined) }));
 import { STEP } from '@/ui/grammar';
 import { MonoMarkdown } from './MonoMarkdown';
-import * as markdownParser from '@/components/markdown/parseMarkdown';
-import { parseMarkdown } from '@/components/markdown/parseMarkdown';
+import * as markdownTokens from '@/components/markdown/markdown-tokens';
+import { markdownFences } from '@/components/markdown/markdown-tokens';
 import { CodeBlock } from './CodeBlock';
 import { formatForwardedMessage, forwardedMessageParts } from '@/buzz/message-forward';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
-it.each([false, true])('parses transcript quotes and task items with document=%s', document => {
-    const blocks = parseMarkdown('> Quoted **words**\n> second line\n\n- [x] Finished\n- [ ] Pending\n  - [X] Nested\n- ordinary', document);
-    expect(blocks[0]).toMatchObject({ type: 'quote', content: [{ text: 'Quoted ' }, { text: 'words' }, { text: '\nsecond line' }] });
-    expect(blocks[1]).toMatchObject({ type: 'list', items: [
-        { depth: 0, checked: true, spans: [{ text: 'Finished' }] },
-        { depth: 0, checked: false, spans: [{ text: 'Pending' }] },
-        { depth: 1, checked: true, spans: [{ text: 'Nested' }] },
-        { depth: 0, spans: [{ text: 'ordinary' }] },
-    ] });
+const collectText = (node: any): string => typeof node === 'string' ? node
+    : Array.isArray(node) ? node.map(collectText).join('') : collectText(node?.children ?? []);
+
+it.each([false, true])('draws transcript quotes and task items with document=%s', document => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} document={document} markdown={'> Quoted **words**\n> second line\n\n- [x] Finished\n- [ ] Pending\n  - [X] Nested\n- ordinary'} />); });
+    const quote = tree.root.find((node: any) => node.type === 'YStack' && node.props.borderLeftColor === 'stroke');
+    expect(collectText(quote.findByType('Text').children.map((child: any) => typeof child === 'string' ? child : child.props?.children ?? ''))).toBe('Quoted words\nsecond line');
+    expect(tree.root.findAll((node: any) => node.props.testID === 'task-done' && node.type === 'YStack')).toHaveLength(2);
+    expect(tree.root.findAll((node: any) => node.props.testID === 'task-open' && node.type === 'YStack')).toHaveLength(1);
+    const indents = tree.root.findAll((node: any) => node.type === 'YStack' && node.props.paddingLeft !== undefined && node.props.paddingLeft !== '4')
+        .map((node: any) => node.props.paddingLeft);
+    expect(indents).toEqual([0, 0, STEP['4'], 0]);
+    expect(collectText(tree.toJSON())).toContain('· ordinary');
+    act(() => tree.unmount());
 });
 
-it('reads an empty code fence as its typed text, not an empty code frame', () => {
-    expect(parseMarkdown('```ts', false)).toMatchObject([{ type: 'text', content: [{ text: '```ts' }] }]);
-    expect(parseMarkdown('```ts\nconst a = 1;\n```', false)).toMatchObject([{ type: 'code-block', language: 'ts', content: 'const a = 1;' }]);
+it('reads an unclosed empty code fence as its typed text, not an empty code frame', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown="```ts" />); });
+    expect(tree.root.findAllByType(CodeBlock)).toHaveLength(0);
+    expect(collectText(tree.toJSON())).toBe('```ts');
+    act(() => tree.unmount());
+    expect(markdownFences('```ts\nconst a = 1;\n```')).toEqual([{ language: 'ts', content: 'const a = 1;' }]);
 });
 
 it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)', async forwarded => {
@@ -67,19 +77,12 @@ it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)'
     }
 });
 
-it.each([false, true])('preserves closed empty and whitespace fences with document=%s', document => {
+it('preserves closed empty and whitespace fences', () => {
     for (const language of ['', 'ts', 'mermaid']) {
         for (const content of ['', '  \n\t']) {
-            const markdown = `\`\`\`${language}\n${content}\n\`\`\``;
-            expect(parseMarkdown(markdown, document)).toEqual([
-                language === 'mermaid'
-                    ? { type: 'mermaid', content }
-                    : { type: 'code-block', language: language || null, content },
-            ]);
+            expect(markdownFences(`\`\`\`${language}\n${content}\n\`\`\``)).toEqual([{ language: language || null, content }]);
         }
-        expect(parseMarkdown(`\`\`\`${language}\n  \n`, document)).toEqual([
-            { type: 'text', content: [{ styles: [], text: `\`\`\`${language}`, url: null }] },
-        ]);
+        expect(markdownFences(`\`\`\`${language}\n  \n`)).toEqual([]);
     }
 });
 
@@ -112,77 +115,15 @@ it('renders plain prose in its paragraph without a redundant styled text span', 
     act(() => tree.unmount());
 });
 
-const collectText = (node: any): string => typeof node === 'string' ? node
-    : Array.isArray(node) ? node.map(collectText).join('') : collectText(node?.children ?? []);
-
-it('MATH-32188: renders the #general LaTeX equation as a single stacked-fraction math block', () => {
-    const markdown = [
-        'China wins on electricity cost only when:',
-        '\\[',
-        '\\text{Chinese energy penalty}',
-        '<',
-        '\\frac{\\text{U.S. electricity price}}{\\text{Chinese electricity price}}',
-        '\\]',
-    ].join('\n');
+it('shows LaTeX as the text that was written', () => {
+    const markdown = 'Runs in \\(O(n \\log n)\\) at $5.\n\n$$\n\\frac{a}{b}\n$$';
     let tree: any;
     act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
-    const mathBlocks = tree.root.findAll((node: any) => node.type === 'YStack' && node.props.testID === 'math-block');
-    expect(mathBlocks).toHaveLength(1);
-    expect(mathBlocks[0].props.borderLeftWidth).toBe(2);
-    expect(mathBlocks[0].props.borderLeftColor).toBe('strongStroke');
-    expect(tree.root.findAll((node: any) => node.type === 'YStack' && node.props.testID === 'math-fraction')).toHaveLength(1);
-    expect(tree.root.findAll((node: any) => node.type === 'YStack' && node.props.testID === 'math-fraction-bar')).toHaveLength(1);
-
     const rendered = collectText(tree.toJSON());
-    expect(rendered).toContain('Chinese energy penalty');
-    expect(rendered).toContain('<');
-    expect(rendered).toContain('U.S. electricity price');
-    expect(rendered).toContain('Chinese electricity price');
-    expect(rendered).not.toContain('\\[');
-    expect(rendered).not.toContain('\\text');
-    expect(rendered).not.toContain('\\frac');
-    expect(rendered).not.toContain('\\]');
-    act(() => tree.unmount());
-});
-
-it('renders inline math cleanly in prose while keeping dollar prices and mentions safe', () => {
-    const markdown = 'Runs in \\(O(n \\log n)\\) with \\(\\varepsilon \\le 10^{-4}\\), costing $5 to $10 at $0.15/1M and \\(\\frac{\\text{a}}{\\text{b}}\\).';
-    let tree: any;
-    act(() => {
-        tree = create(
-            <MonoMarkdown
-                textStyle={{}}
-                markdown={markdown}
-                mentionHandles={['crayon']}
-            />,
-        );
-    });
-    const rendered = collectText(tree.toJSON());
-    expect(rendered).toContain('O(n log n)');
-    expect(rendered).toContain('ε ≤ 10⁻⁴');
-    expect(rendered).toContain('$5 to $10 at $0.15/1M');
-    expect(rendered).toContain('(a / b)');
-    expect(rendered).not.toContain('\\(');
-    expect(rendered).not.toContain('\\)');
-    act(() => tree.unmount());
-});
-
-it('renders exotic LaTeX in a monospace fallback block inside the same math frame', () => {
-    const markdown = '\\[\n\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n\\]';
-    let tree: any;
-    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
-    expect(tree.root.findAll((node: any) => node.type === 'YStack' && node.props.testID === 'math-block')).toHaveLength(1);
-    const fallbacks = tree.root.findAll((node: any) => node.type === 'Text' && node.props.testID === 'math-fallback');
-    expect(fallbacks).toHaveLength(1);
-    expect(collectText(tree.toJSON())).toContain('∫₀^∞ e^(−x²) dx = √π / 2');
-    act(() => tree.unmount());
-});
-
-it('keeps streaming unclosed math delimiters as plain text until closed', () => {
-    let tree: any;
-    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'\\[\n\\text{Chinese energy penalty}\n<'} />); });
+    expect(rendered).toContain('O(n \\log n)');
+    expect(rendered).toContain('$5.');
+    expect(rendered).toContain('\\frac{a}{b}');
     expect(tree.root.findAll((node: any) => node.props.testID === 'math-block')).toHaveLength(0);
-    expect(collectText(tree.toJSON())).toContain('\\[');
     act(() => tree.unmount());
 });
 
@@ -259,7 +200,7 @@ it('highlights four lines of a routed fence without encoding the full source', (
         if (String(this) === code) fullSplits++;
         return Reflect.apply(originalSplit, this, [separator, limit]);
     });
-    const parse = vi.spyOn(markdownParser, 'parseMarkdown');
+    const parse = vi.spyOn(markdownTokens, 'markdownTokens');
     const content = <MonoMarkdown textStyle={{}} markdown={['```ts', code, '```'].join('\n')}
         codeSource={{ roomId: 'thread', messageId: 'long' }} />;
     let tree: any;
@@ -277,4 +218,89 @@ it('highlights four lines of a routed fence without encoding the full source', (
         encode.mockRestore();
         act(() => tree?.unmount());
     }
+});
+
+it('draws each table cell as its own run, as the grid did before the parser change', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'| Name | Value |\n| --- | --- |\n| alpha | 1 |'} />); });
+    const cell = tree.root.findAll((node: any) => node.type === 'Text' && node.props.children === 'alpha');
+    expect(cell).toHaveLength(1);
+    // The cell's run sits inside the grid's own Text, so it takes the run's tone.
+    let ancestor = cell[0].parent;
+    while (ancestor && ancestor.type !== 'Text') ancestor = ancestor.parent;
+    expect(ancestor?.type).toBe('Text');
+    act(() => tree.unmount());
+});
+
+/** What a reader sees: the words, and each link's label with the address it opens. */
+async function read(markdown: string) {
+    const { openExternalUrl } = await import('@/utils/open-external-url');
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+    const links: [string, string][] = [];
+    for (const node of tree.root.findAll((n: any) => n.type === 'Text' && n.props.accessibilityRole === 'link' && n.props.onPress)) {
+        vi.mocked(openExternalUrl).mockClear();
+        await act(async () => { node.props.onPress(); });
+        links.push([collectText(node.children.map((child: any) => typeof child === 'string' ? child : child.toJSON?.() ?? child)),
+            String(vi.mocked(openExternalUrl).mock.calls[0]?.[0])]);
+    }
+    const text = collectText(tree.toJSON());
+    act(() => tree.unmount());
+    return { text, links };
+}
+
+it.each([
+    ['**`https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['Go poke at `https://cuneiform.goodser.ai`', 'Go poke at https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['*`https://cuneiform.goodser.ai`*', 'https://cuneiform.goodser.ai', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['**`https://example.com/a**b`**', 'https://example.com/a**b', [['https://example.com/a**b', 'https://example.com/a**b']]],
+    ['*`https://example.com/a*b`*', 'https://example.com/a*b', [['https://example.com/a*b', 'https://example.com/a*b']]],
+    ['**`https://example.com/a**b`', '**https://example.com/a**b', [['https://example.com/a**b', 'https://example.com/a**b']]],
+    ['`https://a.com/x?y=1#z`', 'https://a.com/x?y=1#z', [['https://a.com/x?y=1#z', 'https://a.com/x?y=1#z']]],
+    ['**`https://a.com/x?y=1#z`**', 'https://a.com/x?y=1#z', [['https://a.com/x?y=1#z', 'https://a.com/x?y=1#z']]],
+    ['https://cuneiform.goodser.ai`', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['**https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['`const x = 1`', 'const x = 1', []],
+    ['**`const x = 1`**', '`const x = 1`', []],
+    ['*`const x = 1`*', '`const x = 1`', []],
+    ['`curl https://example.com` and `https://`', 'curl https://example.com and https://', []],
+    ['[label](https://a.com)', 'label', [['label', 'https://a.com']]],
+    ['**See `https://cuneiform.goodser.ai` now**', 'See https://cuneiform.goodser.ai now', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
+    ['Visit (https://a.com), https://b.com.', 'Visit (https://a.com), https://b.com.', [['https://a.com', 'https://a.com'], ['https://b.com', 'https://b.com']]],
+    ['`a &amp; b` and a &amp; b', 'a &amp; b and a &amp; b', []],
+    ['[ref]: https://a.com', '[ref]: https://a.com', [['https://a.com', 'https://a.com']]],
+    ['Mail a@b.com or www.example.com', 'Mail a@b.com or www.example.com', []],
+    ['Math \\(a_b\\) and \\[x\\]', 'Math \\(a_b\\) and \\[x\\]', []],
+    ['~~kept~~ and _kept_ and __kept__', '~~kept~~ and _kept_ and __kept__', []],
+    ['https://a.com**bold**', 'https://a.combold', [['https://a.com', 'https://a.com']]],
+    ['https://a.com*it*', 'https://a.comit', [['https://a.com', 'https://a.com']]],
+    ['https://a.com[x](https://b.com)', 'https://a.comx', [['https://a.com', 'https://a.com'], ['x', 'https://b.com']]],
+    ['**`curl https://a.com`**', '`curl https://a.com`', [['https://a.com', 'https://a.com']]],
+    ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
+    ['[**`see https://a.com`**](https://b.com)', '`see https://a.com`', [['`see https://a.com`', 'https://b.com']]],
+    ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
+] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
+    const shown = await read(markdown);
+    expect(shown.text).toBe(text);
+    expect(shown.links).toEqual(links);
+});
+
+it('ends a quote at the first line that is not quoted, and keeps its blank quoted line', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'> first\n>\n> second\nordinary words'} />); });
+    const quote = tree.root.find((node: any) => node.type === 'YStack' && node.props.borderLeftColor === 'stroke');
+    expect(collectText(quote.findByType('Text').children.map((child: any) => typeof child === 'string' ? child : child.props?.children ?? ''))).toBe('first\n\nsecond');
+    expect(collectText(tree.toJSON())).toContain('ordinary words');
+    expect(collectText(quote.findByType('Text').children.map((child: any) => typeof child === 'string' ? child : ''))).not.toContain('ordinary');
+    act(() => tree.unmount());
+});
+
+it('ends a list at the first line that is not an item', () => {
+    let tree: any;
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={'- one\nplain line\n2. two'} />); });
+    const lists = tree.root.findAll((node: any) => node.type === 'YStack' && node.props.gap === '1');
+    expect(lists).toHaveLength(2);
+    expect(collectText(lists[0].findAllByType('Text').map((t: any) => t.children).flat().filter((c: any) => typeof c === 'string'))).not.toContain('plain line');
+    expect(collectText(tree.toJSON())).toContain('2. two');
+    act(() => tree.unmount());
 });

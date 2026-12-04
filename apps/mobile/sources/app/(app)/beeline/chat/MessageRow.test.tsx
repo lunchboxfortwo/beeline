@@ -9,7 +9,8 @@ import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import type { ReplyPrefill, ReplyPrefillPlan } from '@/buzz/message-reply';
 import { TranscriptCardChoicePlate } from '@/components/buzz/ChoicePlate';
 
-vi.mock('react-native', () => ({ Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' }));
+vi.mock('react-native', () => ({ Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -48,7 +49,6 @@ vi.mock('@/buzz/artifact-viewport', () => ({ useArtifactRowVisible: vi.fn(() => 
 vi.mock('@/buzz/live-draft-drain', () => ({ liveDraftDrainStore: vi.fn(() => null) }));
 vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: vi.fn(() => null), subscribeViewerConversation: vi.fn(() => null), viewerContextLabel: vi.fn(() => null), splitViewerContext: vi.fn(() => null) }));
 vi.mock('@/buzz/draft-settle', () => ({ draftRequestId: vi.fn(() => null), provisionalDraftKey: vi.fn(() => null), rememberProvisionalDraft: vi.fn(() => null), takeProvisionalDraft: vi.fn(() => null) }));
-vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => null) }));
 // Keep the card boundary small while exercising the production choice plates.
 vi.mock('@/components/buzz/TranscriptCard', () => ({
   transcriptCardInGutter: React.createContext(false),
@@ -76,8 +76,9 @@ vi.mock('./chat-surface-values', () => ({
   NO_SELECTED_MENTIONS: new Map(),
   knownAgentPubkeysFor: (m: ReadonlyMap<string, unknown>) => new Set(m.keys()),
 }));
-import { ChoiceCard, SwipeToReply } from './RoomMessageVariants';
-import { OrdinaryLedgerMessage } from './RoomMessageVariants-ordinary-ledger-message';
+import { SwipeToReply } from './MessageRow-swipe';
+import { OrdinaryRow } from './MessageRow-ordinary';
+import { GenericCard, choiceCard } from './message-card-models';
 import { ActivityTimeline } from '@/components/buzz/ActivityTimeline';
 import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
 import { ArtifactCard } from '@/components/buzz/ArtifactCard';
@@ -85,17 +86,17 @@ import { LedgerEntry, LedgerSteer } from '@/components/buzz/Ledger';
 import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
 import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
 import { splitViewerContext } from '@/buzz/viewer-conversation';
-import TranscriptSwipeable from '@/components/buzz/TranscriptSwipeable';
+import ReanimatedSwipeable from '@/components/buzz/TranscriptSwipeable';
 import { createChatComposerActions, type ChatComposerActionState } from './chat-composer-actions';
 import { readRoomViewMessage } from '@beeline/api-contract/phone';
 import { displayRoomMessage } from '@/buzz/room-view-presentation';
-import { messageFailureGroups, useRoomMessageRenderItem } from '@/buzz/room-message-cell';
+import { renderMessageRow, useMessageRowRenderItem } from './MessageRow';
 import {
   buildMessagePresentation,
   buildPendingMessageContext,
+  messageFailureGroups,
   resolvePillIdentityFor,
-} from './ChatTranscriptPresentation';
-import { renderTranscriptMessage } from './ChatTranscriptRow';
+} from './message-row-presentation';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
 
 function useTestMessageActions(inputs: any) {
@@ -133,12 +134,15 @@ function useTestTranscriptRenderer(args: any) {
       dismiss: args.outbox?.dismiss ?? (() => {}),
     },
   };
-  const win = { ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
-  const renderItem = useRoomMessageRenderItem({
+  const win = {
+    speakerRoleByPubkey: new Map(), agentProfileModelByPubkey: new Map(), personProfileByPubkey: new Map(),
+    agentByPubkey: new Map(), roomParticipants: [], ...args, visibleMessageById: args.visibleMessageById ?? new Map(),
+  };
+  const renderItem = useMessageRowRenderItem({
     store: React.useMemo(createRoomTranscriptStore, []),
-    render: (item, ctx) => renderTranscriptMessage(item, ctx, room, win, { ...args, resolvePillIdentity }),
+    render: (item, ctx) => renderMessageRow(item, ctx, { room, win, ex: { ...args, resolvePillIdentity } }),
     presentationForMessage: (item) =>
-      buildMessagePresentation(item, room, win, failureGroups, args.cornerProposalAction ?? null),
+      buildMessagePresentation(item, { room, win }, failureGroups, args.cornerProposalAction ?? null),
     pendingContext: (item) => buildPendingMessageContext(item, args.visibleMessages ?? [], knownAgents),
     continuedIds: args.continuedAttributionIds ?? new Set(),
     precedingMessageById: args.immediatelyPrecedingVisibleMessageById ?? new Map(),
@@ -170,13 +174,12 @@ vi.mock('@/components/buzz/TranscriptPills', async importOriginal => ({
 }));
 vi.mock('@/components/buzz/GrantRequestCard', () => ({ GrantRequestCard: vi.fn(() => null) }));
 vi.mock('./chat-surface-values', () => ({
-  knownAgentPubkeysFor: () => new Set(), rosterAgent: () => undefined, durableFactLine: () => '',
+  knownAgentPubkeysFor: () => new Set(), durableFactLine: () => '',
+  rosterAgent: (pubkey: string | undefined, _row: unknown, agents: ReadonlyMap<string, unknown>) => pubkey ? agents.get(pubkey) : undefined,
 }));
-vi.mock('@/buzz/room-message-cell', async importOriginal => ({
-  messageFailureGroups: () => new Map(),
-  archiveActionPresentation: (await importOriginal<typeof import('@/buzz/room-message-cell')>()).archiveActionPresentation,
-  liveCardPresentation: () => ({}), messageRosterPresentation: () => ({}),
-  useRoomMessageRenderItem: ({ render, presentationForMessage }: any) => ({ item }: any) =>
+vi.mock('./MessageRow', async importOriginal => ({
+  ...await importOriginal<typeof import('./MessageRow')>(),
+  useMessageRowRenderItem: ({ render, presentationForMessage }: any) => ({ item }: any) =>
     render(item, presentationForMessage(item)),
 }));
 const VIEWER = 'a'.repeat(64);
@@ -191,87 +194,25 @@ const syntheticImageChoice = {
   "card": {
     "ask": "Which sample should we choose?",
     "mode": "question",
-    "agent": {
-      "face": "owl",
-      "kind": "agent",
-      "name": "Sample Artist",
-      "handle": "sample.artist",
-      "pubkey": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    },
-    "route": {
-      "to": {
-        "agent": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "place": "66666666-6666-4666-8666-666666666666"
-      },
-      "from": {
-        "agent": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "place": "66666666-6666-4666-8666-666666666666"
-      }
-    },
+    "agent": {"face": "owl", "kind": "agent", "name": "Sample Artist", "handle": "sample.artist", "pubkey": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+    "route": {"to": {"agent": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "place": "66666666-6666-4666-8666-666666666666"}, "from": {"agent": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "place": "66666666-6666-4666-8666-666666666666"}},
     "prompt": "Which sample should we choose?",
     "status": "open",
-    "options": [
-      {
-        "label": "A",
-        "letter": "A",
-        "optionId": "A",
-        "consequence": "A"
-      },
-      {
-        "label": "B",
-        "letter": "B",
-        "optionId": "B",
-        "consequence": "B"
-      },
-      {
-        "label": "C",
-        "letter": "C",
-        "optionId": "C",
-        "consequence": "C"
-      }
-    ],
+    "options": [{"label": "A", "letter": "A", "optionId": "A", "consequence": "A"}, {"label": "B", "letter": "B", "optionId": "B", "consequence": "B"}, {"label": "C", "letter": "C", "optionId": "C", "consequence": "C"}],
     "choiceId": "12345678-1234-4123-e123-123456789abc",
-    "requester": {
-      "face": "fox",
-      "kind": "human",
-      "name": "Sample Person",
-      "avatar": "https://example.invalid/avatar/person.jpg",
-      "handle": "sample.person",
-      "pubkey": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-    },
+    "requester": {"face": "fox", "kind": "human", "name": "Sample Person", "avatar": "https://example.invalid/avatar/person.jpg", "handle": "sample.person", "pubkey": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
     "responses": [],
-    "electorate": [
-      "1111111111111111111111111111111111111111111111111111111111111111",
-      "2222222222222222222222222222222222222222222222222222222222222222",
-      "3333333333333333333333333333333333333333333333333333333333333333",
-      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-      "4444444444444444444444444444444444444444444444444444444444444444"
-    ],
+    "electorate": ["1111111111111111111111111111111111111111111111111111111111111111", "2222222222222222222222222222222222222222222222222222222222222222", "3333333333333333333333333333333333333333333333333333333333333333", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "4444444444444444444444444444444444444444444444444444444444444444"],
     "votedCount": 0,
     "sourceRoomId": "66666666-6666-4666-8666-666666666666",
-    "electorateCount": 5
+    "electorateCount": 5,
   },
   "attachments": [
-    {
-      "url": "https://example.invalid/v1/media/00000001-1111-4111-8111-000000000001",
-      "name": "Sample A.jpg",
-      "size": 111111,
-      "mimeType": "image/jpeg"
-    },
-    {
-      "url": "https://example.invalid/v1/media/00000002-1111-4111-8111-000000000002",
-      "name": "Sample B.jpg",
-      "size": 222222,
-      "mimeType": "image/jpeg"
-    },
-    {
-      "url": "https://example.invalid/v1/media/00000003-1111-4111-8111-000000000003",
-      "name": "Sample C.jpg",
-      "size": 333333,
-      "mimeType": "image/jpeg"
-    }
+    {"url": "https://example.invalid/v1/media/00000001-1111-4111-8111-000000000001", "name": "Sample A.jpg", "size": 111111, "mimeType": "image/jpeg"},
+    {"url": "https://example.invalid/v1/media/00000002-1111-4111-8111-000000000002", "name": "Sample B.jpg", "size": 222222, "mimeType": "image/jpeg"},
+    {"url": "https://example.invalid/v1/media/00000003-1111-4111-8111-000000000003", "name": "Sample C.jpg", "size": 333333, "mimeType": "image/jpeg"},
   ],
-  "created_at": "2025-01-02 03:04:05.12345+00"
+  "created_at": "2025-01-02 03:04:05.12345+00",
 };
 
 it.each([
@@ -360,9 +301,9 @@ it.each([
       .flatMap((node: any) => node.props.groupAttachments ?? [node.props.attachment]))
       .toEqual(stored.attachments);
   }
-  const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)?.[0];
+  const swipe = vi.mocked(ReanimatedSwipeable).mock.calls.at(-1)?.[0];
   expect(swipe?.enabled).toBe(true);
-  act(() => { swipe!.onSwipeableWillOpen!('left'); while (frames.length) frames.shift()!(); });
+  act(() => { swipe!.onSwipeableWillOpen!('left' as never); while (frames.length) frames.shift()!(); });
   expect(installReply).toHaveBeenCalledWith(expect.objectContaining({
     messageId: stored.id, authorPubkey: stored.author_id, authorHandle: 'sample.artist', isAgent: true,
     reference: { channelId: stored.room_id, eventId: stored.id, rootId: stored.id },
@@ -408,9 +349,9 @@ it('swipe-reply tags an agent or a person, swaps the tag, keeps a typed draft, a
   for (const [index, expected, typed] of steps) {
     if (typed !== undefined) inputTextRef.current = typed;
     act(() => renderer.update(<Fixture row={rows[index]!} />));
-    const swipe = vi.mocked(TranscriptSwipeable).mock.calls.at(-1)![0];
+    const swipe = vi.mocked(ReanimatedSwipeable).mock.calls.at(-1)![0];
     expect(swipe.enabled).toBe(true);
-    act(() => swipe.onSwipeableWillOpen!('left'));
+    act(() => swipe.onSwipeableWillOpen!('left' as never));
     expect(inputTextRef.current).toBe(expected);
     expect(installReply.mock.calls.at(-1)?.[0]).toMatchObject({ authorPubkey: rows[index]!.pubkey });
   }
@@ -449,11 +390,11 @@ it.each([
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
-  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]);
+  const swipes = vi.mocked(ReanimatedSwipeable).mock.calls.map((call: any) => call[0]);
   expect(swipes).toHaveLength(scenario.allowed ? 1 : 0);
   if (scenario.allowed) {
     expect(swipes[0].enabled).toBe(true);
-    act(() => swipes[0].onSwipeableWillOpen!('left'));
+    act(() => swipes[0].onSwipeableWillOpen!('left' as never));
     expect(beginReply).toHaveBeenCalledExactlyOnceWith(row);
   }
 });
@@ -536,10 +477,10 @@ it.each(cardRendererCases)('wraps the $name renderer once and replies to that ca
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
-  const swipes = vi.mocked(TranscriptSwipeable).mock.calls.map(call => call[0]);
+  const swipes = vi.mocked(ReanimatedSwipeable).mock.calls.map((call: any) => call[0]);
   expect(swipes).toHaveLength(1);
   expect(swipes[0].enabled).toBe(true);
-  act(() => { swipes[0].onSwipeableWillOpen!('left'); while (frames.length) frames.shift()!(); });
+  act(() => { swipes[0].onSwipeableWillOpen!('left' as never); while (frames.length) frames.shift()!(); });
   expect(installReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     messageId: source.id,
     reference: { channelId: source.room_id, eventId: source.id, rootId: source.id },
@@ -673,8 +614,8 @@ it('keeps one line when a workflow run fails or is cancelled, and hides a normal
 let renderer: ReactTestRenderer;
 const onAnswer = vi.fn();
 function element(card: ChoiceCardView, actionId: string | null = null) {
-  return <ChoiceCard message={{ ...message, choice: card }} viewerIsAgent={false}
-    viewerPubkey={VIEWER} actionId={actionId} onAnswer={onAnswer} />;
+  return <GenericCard model={choiceCard({ ...message, choice: card },
+    { pubkey: VIEWER, isAgent: false, canManage: false, actionId }, onAnswer)} />;
 }
 function cardProps() { return renderer.root.findByType('TranscriptCard').props; }
 function plates() { return renderer.root.findAllByType(TranscriptCardChoicePlate); }
@@ -763,14 +704,69 @@ it('keeps closed poll result plates and their vote counts', () => {
   expect(choicePlates()).toHaveLength(0);
 });
 
-function ordinaryProps(): React.ComponentProps<typeof OrdinaryLedgerMessage> {
+/** The flat inputs a test gives one prose row; `OrdinaryLedgerMessage` reads them as its row. */
+type OrdinaryInputs = {
+  message: ChatDisplayMessage;
+  viewerPubkey: string;
+  personName?: string;
+  participantsHydrated: boolean;
+  continued: boolean;
+  firstBylineOfDay?: boolean;
+  participantHandles: { pubkey: string; handle: string }[];
+  channelIndex: { rooms: never[]; corners: never[] };
+  deliveryFailed: boolean;
+  desktopLayout?: boolean;
+  agent?: { pubkey: string; displayName: string; face?: string };
+  referencedTarget?: unknown;
+  sendState?: ChatDisplayMessage extends never ? never : any;
+  sendFailureIds?: string[];
+  onRetry?(ids: readonly string[]): void;
+  onReply(message: ChatDisplayMessage): void;
+  onCopy(text: string): void;
+  onReact?(message: ChatDisplayMessage, emoji: string): void;
+  onMessageActions?(message: ChatDisplayMessage): void;
+};
+
+function OrdinaryLedgerMessage(props: OrdinaryInputs) {
+  const noop = () => undefined;
+  return (
+    <OrdinaryRow
+      message={props.message}
+      ctx={{
+        continued: props.continued, firstBylineOfDay: props.firstBylineOfDay, deliveryFailed: props.deliveryFailed,
+        desktopLayout: props.desktopLayout, sendState: props.sendState, sendFailureIds: props.sendFailureIds,
+        participantsHydrated: props.participantsHydrated, personName: props.personName,
+        referencedMessage: props.referencedTarget ? props.message : undefined,
+      }}
+      env={{
+        room: {
+          cacheViewerPubkey: props.viewerPubkey, isReadOnlyDirectMessage: false, channelReferenceIndex: props.channelIndex,
+          decodedId: undefined, outbox: { retry: props.onRetry ?? noop }, handleOpenProfile: noop,
+          handleCopyLedgerMessage: props.onCopy, isDirectMessage: true, isArchived: false, viewerIsAgent: false, isCorner: false,
+        },
+        win: {
+          participantsHydrated: props.participantsHydrated, personProfileByPubkey: new Map(),
+          agentByPubkey: new Map(props.agent ? [[props.agent.pubkey, props.agent]] : []), roomParticipants: props.participantHandles,
+          handleOpenMessageSource: noop, dismissComposerKeyboard: undefined,
+        },
+        ex: {
+          replyTargetForMessage: () => props.referencedTarget, beginReply: props.onReply, openMessageActions: props.onMessageActions,
+          handleReactToMessage: props.onReact ?? noop, handleReportMessage: noop,
+          rowActions: { beginForward: noop, handleOpenChannelReference: noop, handleOpenMention: noop },
+        },
+      } as never}
+    />
+  );
+}
+
+function ordinaryProps(): OrdinaryInputs {
   vi.mocked(NewMessageMaterialize).mockImplementation(({ children }: any) => children);
   vi.mocked(splitViewerContext).mockImplementation(text => ({ body: text }));
   return {
     message: { id: 'pending', text: 'Please check the market', isUser: true, pubkey: VIEWER, timestamp: 1 },
     viewerPubkey: VIEWER, personName: 'Kai', participantsHydrated: true,
     continued: true, firstBylineOfDay: false, participantHandles: [], channelIndex: { rooms: [], corners: [] },
-    deliveryFailed: false, onChannelReference() {}, onReply() {}, onCopy() {}, onDismiss() {},
+    deliveryFailed: false, onReply() {}, onCopy() {},
   };
 }
 
@@ -808,7 +804,7 @@ it.each([
   expect(renderer.root.findAllByType('TranscriptCard')).toHaveLength(0);
   expect(vi.mocked(LedgerEntry).mock.calls.at(-1)?.[0].bodyText).toBe(prefix + choice.prompt);
   const swipe = renderer.root.findByType(SwipeToReply).props;
-  expect(vi.mocked(TranscriptSwipeable).mock.calls).toHaveLength(1);
+  expect(vi.mocked(ReanimatedSwipeable).mock.calls).toHaveLength(1);
   act(() => {
     swipe.onLongPress();
     swipe.onReply();
@@ -913,7 +909,8 @@ it('R1: a reply whose original is not loaded quotes the server preview, not "Mes
     id: 'reply', text: 'Ship it', timestamp: 1, isUser: false, replyToId: 'original',
     replyPreview: { author: { pubkey: 'b'.repeat(64), kind: 'agent', name: 'Sample Agent', handle: 'sample.agent' }, text: 'Deploy plan ready' },
   };
-  vi.mocked(LedgerSteer).mockImplementation((ledger: any) => React.createElement('LedgerSteer', ledger, ledger.replyReference));
+  ordinaryProps();
+  vi.mocked(LedgerEntry).mockImplementation((ledger: any) => React.createElement('LedgerEntry', ledger, ledger.replyReference));
   function Fixture() {
     const args = {
       viewerIsAgent: false, personProfileByPubkey: new Map(), agentProfileModelByPubkey: new Map(), agentByPubkey: new Map(), roomParticipants: [],
@@ -928,14 +925,6 @@ it('R1: a reply whose original is not loaded quotes the server preview, not "Mes
     return render({ item: row });
   }
   act(() => { renderer = create(<Fixture />); });
-  const referencedTarget = renderer.root.findAll((node: any) => node.props.referencedTarget !== undefined)[0]?.props.referencedTarget;
-  expect(referencedTarget).toEqual({
-    messageId: 'original', authorName: 'Sample Agent', authorHandle: 'sample.agent',
-    authorPubkey: 'b'.repeat(64), isAgent: true, preview: 'Deploy plan ready',
-  });
-  const props = ordinaryProps();
-  act(() => { renderer = create(<OrdinaryLedgerMessage {...props}
-    message={{ ...props.message, text: row.text, replyToId: 'original' }} referencedTarget={referencedTarget} />); });
   const quote = renderer.root.findByType('Text').props.children.flat().join('');
   expect(quote).toContain('Sample Agent');
   expect(quote).toContain('Deploy plan ready');

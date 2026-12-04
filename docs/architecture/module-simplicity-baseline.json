@@ -250,19 +250,8 @@
     "apps/mobile/sources/app/(app)/beeline/chat/ChatSurfaceTranscript.tsx": {
       "maxInputProps": 39
     },
-    "apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptPresentation.tsx": {
-      "maxInputProps": 18
-    },
-    "apps/mobile/sources/app/(app)/beeline/chat/ChatTranscriptRow.tsx": {
-      "maxInputProps": 34
-    },
     "apps/mobile/sources/app/(app)/beeline/chat/RepositoryOnboardingCard.tsx": {
       "maxCrammedLines": 4
-    },
-    "apps/mobile/sources/app/(app)/beeline/chat/RoomMessageVariants-ordinary-ledger-message.tsx": {
-      "maxLines": 602,
-      "maxStatements": 133,
-      "maxInputProps": 38
     },
     "apps/mobile/sources/app/(app)/beeline/chat/chat-composer-commands.ts": {
       "maxInputProps": 21
@@ -397,10 +386,6 @@
       "maxLines": 621,
       "maxStatements": 358
     },
-    "apps/mobile/sources/buzz/room-message-cell.tsx": {
-      "maxCrammedLines": 1,
-      "maxInputProps": 46
-    },
     "apps/mobile/sources/buzz/room-message-store.ts": {
       "maxLines": 807,
       "maxStatements": 437,
@@ -448,9 +433,6 @@
       "maxLines": 961,
       "maxStatements": 268,
       "maxInputProps": 24
-    },
-    "apps/mobile/sources/buzz/transcript-card-author.ts": {
-      "maxInputProps": 18
     },
     "apps/mobile/sources/buzz/transcript-pills.ts": {
       "maxInputProps": 37
@@ -556,8 +538,8 @@
       "maxInputProps": 25
     },
     "apps/mobile/sources/components/buzz/MonoMarkdown.tsx": {
-      "maxLines": 939,
-      "maxStatements": 332
+      "maxLines": 725,
+      "maxStatements": 258
     },
     "apps/mobile/sources/components/buzz/RepoList.tsx": {
       "maxCrammedLines": 1
@@ -595,11 +577,6 @@
     },
     "apps/mobile/sources/components/buzz/ViewerConversationDock.tsx": {
       "maxCrammedLines": 4
-    },
-    "apps/mobile/sources/components/markdown/parseMath.ts": {
-      "maxLines": 646,
-      "maxStatements": 470,
-      "maxCrammedLines": 10
     },
     "apps/mobile/sources/hooks/update-provider.ts": {
       "maxCrammedLines": 1

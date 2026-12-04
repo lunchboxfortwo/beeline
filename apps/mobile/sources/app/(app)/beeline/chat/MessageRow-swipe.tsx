@@ -1,85 +1,61 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
-import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
-import { XStack, YStack } from 'tamagui';
+import { XStack, YStack, type TamaguiElement } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
-import { MESSAGE_REACTION_EMOJIS, type AttachmentReference, type MessageReactionEmoji } from '@beeline/api-contract/phone';
-import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import type { ChannelReferenceIndex, ChannelReferenceTarget } from '@/buzz/channel-reference';
-import { type MessageReplyDisplayTarget } from '@/buzz/message-reply';
-import { currentViewerConversation, subscribeViewerConversation, viewerContextLabel } from '@/buzz/viewer-conversation';
-import { type ConnectorReceipt } from '@/buzz/connector-receipt';
-import { formatAttachmentSize } from '@/buzz/chat-attachment';
-import { TranscriptReference } from '@/components/buzz/TranscriptReference';
-import { openComputerSessionViewer } from '@/components/buzz/ComputerSession';
-import { openArtifactViewer } from '@/components/buzz/ArtifactCard';
 import { ContentTarget } from '@/components/buzz/IndexRow';
-import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { FileRow } from '@/ui/screens/transcript/FileRow';
+import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { CornerDownRight, CornerUpLeft } from 'lucide-react-native';
 import { EmojiGlyph, Glyph, RingOutset, T } from '@/ui/grammar';
 
-/**
- * Attachment bytes are kept for 24 hours (`apps/server/src/media-ttl.ts`); the
- * message that carried them is kept forever. Past the window the server marks
- * the attachment `expired`, and the row says so in the same metrics as a live
- * one — the name, type and size the message still holds, inscribed rather than
- * framed. Nothing is fetched and nothing opens: there is no longer a file
- * behind the link, and a broken thumbnail or a spinner would say otherwise.
- * Every live file renders the artifact card instead, so a posted file has one
- * shape from send through every later refresh.
- */
-export function ExpiredAttachmentRow({ attachment }: { attachment: AttachmentReference }) {
-  const metadata = `${attachment.mimeType.toUpperCase()} · ${formatAttachmentSize(attachment.size)}`;
-  return (
-    <YStack
-      accessibilityLabel={`Expired attachment ${attachment.name}`}
-      minWidth={0}
-      width="100%"
-      marginTop="2"
-      testID={`chat-attachment-expired-${attachment.name}`}
-    >
-      <FileRow name={attachment.name} meta={`EXPIRED · ${metadata}`} opens={false} quiet />
-    </YStack>
-  );
-}
-
+/** Rows taller than this hold the action beside the finger, not at their middle. */
+const TALL_SWIPE_ROW = 96;
+const SWIPE_ACTION_HALF_HEIGHT = 14;
 
 /**
  * A swipe panel behind a message: the action's glyph beside its name, on the
  * raised surface, edged on the message's side. Glyph and name sit on one line so
- * a one-line message row holds them. The swipeable owns a fixed action distance,
- * so unopened panels do not need to mount their labels or glyphs.
+ * a one-line message row holds them. On a tall message the panel holds its
+ * glyph at the finger's height, so it shows in the visible part of the message.
  */
-function SwipeAction({ side, icon, label, accessibilityLabel, shown, testID }: {
-  side: 'left' | 'right'; icon: React.ComponentProps<typeof Glyph>['icon']; label: string; accessibilityLabel: string; shown: boolean; testID: string;
+function SwipeAction({ side, icon, label, accessibilityLabel, top, testID }: {
+  side: 'left' | 'right'; icon: React.ComponentProps<typeof Glyph>['icon']; label: string; accessibilityLabel: string;
+  top: number | null; testID: string;
 }) {
   return (
-    <XStack
+    <YStack
       accessibilityLabel={accessibilityLabel}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       paddingHorizontal="3"
       marginBottom="2"
-      gap="1"
-      alignItems="center"
-      justifyContent="center"
+      justifyContent={top === null ? 'center' : 'flex-start'}
       backgroundColor="raised"
       borderColor="stroke"
       borderLeftWidth={side === 'right' ? 1 : 0}
       borderRightWidth={side === 'left' ? 1 : 0}
-      opacity={shown ? 1 : 0}
       testID={testID}
     >
-      <Glyph icon={icon} size={16} accent />
-      <T v="meta" color="secondary" numberOfLines={1}>{label}</T>
-    </XStack>
+      {top === null ? null : <YStack height={top} testID={`${testID}-offset`} />}
+      <XStack gap="1" alignItems="center">
+        <Glyph icon={icon} size={16} accent />
+        <T v="meta" color="secondary" numberOfLines={1}>{label}</T>
+      </XStack>
+    </YStack>
   );
+}
+
+/** The row's top on the page and its height: a native view measures; a web element reports its box. */
+function measureRow(node: TamaguiElement | null, done: (pageY: number, height: number) => void) {
+  const row = node as unknown as Partial<View> & Partial<HTMLElement> | null;
+  if (row?.measure) {
+    row.measure((_x, _y, _width, height, _pageX, pageY) => done(pageY, height));
+  } else if (row?.getBoundingClientRect) {
+    const box = row.getBoundingClientRect();
+    done(box.top + window.scrollY, box.height);
+  }
 }
 
 /**
@@ -130,13 +106,27 @@ function SwipeToReplyLine({
   const part = useContext(TranscriptRowPartContext);
   const overlayActions = web && isDesktop && part === 'body';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
+  const swipeRowRef = useRef<TamaguiElement>(null);
+  const touchPageY = useRef(0);
   const [swipeShown, setSwipeShown] = useTranscriptRowState(false);
-  const showSwipe = useCallback(() => setSwipeShown(true), []);
-  const hideSwipe = useCallback(() => setSwipeShown(false), []);
+  const [swipeActionTop, setSwipeActionTop] = useTranscriptRowState<number | null>(null);
+  const showSwipe = useCallback(() => {
+    setSwipeShown(true);
+    const fingerY = touchPageY.current;
+    measureRow(swipeRowRef.current, (pageY, height) => {
+      setSwipeActionTop(height > TALL_SWIPE_ROW
+        ? Math.max(0, Math.min(fingerY - pageY - SWIPE_ACTION_HALF_HEIGHT, height - 2 * SWIPE_ACTION_HALF_HEIGHT))
+        : null);
+    });
+  }, []);
+  const hideSwipe = useCallback(() => {
+    setSwipeShown(false);
+    setSwipeActionTop(null);
+  }, []);
   useEffect(() => setSwipeShown(false), [messageId]);
   const commitSwipe = (direction: 'left' | 'right') => {
     // TranscriptSwipeable reports the movement direction. Its UI-thread spring
-    // can return immediately without the legacy native-driver close timers.
+    // returns the message at once; a transcript swipe never rests open.
     swipeableRef.current?.close();
     // Install the quote before a composer update can recycle this row.
     if (direction === 'left') onReply?.();
@@ -320,173 +310,36 @@ function SwipeToReplyLine({
   // `ALIVE_RING_PAD` (one step) outside that tile. The clip box is outset by
   // the ring gutter and the children padded back by the same amount, so the
   // copy column never moves and the whole tile, ring included, stays visible.
-  const swipeRow = () => (
+  return (
     <RingOutset>
-    <TranscriptSwipeable
-      ref={swipeableRef}
-      dragOffsetFromRightEdge={18}
-      friction={1.35}
-      actionsVisible={swipeShown}
-      onSwipeableWillOpen={commitSwipe}
-      onSwipeableClose={hideSwipe}
-      onSwipeableOpenStartDrag={showSwipe}
-      renderLeftActions={onSwipeThread ? () => (
-        <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
-          shown={swipeShown} testID={`thread-swipe-action-${messageId}`} />
-      ) : undefined}
-      renderRightActions={onReply ? () => (
-        <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
-          shown={swipeShown} testID={`reply-swipe-action-${messageId}`} />
-      ) : undefined}
-      enabled={Boolean(onReply || onSwipeThread)}
-      testID={`swipe-reply-${messageId}`}
-    >
-      <YStack paddingHorizontal="1">{message}</YStack>
-    </TranscriptSwipeable>
+      <YStack
+        ref={swipeRowRef}
+        // A touch on a phone; a pointer on the web, which sends no touch for a mouse drag.
+        onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
+        onPointerDown={(event) => { touchPageY.current = event.nativeEvent.pageY; }}
+      >
+        <TranscriptSwipeable
+          ref={swipeableRef}
+          dragOffsetFromRightEdge={18}
+          friction={1.35}
+          actionsVisible={swipeShown}
+          onSwipeableWillOpen={commitSwipe}
+          onSwipeableClose={hideSwipe}
+          onSwipeableOpenStartDrag={showSwipe}
+          renderLeftActions={onSwipeThread ? () => (
+            <SwipeAction side="left" icon={CornerDownRight} label="New thread" accessibilityLabel="Open a new thread from this message"
+              top={swipeActionTop} testID={`thread-swipe-action-${messageId}`} />
+          ) : undefined}
+          renderRightActions={onReply ? () => (
+            <SwipeAction side="right" icon={CornerUpLeft} label="Reply" accessibilityLabel="Reply to message"
+              top={swipeActionTop} testID={`reply-swipe-action-${messageId}`} />
+          ) : undefined}
+          enabled={Boolean(onReply || onSwipeThread)}
+          testID={`swipe-reply-${messageId}`}
+        >
+          <YStack paddingHorizontal="1">{message}</YStack>
+        </TranscriptSwipeable>
+      </YStack>
     </RingOutset>
-  );
-  return swipeRow();
-}
-
-
-export interface OrdinaryLedgerMessageProps {
-  message: ChatDisplayMessage;
-  agent?: AgentPresentation;
-  participantsHydrated: boolean;
-  personName?: string;
-  /** Current person portrait from the roster. Wins over a cached author snapshot. */
-  personAvatar?: string;
-  personFace?: string;
-  viewerPubkey: string;
-  continued: boolean;
-  immediatelyPrecedingMessage?: ChatDisplayMessage;
-  firstBylineOfDay?: boolean;
-  referencedTarget?: MessageReplyDisplayTarget;
-  participantHandles: readonly { pubkey: string; handle: string }[];
-  channelIndex: ChannelReferenceIndex;
-  deliveryFailed: boolean;
-  sendState?: MessageSendState;
-  sendFailureIds?: readonly string[];
-  untaggedHint?: boolean;
-  onChannelReference(target: ChannelReferenceTarget): void;
-  codeRoomId?: string;
-  onOpenCode?(messageId: string): void;
-  onOpenSource?(roomId: string, messageId: string): void;
-  onMention?(participantId: string): void;
-  onOpenProfile?(participantId: string, kind?: 'human' | 'agent'): void;
-  /** A tap on the row — the composer's "outside" — puts the keyboard away. */
-  onTapOutsideComposer?(): void;
-  onReply(message: ChatDisplayMessage): void;
-  onCopy(text: string): void;
-  /** Mobile long press or desktop More — opens the message actions sheet. */
-  onMessageActions?(message: ChatDisplayMessage): void;
-  onReact?(message: ChatDisplayMessage, emoji: MessageReactionEmoji): void;
-  onForward?(message: ChatDisplayMessage): void;
-  /** Report issue: prompt for a note and file the message with the feedback loop. */
-  onReportIssue?(message: ChatDisplayMessage): void;
-  /** Mobile swipe right or desktop New thread — forward into a new human-owned corner. */
-  onForwardToNewCorner?(message: ChatDisplayMessage): void;
-  onCornerProposalDecision?(message: ChatDisplayMessage, decision: 'open' | 'cancel'): void;
-  cornerProposalAction?: 'open' | 'cancel' | null;
-  /** The human reply that answered this corner proposal, once one exists. */
-  cornerProposalAnswer?: { decision: 'open' | 'cancel' | null; handle: string } | null;
-  onRetry?(eventIds: readonly string[]): void;
-  onDismiss(eventId: string): void;
-  /** Read-only @system DMs are a full-width announcement feed, not a chat. */
-  announcementFeed?: boolean;
-  desktopLayout?: boolean;
-}
-
-
-
-
-/**
- * The connector receipt card: the structured card a connector DM carries
- * (connection, operation, helper, grant, counts — never a value). The
- * prose above stays a normal ledger entry; the card is the receipt.
- */
-export const ConnectorReceiptCard = React.memo(function ConnectorReceiptCard({
-  receipt,
-  connectorName = 'Trusty Squire',
-  identity,
-}: {
-  receipt: ConnectorReceipt;
-  connectorName?: string;
-  identity?: ChatDisplayMessage['authorIdentity'];
-}) {
-  return (
-    <YStack marginTop="1" marginHorizontal="2" borderWidth={1} borderColor="strongStroke" borderRadius="sm" padding="2" gap="1" testID="connector-receipt-card">
-      <XStack alignItems="center" gap="2">
-        {identity?.avatar ? (
-          <IdentityMark
-            kind="human"
-            seed={identity.pubkey}
-            name={identity.name}
-            avatarUrl={identity.avatar}
-            size={26}
-            testID="connector-receipt-logo"
-          />
-        ) : null}
-        <T v="metaStrong" color="secondary" textTransform="uppercase">{identity?.name ?? connectorName}</T>
-      </XStack>
-      <T v="code" color="secondary">
-        {receipt.connection} · {receipt.operation}
-        {receipt.helper ? ` · on ${receipt.helper}` : ''}
-      </T>
-      <T v="code" color="secondary">
-        {[
-          receipt.grant ? `grant ${receipt.grant}` : undefined,
-          receipt.calls !== undefined
-            ? `${receipt.calls} ${receipt.calls === 1 ? 'call' : 'calls'}`
-            : undefined,
-          receipt.bytes,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </T>
-      {/* One flat summary string; test assertions read it as a plain prop. */}
-      <T v="code" color="secondary" testID="connector-receipt-summary">
-        {[
-          receipt.connection,
-          receipt.operation,
-          receipt.helper,
-          receipt.grant ? `grant ${receipt.grant}` : undefined,
-          receipt.calls !== undefined
-            ? `${receipt.calls} ${receipt.calls === 1 ? 'call' : 'calls'}`
-            : undefined,
-          receipt.bytes,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </T>
-    </YStack>
-  );
-});
-
-
-/** The Room publishes its transcript after paint; subscribe so a browser reference
- * becomes actionable as soon as that authoritative snapshot is available. */
-export function ViewerContextReference({ context, attachment, roomId, timestamp, isDesktop, testID }: {
-  context: string; attachment?: AttachmentReference; roomId?: string; timestamp: number;
-  isDesktop: boolean; testID: string;
-}) {
-  const browserTitle = context.startsWith('Viewing browser: ')
-    ? context.slice('Viewing browser: '.length) : undefined;
-  const selectSession = () => {
-    const messages = browserTitle && currentViewerConversation(roomId)?.messages;
-    if (!messages) return undefined;
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const entry = messages[index]!;
-      if (entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle) return entry.computerSession;
-    }
-  };
-  const browserSession = useSyncExternalStore(subscribeViewerConversation, selectSession, selectSession);
-  return (
-    <TranscriptReference viewer testID={testID}
-    accessibilityLabel={browserTitle ? 'Open shared browser' : 'Open viewed artifact'}
-    onPress={browserSession ? () => void openComputerSessionViewer(browserSession, isDesktop, roomId)
-      : !browserTitle && attachment && !attachment.expired
-        ? () => openArtifactViewer(attachment, isDesktop, roomId) : undefined}
-  >{viewerContextLabel(context)}</TranscriptReference>
   );
 }

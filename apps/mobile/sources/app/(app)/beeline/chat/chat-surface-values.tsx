@@ -3,7 +3,7 @@ import { type AgentPresentation, type ChatDisplayMessage } from '@/buzz/room-vie
 import { buildTurnActivity } from '@/buzz/activity-timeline';
 import { CHANNEL_MENTION_HANDLE, CHANNEL_MENTION_PUBKEY, SYSTEM_MENTION_HANDLE, SYSTEM_MENTION_PUBKEY } from '@/buzz/room-participants';
 import { type MessageReplyTarget } from '@/buzz/message-reply';
-import type { RoomMessagePresentation } from '@/buzz/room-message-cell';
+import type { RoomMessagePresentation } from './message-row-types';
 import { type RoomRosterParticipant } from '@/buzz/room-participants';
 import { COMPOSER_MAX_INPUT_HEIGHT, COMPOSER_SINGLE_LINE_INPUT_HEIGHT } from '@/components/buzz/ConversationComposer';
 

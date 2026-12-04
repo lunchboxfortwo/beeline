@@ -1,6 +1,6 @@
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import { agentMessageJsonMarkdown } from '@/buzz/agent-message-json';
-import { parseMarkdown } from '@/components/markdown/parseMarkdown';
+import { markdownFences } from '@/components/markdown/markdown-tokens';
 import { fenceInscription } from '@/buzz/code-fence';
 
 export type CodeDocument = {
@@ -23,12 +23,9 @@ export function codeDocumentFromMessages(
     message.author.kind === 'agent'
       ? (agentMessageJsonMarkdown(message.text) ?? message.text)
       : message.text;
-  const blocks = parseMarkdown(markdown).filter(
-    (block) => block.type === 'code-block' || block.type === 'mermaid',
-  );
-  const block = blocks[blockIndex];
+  const block = markdownFences(markdown)[blockIndex];
   if (!block) return null;
-  const language = 'language' in block ? (block.language ?? null) : 'mermaid';
+  const language = block.language;
   const title = language?.trim().toLowerCase() || 'text';
   return {
     type: 'code',

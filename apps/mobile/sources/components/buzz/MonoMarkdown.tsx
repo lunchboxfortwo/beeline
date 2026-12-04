@@ -1,12 +1,14 @@
 import { useMarkdownBody } from '@/buzz/markdown-body-cache';
-import React, { createContext, useCallback, useContext, useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Platform, type StyleProp, type TextStyle } from 'react-native';
 import { XStack, YStack } from 'tamagui';
+import Parser from 'react-native-marked/dist/module/lib/Parser';
+import type { MarkedStyles, RendererInterface } from 'react-native-marked';
 import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } from '@/ui/grammar';
 import { Check } from 'lucide-react-native';
-import type { MarkdownSpan } from '@/components/markdown/parseMarkdown';
-import { formatMathNodesInline, parseMath, type MathNode } from '@/components/markdown/parseMath';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
+import { fencePreview } from '@/buzz/code-fence';
+import { fenceLanguage, inlineCodeUrl, TASK_DONE, TASK_OPEN } from '@/components/markdown/markdown-tokens';
 import {
   findChannelReferences,
   type ChannelReferenceIndex,
@@ -18,155 +20,551 @@ import { ChatLinkRun, MessageLinkLabel } from '@/components/buzz/ChatLinks';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { beelineUrlHref } from '@/buzz/beeline-url';
 
-/** The viewer's own normalized handle; a mention of it is highlighted. */
-const ViewerMention = createContext<string | undefined>(undefined);
-
-/**
- * A span split out of plain prose by `glossMentions` / `glossChannelReferences`
- * — the same MarkdownSpan plus flags for the two tagged-token families.
- * Kept local to this file: the parser above knows nothing about mentions or
- * channel references, and it must stay that way.
- */
-type MentionSpan = MarkdownSpan & {
+/** A run of plain prose, split by the tagged-token families below. */
+type Segment = {
+  text: string;
+  url?: string;
   mention?: boolean;
   channelRef?: ChannelReferenceTarget;
   /** A `↳thread` or `¶author-N` token; the server decides what it opens. */
   chatLink?: ChatLinkToken;
-  /** The just-arrived region of a streaming draft (`tail`, C98). */
-  tail?: boolean;
-  skipLinkPrefix?: boolean;
 };
 
+/** Splits every segment that is still plain prose; tagged segments pass through. */
+function splitPlain(
+  segments: Segment[],
+  find: (text: string) => { start: number; end: number; tag: Omit<Segment, 'text'> }[],
+): Segment[] {
+  const out: Segment[] = [];
+  for (const segment of segments) {
+    if (segment.url || segment.mention || segment.channelRef || segment.chatLink) {
+      out.push(segment);
+      continue;
+    }
+    let last = 0;
+    for (const match of find(segment.text)) {
+      if (match.start > last) out.push({ text: segment.text.slice(last, match.start) });
+      out.push({ text: segment.text.slice(match.start, match.end), ...match.tag });
+      last = match.end;
+    }
+    if (last === 0) out.push(segment);
+    else if (last < segment.text.length) out.push({ text: segment.text.slice(last) });
+  }
+  return out;
+}
+
+/** A Beeline object link written bare in prose. */
+const BEELINE_LINK = /(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-])/g;
+
 /**
- * A tagged identity in prose: `@` followed by a handle token (letters,
- * digits, `_`, `-` — the same character class the composer's mention picker
- * writes). Speakeasy's chat renders a tagged handle in accent brass; this is
- * Beeline's mapping of that effect onto the theme's own brass token.
- *
- * Deliberately narrow:
- *  - Plain prose only. Never inside code spans or links — a fenced block or a
- *    URL is machine text, not an address.
- *  - The character before `@` must be absent or non-handle text (whitespace,
- *    opening punctuation), so an email address (`user@example.com`) never
- *    glosses its domain.
+ * A tagged identity in prose: `@` and a handle token, the class the
+ * composer's mention picker writes. The character before `@` must not be
+ * handle text, so an email address never glosses its domain. Only handles
+ * backed by this event's tags and current Room members gloss.
  */
 const MENTION_PATTERN = /@([A-Za-z0-9][A-Za-z0-9_-]*)/g;
 
-export function glossMentions(
-  spans: MarkdownSpan[],
-  liveMentionHandles: ReadonlySet<string> = new Set(),
-): MentionSpan[] {
-  const out: MentionSpan[] = [];
-  for (const span of spans) {
-    if (span.url || span.styles.includes('code') || span.styles.includes('math')) {
-      out.push(span);
-      continue;
+function findMentions(text: string, handles: ReadonlySet<string>) {
+  const found: { start: number; end: number; tag: Omit<Segment, 'text'> }[] = [];
+  for (const match of text.matchAll(MENTION_PATTERN)) {
+    const at = match.index ?? 0;
+    if (at > 0 && /[A-Za-z0-9_.-]/.test(text[at - 1]!)) continue;
+    const handle = (match[1] ?? '').normalize('NFKC').toLocaleLowerCase();
+    if (handles.has(handle)) found.push({ start: at, end: at + match[0].length, tag: { mention: true } });
+  }
+  return found;
+}
+
+/**
+ * Plain prose split into tagged tokens: Beeline links, member mentions,
+ * `#room` references that resolve exactly in this workspace, and chat links.
+ * Code, links and table cells never reach here.
+ */
+export function glossProse(
+  text: string,
+  handles: ReadonlySet<string>,
+  channelIndex?: ChannelReferenceIndex,
+): Segment[] {
+  let segments = splitPlain([{ text }], (value) =>
+    [...value.matchAll(BEELINE_LINK)].map((match) => ({
+      start: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+      tag: { url: match[0] },
+    })),
+  );
+  if (handles.size) segments = splitPlain(segments, (value) => findMentions(value, handles));
+  if (channelIndex) {
+    segments = splitPlain(segments, (value) =>
+      findChannelReferences(value, channelIndex).map((match) => ({
+        start: match.start,
+        end: match.end,
+        tag: { channelRef: match.target },
+      })),
+    );
+  }
+  return splitPlain(segments, (value) =>
+    findChatLinkTokens(value).map((token) => ({ start: token.start, end: token.end, tag: { chatLink: token } })),
+  );
+}
+
+/** Join only standalone command tokens; paths, URLs and code stay literal. */
+function joinCommands(text: string): string {
+  return text.replace(/(^|[\s(])\/([a-zA-Z][\w-]*)(?=$|[\s).,!?;:])/g,
+    (_, before: string, name: string) => `${before}/\u2060${name.replace(/-/g, '\u2060-\u2060')}`);
+}
+
+/**
+ * Column flex weights for a pipe table: each column's longest cell, clamped
+ * so one huge column cannot squeeze the rest into slivers. Every row uses the
+ * same weights, so column boundaries align while each cell wraps.
+ */
+export const TABLE_MIN_COLUMN_WEIGHT = 3;
+export const TABLE_MAX_COLUMN_WEIGHT = 48;
+
+export function tableColumnWeights(rows: string[][]): number[] {
+  const columnCount = rows.reduce((count, row) => Math.max(count, row.length), 1);
+  return Array.from({ length: columnCount }, (_, column) => {
+    let longest = 0;
+    for (const row of rows) longest = Math.max(longest, (row[column] ?? '').length);
+    return Math.min(TABLE_MAX_COLUMN_WEIGHT, Math.max(TABLE_MIN_COLUMN_WEIGHT, longest));
+  });
+}
+
+function nodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode; label?: string }>(node)) {
+    return node.props.label ?? nodeText(node.props.children);
+  }
+  return '';
+}
+
+/**
+ * The parser hands each inline run the styles of the constructs around it.
+ * These keys say which constructs those are; they never reach a view.
+ */
+type Context = { mdStrong?: true; mdEm?: true; mdLink?: true; mdLevel?: number; textAlign?: string };
+const context = (value: Context) => value as TextStyle;
+const MARKERS: MarkedStyles = {
+  strong: context({ mdStrong: true }),
+  em: context({ mdEm: true }),
+  link: context({ mdLink: true }),
+  h1: context({ mdLevel: 1 }),
+  h2: context({ mdLevel: 2 }),
+  h3: context({ mdLevel: 3 }),
+  h4: context({ mdLevel: 4 }),
+  h5: context({ mdLevel: 5 }),
+  h6: context({ mdLevel: 6 }),
+};
+
+type Level = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** What one message's render needs from its props. */
+type RenderOptions = {
+  base: StyleProp<TextStyle>;
+  document: boolean;
+  select: 'none' | 'text';
+  taskLine: number;
+  handles: ReadonlySet<string>;
+  viewerHandle?: string;
+  onLink: (url: string) => void;
+  onMention?: (handle: string) => void;
+  channelIndex?: ChannelReferenceIndex;
+  onChannelReference?: (target: ChannelReferenceTarget, text: string) => void;
+  codeSource?: { roomId: string; messageId: string };
+  onOpenCode?: (messageId: string) => void;
+  fences: readonly ReturnType<typeof fencePreview>[];
+};
+
+/** Where a top-level block sits. Nested blocks keep the defaults. */
+type Slot = { first?: boolean; last?: boolean; lead?: React.ReactNode; options: RenderOptions };
+
+function Paragraph({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
+  return (
+    <ProseRun userSelect={slot.options.select} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} body={slot.options.base}>
+      {slot.lead}
+      {parts}
+    </ProseRun>
+  );
+}
+
+function Heading({ parts, depth, ...slot }: Slot & { parts: React.ReactNode[]; depth: number }) {
+  const { document, select, base } = slot.options;
+  // A heading gets air rather than mass, in ink; a document heading takes its level's type style.
+  const level = document ? (Math.min(6, Math.max(1, depth)) as Level) : undefined;
+  return (
+    <ProseRun
+      userSelect={select}
+      marginTop={document ? (slot.first ? 0 : '4') : '1'}
+      marginBottom={document || !slot.last ? '2' : 0}
+      body={base}
+      marks={['strong']}
+      level={level}
+    >
+      {slot.lead}
+      {parts}
+    </ProseRun>
+  );
+}
+
+/** Paragraphs inside a quote or a loose list item read as one run of prose. */
+function proseParts(parts: React.ReactNode[], separator: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  for (const part of parts) {
+    if (React.isValidElement<{ parts: React.ReactNode[] }>(part) && part.type === Paragraph) {
+      if (out.length) out.push(separator);
+      out.push(...part.props.parts);
+    } else {
+      out.push(part);
     }
-    const text = span.text;
-    let last = 0;
-    for (const match of text.matchAll(MENTION_PATTERN)) {
-      const at = match.index ?? 0;
-      const before = at > 0 ? text[at - 1]! : '';
-      if (/[A-Za-z0-9_.-]/.test(before)) continue;
-      const handle = (match[1] ?? '').normalize('NFKC').toLocaleLowerCase();
-      if (!liveMentionHandles.has(handle)) continue;
-      if (at > last) out.push({ ...span, text: text.slice(last, at) });
-      out.push({ ...span, text: match[0], mention: true });
-      last = at + match[0].length;
-    }
-    if (last === 0) out.push(span);
-    else if (last < text.length) out.push({ ...span, text: text.slice(last) });
   }
   return out;
 }
 
-/**
- * Explicit `#room` / `#room/corner` references resolved against the CURRENT
- * workspace's known channels (`@/buzz/channel-reference`). Same discipline as
- * mentions, one family over: only plain prose spans are glossed — never code,
- * URLs, or an existing mention span — and only tokens that resolve EXACTLY
- * become links; everything else stays ordinary text. The index comes from the
- * caller and must be referentially stable across unrelated renders (memoize
- * it) so this component's React.memo bailout keeps working.
- */
-export function glossChannelReferences(
-  spans: MentionSpan[],
-  index: ChannelReferenceIndex | undefined,
-): MentionSpan[] {
-  if (!index) return spans;
-  const out: MentionSpan[] = [];
-  for (const span of spans) {
-    // A mention span is already a tagged token; url/code/math are machine text.
-    if (span.url || span.styles.includes('code') || span.styles.includes('math') || span.mention) {
-      out.push(span);
-      continue;
-    }
-    const matches = findChannelReferences(span.text, index);
-    if (matches.length === 0) {
-      out.push(span);
-      continue;
-    }
-    let last = 0;
-    for (const match of matches) {
-      if (match.start > last) out.push({ ...span, text: span.text.slice(last, match.start) });
-      out.push({ ...span, text: match.text, channelRef: match.target });
-      last = match.end;
-    }
-    if (last < span.text.length) out.push({ ...span, text: span.text.slice(last) });
-  }
+function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
+  const { document, select, base } = slot.options;
+  return (
+    <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
+      <ProseRun userSelect={select} body={base} marks={['quiet']}>
+        {slot.lead}
+        {proseParts(parts, '\n')}
+      </ProseRun>
+    </YStack>
+  );
+}
+
+function TaskMark(_: { checked: boolean }) {
+  return null;
+}
+
+function ListItem(_: { parts: React.ReactNode[] }) {
+  return null;
+}
+
+type ListProps = { ordered: boolean; start: number; items: React.ReactElement<{ parts: React.ReactNode[] }>[] };
+type FlatItem = { depth: number; number?: number; checked?: boolean; parts: React.ReactNode[] };
+
+/** Nested lists draw as one column of items, each indented by its depth. */
+function flattenList({ ordered, start, items }: ListProps, depth: number, out: FlatItem[]): FlatItem[] {
+  items.forEach((item, index) => {
+    const nested: ListProps[] = [];
+    let checked: boolean | undefined;
+    const parts = proseParts(item.props.parts, '\n').filter((part) => {
+      if (React.isValidElement<ListProps>(part) && part.type === List) {
+        nested.push(part.props);
+        return false;
+      }
+      if (React.isValidElement<{ checked: boolean }>(part) && part.type === TaskMark) {
+        checked = part.props.checked;
+        return false;
+      }
+      return true;
+    });
+    out.push({ depth, ...(ordered ? { number: start + index } : {}), ...(checked !== undefined ? { checked } : {}), parts });
+    for (const list of nested) flattenList(list, depth + 1, out);
+  });
   return out;
 }
 
+function List({ ordered, start, items, ...slot }: Slot & ListProps) {
+  const flat = useMemo(() => flattenList({ ordered, start, items }, 0, []), [ordered, start, items]);
+  const { document, select, base, taskLine } = slot.options;
+  return (
+    <YStack width="100%" gap={document ? '2' : '1'} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
+      {flat.map((item, index) => (
+        <Indent key={index} depth={item.depth}>
+          <XStack gap="2" alignItems="flex-start">
+            {item.checked !== undefined ? (
+              // A task item's box, drawn in the stroke token; done holds the check.
+              <YStack height={taskLine} justifyContent="center">
+                <YStack borderWidth={1} borderColor="stroke" borderRadius="sm" testID={item.checked ? 'task-done' : 'task-open'}>
+                  {item.checked ? <Glyph icon={Check} size={14} /> : <YStack width={14} height={14} />}
+                </YStack>
+              </YStack>
+            ) : null}
+            <ProseRun userSelect={select} flex={1} body={base}>
+              {index === 0 ? slot.lead : null}
+              <ProseRun marks={['quiet']}>
+                {item.number !== undefined ? `${item.number}. ` : item.checked !== undefined ? '' : '· '}
+              </ProseRun>
+              {item.parts}
+            </ProseRun>
+          </XStack>
+        </Indent>
+      ))}
+    </YStack>
+  );
+}
+
+function Code({ code, language, index, ...slot }: Slot & { code: string; language: string | null; index: number }) {
+  const { codeSource, onOpenCode, fences } = slot.options;
+  return (
+    <YStack marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
+      <CodeBlock
+        code={code}
+        language={language}
+        roomId={codeSource?.roomId}
+        messageId={codeSource?.messageId}
+        blockIndex={index}
+        preview={fences[index] ?? fencePreview(code)}
+        onOpen={onOpenCode}
+      />
+    </YStack>
+  );
+}
+
+function Rule(slot: Slot) {
+  return <YStack height={1} backgroundColor="stroke" marginTop="1" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} />;
+}
+
 /**
- * `↳thread` and `¶author-N` tokens in plain prose. Same discipline as the
- * other two families: never inside code, a URL, a mention or a channel
- * reference. Whether a token links is the server's answer (`ChatLinkRun`).
+ * A pipe table is machine output, so it keeps the fenced block's vocabulary —
+ * the 2px left rule, the mono body — as an aligned wrapping grid. No
+ * horizontal scroll: a table fits the tile or its cells wrap.
  */
-export function glossChatLinks(spans: MentionSpan[]): MentionSpan[] {
-  const out: MentionSpan[] = [];
-  for (const span of spans) {
-    if (span.url || span.styles.includes('code') || span.styles.includes('math') || span.mention || span.channelRef) {
-      out.push(span);
-      continue;
-    }
-    const tokens = findChatLinkTokens(span.text);
-    if (!tokens.length) {
-      out.push(span);
-      continue;
-    }
-    let last = 0;
-    for (const token of tokens) {
-      if (token.start > last) out.push({ ...span, text: span.text.slice(last, token.start) });
-      out.push({ ...span, text: token.text, chatLink: token });
-      last = token.end;
-    }
-    if (last < span.text.length) out.push({ ...span, text: span.text.slice(last) });
+function Table({ header, rows, ...slot }: Slot & { header: React.ReactNode[][]; rows: React.ReactNode[][][] }) {
+  const grid = [header, ...rows];
+  const weights = useMemo(
+    () => tableColumnWeights([header, ...rows].map((row) => row.map(nodeText))),
+    [header, rows],
+  );
+  return (
+    <YStack maxWidth="100%" paddingLeft="4" paddingVertical="1" borderLeftWidth={2} borderLeftColor="strongStroke" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
+      <YStack width="100%" minWidth={0}>
+        {grid.map((row, rowIndex) => (
+          // A hairline between rows in the machine vocabulary; the header lifts to ink.
+          <XStack
+            key={rowIndex}
+            alignItems="flex-start"
+            columnGap="2"
+            paddingVertical="1"
+            borderBottomWidth={rowIndex === grid.length - 1 ? 0 : 1}
+            borderBottomColor="stroke"
+          >
+            {Array.from({ length: weights.length }, (_, column) => (
+              <YStack key={column} minWidth={0} flex={weights[column] ?? 1}>
+                <T v="code" userSelect="text" color={rowIndex === 0 ? 'ink' : 'secondary'}>
+                  {row[column] ?? null}
+                </T>
+              </YStack>
+            ))}
+          </XStack>
+        ))}
+      </YStack>
+    </YStack>
+  );
+}
+
+const BLOCKS = new Set<unknown>([Paragraph, Heading, Quote, List, Code, Rule, Table]);
+
+/** Block kinds whose first line is a `Text` that can host the speaker handle. */
+const INLINE_HOSTS = new Set<unknown>([Paragraph, Heading, List]);
+
+/**
+ * react-native-marked's renderer contract, drawn in the transcript's own type:
+ * Tamagui stacks, `ProseRun` marks, the shared code frame. One instance draws
+ * one message body; its counters restart with it.
+ */
+class TranscriptRenderer implements RendererInterface {
+  private key = 0;
+  private fence = 0;
+
+  constructor(readonly options: RenderOptions) {}
+
+  private next(): string {
+    return String(this.key++);
   }
-  return out;
+
+  /** The marks a run takes from the constructs around it. */
+  private marks(style: TextStyle | undefined): ProseMark[] {
+    const at = (style ?? {}) as Context;
+    const marks: ProseMark[] = [];
+    if (at.mdStrong) marks.push('strong');
+    if (at.mdEm) marks.push('emphasis');
+    return marks;
+  }
+
+  private level(style: TextStyle | undefined): Level | undefined {
+    const level = (style as Context | undefined)?.mdLevel;
+    return this.options.document && level ? (level as Level) : undefined;
+  }
+
+  private linkRun(label: React.ReactNode, url: string, marks: ProseMark[], level?: Level): React.ReactNode {
+    return (
+      <ProseRun key={this.next()} accessibilityRole="link" onPress={() => this.options.onLink(url)} marks={[...marks, 'link']} level={level}>
+        {label}
+      </ProseRun>
+    );
+  }
+
+  /** One run of words. Plain prose is glossed for mentions, rooms and chat links. */
+  private run(text: string, style: TextStyle | undefined): React.ReactNode {
+    const at = (style ?? {}) as Context;
+    const marks = this.marks(style);
+    const level = this.level(style);
+    // Link labels and table cells are not addresses.
+    // A table cell is its own run, as the grid has always drawn it.
+    if (at.textAlign !== undefined) return <ProseRun key={this.next()} marks={marks}>{text}</ProseRun>;
+    if (at.mdLink) {
+      return marks.length ? <ProseRun key={this.next()} marks={marks} level={level}>{text}</ProseRun> : text;
+    }
+    const { handles, channelIndex, onMention, onChannelReference, viewerHandle } = this.options;
+    const segments = glossProse(text, handles, channelIndex);
+    const nodes = segments.map((segment) => {
+      if (segment.chatLink) {
+        return <ChatLinkRun key={this.next()} token={segment.chatLink} body={undefined} marks={marks} level={level} />;
+      }
+      if (segment.url) {
+        const id = messageLinkId(segment.url);
+        return this.linkRun(id ? <MessageLinkLabel id={id} label={segment.text} /> : segment.text, segment.url, marks, level);
+      }
+      const words = joinCommands(segment.text);
+      if (!segment.mention && !segment.channelRef) {
+        return marks.length ? <ProseRun key={this.next()} marks={marks} level={level}>{words}</ProseRun> : words;
+      }
+      // A tagged identity, and a resolved channel reference, pop in the theme's
+      // brass; a mention of the viewer is semibold brass on the highlight.
+      const viewer = segment.mention && viewerHandle !== undefined &&
+        segment.text.slice(1).normalize('NFKC').toLocaleLowerCase() === viewerHandle;
+      const onPress = segment.mention
+        ? onMention && (() => onMention(segment.text.slice(1).normalize('NFKC').toLocaleLowerCase()))
+        : onChannelReference && (() => onChannelReference(segment.channelRef!, segment.text));
+      return (
+        <ProseRun
+          key={this.next()}
+          accessibilityRole={onPress ? 'link' : undefined}
+          onPress={onPress}
+          marks={[...marks, 'brass', viewer && 'viewer']}
+          level={level}
+        >
+          {words}
+        </ProseRun>
+      );
+    });
+    return nodes.length === 1 ? nodes[0] : <React.Fragment key={this.next()}>{nodes}</React.Fragment>;
+  }
+
+  private slot(): Slot {
+    return { options: this.options };
+  }
+
+  paragraph(children: React.ReactNode[]) {
+    return <Paragraph key={this.next()} parts={children} {...this.slot()} />;
+  }
+
+  blockquote(children: React.ReactNode[]) {
+    return <Quote key={this.next()} parts={children} {...this.slot()} />;
+  }
+
+  heading(text: string | React.ReactNode[], style?: TextStyle, depth = 1) {
+    const parts = typeof text === 'string' ? [this.run(text, style)] : text;
+    return <Heading key={this.next()} parts={parts} depth={depth} {...this.slot()} />;
+  }
+
+  code(text: string, language?: string) {
+    return <Code key={this.next()} code={text} language={fenceLanguage(language)} index={this.fence++} {...this.slot()} />;
+  }
+
+  hr() {
+    return <Rule key={this.next()} {...this.slot()} />;
+  }
+
+  listItem(children: React.ReactNode[]) {
+    return <ListItem key={this.next()} parts={children} />;
+  }
+
+  list(ordered: boolean, items: React.ReactNode[], _list?: unknown, _text?: unknown, start = 1) {
+    return (
+      <List
+        key={this.next()}
+        ordered={ordered}
+        start={start}
+        items={items as ListProps['items']}
+        {...this.slot()}
+      />
+    );
+  }
+
+  escape(text: string, style?: TextStyle) {
+    return this.run(text, style);
+  }
+
+  link(children: string | React.ReactNode[], joined: string, style?: TextStyle, written?: string) {
+    const href = written ?? joined;
+    const marks = this.marks(style);
+    if (typeof children !== 'string') return this.linkRun(children, href, marks, this.level(style));
+    const id = children !== href ? messageLinkId(href) : undefined;
+    return this.linkRun(id ? <MessageLinkLabel id={id} label={children} /> : children, href, marks, this.level(style));
+  }
+
+  image(uri: string, alt?: string) {
+    return this.linkRun(alt || uri, uri, []);
+  }
+
+  linkImage(href: string, imageUrl: string, alt?: string) {
+    return this.linkRun(alt || imageUrl, href, []);
+  }
+
+  strong(children: string | React.ReactNode[], style?: TextStyle) {
+    return typeof children === 'string' ? this.run(children, style) : <React.Fragment key={this.next()}>{children}</React.Fragment>;
+  }
+
+  em(children: string | React.ReactNode[], style?: TextStyle) {
+    return this.strong(children, style);
+  }
+
+  del(children: string | React.ReactNode[], style?: TextStyle) {
+    return this.strong(children, style);
+  }
+
+  codespan(text: string, style?: TextStyle) {
+    const at = (style ?? {}) as Context;
+    const marks = this.marks(style);
+    const cell = at.textAlign !== undefined;
+    const url = at.mdLink ? null : inlineCodeUrl(text);
+    if (url) return this.linkRun(text, url, cell ? marks : [...marks, 'code']);
+    return <ProseRun key={this.next()} marks={cell ? marks : [...marks, 'code']}>{text}</ProseRun>;
+  }
+
+  br() {
+    return '\n';
+  }
+
+  text(text: string | React.ReactNode[], style?: TextStyle) {
+    if (typeof text !== 'string') return <React.Fragment key={this.next()}>{text}</React.Fragment>;
+    return this.run(text, style);
+  }
+
+  html(text: string | React.ReactNode[], style?: TextStyle) {
+    if (typeof text !== 'string') return <React.Fragment key={this.next()}>{text}</React.Fragment>;
+    if (text === TASK_DONE || text === TASK_OPEN) return <TaskMark key={this.next()} checked={text === TASK_DONE} />;
+    const options = [...text.matchAll(/<option>(.*?)<\/option>/g)].map((match) => `· ${match[1]}`);
+    if (text.trimStart().startsWith('<options>')) return options.length ? options.join('\n') : null;
+    // Raw HTML is shown as written.
+    return this.run(text.replace(/\n+$/, ''), style);
+  }
+
+  table(header: React.ReactNode[][], rows: React.ReactNode[][][]) {
+    return <Table key={this.next()} header={header} rows={rows} {...this.slot()} />;
+  }
 }
 
 type MonoMarkdownProps = {
   markdown: string;
   /**
    * The caller's own body style. Required in practice: the ledger owns every
-   * transcript text tone (`components/buzz/Ledger.tsx`), so this component no
-   * longer carries canned tones of its own.
+   * transcript text tone (`components/buzz/Ledger.tsx`).
    */
   textStyle: TextStyle;
   /** Give full-page attachments a reading rhythm without changing chat rows. */
   document?: boolean;
   /**
    * A node set as the very first inline child of the first text block — the
-   * ledger's speaker handle, so an entry reads as one log line (handle, then
-   * the words, wrapping beneath) instead of a name on its own row.
-   *
-   * It is nested *inside* the paragraph's `Text` rather than placed beside it,
-   * which is both what makes it wrap as part of the sentence and what keeps it
-   * clear of the Android bug where a `flex: 1` `Text` holding only other `Text`
-   * inside a row `View` lays out at zero height.
-   *
-   * When the first block cannot host an inline child (a fence, a rule, a table
-   * opening the message), it falls back to its own line above the content.
+   * ledger's speaker handle, so an entry reads as one log line. It nests
+   * inside the paragraph's `Text`, which also keeps it clear of the Android
+   * bug where a `flex: 1` `Text` holding only other `Text` lays out at zero
+   * height. When the first block cannot host it (a fence, a rule, a table),
+   * it takes its own line above the content.
    */
   leadingInline?: React.ReactNode;
   /** Handles backed by this event's real p-tags and current Room members. */
@@ -183,222 +581,21 @@ type MonoMarkdownProps = {
   codeSource?: { roomId: string; messageId: string };
   /** Arms the transcript return anchor before the full-page reader opens. */
   onOpenCode?: (messageId: string) => void;
-  /**
-   * The trailing characters that have only just arrived on a message (C98).
-   * They take `style` on top of the body tone so a fade lands on the new text
-   * alone; everything before them is left exactly as it was rendered a frame
-   * ago.
-   *
-   * The live draft lane is NOT a caller: it prints its words through one plain
-   * `Text` (`components/buzz/StreamingProse.tsx`), because rebuilding this
-   * block tree for every cumulative snapshot is the #1588 regression. This
-   * stays for a durable surface that wants to mark its own arriving tail.
-   *
-   * Scoped to the LAST block, which is where a stream is always writing. A
-   * fence or a table closing the message simply does not fade — better than
-   * animating a region the reader cannot see arrive.
-   */
-  tail?: { readonly length: number; readonly style: TextStyle };
   testID?: string;
 };
 
-/**
- * Flag the final `length` characters of a block's spans, splitting the span
- * they start inside. Pure, and exported for the honesty test: the marked
- * region is always a suffix, never longer than the text it is taken from.
- */
-export function markTailSpans(spans: MentionSpan[], length: number): MentionSpan[] {
-  if (length <= 0) return spans;
-  let remaining = length;
-  const out: MentionSpan[] = [];
-  for (let index = spans.length - 1; index >= 0; index -= 1) {
-    const span = spans[index]!;
-    if (remaining <= 0) {
-      out.unshift(span);
-      continue;
-    }
-    if (span.text.length <= remaining) {
-      remaining -= span.text.length;
-      out.unshift({ ...span, tail: true });
-      continue;
-    }
-    const cut = span.text.length - remaining;
-    // A link token split by the arriving tail is not whole; draw its words.
-    const { chatLink: _split, ...whole } = span;
-    out.unshift({ ...whole, text: span.text.slice(cut), tail: true, ...(span.url && { skipLinkPrefix: true }) });
-    out.unshift({ ...whole, text: span.text.slice(0, cut), ...(span.url === span.text && { skipLinkPrefix: true }) });
-    remaining = 0;
-  }
-  return out;
-}
-
-/**
- * Column flex weights for a pipe table: each column's longest cell, clamped
- * so one huge column cannot squeeze the rest into slivers. Every row hands
- * this same weight list to the same flex layout — that is what keeps the
- * column boundaries aligned across the whole table while each cell wraps
- * inside its own column.
- */
-export const TABLE_MIN_COLUMN_WEIGHT = 3;
-export const TABLE_MAX_COLUMN_WEIGHT = 48;
-
-export function tableColumnWeights(rows: string[][]): number[] {
-  const columnCount = rows.reduce((count, row) => Math.max(count, row.length), 1);
-  return Array.from({ length: columnCount }, (_, column) => {
-    let longest = 0;
-    for (const row of rows) longest = Math.max(longest, (row[column] ?? '').length);
-    return Math.min(TABLE_MAX_COLUMN_WEIGHT, Math.max(TABLE_MIN_COLUMN_WEIGHT, longest));
-  });
-}
-
-/** Block kinds whose renderer starts with a `Text` that can host the handle. */
-const INLINE_HOSTS = new Set(['text', 'header', 'list', 'numbered-list']);
-
-/**
- * A span's marks over its block's. Emphasis is a luminance step, never a
- * heavier cut: `**strong**` climbs to ink in the semibold face (a no-op on
- * agent output, already the brightest tier). Space Grotesk ships no italic, so
- * emphasis is spoken by weight in the prose family.
- */
-function spanMarks(span: MentionSpan, viewerHandle?: string): ProseMark[] {
-  const marks: ProseMark[] = [];
-  if (span.styles.includes('bold') || span.styles.includes('semibold')) marks.push('strong');
-  if (span.styles.includes('italic')) marks.push('emphasis');
-  if (span.styles.includes('code') || span.styles.includes('math')) marks.push('code');
-  if (span.url) marks.push('link');
-  // A tagged identity, and a resolved channel reference, pop in the theme's
-  // brass: the one chromatic spend in prose, never a new accent or chip.
-  if (span.mention || span.channelRef) marks.push('brass');
-  // A mention of the viewer: semibold brass on the highlight.
-  if (span.mention && viewerHandle !== undefined &&
-    span.text.slice(1).normalize('NFKC').toLocaleLowerCase() === viewerHandle) marks.push('viewer');
-  return marks;
-}
-
-function linkLabel(span: MarkdownSpan, text: string) {
-  const id = span.url && span.url !== span.text && messageLinkId(span.url);
-  return id ? <MessageLinkLabel id={id} label={text} /> : text;
-}
-
-function InlineMarkdown({
-  spans,
-  base,
-  baseMarks = [],
-  level,
-  onLink,
-  liveMentionHandles,
-  onMention,
-  channelIndex,
-  onChannelReference,
-  tail,
-}: {
-  spans: MarkdownSpan[];
-  base: StyleProp<TextStyle>;
-  /** The block's own marks (a heading's ink, a quote's secondary). */
-  baseMarks?: ProseMark[];
-  /** A document heading's level. */
-  level?: 1 | 2 | 3 | 4 | 5 | 6;
-  onLink: (url: string) => void;
-  liveMentionHandles: ReadonlySet<string>;
-  onMention?: (handle: string) => void;
-  channelIndex?: ChannelReferenceIndex;
-  onChannelReference?: (target: ChannelReferenceTarget, text: string) => void;
-  tail?: { readonly length: number; readonly style: TextStyle };
-}) {
-  // One funnel: every prose block (text, header, list items) renders its spans
-  // here, so a mention or a channel reference glosses identically wherever it
-  // is spoken.
-  const viewerHandle = useContext(ViewerMention);
-  const glossed = markTailSpans(
-    glossChatLinks(glossChannelReferences(glossMentions(spans, liveMentionHandles), channelIndex)),
-    tail?.length ?? 0,
-  );
-  return (
-    <>
-      {glossed.map((span, index) => {
-        // Unmarked words inherit their paragraph's type. A second styled Text
-        // adds a Fabric node and repeats token resolution for the same body.
-        if (span.chatLink && !span.tail) {
-          return (
-            <ChatLinkRun
-              key={`${span.text}-${index}`}
-              token={span.chatLink}
-              body={base}
-              marks={[...baseMarks, ...spanMarks(span, viewerHandle)]}
-              level={level}
-            />
-          );
-        }
-        // Join only standalone command tokens; paths, URLs, code and math stay literal.
-        const text = span.url || span.styles.includes('code') || span.styles.includes('math')
-          ? span.text
-          : span.text.replace(/(^|[\s(])\/([a-zA-Z][\w-]*)(?=$|[\s).,!?;:])/g,
-              (_, before: string, name: string) => `${before}/\u2060${name.replace(/-/g, '\u2060-\u2060')}`);
-        if (!span.styles.length && !span.url && !span.mention && !span.channelRef && !span.tail) return text;
-        return (
-          <ProseRun
-            accessibilityRole={
-              (span.mention && onMention) || (span.channelRef && onChannelReference) || span.url
-                ? 'link'
-                : undefined
-            }
-            key={`${span.text}-${index}`}
-            onPress={
-              span.mention && onMention
-                ? () => onMention(span.text.slice(1).normalize('NFKC').toLocaleLowerCase())
-                : span.channelRef && onChannelReference
-                  ? () => onChannelReference(span.channelRef!, span.text)
-                  : span.url
-                    ? () => onLink(span.url!)
-                    : undefined
-            }
-            body={base}
-            marks={[...baseMarks, ...spanMarks(span, viewerHandle)]}
-            level={level}
-            // Last, so the arriving tail's tone wins over the settled body's.
-            fade={span.tail ? tail?.style : undefined}
-          >
-            {span.skipLinkPrefix ? text : linkLabel(span, text)}
-          </ProseRun>
-        );
-      })}
-    </>
-  );
-}
-
-/**
- * Compact markdown for the Mono Hull transcript, with real hierarchy and no raw syntax.
- *
- * Memoized: this renders once per transcript row inside FlatList's renderItem,
- * which is recreated on every presence tick (room-enter and live updates) —
- * without this, every row's markdown-to-JSX tree gets rebuilt on updates
- * unrelated to that row's own text.
- *
- * The memo needs more than a shallow compare: the transcript's renderItem
- * derives `mentionHandles` with `.filter().map()` INSIDE the row builder, so
- * every presence-tick re-invocation hands down a NEW array with EQUAL
- * contents. A default shallow compare fails on that identity churn and
- * defeats the bailout for every visible row on every tick — the confirmed
- * enter-Room freeze family. The comparator below value-compares only that
- * one array prop; everything else stays a strict identity check so any real
- * change (text, style, callback, index) still re-renders.
- */
-function mentionHandlesEqual(
-  previous: readonly string[] | undefined,
-  next: readonly string[] | undefined,
-): boolean {
+function sameHandles(previous: readonly string[] | undefined, next: readonly string[] | undefined): boolean {
   if (previous === next) return true;
   if (!previous || !next || previous.length !== next.length) return false;
-  for (let index = 0; index < previous.length; index += 1) {
-    if (previous[index] !== next[index]) return false;
-  }
-  return true;
+  return previous.every((handle, index) => handle === next[index]);
 }
 
-export function monoMarkdownPropsAreEqual(
-  previous: MonoMarkdownProps,
-  next: MonoMarkdownProps,
-): boolean {
+/**
+ * Rows derive `mentionHandles` with `.filter().map()`, so an unrelated render
+ * hands down a new array with equal contents. Compare that one prop by value;
+ * every other prop by identity.
+ */
+export function monoMarkdownPropsAreEqual(previous: MonoMarkdownProps, next: MonoMarkdownProps): boolean {
   return (
     previous.markdown === next.markdown &&
     previous.textStyle === next.textStyle &&
@@ -412,57 +609,7 @@ export function monoMarkdownPropsAreEqual(
     previous.onMention === next.onMention &&
     previous.viewerHandle === next.viewerHandle &&
     previous.testID === next.testID &&
-    previous.tail?.length === next.tail?.length &&
-    previous.tail?.style === next.tail?.style &&
-    mentionHandlesEqual(previous.mentionHandles, next.mentionHandles)
-  );
-}
-
-function markdownTableCellText(cell: MarkdownSpan[]): string {
-  return cell.map((span) => span.text).join('');
-}
-
-/**
- * A pipe table is machine output, so it keeps the fenced block's vocabulary —
- * the 2px left rule, the mono body — but renders as an aligned wrapping grid
- * instead of the flattened `  |  ` join whose rows ran off the tile's right
- * edge. One flex weight per column (its longest cell, clamped), shared by
- * every row: column boundaries align across the whole table and a long cell
- * wraps inside its column. No horizontal scroll — a table fits the tile or
- * its cells wrap.
- */
-function MarkdownTable({ headers, rows, onLink }: { headers: MarkdownSpan[][]; rows: MarkdownSpan[][][]; onLink: (url: string) => void }) {
-  const grid = [headers, ...rows];
-  const weights = useMemo(() => tableColumnWeights(grid.map((row) => row.map(markdownTableCellText))), [headers, rows]);
-  return (
-    <YStack width="100%" minWidth={0}>
-      {grid.map((row, rowIndex) => (
-        // A hairline between rows in the machine vocabulary; the header lifts to ink.
-        <XStack
-          key={rowIndex}
-          alignItems="flex-start"
-          columnGap="2"
-          paddingVertical="1"
-          borderBottomWidth={rowIndex === grid.length - 1 ? 0 : 1}
-          borderBottomColor="stroke"
-        >
-          {Array.from({ length: weights.length }, (_, column) => (
-            <YStack key={column} minWidth={0} flex={weights[column] ?? 1}>
-              <T v="code" userSelect="text" color={rowIndex === 0 ? 'ink' : 'secondary'}>
-                {(row[column] ?? []).map((span, spanIndex) => (
-                  <ProseRun
-                    key={spanIndex}
-                    accessibilityRole={span.url ? 'link' : undefined}
-                    onPress={span.url ? () => onLink(span.url!) : undefined}
-                    marks={[span.styles.includes('bold') && 'strong', span.styles.includes('italic') && 'emphasis', Boolean(span.url) && 'link']}
-                  >{linkLabel(span, span.text)}</ProseRun>
-                ))}
-              </T>
-            </YStack>
-          ))}
-        </XStack>
-      ))}
-    </YStack>
+    sameHandles(previous.mentionHandles, next.mentionHandles)
   );
 }
 
@@ -481,223 +628,27 @@ function lineHeightOf(style: unknown, fallback: number): number {
   return fallback;
 }
 
-const MATH_RELATION_OPS = new Set([
-  '=', '<', '>', '≤', '≥', '≠', '≈', '≡', '∼', '≃', '≅', '∝', '≪', '≫',
-  '→', '←', '↔', '⇒', '⇐', '⇔', '↦',
-]);
-
-type MathRowSegment =
-  | { kind: 'frac'; num: MathNode[]; den: MathNode[] }
-  | { kind: 'op'; value: string }
-  | { kind: 'run'; nodes: MathNode[] };
-
-type MathTextChunk = { text: string; tone: 'text' | 'bold' | 'var' | 'op' };
-
-function isSplitOperator(nodes: MathNode[], index: number): boolean {
-  const node = nodes[index];
-  if (!node || node.type !== 'symbol' || node.kind !== 'op') return false;
-  const prev = index > 0 ? nodes[index - 1] : undefined;
-  const next = index + 1 < nodes.length ? nodes[index + 1] : undefined;
-  if (!prev || !next) return false;
-  if (prev.type === 'symbol' && prev.kind === 'op') return false;
-  if (MATH_RELATION_OPS.has(node.value)) return true;
-  return prev.type === 'frac' || next.type === 'frac';
-}
-
-function splitMathRowSegments(nodes: MathNode[]): MathRowSegment[] {
-  const segments: MathRowSegment[] = [];
-  let current: MathNode[] = [];
-  const flush = () => {
-    if (current.length > 0) {
-      segments.push({ kind: 'run', nodes: current });
-      current = [];
-    }
-  };
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]!;
-    if (node.type === 'frac') {
-      flush();
-      segments.push({ kind: 'frac', num: node.num, den: node.den });
-    } else if (isSplitOperator(nodes, i)) {
-      flush();
-      segments.push({ kind: 'op', value: (node as { value: string }).value });
-    } else {
-      current.push(node);
-    }
+function openLink(url: string) {
+  if (messageLinkId(url)) {
+    void openMessageLink(url).catch(async () => {
+      const { Modal } = await import('@/modal/ModalManager');
+      Modal.alert('Message not available', 'This message could not be opened. Check your access and try again.');
+    });
+    return;
   }
-  flush();
-  return segments;
-}
-
-function buildMathTextChunks(nodes: MathNode[]): MathTextChunk[] {
-  const chunks: MathTextChunk[] = [];
-  const push = (text: string, tone: MathTextChunk['tone']) => {
-    if (!text) return;
-    const last = chunks[chunks.length - 1];
-    if (last && last.tone === tone) {
-      last.text += text;
-    } else {
-      chunks.push({ text, tone });
-    }
-  };
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]!;
-    const prev = i > 0 ? nodes[i - 1] : undefined;
-    const next = i + 1 < nodes.length ? nodes[i + 1] : undefined;
-    const lastChar = chunks.length > 0 ? chunks[chunks.length - 1]!.text.slice(-1) : '';
-    const prevIsOpen = prev?.type === 'symbol' && prev.kind === 'punct' && (prev.value === '(' || prev.value === '[' || prev.value === '{');
-    const nextIsClose = next?.type === 'symbol' && next.kind === 'punct' && (next.value === ')' || next.value === ']' || next.value === '}' || next.value === ',' || next.value === ';');
-
-    if (node.type === 'symbol' && node.kind === 'op') {
-      const unary = (node.value === '−' || node.value === '+' || node.value === '±') && (!prev || prevIsOpen || (prev.type === 'symbol' && prev.kind === 'op'));
-      const trailingTimes = node.value === '×' && !next;
-      if (unary || trailingTimes) {
-        push(node.value, 'op');
-      } else {
-        const leading = chunks.length > 0 && lastChar !== ' ' ? ' ' : '';
-        const trailing = next && !nextIsClose ? ' ' : '';
-        push(`${leading}${node.value}${trailing}`, 'op');
-      }
-      continue;
-    }
-
-    if (node.type === 'symbol' && node.kind === 'func') {
-      const leading = chunks.length > 0 && lastChar !== ' ' && !prevIsOpen ? ' ' : '';
-      const nextIsOpen = next?.type === 'symbol' && next.kind === 'punct' && (next.value === '(' || next.value === '[');
-      const nextIsOp = next?.type === 'symbol' && next.kind === 'op';
-      const trailing = next && !nextIsOpen && !nextIsClose && !nextIsOp ? ' ' : '';
-      push(`${leading}${node.value}${trailing}`, 'var');
-      continue;
-    }
-
-    if (node.type === 'symbol' && node.kind === 'punct') {
-      const trailing = (node.value === ',' || node.value === ';') && next ? ' ' : '';
-      const tone = prev?.type === 'text' || prev?.type === 'symbol' && prev.kind === 'num' ? 'text' : 'var';
-      push(`${node.value}${trailing}`, tone);
-      continue;
-    }
-
-    if (chunks.length > 0 && lastChar !== ' ' && !prevIsOpen && (node.type === 'text' || prev?.type === 'text')) {
-      push(' ', 'text');
-    }
-
-    if (node.type === 'text') {
-      push(node.value, node.bold ? 'bold' : 'text');
-    } else if (node.type === 'symbol' && node.kind === 'num') {
-      push(node.value, 'text');
-    } else {
-      push(formatMathNodesInline([node], true), 'var');
-    }
+  const href = beelineUrlHref(url);
+  if (href) {
+    void import('expo-router').then(({ router }) => router.navigate(href)).catch(() => undefined);
+    return;
   }
-
-  return chunks;
-}
-
-function MathInlineRun({
-  nodes,
-  userSelect,
-  center = false,
-}: {
-  nodes: MathNode[];
-  userSelect: 'none' | 'text';
-  center?: boolean;
-}) {
-  const chunks = useMemo(() => buildMathTextChunks(nodes), [nodes]);
-  if (chunks.length === 0) return null;
-  const align = center ? 'center' : undefined;
-  if (chunks.length === 1) {
-    const only = chunks[0]!;
-    const variant = only.tone === 'bold' ? 'heading' : only.tone === 'text' ? 'body' : 'code';
-    return (
-      <T v={variant} color={only.tone === 'op' ? 'secondary' : 'ink'} textAlign={align} userSelect={userSelect}>
-        {only.text}
-      </T>
-    );
-  }
-  const hasProse = chunks.some((chunk) => chunk.tone === 'text' || chunk.tone === 'bold');
-  return (
-    <T v={hasProse ? 'body' : 'code'} color="ink" textAlign={align} userSelect={userSelect}>
-      {chunks.map((chunk, chunkIndex) => {
-        if (chunk.tone === 'op') {
-          return <T key={chunkIndex} v="code" color="secondary">{chunk.text}</T>;
-        }
-        if (chunk.tone === 'bold') {
-          return <T key={chunkIndex} v="heading" color="ink">{chunk.text}</T>;
-        }
-        if (chunk.tone === 'var') {
-          return <T key={chunkIndex} v="code" color="ink">{chunk.text}</T>;
-        }
-        return chunk.text;
-      })}
-    </T>
-  );
+  if (/^https?:\/\//i.test(url)) void openExternalUrl(url).catch(() => undefined);
 }
 
 /**
- * Display math block (`\[ ... \]` or `$$ ... $$`) rendered purely with
- * Tamagui stacks and grammar type styles: stacked fractions over a 1px
- * `secondary` divider bar, unwrapped `\text{...}`, Unicode symbols, and a
- * quiet monospace fallback for exotic LaTeX.
+ * Compact markdown for the transcript: react-native-marked's parser with a
+ * renderer in the transcript's own type. LaTeX is not typeset; it reads as
+ * the text that was written.
  */
-function MathBlock({ content, userSelect }: { content: string; userSelect: 'none' | 'text' }) {
-  const parsed = useMemo(() => parseMath(content), [content]);
-  if (parsed.kind === 'fallback') {
-    return (
-      <T v="code" color="secondary" userSelect={userSelect} testID="math-fallback">
-        {parsed.text}
-      </T>
-    );
-  }
-  const segments = splitMathRowSegments(parsed.nodes);
-  return (
-    <XStack flexWrap="wrap" alignItems="center" rowGap="2" columnGap="2" maxWidth="100%" minWidth={0}>
-      {segments.map((segment, segIndex) => {
-        if (segment.kind === 'frac') {
-          return (
-            <YStack
-              key={segIndex}
-              alignItems="center"
-              justifyContent="center"
-              maxWidth="100%"
-              minWidth={0}
-              testID="math-fraction"
-            >
-              <XStack
-                alignItems="center"
-                justifyContent="center"
-                flexWrap="wrap"
-                paddingHorizontal="2"
-                paddingBottom="1"
-              >
-                <MathInlineRun nodes={segment.num} userSelect={userSelect} center />
-              </XStack>
-              <YStack alignSelf="stretch" height={1} backgroundColor="secondary" testID="math-fraction-bar" />
-              <XStack
-                alignItems="center"
-                justifyContent="center"
-                flexWrap="wrap"
-                paddingHorizontal="2"
-                paddingTop="1"
-              >
-                <MathInlineRun nodes={segment.den} userSelect={userSelect} center />
-              </XStack>
-            </YStack>
-          );
-        }
-        if (segment.kind === 'op') {
-          return (
-            <T key={segIndex} v="code" color="secondary" userSelect={userSelect}>
-              {segment.value}
-            </T>
-          );
-        }
-        return <MathInlineRun key={segIndex} nodes={segment.nodes} userSelect={userSelect} />;
-      })}
-    </XStack>
-  );
-}
-
 export const MonoMarkdown = React.memo(function MonoMarkdown({
   markdown,
   textStyle,
@@ -710,225 +661,65 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   onChannelReference,
   codeSource,
   onOpenCode,
-  tail,
   testID,
 }: MonoMarkdownProps) {
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const { blocks, fences } = useMarkdownBody(markdown, document);
+  const { tokens, fences } = useMarkdownBody(markdown, document);
   // Android starts native text selection under a long-pressed link as well as
-  // the link's preview. The row's long press already owns selection there
-  // (the message menu's Select), so prose holding a link is not selectable.
-  // Tamagui reads an absent userSelect as selectable, so say 'none'.
-  const proseSelect = Platform.OS === 'android' && findChatLinkTokens(markdown).length ? 'none' : 'text';
-  const liveMentionHandles = useMemo(
-    () =>
-      new Set((mentionHandles ?? []).map((handle) => handle.normalize('NFKC').toLocaleLowerCase())),
+  // the link's preview. The row's long press already owns selection there, so
+  // prose holding a link is not selectable. Tamagui reads an absent userSelect
+  // as selectable, so say 'none'.
+  const select = Platform.OS === 'android' && findChatLinkTokens(markdown).length ? 'none' : 'text';
+  const handles = useMemo(
+    () => new Set((mentionHandles ?? []).map((handle) => handle.normalize('NFKC').toLocaleLowerCase())),
     [mentionHandles],
   );
-  const base = textStyle;
-  const taskLine = lineHeightOf(base, bodyLine);
-  const onLink = useCallback((url: string) => {
-    if (messageLinkId(url)) {
-      void openMessageLink(url).catch(async () => {
-        const { Modal } = await import('@/modal/ModalManager');
-        Modal.alert('Message not available', 'This message could not be opened. Check your access and try again.');
-      });
-      return;
-    }
-    const href = beelineUrlHref(url);
-    if (href) {
-      void import('expo-router').then(({ router }) => router.navigate(href)).catch(() => undefined);
-      return;
-    }
-    if (/^https?:\/\//i.test(url)) void openExternalUrl(url).catch(() => undefined);
-  }, []);
-  const first = blocks[0];
-  const inlineHosted =
-    Boolean(leadingInline) &&
-    Boolean(first) &&
-    INLINE_HOSTS.has(first.type) &&
-    !('items' in first && first.items.length === 0);
+  const viewer = viewerHandle?.replace(/^@/, '').normalize('NFKC').toLocaleLowerCase();
+  const onLink = useCallback(openLink, []);
+  const taskLine = lineHeightOf(textStyle, bodyLine);
+  const roomId = codeSource?.roomId;
+  const messageId = codeSource?.messageId;
+  const blocks = useMemo(() => {
+    const renderer = new TranscriptRenderer({
+      base: textStyle,
+      document,
+      select,
+      taskLine,
+      handles,
+      viewerHandle: viewer,
+      onLink,
+      onMention,
+      channelIndex,
+      onChannelReference,
+      codeSource: roomId && messageId ? { roomId, messageId } : undefined,
+      onOpenCode,
+      fences,
+    });
+    const slot: Slot = { options: renderer.options };
+    // Inline runs outside any block (raw HTML at the top) become paragraphs.
+    return new Parser({ styles: MARKERS, renderer }).parse(tokens).map((node, index) =>
+      React.isValidElement(node) && BLOCKS.has(node.type)
+        ? node
+        : <Paragraph key={`inline-${index}`} parts={[node]} {...slot} />,
+    );
+  }, [tokens, fences, textStyle, document, select, taskLine, handles, viewer, onLink, onMention, channelIndex, onChannelReference, roomId, messageId, onOpenCode]);
 
-  const viewerMention = viewerHandle?.replace(/^@/, '').normalize('NFKC').toLocaleLowerCase();
+  const hosted = Boolean(leadingInline) && blocks.length > 0 && INLINE_HOSTS.has(blocks[0]!.type);
   return (
-    <ViewerMention.Provider value={viewerMention}>
     <YStack width="100%" minWidth={0} testID={testID}>
-      {leadingInline && !inlineHosted ? (
-        <ProseRun userSelect={proseSelect} marginBottom="2" body={base}>
+      {leadingInline && !hosted ? (
+        <ProseRun userSelect={select} marginBottom="2" body={textStyle}>
           {leadingInline}
         </ProseRun>
       ) : null}
       {/* Blocks sit 8 apart; full-page attachments read at 16. */}
-      {blocks.map((block, index) => {
-        const last = index === blocks.length - 1;
-        const lead = inlineHosted && index === 0 ? leadingInline : null;
-        // The stream is always writing at the end of the message.
-        const trail = last ? tail : undefined;
-
-        if (block.type === 'text') {
-          return (
-            <ProseRun key={index} userSelect={proseSelect} marginBottom={last ? 0 : document ? '4' : '2'} body={base}>
-              {lead}
-              <InlineMarkdown
-                spans={block.content}
-                base={base}
-                onLink={onLink}
-                liveMentionHandles={liveMentionHandles}
-                onMention={onMention}
-                channelIndex={channelIndex}
-                onChannelReference={onChannelReference}
-                tail={trail}
-              />
-            </ProseRun>
-          );
-        }
-        if (block.type === 'header') {
-          // A heading gets air rather than mass, in ink; a document heading takes its level's type style.
-          const level = document ? (Math.min(6, Math.max(1, block.level)) as 1 | 2 | 3 | 4 | 5 | 6) : undefined;
-          return (
-            <ProseRun
-              key={index}
-              userSelect={proseSelect}
-              marginTop={document ? (index === 0 ? 0 : '4') : '1'}
-              marginBottom={document || !last ? '2' : 0}
-              body={base}
-              marks={['strong']}
-              level={level}
-            >
-              {lead}
-              <InlineMarkdown
-                spans={block.content}
-                base={base}
-                baseMarks={['strong']}
-                level={level}
-                onLink={onLink}
-                liveMentionHandles={liveMentionHandles}
-                onMention={onMention}
-                channelIndex={channelIndex}
-                onChannelReference={onChannelReference}
-                tail={trail}
-              />
-            </ProseRun>
-          );
-        }
-        if (block.type === 'quote') {
-          return (
-            <YStack key={index} borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={last ? 0 : document ? '4' : '2'}>
-              <ProseRun userSelect={proseSelect} body={base} marks={['quiet']}>
-                <InlineMarkdown spans={block.content} base={base} baseMarks={['quiet']} onLink={onLink} liveMentionHandles={liveMentionHandles} onMention={onMention} channelIndex={channelIndex} onChannelReference={onChannelReference} tail={trail} />
-              </ProseRun>
-            </YStack>
-          );
-        }
-        if (block.type === 'list' || block.type === 'numbered-list') {
-          return (
-            <YStack key={index} width="100%" gap={document ? '2' : '1'} marginBottom={last ? 0 : document ? '4' : '2'}>
-              {block.items.map((item, itemIndex) => (
-                <Indent key={itemIndex} depth={item.depth}>
-                  <XStack gap="2" alignItems="flex-start">
-                    {'checked' in item && item.checked !== undefined ? (
-                      // A task item's box, drawn in the stroke token; done holds the check.
-                      <YStack height={taskLine} justifyContent="center">
-                        <YStack borderWidth={1} borderColor="stroke" borderRadius="sm" testID={item.checked ? 'task-done' : 'task-open'}>
-                          {item.checked ? <Glyph icon={Check} size={14} /> : <YStack width={14} height={14} />}
-                        </YStack>
-                      </YStack>
-                    ) : null}
-                  <ProseRun
-                    userSelect={proseSelect}
-                    flex={1}
-                    body={base}
-                  >
-                    {itemIndex === 0 ? lead : null}
-                    <ProseRun marks={['quiet']}>
-                      {'number' in item ? `${item.number}. ` : 'checked' in item ? '' : '· '}
-                    </ProseRun>
-                    <InlineMarkdown
-                      spans={item.spans}
-                      base={base}
-                      onLink={onLink}
-                      liveMentionHandles={liveMentionHandles}
-                      onMention={onMention}
-                      channelIndex={channelIndex}
-                      onChannelReference={onChannelReference}
-                      tail={itemIndex === block.items.length - 1 ? trail : undefined}
-                    />
-                  </ProseRun>
-                  </XStack>
-                </Indent>
-              ))}
-            </YStack>
-          );
-        }
-        if (block.type === 'code-block' || block.type === 'mermaid') {
-          const code = block.content;
-          const language = 'language' in block ? (block.language ?? null) : null;
-          const fence = fences[index]!;
-          return (
-            <YStack key={index} marginBottom={last ? 0 : document ? '4' : '2'}>
-              <CodeBlock
-                code={code}
-                language={language}
-                roomId={codeSource?.roomId}
-                messageId={codeSource?.messageId}
-                blockIndex={fence.index}
-                preview={fence.preview}
-                onOpen={onOpenCode}
-              />
-            </YStack>
-          );
-        }
-        if (block.type === 'horizontal-rule') {
-          return <YStack key={index} height={1} backgroundColor="stroke" marginTop="1" marginBottom={last ? 0 : document ? '4' : '2'} />;
-        }
-        if (block.type === 'table') {
-          // Tables share the 2px left-rule vocabulary; fenced code owns its frame in CodeBlock.tsx.
-          return (
-            <YStack key={index} maxWidth="100%" paddingLeft="4" paddingVertical="1" borderLeftWidth={2} borderLeftColor="strongStroke" marginBottom={last ? 0 : document ? '4' : '2'}>
-              <MarkdownTable headers={block.headers} rows={block.rows} onLink={onLink} />
-            </YStack>
-          );
-        }
-        if (block.type === 'math-block') {
-          return (
-            <YStack
-              key={index}
-              maxWidth="100%"
-              minWidth={0}
-              paddingLeft="4"
-              paddingVertical="2"
-              borderLeftWidth={2}
-              borderLeftColor="strongStroke"
-              marginBottom={last ? 0 : document ? '4' : '2'}
-              testID="math-block"
-            >
-              <MathBlock content={block.content} userSelect={proseSelect} />
-            </YStack>
-          );
-        }
-        if (block.type === 'options') {
-          return (
-            <ProseRun key={index} userSelect={proseSelect} marginBottom={last ? 0 : document ? '4' : '2'} body={base}>
-              {block.items.map((item) => `· ${item}`).join('\n')}
-            </ProseRun>
-          );
-        }
-        if (block.type === 'image') {
-          return (
-            <ProseRun
-              key={index}
-              marginBottom={last ? 0 : document ? '4' : '2'}
-              body={base}
-              marks={['link']}
-              onPress={() => onLink(block.url)}
-            >
-              {block.alt || block.url}
-            </ProseRun>
-          );
-        }
-        return null;
-      })}
+      {blocks.map((block, index) =>
+        React.cloneElement(block as React.ReactElement<Partial<Slot>>, {
+          first: index === 0,
+          last: index === blocks.length - 1,
+          lead: hosted && index === 0 ? leadingInline : undefined,
+        }),
+      )}
     </YStack>
-    </ViewerMention.Provider>
   );
 }, monoMarkdownPropsAreEqual);

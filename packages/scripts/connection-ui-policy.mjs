@@ -42,9 +42,16 @@ export function scanConnectionUi(source, file) {
     }
     return false;
   }
+  function enclosingFunction(node) {
+    for (let p = node.parent; p; p = p.parent) if (ts.isFunctionDeclaration(p)) return p.name?.text;
+    return undefined;
+  }
   function domainContext(node) {
     for (let p = node.parent; p; p = p.parent) {
       if ((ts.isJsxOpeningElement(p) || ts.isJsxSelfClosingElement(p)) && p.tagName.getText(ast) === 'AgentApprovalCard' && /^Connection failed\. Retry to continue\.$/.test(text(node))) return true;
+      // The same connector outcome as the footer note of the connector card's model.
+      if (ts.isPropertyAssignment(p) && p.name.getText(ast) === 'footerNote' && /^Connection failed\. Retry to continue\.$/.test(text(node)) &&
+          file === 'app/(app)/beeline/chat/message-card-models.tsx' && enclosingFunction(p) === 'connectorOfferCard') return true;
       if (file.endsWith('.mock.ts') && ts.isPropertyAssignment(p) && p.name.getText(ast) === 'output') return true;
     }
     return false;
