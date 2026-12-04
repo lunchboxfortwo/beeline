@@ -107,8 +107,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     };
     pendingFlash.current = flash ? flashIfVisible : null;
     if (initial && Platform.OS !== 'web' && list.getLayout?.(bodyIndex) &&
-        list.computeVisibleIndices().startIndex === head && visible()) {
-      // The first paint already landed at initialScrollIndex.
+        list.computeVisibleIndices().startIndex <= head && visible()) {
+      // Near the tail, FlashList can clamp the offset and still show both parts of the target row.
       jumpingRef.current = false;
       flashIfVisible();
       return;

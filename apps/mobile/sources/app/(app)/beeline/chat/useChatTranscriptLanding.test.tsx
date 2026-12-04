@@ -183,11 +183,11 @@ it('keeps the notification target when the transcript changes before the list lo
   }
 });
 
-it('flashes the target on the first paint when the list has already opened at it', async () => {
+it('flashes on the first paint when a clamped initial scroll already shows the target', async () => {
   const rows = ['m1', 'm2', 'm3'].map(id => ({ id, text: id, timestamp: 1, isUser: false }));
   const flash = vi.fn();
   const list = {
-    ...fakeList({ startIndex: 2, endIndex: 5 }),
+    ...fakeList({ startIndex: 0, endIndex: 5 }),
     getLayout: () => ({ x: 0, y: 525, width: 390, height: 80 }),
     getFirstItemOffset: () => 0,
     getAbsoluteLastScrollOffset: () => 500,

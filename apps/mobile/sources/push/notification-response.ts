@@ -192,6 +192,22 @@ export type NotificationResponseRouting = {
   log?: (message: string) => void;
 };
 
+function prefetchNotificationRoom(
+  target: BuzzNotificationTarget,
+  responseId: string | undefined,
+  prefetch: NotificationResponseRouting['prefetchRoom'],
+  log?: (message: string) => void,
+): void {
+  if (!responseId || !prefetch || target.target === 'workspace' || !target.workspaceId) return;
+  try {
+    const messageId = target.messageId ?? target.eventId;
+    if (messageId) prefetch(responseId, target.channelId, messageId);
+    else prefetch(responseId, target.channelId);
+  } catch (error) {
+    log?.(`Could not prefetch pushed Room: ${String(error)}`);
+  }
+}
+
 function stringifyNotificationPayload(value: unknown): string {
   try {
     const serialized = JSON.stringify(value, null, 2);
@@ -253,16 +269,7 @@ export async function routeBuzzNotificationResponse(
       // Claim the destination before any startup wait. The deck's local
       // restoration must not send an onboarding/invite replace over this tap.
       routing.suppressPendingInitialLanding();
-      if (responseId && buzzTarget.target === 'message' && buzzTarget.workspaceId &&
-          buzzTarget.roomId === buzzTarget.channelId && !buzzTarget.cornerId) {
-        try {
-          const messageId = buzzTarget.messageId ?? buzzTarget.eventId;
-          if (messageId) routing.prefetchRoom?.(responseId, buzzTarget.channelId, messageId);
-          else routing.prefetchRoom?.(responseId, buzzTarget.channelId);
-        } catch (error) {
-          log(`Could not prefetch pushed Room: ${String(error)}`);
-        }
-      }
+      prefetchNotificationRoom(buzzTarget, responseId, routing.prefetchRoom, log);
       await routing.waitForRootReady?.();
       navigateToBuzzTargetFromNotification(routing.navigator, buzzTarget, responseId!);
       // The payload names the destination. Workspace persistence and legacy
@@ -295,6 +302,7 @@ export async function initialNotificationPath(
   path: string,
   entries: Pick<NotificationResponseEntries, 'getLastResponse' | 'consumedResponses'> & {
     defaultActionIdentifier: string;
+    prefetchRoom?: NotificationResponseRouting['prefetchRoom'];
   },
 ): Promise<string> {
   if (path !== '' && path !== '/') {
@@ -312,6 +320,7 @@ export async function initialNotificationPath(
     const target = getTappedNotificationTarget(response);
     const id = getNotificationResponseId(response);
     if (!target || !id || await entries.consumedResponses?.has(id)) return path;
+    prefetchNotificationRoom(target, id, entries.prefetchRoom);
     const route = notificationStackRoutes(target, id).at(-1)!;
     const { channelId, ...params } = route.params;
     const destination = route.name === 'beeline/channels'

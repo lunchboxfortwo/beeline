@@ -87,11 +87,17 @@ it('opens the exact APNs message from the native trigger on cold and warm taps',
     actionIdentifier: defaultAction,
     notification: { request: { identifier: 'ios-native', content: { data: null }, trigger: { type: 'push', payload } } },
   };
-  const path = await initialNotificationPath('/', { getLastResponse: async () => response, defaultActionIdentifier: defaultAction });
+  const prefetchRoom = vi.fn();
+  const path = await initialNotificationPath('/', {
+    getLastResponse: async () => response,
+    defaultActionIdentifier: defaultAction,
+    prefetchRoom,
+  });
   const url = new URL(path, 'https://web.usebeeline.app');
   expect(url.pathname).toBe('/beeline/chat/room');
   expect(url.searchParams.get('notificationMessageId')).toBe(messageId);
   expect(url.searchParams.get('notificationResponseId')).toBe('ios-delivery');
+  expect(prefetchRoom).toHaveBeenCalledExactlyOnceWith('ios-delivery', 'room', messageId);
 
   const openStack = vi.fn();
   await routeBuzzNotificationResponse(response, {

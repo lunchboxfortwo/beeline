@@ -24,11 +24,13 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
 vi.mock('expo-notifications', () => ({
   DEFAULT_ACTION_IDENTIFIER: 'default', getLastNotificationResponseAsync: async () => state.response,
 }));
+vi.mock('@/push/push-room-prefetch', () => ({ prefetchPushRoom: vi.fn() }));
 
 import { durablePage, restoreLastPage } from './last-page';
 import { finishRestoredRoom, observeRestoredPage } from './restored-page';
 import { useRememberLastPage } from './use-remember-last-page';
 import { redirectSystemPath } from '@/app/+native-intent';
+import { prefetchPushRoom } from '@/push/push-room-prefetch';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 function NavigationObserver() { useRememberLastPage(); return null; }
@@ -62,6 +64,7 @@ it('lets notification taps and explicit deep links outrank the saved page', asyn
   const pushed = await redirectSystemPath({ path: '/', initial: true });
   expect(pushed).toContain('/beeline/chat/pushed?');
   expect(pushed).toContain('notificationMessageId=');
+  expect(prefetchPushRoom).toHaveBeenCalledWith(expect.any(String), 'pushed', 'a'.repeat(64));
   expect(finishRestoredRoom('saved', false)).toBe(false);
   const link = 'beeline://beeline/chat/linked?communityId=w';
   expect(await redirectSystemPath({ path: link, initial: true })).toBe(link);
