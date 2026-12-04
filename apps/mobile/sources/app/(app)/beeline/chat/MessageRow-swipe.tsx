@@ -1,54 +1,16 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
-import type { MessageSendState } from '@/buzz/message-outbox';
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
-import { Platform, View } from 'react-native';
-import { XStack, YStack } from 'tamagui';
+import { Platform, type View } from 'react-native';
+import { XStack, YStack, type TamaguiElement } from 'tamagui';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
-import { MESSAGE_REACTION_EMOJIS, type AttachmentReference, type MessageReactionEmoji } from '@beeline/api-contract/phone';
-import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
-import type { ChannelReferenceIndex, ChannelReferenceTarget } from '@/buzz/channel-reference';
-import { type MessageReplyDisplayTarget } from '@/buzz/message-reply';
-import { currentViewerConversation, subscribeViewerConversation, viewerContextLabel } from '@/buzz/viewer-conversation';
-import { type ConnectorReceipt } from '@/buzz/connector-receipt';
-import { formatAttachmentSize } from '@/buzz/chat-attachment';
-import { TranscriptReference } from '@/components/buzz/TranscriptReference';
-import { openComputerSessionViewer } from '@/components/buzz/ComputerSession';
-import { openArtifactViewer } from '@/components/buzz/ArtifactCard';
 import { ContentTarget } from '@/components/buzz/IndexRow';
-import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { FileRow } from '@/ui/screens/transcript/FileRow';
+import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { CornerDownRight, CornerUpLeft } from 'lucide-react-native';
 import { EmojiGlyph, Glyph, RingOutset, T } from '@/ui/grammar';
-
-/**
- * Attachment bytes are kept for 24 hours (`apps/server/src/media-ttl.ts`); the
- * message that carried them is kept forever. Past the window the server marks
- * the attachment `expired`, and the row says so in the same metrics as a live
- * one — the name, type and size the message still holds, inscribed rather than
- * framed. Nothing is fetched and nothing opens: there is no longer a file
- * behind the link, and a broken thumbnail or a spinner would say otherwise.
- * Every live file renders the artifact card instead, so a posted file has one
- * shape from send through every later refresh.
- */
-export function ExpiredAttachmentRow({ attachment }: { attachment: AttachmentReference }) {
-  const metadata = `${attachment.mimeType.toUpperCase()} · ${formatAttachmentSize(attachment.size)}`;
-  return (
-    <YStack
-      accessibilityLabel={`Expired attachment ${attachment.name}`}
-      minWidth={0}
-      width="100%"
-      marginTop="2"
-      testID={`chat-attachment-expired-${attachment.name}`}
-    >
-      <FileRow name={attachment.name} meta={`EXPIRED · ${metadata}`} opens={false} quiet />
-    </YStack>
-  );
-}
-
 
 /** How far a swipe travels before it commits; the panel the swipe reveals. */
 const SWIPE_ACTION_WIDTH = 78;
@@ -67,24 +29,35 @@ function SwipeAction({ side, icon, label, accessibilityLabel, top, testID }: {
   top: number | null; testID: string;
 }) {
   return (
-    <XStack
+    <YStack
       accessibilityLabel={accessibilityLabel}
       paddingHorizontal="3"
-      paddingTop={top ?? undefined}
       marginBottom="2"
-      gap="1"
-      alignItems={top === null ? 'center' : 'flex-start'}
-      justifyContent="center"
+      justifyContent={top === null ? 'center' : 'flex-start'}
       backgroundColor="raised"
       borderColor="stroke"
       borderLeftWidth={side === 'right' ? 1 : 0}
       borderRightWidth={side === 'left' ? 1 : 0}
       testID={testID}
     >
-      <Glyph icon={icon} size={16} accent />
-      <T v="meta" color="secondary" numberOfLines={1}>{label}</T>
-    </XStack>
+      {top === null ? null : <YStack height={top} testID={`${testID}-offset`} />}
+      <XStack gap="1" alignItems="center">
+        <Glyph icon={icon} size={16} accent />
+        <T v="meta" color="secondary" numberOfLines={1}>{label}</T>
+      </XStack>
+    </YStack>
   );
+}
+
+/** The row's top on the page and its height: a native view measures; a web element reports its box. */
+function measureRow(node: TamaguiElement | null, done: (pageY: number, height: number) => void) {
+  const row = node as unknown as Partial<View> & Partial<HTMLElement> | null;
+  if (row?.measure) {
+    row.measure((_x, _y, _width, height, _pageX, pageY) => done(pageY, height));
+  } else if (row?.getBoundingClientRect) {
+    const box = row.getBoundingClientRect();
+    done(box.top + window.scrollY, box.height);
+  }
 }
 
 /**
@@ -148,14 +121,14 @@ function SwipeToReplyLine({
   const part = useContext(TranscriptRowPartContext);
   const overlayActions = web && isDesktop && part === 'body';
   const swipeableRef = useRef<SwipeableMethods | null>(null);
-  const swipeRowRef = useRef<View>(null);
+  const swipeRowRef = useRef<TamaguiElement>(null);
   const touchPageY = useRef(0);
   const [swipeShown, setSwipeShown] = useTranscriptRowState(false);
   const [swipeActionTop, setSwipeActionTop] = useTranscriptRowState<number | null>(null);
   const showSwipe = useCallback(() => {
     setSwipeShown(true);
     const fingerY = touchPageY.current;
-    swipeRowRef.current?.measure((_x, _y, _width, height, _pageX, pageY) => {
+    measureRow(swipeRowRef.current, (pageY, height) => {
       setSwipeActionTop(height > TALL_SWIPE_ROW
         ? Math.max(0, Math.min(fingerY - pageY - SWIPE_ACTION_HALF_HEIGHT, height - 2 * SWIPE_ACTION_HALF_HEIGHT))
         : null);
@@ -354,7 +327,7 @@ function SwipeToReplyLine({
   // copy column never moves and the whole tile, ring included, stays visible.
   return (
     <RingOutset>
-      <View ref={swipeRowRef} onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}>
+      <YStack ref={swipeRowRef} onTouchStart={(event) => { touchPageY.current = event.nativeEvent.pageY; }}>
         <ReanimatedSwipeable
           ref={swipeableRef}
           dragOffsetFromLeftEdge={10}
@@ -362,7 +335,6 @@ function SwipeToReplyLine({
           friction={1.35}
           overshootLeft={false}
           overshootRight={false}
-          containerStyle={{ overflow: 'hidden' }}
           onSwipeableWillOpen={commitSwipe}
           onSwipeableClose={hideSwipe}
           onSwipeableOpenStartDrag={showSwipe}
@@ -387,150 +359,7 @@ function SwipeToReplyLine({
         >
           <YStack paddingHorizontal="1">{message}</YStack>
         </ReanimatedSwipeable>
-      </View>
+      </YStack>
     </RingOutset>
-  );
-}
-
-
-export interface OrdinaryLedgerMessageProps {
-  message: ChatDisplayMessage;
-  agent?: AgentPresentation;
-  participantsHydrated: boolean;
-  personName?: string;
-  /** Current person portrait from the roster. Wins over a cached author snapshot. */
-  personAvatar?: string;
-  personFace?: string;
-  viewerPubkey: string;
-  continued: boolean;
-  immediatelyPrecedingMessage?: ChatDisplayMessage;
-  firstBylineOfDay?: boolean;
-  referencedTarget?: MessageReplyDisplayTarget;
-  participantHandles: readonly { pubkey: string; handle: string }[];
-  channelIndex: ChannelReferenceIndex;
-  deliveryFailed: boolean;
-  sendState?: MessageSendState;
-  sendFailureIds?: readonly string[];
-  untaggedHint?: boolean;
-  onChannelReference(target: ChannelReferenceTarget): void;
-  codeRoomId?: string;
-  onOpenCode?(messageId: string): void;
-  onOpenSource?(roomId: string, messageId: string): void;
-  onMention?(participantId: string): void;
-  onOpenProfile?(participantId: string, kind?: 'human' | 'agent'): void;
-  /** A tap on the row — the composer's "outside" — puts the keyboard away. */
-  onTapOutsideComposer?(): void;
-  onReply(message: ChatDisplayMessage): void;
-  onCopy(text: string): void;
-  /** Mobile long press or desktop More — opens the message actions sheet. */
-  onMessageActions?(message: ChatDisplayMessage): void;
-  onReact?(message: ChatDisplayMessage, emoji: MessageReactionEmoji): void;
-  onForward?(message: ChatDisplayMessage): void;
-  /** Report issue: prompt for a note and file the message with the feedback loop. */
-  onReportIssue?(message: ChatDisplayMessage): void;
-  /** Mobile swipe right or desktop New thread — forward into a new human-owned corner. */
-  onForwardToNewCorner?(message: ChatDisplayMessage): void;
-  onCornerProposalDecision?(message: ChatDisplayMessage, decision: 'open' | 'cancel'): void;
-  cornerProposalAction?: 'open' | 'cancel' | null;
-  /** The human reply that answered this corner proposal, once one exists. */
-  cornerProposalAnswer?: { decision: 'open' | 'cancel' | null; handle: string } | null;
-  onRetry?(eventIds: readonly string[]): void;
-  onDismiss(eventId: string): void;
-  /** Read-only @system DMs are a full-width announcement feed, not a chat. */
-  announcementFeed?: boolean;
-  desktopLayout?: boolean;
-}
-
-
-
-
-/**
- * The connector receipt card: the structured card a connector DM carries
- * (connection, operation, helper, grant, counts — never a value). The
- * prose above stays a normal ledger entry; the card is the receipt.
- */
-export const ConnectorReceiptCard = React.memo(function ConnectorReceiptCard({
-  receipt,
-  connectorName = 'Trusty Squire',
-  identity,
-}: {
-  receipt: ConnectorReceipt;
-  connectorName?: string;
-  identity?: ChatDisplayMessage['authorIdentity'];
-}) {
-  return (
-    <YStack marginTop="1" marginHorizontal="2" borderWidth={1} borderColor="strongStroke" borderRadius="sm" padding="2" gap="1" testID="connector-receipt-card">
-      <XStack alignItems="center" gap="2">
-        {identity?.avatar ? (
-          <IdentityMark
-            kind="human"
-            seed={identity.pubkey}
-            name={identity.name}
-            avatarUrl={identity.avatar}
-            size={26}
-            testID="connector-receipt-logo"
-          />
-        ) : null}
-        <T v="metaStrong" color="secondary" textTransform="uppercase">{identity?.name ?? connectorName}</T>
-      </XStack>
-      <T v="code" color="secondary">
-        {receipt.connection} · {receipt.operation}
-        {receipt.helper ? ` · on ${receipt.helper}` : ''}
-      </T>
-      <T v="code" color="secondary">
-        {[
-          receipt.grant ? `grant ${receipt.grant}` : undefined,
-          receipt.calls !== undefined
-            ? `${receipt.calls} ${receipt.calls === 1 ? 'call' : 'calls'}`
-            : undefined,
-          receipt.bytes,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </T>
-      {/* One flat summary string; test assertions read it as a plain prop. */}
-      <T v="code" color="secondary" testID="connector-receipt-summary">
-        {[
-          receipt.connection,
-          receipt.operation,
-          receipt.helper,
-          receipt.grant ? `grant ${receipt.grant}` : undefined,
-          receipt.calls !== undefined
-            ? `${receipt.calls} ${receipt.calls === 1 ? 'call' : 'calls'}`
-            : undefined,
-          receipt.bytes,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </T>
-    </YStack>
-  );
-});
-
-
-/** The Room publishes its transcript after paint; subscribe so a browser reference
- * becomes actionable as soon as that authoritative snapshot is available. */
-export function ViewerContextReference({ context, attachment, roomId, timestamp, isDesktop, testID }: {
-  context: string; attachment?: AttachmentReference; roomId?: string; timestamp: number;
-  isDesktop: boolean; testID: string;
-}) {
-  const browserTitle = context.startsWith('Viewing browser: ')
-    ? context.slice('Viewing browser: '.length) : undefined;
-  const selectSession = () => {
-    const messages = browserTitle && currentViewerConversation(roomId)?.messages;
-    if (!messages) return undefined;
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const entry = messages[index]!;
-      if (entry.createdAt <= timestamp && entry.computerSession?.title === browserTitle) return entry.computerSession;
-    }
-  };
-  const browserSession = useSyncExternalStore(subscribeViewerConversation, selectSession, selectSession);
-  return (
-    <TranscriptReference viewer testID={testID}
-    accessibilityLabel={browserTitle ? 'Open shared browser' : 'Open viewed artifact'}
-    onPress={browserSession ? () => void openComputerSessionViewer(browserSession, isDesktop, roomId)
-      : !browserTitle && attachment && !attachment.expired
-        ? () => openArtifactViewer(attachment, isDesktop, roomId) : undefined}
-  >{viewerContextLabel(context)}</TranscriptReference>
   );
 }

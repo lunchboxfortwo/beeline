@@ -7,7 +7,7 @@ const SERVER = 'apps/server/src/';
 const MOBILE = 'apps/mobile/sources/';
 const CHAT = MOBILE + 'app/(app)/beeline/chat/';
 const WRITER = SERVER + 'system-line.ts';
-const RENDERER = CHAT + 'ChatTranscriptRow.tsx';
+const RENDERER = CHAT + 'MessageRow-card.tsx';
 const PILLS = MOBILE + 'components/buzz/TranscriptPills.tsx';
 const WORK_SHEET = MOBILE + 'ui/screens/tags/WorkItemDetail.tsx';
 
@@ -23,9 +23,8 @@ const MEMBER_INSERTS = new Map([
 ]);
 
 const BODY_COMPONENTS = new Set([
-  'LedgerRoomUpdate', 'VaultSaveCard', 'RepositoryOnboardingCard', 'WritePermissionCard',
-  'GrantRequestCard', 'SquireApprovalCard', 'ComputerSessionCard', 'AppSignInCard',
-  'AgentSignInCard', 'ConnectorOfferCard', 'WalletCards', 'TargetBranchProposalCard',
+  'LedgerRoomUpdate', 'VaultSaveCard', 'RepositoryOnboardingCard', 'GenericCard',
+  'GrantRequestCard', 'ComputerSessionCard', 'AgentSignInCard',
   'GitHubEventCard', 'DaemonFactCard',
 ]);
 

@@ -1,13 +1,10 @@
 import { localizeReportTimes } from '@beeline/api-contract/report-time';
 import { useReaderZone } from '@/buzz/report-time';
 import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
-import { LedgerUntaggedHint } from '@/components/buzz/Ledger';
-import { TurnSettledLine } from '@/components/buzz/TurnProgressLine';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
-import { XStack, YStack } from 'tamagui';
-import { ContentTarget } from '@/components/buzz/IndexRow';
-import { agentActivityReplyExcerpt, canBeginReply } from '@/buzz/message-reply';
+import { YStack } from 'tamagui';
+import { agentActivityReplyExcerpt, canBeginReply, replyPreviewTarget } from '@/buzz/message-reply';
 import { resolvePendingAgentDisplay } from '@/buzz/agent-display';
 import { fallbackMemberName } from '@/buzz/member-display';
 import { CHANNEL_MENTION_HANDLE, SYSTEM_MENTION_HANDLE, hasChannelMentionToken } from '@/buzz/room-participants';
@@ -18,68 +15,111 @@ import { splitLedgerText } from '@/buzz/ledger-text';
 import { splitViewerContext } from '@/buzz/viewer-conversation';
 import { parseConnectorReceipt } from '@/buzz/connector-receipt';
 import { ledgerStamp } from '@/buzz/relative-time';
-import { isLedgerDayOpener } from '@/buzz/message-dates';
-import { useTranscriptStamp } from '@/buzz/use-transcript-stamp';
+import { AppState } from 'react-native';
+import { isLedgerDayOpener, transcriptStamp } from '@/buzz/message-dates';
 import { messageArtifactGroup } from '@/buzz/artifact-group';
 import { TranscriptReference } from '@/components/buzz/TranscriptReference';
 import { ArtifactCard } from '@/components/buzz/ArtifactCard';
 import { CORNER_LABEL } from '@/buzz/vocabulary';
 import { ActivityTimeline, TurnStepsLine } from '@/components/buzz/ActivityTimeline';
 import { AgentCardLine } from '@/components/buzz/AgentApprovalCard';
-import { MessageReactionRoster } from '@/components/buzz/MessageReactionRoster';
 import { parseCornerProposal } from '@/buzz/corner-proposal';
 import { LedgerEntry, LedgerGhostLine, LedgerSteer, type LedgerByline } from '@/components/buzz/Ledger';
 import { NewMessageMaterialize } from '@/components/buzz/MonoHull';
 import { TranscriptCard } from '@/components/buzz/TranscriptCard';
-import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
 import { RequestFrame } from '@/ui/screens/transcript/cards/RequestCard';
 import { forwardedMessageParts } from '@/buzz/message-forward';
 import { agentMessageJsonMarkdown } from '@/buzz/agent-message-json';
-import { T } from '@/ui/grammar';
-import { OrdinaryLedgerMessageProps, SwipeToReply, ConnectorReceiptCard, ExpiredAttachmentRow, ViewerContextReference } from './RoomMessageVariants-attachment-card';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { SwipeToReply } from './MessageRow-swipe';
+import { ConnectorReceiptCard, ExpiredAttachmentRow, MessageFooter, ViewerContextReference } from './MessageRow-parts';
+import { rosterAgent } from './chat-surface-values';
+import type { MessageRowEnv, RoomMessageRenderContext } from './message-row-types';
 
 
 
-export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
-  message,
-  agent,
-  participantsHydrated,
-  personName,
-  personAvatar,
-  personFace,
-  viewerPubkey,
-  continued,
-  immediatelyPrecedingMessage,
-  firstBylineOfDay,
-  referencedTarget,
-  participantHandles,
-  channelIndex,
-  deliveryFailed,
-  sendState,
-  sendFailureIds,
-  onRetry,
-  untaggedHint = false,
-  onChannelReference,
-  codeRoomId,
-  onOpenCode,
-  onOpenSource,
-  onMention,
-  onOpenProfile,
-  onTapOutsideComposer,
-  onReply,
-  onCopy,
-  onMessageActions,
-  onReact = () => undefined,
-  onForward = () => undefined,
-  onReportIssue,
-  onForwardToNewCorner,
-  onCornerProposalDecision,
-  cornerProposalAction = null,
-  cornerProposalAnswer = null,
-  onDismiss,
-  announcementFeed = false,
-  desktopLayout = false,
-}: OrdinaryLedgerMessageProps) {
+/** A byline stamp that turns from a time into a day name at local midnight. */
+export function useTranscriptStamp(
+  timestamp: number | undefined,
+  firstBylineOfDay = true,
+): string {
+  const [now, setNow] = useState(() => new Date().setHours(0, 0, 0, 0));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    const refresh = () => {
+      cancel();
+      const current = Date.now();
+      setNow(new Date(current).setHours(0, 0, 0, 0));
+      if (!isLedgerDayOpener(timestamp, current / 1000) && timestamp) {
+        const midnight = new Date(current);
+        midnight.setHours(24, 0, 0, 0);
+        timer = setTimeout(refresh, midnight.getTime() - current);
+      }
+    };
+    if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') refresh();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+      else cancel();
+    });
+    return () => {
+      cancel();
+      subscription?.remove();
+    };
+  }, [timestamp, firstBylineOfDay]);
+  return transcriptStamp(timestamp, firstBylineOfDay, now);
+}
+
+/**
+ * A message in prose: the byline, the words, and what hangs under them. The
+ * Room's handlers come from `env`; this row's paint comes from `ctx`.
+ */
+export function OrdinaryRow({ message, ctx, env }: {
+  message: ChatDisplayMessage;
+  ctx: RoomMessageRenderContext;
+  env: MessageRowEnv;
+}) {
+  const { room, win, ex } = env;
+  // A row painted before its presentation existed reads the roster maps.
+  const rosterFromProps = ctx.participantsHydrated !== undefined;
+  const participantsHydrated = rosterFromProps ? ctx.participantsHydrated! : win.participantsHydrated;
+  const personName = rosterFromProps
+    ? ctx.personName
+    : message.pubkey ? win.personProfileByPubkey.get(message.pubkey)?.name : undefined;
+  const personAvatar = rosterFromProps ? ctx.personAvatar : undefined;
+  const personFace = rosterFromProps ? ctx.personFace : undefined;
+  const agent = rosterAgent(message.pubkey, ctx, win.agentByPubkey);
+  const viewerPubkey = room.cacheViewerPubkey;
+  const { continued, immediatelyPrecedingMessage, firstBylineOfDay, sendState, sendFailureIds } = ctx;
+  const untaggedHint = ctx.untaggedHint ?? false;
+  const deliveryFailed = ctx.deliveryFailed ?? false;
+  const desktopLayout = ctx.desktopLayout ?? false;
+  const cornerProposalAnswer = ctx.cornerProposalAnswer ?? null;
+  const cornerProposalAction = ctx.cornerProposalAction ?? null;
+  const announcementFeed = room.isReadOnlyDirectMessage;
+  const referencedTarget = ctx.referencedMessage
+    ? ex.replyTargetForMessage(ctx.referencedMessage)
+    : replyPreviewTarget(message);
+  const participantHandles = win.roomParticipants;
+  const channelIndex = room.channelReferenceIndex;
+  const onChannelReference = ex.rowActions.handleOpenChannelReference;
+  const codeRoomId = room.decodedId;
+  const onOpenSource = win.handleOpenMessageSource;
+  const onMessageActions = ex.openMessageActions;
+  const onTapOutsideComposer = win.dismissComposerKeyboard;
+  const archived = ctx.roomArchived === true;
+  const onForwardToNewCorner =
+    (ctx.cornerSwipeEnabled ?? (!room.isDirectMessage && !room.isArchived && !room.viewerIsAgent)) && !archived
+      ? ex.rowActions.handleForwardToNewCorner
+      : undefined;
+  const proposalsOpen = !room.isCorner && !room.isArchived && !room.viewerIsAgent &&
+    !room.isReadOnlyDirectMessage && !ctx.cornerProposalAnswer;
+  const onCornerProposalDecision = (ctx.cornerProposalEnabled ?? proposalsOpen) && !archived
+    ? ex.handleCornerProposalDecision
+    : undefined;
   const zone = useReaderZone();
   const artifactVisible = useArtifactRowVisible(message.id, Boolean(message.attachments?.some(attachment => !attachment.expired)));
   const replyAvailable = canBeginReply(message, codeRoomId ?? message.reference?.channelId ?? '');
@@ -141,9 +181,9 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
           // The viewer's name is brass; their body is ink like everyone's.
           name: voiceName,
           onOpenProfile:
-            !announcementFeed && message.pubkey && onOpenProfile
+            !announcementFeed && message.pubkey
               ? () =>
-                  isAgent ? onOpenProfile(message.pubkey!) : onOpenProfile(message.pubkey!, 'human')
+                  isAgent ? room.handleOpenProfile(message.pubkey!) : room.handleOpenProfile(message.pubkey!, 'human')
               : undefined,
           // The byline is a nested profile Pressable. Giving that Pressable
           // the row's long-press action makes React Native cancel its onPress
@@ -202,7 +242,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   const handleMention = useCallback(
     (handle: string) => {
       if (handle === SYSTEM_MENTION_HANDLE) {
-        onMention?.(SYSTEM_IDENTITY_PUBKEY);
+        void ex.rowActions.handleOpenMention(SYSTEM_IDENTITY_PUBKEY);
         return;
       }
       const participant = participantHandles.find(
@@ -211,9 +251,9 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
           (taggedMentionPubkeys.has(candidate.pubkey) || isAgent) &&
           candidate.handle.normalize('NFKC').toLocaleLowerCase() === handle,
       );
-      if (participant) onMention?.(participant.pubkey);
+      if (participant) void ex.rowActions.handleOpenMention(participant.pubkey);
     },
-    [onMention, participantHandles, taggedMentionPubkeys, viewerPubkey, isAgent],
+    [ex.rowActions, participantHandles, taggedMentionPubkeys, viewerPubkey, isAgent],
   );
   const stepLookup = useMemo(
     () => ({
@@ -229,10 +269,10 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
       <YStack width="100%" minWidth={0} testID="corner-activity">
         <SwipeToReply
           messageId={message.id}
-          onLongPress={() => onCopy(excerpt)}
+          onLongPress={() => room.handleCopyLedgerMessage(excerpt)}
           onActions={onMessageActions ? () => onMessageActions(message) : undefined}
           {...(onTapOutsideComposer ? { onPress: onTapOutsideComposer } : {})}
-          onReply={replyAvailable ? () => onReply(message) : undefined}
+          onReply={replyAvailable ? () => ex.beginReply(message) : undefined}
           onReact={() => undefined}
           onForward={() => undefined}
           isDesktop={desktopLayout}
@@ -279,7 +319,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   const replyReference = showReplyReference ? (
     <TranscriptReference
       accessibilityLabel="Open original message"
-      onPress={onOpenSource && replySourceRoomId && replySourceMessageId
+      onPress={replySourceRoomId && replySourceMessageId
         ? () => onOpenSource(replySourceRoomId, replySourceMessageId) : undefined}
       testID={`reply-reference-${message.id}`}
     >
@@ -296,7 +336,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   const forwarded = forwardedMessageParts(messageText);
   const forwardSource = forwarded.source;
   const forwardBodyAction =
-    forwardSource && onOpenSource
+    forwardSource
       ? {
           accessibilityLabel: 'Open original forwarded message',
           onPress: () => onOpenSource(forwardSource.roomId, forwardSource.messageId),
@@ -411,7 +451,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             channelIndex={channelIndex}
             onChannelReference={onChannelReference}
             codeRoomId={codeRoomId}
-            onOpenCode={onOpenCode}
+            onOpenCode={win.handleOpenCode}
             bodyTestID={`chat-message-text-${message.id}`}
             bodyAction={forwardBodyAction}
             replyReference={messageReference}
@@ -486,7 +526,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             channelIndex={channelIndex}
             onChannelReference={onChannelReference}
             codeRoomId={codeRoomId}
-            onOpenCode={onOpenCode}
+            onOpenCode={win.handleOpenCode}
             bodyTestID={`chat-message-text-${message.id}`}
             bodyAction={forwardBodyAction}
             replyReference={messageReference}
@@ -494,54 +534,7 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
             attachments={attachments}
           />
         )}
-        {receiptCard || forwarded.caption || message.reactions?.length ||
-          (untaggedHint && isSelfSteer) || (message.isUser && sendState && sendFailureIds?.length) ? (
-          // Everything under a message sits in its column, clear of the face.
-          <TranscriptLine>
-          {receiptCard}
-          {forwarded.caption ? (
-            forwardSource && onOpenSource ? (
-              <ContentTarget
-                accessibilityLabel="Open original forwarded message"
-                accessibilityRole="button"
-                onPress={() => onOpenSource(forwardSource.roomId, forwardSource.messageId)}
-                testID={`forward-source-caption-${message.id}`}
-              >
-                <T v="metaStrong" color="secondary" textTransform="uppercase" marginTop="1" testID={`forward-caption-${message.id}`}>
-                  {forwarded.caption}
-                </T>
-              </ContentTarget>
-            ) : (
-              <T v="metaStrong" color="secondary" textTransform="uppercase" marginTop="1" testID={`forward-caption-${message.id}`}>
-                {forwarded.caption}
-              </T>
-            )
-          ) : null}
-          {untaggedHint && isSelfSteer && !deliveryFailed &&
-            (message.pubkey ?? indexedAuthor?.pubkey) === viewerPubkey ? (
-            <LedgerUntaggedHint messageId={message.id} />
-          ) : null}
-          {message.isUser && sendState && sendState.kind !== 'sending' && sendFailureIds?.length ? (
-            <TurnSettledLine inset={false} multiline
-              line={sendFailureIds.length > 1 ? `${sendFailureIds.length} not sent` : sendState.text}
-              action={onRetry ? { label: sendFailureIds.length > 1 ? 'Retry all' : 'Retry', onPress: () => onRetry(sendFailureIds) } : undefined}
-              testID={`outbox-delivery-failed-${message.id}`} />
-          ) : null}
-          {message.reactions?.length ? (
-            <XStack flexWrap="wrap" gap="2" marginTop="1" marginBottom="1" marginLeft="2" testID={`reaction-chips-${message.id}`}>
-              {message.reactions.map((reaction) => (
-                <MessageReactionRoster
-                  desktop={desktopLayout}
-                  key={reaction.emoji}
-                  messageId={message.id}
-                  onReact={() => onReact(message, reaction.emoji)}
-                  reaction={reaction}
-                />
-              ))}
-            </XStack>
-          ) : null}
-          </TranscriptLine>
-        ) : null}
+        <MessageFooter message={message} ctx={ctx} env={env} receipt={receiptCard} forwarded={forwarded} selfSteer={isSelfSteer} />
       </>
     </NewMessageMaterialize>
   );
@@ -550,16 +543,16 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
   return (
     <SwipeToReply
       messageId={message.id}
-      onLongPress={() => onCopy(messageText)}
+      onLongPress={() => room.handleCopyLedgerMessage(messageText)}
       onActions={onMessageActions ? () => onMessageActions(message) : undefined}
       {...(sendState && onMessageActions
         ? { onPress: () => onMessageActions(message) }
         : onTapOutsideComposer ? { onPress: onTapOutsideComposer } : {})}
-      onReply={replyAvailable ? () => onReply(message) : undefined}
-      onReact={(emoji) => onReact(message, emoji)}
-      onForward={() => onForward(message)}
-      {...(onReportIssue && !message.isAgentDraft && !message.isAgentActivity
-        ? { onReportIssue: () => onReportIssue(message) }
+      onReply={replyAvailable ? () => ex.beginReply(message) : undefined}
+      onReact={(emoji) => void ex.handleReactToMessage(message, emoji)}
+      onForward={() => void ex.rowActions.beginForward(message)}
+      {...(!message.isAgentDraft && !message.isAgentActivity
+        ? { onReportIssue: () => void ex.handleReportMessage(message) }
         : {})}
       {...(onForwardToNewCorner && !message.isAgentDraft
         ? // A message someone else wrote can carry the swipe-to-corner tip.
@@ -570,4 +563,4 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
       {content}
     </SwipeToReply>
   );
-});
+}

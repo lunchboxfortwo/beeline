@@ -8,22 +8,25 @@ import {
   liveCardPresentation,
   messageFailureGroups,
   messageRosterPresentation,
-  RoomMessageCell,
   type ArchiveActionInputs,
   type LiveCardInputs,
-  type RoomMessageRenderContext,
-  type RoomMessageRenderer,
   type RoomRosterSources,
-  useRoomMessageRenderItem,
-} from './room-message-cell';
-import type { ChatDisplayMessage } from './room-view-presentation';
-import type { MessageSendState } from './message-outbox';
+} from './message-row-presentation';
+import { useMessageRowRenderItem } from './MessageRow';
+import type { RoomMessageRenderContext, RoomMessageRenderer } from './message-row-types';
+import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import type { MessageSendState } from '@/buzz/message-outbox';
 
 vi.mock('react-native', () => ({
   Text: (props: Record<string, unknown>) => React.createElement('Text', props),
   View: (props: Record<string, unknown>) => React.createElement('View', props),
 }));
 
+// The row's own drawing is replaced by each test's render function.
+vi.mock('./MessageRow-card', () => ({ renderCardRow: () => null }));
+vi.mock('./MessageRow-ordinary', () => ({ OrdinaryRow: () => null }));
+vi.mock('./MessageRow-swipe', () => ({ SwipeToReply: () => null }));
+vi.mock('@/components/buzz/AgentApprovalCard', () => ({ AgentCardLine: () => null }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('@/ui/grammar', () => ({
   Motion: (props: Record<string, unknown>) => React.createElement('Motion', props),
@@ -53,13 +56,32 @@ it('groups only consecutive own failures and puts one summary on each last row',
   expect([...messageFailureGroups([{ id: 'a', isUser: false }], states)]).toEqual([]);
 });
 
-describe('RoomMessageCell', () => {
+/** One list row driven through the transcript's own render-item hook. */
+function Cell({ item, render, continued, immediatelyPrecedingMessage, arrivalFlashing = false }: {
+  item: ChatDisplayMessage;
+  render: RoomMessageRenderer;
+  continued: boolean;
+  immediatelyPrecedingMessage?: ChatDisplayMessage;
+  arrivalFlashing?: boolean;
+}) {
+  const renderItem = useMessageRowRenderItem({
+    store: React.useMemo(createRoomTranscriptStore, []),
+    render,
+    continuedIds: continued ? new Set([item.id]) : new Set(),
+    precedingMessageById: new Map(immediatelyPrecedingMessage ? [[item.id, immediatelyPrecedingMessage]] : []),
+    messageById: new Map([[item.id, item]]),
+    arrivalFlashMessageId: arrivalFlashing ? item.id : null,
+  });
+  return renderItem({ item });
+}
+
+describe('MessageRow', () => {
   it('renders an arriving row without rerendering unchanged message bodies', () => {
     const first: ChatDisplayMessage = { id: 'first', text: 'First', isUser: false, timestamp: 1 };
     const incoming: ChatDisplayMessage = { id: 'incoming', text: 'Incoming', isUser: false, timestamp: 2 };
     const render = vi.fn<RoomMessageRenderer>((item) => React.createElement('message-row', { id: item.id }));
     function Harness({ rows }: { rows: ChatDisplayMessage[] }) {
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render, continuedIds: new Set(),
         precedingMessageById: new Map(), messageById: new Map(),
@@ -88,7 +110,7 @@ describe('RoomMessageCell', () => {
       }),
     );
     function Harness({ rows, hint }: { rows: ChatDisplayMessage[]; hint?: string }) {
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
@@ -143,12 +165,12 @@ describe('RoomMessageCell', () => {
 
     act(() => {
       renderer = create(
-        React.createElement(RoomMessageCell, { item: message, render, continued: false }),
+        React.createElement(Cell, { item: message, render, continued: false }),
       );
     });
     act(() => {
       renderer.update(
-        React.createElement(RoomMessageCell, { item: message, render, continued: false }),
+        React.createElement(Cell, { item: message, render, continued: false }),
       );
     });
     expect(render).toHaveBeenCalledTimes(1);
@@ -156,7 +178,7 @@ describe('RoomMessageCell', () => {
     const changedMessage = { ...message, text: 'Changed' };
     act(() => {
       renderer.update(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: changedMessage,
           render,
           continued: false,
@@ -167,7 +189,7 @@ describe('RoomMessageCell', () => {
 
     act(() => {
       renderer.update(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: changedMessage,
           render,
           continued: true,
@@ -188,7 +210,7 @@ describe('RoomMessageCell', () => {
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: landed,
           render,
           continued: false,
@@ -200,7 +222,7 @@ describe('RoomMessageCell', () => {
 
     act(() => {
       renderer.update(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: landed,
           render,
           continued: false,
@@ -253,7 +275,7 @@ describe('RoomMessageCell', () => {
     }: {
       precedingMessageById: ReadonlyMap<string, ChatDisplayMessage>;
     }) {
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
@@ -304,7 +326,7 @@ describe('RoomMessageCell', () => {
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
-        React.createElement(RoomMessageCell, { item: opener, render, continued: false }),
+        React.createElement(Cell, { item: opener, render, continued: false }),
       );
     });
     expect(renderer.root.findByType('day-caption-wrap' as any).props.label).toBe('Thu 17 Sep');
@@ -312,7 +334,7 @@ describe('RoomMessageCell', () => {
 
     act(() => {
       renderer.update(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: later,
           render,
           continued: false,
@@ -337,7 +359,7 @@ describe('RoomMessageCell', () => {
 
     act(() => {
       renderer = create(
-        React.createElement(RoomMessageCell, {
+        React.createElement(Cell, {
           item: message,
           render,
           continued: false,
@@ -368,7 +390,7 @@ describe('RoomMessageCell', () => {
           deleted: item.deleted === true,
         });
       };
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render,
         continuedIds: new Set(),
@@ -504,7 +526,7 @@ describe('RoomMessageCell', () => {
         canManageWorkspace,
         viewerIsAgent: false,
       };
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render: paint,
         presentationForMessage: (item) => liveCardPresentation(item, inputs),
@@ -643,7 +665,7 @@ describe('RoomMessageCell', () => {
           model: context.agentModel ?? '',
         });
       };
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => messageRosterPresentation(item, sources),
@@ -740,7 +762,7 @@ describe('RoomMessageCell', () => {
           archived: context.roomArchived === true,
         });
       };
-      const renderItem = useRoomMessageRenderItem({
+      const renderItem = useMessageRowRenderItem({
         store: React.useMemo(createRoomTranscriptStore, []),
         render,
         presentationForMessage: (item) => archiveActionPresentation(item, inputs),

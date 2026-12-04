@@ -30,7 +30,7 @@ export function liveDraftMessages(
       {
         id: liveDraftRowId(overlay.agentPubkey, overlay.requestId),
         // A draft's prose lives in `agentMessageDraft` and NOWHERE else. Held
-        // in `text` as well it was read twice: `RoomMessageVariants` builds an
+        // in `text` as well it was read twice: `OrdinaryRow` builds an
         // `output` activity item out of `text` for any activity row that has
         // no items of its own, and `buildTurnActivity` renders an `output` as
         // NARRATION — the settled, upright tier. One unsettled half-sentence

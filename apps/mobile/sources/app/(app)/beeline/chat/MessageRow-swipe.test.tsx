@@ -38,7 +38,6 @@ vi.mock('@/buzz/artifact-viewport', () => ({ useArtifactRowVisible: vi.fn(() => 
 vi.mock('@/buzz/live-draft-drain', () => ({ liveDraftDrainStore: vi.fn(() => null) }));
 vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: vi.fn(() => null), subscribeViewerConversation: vi.fn(() => null), viewerContextLabel: vi.fn(() => null), splitViewerContext: vi.fn(() => null) }));
 vi.mock('@/buzz/draft-settle', () => ({ draftRequestId: vi.fn(() => null), provisionalDraftKey: vi.fn(() => null), rememberProvisionalDraft: vi.fn(() => null), takeProvisionalDraft: vi.fn(() => null) }));
-vi.mock('@/buzz/use-transcript-stamp', () => ({ useTranscriptStamp: vi.fn(() => null) }));
 // Keep the card boundary small while exercising the production choice plates.
 vi.mock('@/components/buzz/TranscriptCard', async () => ({ TranscriptCard: 'TranscriptCard', transcriptCardInGutter: (await import('react')).createContext(false) }));
 
@@ -53,7 +52,7 @@ vi.mock('react-native-gesture-handler/ReanimatedSwipeable', async () => {
     },
   };
 });
-import { SwipeToReply } from './RoomMessageVariants-attachment-card';
+import { SwipeToReply } from './MessageRow-swipe';
 
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
 
@@ -77,7 +76,7 @@ it('draws reply and new thread as grammar swipe actions, with no corner wording'
   expect(label('reply-swipe-action-m1')).toBe('Reply');
   // Glyph and name share one line, so a one-line message row does not clip the name.
   for (const id of ['thread-swipe-action-m1', 'reply-swipe-action-m1']) {
-    expect(panel(id).type).toBe('XStack');
+    expect(panel(id).findByType('XStack').findAllByType('Text')).toHaveLength(1);
     expect(panel(id).props.width).toBeUndefined();
   }
   expect(JSON.stringify(renderer.toJSON())).not.toMatch(/\bcorner\b/i);
@@ -99,18 +98,20 @@ it('holds the swipe action beside the finger on a message taller than the screen
       { createNodeMock: () => ({ measure: (done: any) => done(0, 0, 390, row.height, 0, row.pageY) }) },
     );
   });
-  const touchArea = renderer.root.find((node: any) => node.type === 'View' && node.props.onTouchStart);
+  const touchArea = renderer.root.find((node: any) => typeof node.type === 'string' && node.props.onTouchStart);
   act(() => touchArea.props.onTouchStart({ nativeEvent: { pageY: 700 } }));
   act(() => swipe.props.onSwipeableOpenStartDrag('left'));
   const panel = (id: string) => renderer.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);
   // 700 - 100 puts the finger 600 into the row; the glyph centers on it.
-  expect(panel('reply-swipe-action-m2').props).toMatchObject({ paddingTop: 586, alignItems: 'flex-start' });
-  expect(panel('thread-swipe-action-m2').props.paddingTop).toBe(586);
+  expect(panel('reply-swipe-action-m2').props.justifyContent).toBe('flex-start');
+  expect(panel('reply-swipe-action-m2-offset').props.height).toBe(586);
+  expect(panel('thread-swipe-action-m2-offset').props.height).toBe(586);
   act(() => swipe.props.onSwipeableClose('left'));
   // A one-line message keeps its action centered.
   row.height = 40;
   act(() => touchArea.props.onTouchStart({ nativeEvent: { pageY: 120 } }));
   act(() => swipe.props.onSwipeableOpenStartDrag('right'));
-  expect(panel('reply-swipe-action-m2').props).toMatchObject({ paddingTop: undefined, alignItems: 'center' });
+  expect(panel('reply-swipe-action-m2').props.justifyContent).toBe('center');
+  expect(renderer.root.findAll((node: any) => node.props.testID === 'reply-swipe-action-m2-offset')).toHaveLength(0);
   act(() => renderer.unmount());
 });

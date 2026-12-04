@@ -45,6 +45,8 @@ export function scanConnectionUi(source, file) {
   function domainContext(node) {
     for (let p = node.parent; p; p = p.parent) {
       if ((ts.isJsxOpeningElement(p) || ts.isJsxSelfClosingElement(p)) && p.tagName.getText(ast) === 'AgentApprovalCard' && /^Connection failed\. Retry to continue\.$/.test(text(node))) return true;
+      // The same connector outcome in an agent approval card's model (`asking` names the agent).
+      if (ts.isObjectLiteralExpression(p) && p.properties.some(prop => prop.name?.getText(ast) === 'asking') && /^Connection failed\. Retry to continue\.$/.test(text(node))) return true;
       if (file.endsWith('.mock.ts') && ts.isPropertyAssignment(p) && p.name.getText(ast) === 'output') return true;
     }
     return false;

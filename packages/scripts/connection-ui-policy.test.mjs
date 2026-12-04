@@ -45,6 +45,7 @@ it('preserves provider/model errors, local runtime recovery and message delivery
     `const Screen = () => <Message onRetry={outbox.retry} />`,
     `const Screen = () => <IndexRow title="Could not stop this schedule." action="Retry" onPress={stop} />`,
     `const Screen = () => <Text>Loading earlier messages…</Text>`,
+    `const card = () => ({ asking: { agent }, footerNote: failed ? 'Connection failed. Retry to continue.' : undefined })`,
   ]) assert.deepEqual(scan(source), [], source);
   assert.deepEqual(scanConnectionUi(`<IndexRow title="Beeline isn’t connected" action="Reconnect" />`, CONNECTION_BANNER), []);
 });

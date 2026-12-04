@@ -192,11 +192,9 @@ type RenderOptions = {
 /** Where a top-level block sits. Nested blocks keep the defaults. */
 type Slot = { first?: boolean; last?: boolean; lead?: React.ReactNode; options: RenderOptions };
 
-const gap = ({ last, options }: Slot) => (last ? 0 : options.document ? '4' : '2');
-
 function Paragraph({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
   return (
-    <ProseRun userSelect={slot.options.select} marginBottom={gap(slot)} body={slot.options.base}>
+    <ProseRun userSelect={slot.options.select} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} body={slot.options.base}>
       {slot.lead}
       {parts}
     </ProseRun>
@@ -239,7 +237,7 @@ function proseParts(parts: React.ReactNode[], separator: string): React.ReactNod
 function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
   const { document, select, base } = slot.options;
   return (
-    <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={gap(slot)}>
+    <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
       <ProseRun userSelect={select} body={base} marks={['quiet']}>
         {slot.lead}
         {proseParts(parts, '\n\n')}
@@ -285,7 +283,7 @@ function List({ ordered, start, items, ...slot }: Slot & ListProps) {
   const flat = useMemo(() => flattenList({ ordered, start, items }, 0, []), [ordered, start, items]);
   const { document, select, base, taskLine } = slot.options;
   return (
-    <YStack width="100%" gap={document ? '2' : '1'} marginBottom={gap(slot)}>
+    <YStack width="100%" gap={document ? '2' : '1'} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
       {flat.map((item, index) => (
         <Indent key={index} depth={item.depth}>
           <XStack gap="2" alignItems="flex-start">
@@ -314,7 +312,7 @@ function List({ ordered, start, items, ...slot }: Slot & ListProps) {
 function Code({ code, language, index, ...slot }: Slot & { code: string; language: string | null; index: number }) {
   const { codeSource, onOpenCode, fences } = slot.options;
   return (
-    <YStack marginBottom={gap(slot)}>
+    <YStack marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
       <CodeBlock
         code={code}
         language={language}
@@ -329,7 +327,7 @@ function Code({ code, language, index, ...slot }: Slot & { code: string; languag
 }
 
 function Rule(slot: Slot) {
-  return <YStack height={1} backgroundColor="stroke" marginTop="1" marginBottom={gap(slot)} />;
+  return <YStack height={1} backgroundColor="stroke" marginTop="1" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} />;
 }
 
 /**
@@ -344,7 +342,7 @@ function Table({ header, rows, ...slot }: Slot & { header: React.ReactNode[][]; 
     [header, rows],
   );
   return (
-    <YStack maxWidth="100%" paddingLeft="4" paddingVertical="1" borderLeftWidth={2} borderLeftColor="strongStroke" marginBottom={gap(slot)}>
+    <YStack maxWidth="100%" paddingLeft="4" paddingVertical="1" borderLeftWidth={2} borderLeftColor="strongStroke" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
       <YStack width="100%" minWidth={0}>
         {grid.map((row, rowIndex) => (
           // A hairline between rows in the machine vocabulary; the header lifts to ink.
