@@ -206,6 +206,7 @@ export function ChatSurfaceOverlays({
   const desktop = useIsDesktop();
   // Mount each sheet on its first opening, then retain it for native dismissal
   // and onDismiss cleanup. Closed sheets do no mount/style work on chat open.
+  const attachmentPickerMounted = useOpenedSheet(attachmentPickerVisible);
   const messageActionsMounted = useOpenedSheet(Boolean(messageActionsTarget));
   const forwardCornerMounted = useOpenedSheet(Boolean(forwardCornerPrompt));
   const forwardMessageMounted = useOpenedSheet(Boolean(forwardTarget));
@@ -214,7 +215,7 @@ export function ChatSurfaceOverlays({
   const messageLinkToken = messageActionsTarget ? chatMessageLinkToken(messageActionsTarget) : null;
   return (
     <>
-      {attachmentPickerVisible && (
+      {attachmentPickerMounted && (
         <AttachmentPickerSheet
           visible={attachmentPickerVisible}
           onClose={() => setAttachmentPickerVisible(false)}
