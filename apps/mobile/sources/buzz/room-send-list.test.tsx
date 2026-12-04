@@ -94,7 +94,7 @@ import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTran
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
 import { createTranscriptPositions } from './transcript-positions';
 import { useTranscriptRowState } from './transcript-row-identity';
-import { RoomSendList, TranscriptCell } from './room-send-list';
+import { RoomSendList, TranscriptCell, useOlderPageHold } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
@@ -310,4 +310,60 @@ it.each([[0, true], [200, false]])('keeps the newest message above a keyboard th
   act(() => list.props.onScroll({ nativeEvent: { contentOffset: { y: 1400 - above }, contentSize: { height: 2000 }, layoutMeasurement: { height: 600 } } }));
   act(() => list.props.onContentInsetChange({ bottom: 300 }));
   expect(flashMock.scrollToEnd).toHaveBeenCalledTimes(follows ? 1 : 0);
+});
+
+it('on web, puts the message the reader was on back in place after an older page loads, until the reader scrolls', () => {
+  platform.OS = 'web';
+  try {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => { frames.length = 0; });
+    const runFrame = () => frames.splice(0).forEach(callback => callback(0));
+    const listeners = new Map<string, () => void>();
+    const scroller = {
+      scrollTop: 50,
+      addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+      removeEventListener: (type: string) => listeners.delete(type),
+      dispatchEvent: vi.fn(),
+    };
+    // Where the list has laid each row out.
+    let y: Record<string, number> = { 'b#head': 0, b: 79, 'c#head': 114, c: 114 };
+    let ids = ['b#head', 'b', 'c#head', 'c'];
+    const list = {
+      current: {
+        getScrollableNode: () => scroller,
+        getFirstItemOffset: () => 0,
+        computeVisibleIndices: () => ({ startIndex: 0, endIndex: ids.length - 1 }),
+        getLayout: (index: number) => ({ x: 0, y: y[ids[index]!]!, width: 390, height: 35 }),
+      } as never,
+    };
+    function Transcript({ rows }: { rows: string[] }) {
+      useOlderPageHold(list, rows);
+      return null;
+    }
+    let renderer: any;
+    act(() => { renderer = create(<Transcript rows={ids} />); });
+    // The reader is on b: its text starts 29 px below the top.
+
+    // An older page ends with the same speaker, so b's byline row empties, and
+    // the list keeps that row's top in place: b's text rises by the byline.
+    const joined = ['a#head', 'a', ...ids];
+    y = { 'a#head': 0, a: 79, 'b#head': 1000, b: 1000, 'c#head': 1035, c: 1035 };
+    ids = joined;
+    act(() => renderer.update(<Transcript rows={joined} />));
+    scroller.scrollTop = 1050;
+    act(runFrame);
+    expect(1000 - scroller.scrollTop).toBe(29);
+
+    // Once the reader scrolls, the list is theirs again.
+    act(() => listeners.get('wheel')!());
+    scroller.scrollTop = 600;
+    act(runFrame);
+    expect(scroller.scrollTop).toBe(600);
+    expect(scroller.dispatchEvent).toHaveBeenCalled();
+    act(() => renderer.unmount());
+  } finally {
+    platform.OS = 'android';
+    vi.unstubAllGlobals();
+  }
 });

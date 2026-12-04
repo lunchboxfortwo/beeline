@@ -566,7 +566,6 @@ export const OrdinaryLedgerMessage = React.memo(function OrdinaryLedgerMessage({
           { onSwipeThread: () => onForwardToNewCorner(message) }
         : {})}
       isDesktop={desktopLayout}
-      bylined={Boolean(byline)}
     >
       {content}
     </SwipeToReply>

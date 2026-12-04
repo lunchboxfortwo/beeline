@@ -198,36 +198,31 @@ it('keeps each web toolbar beside the transcript and delegates leave and keyboar
   }
 });
 
-it('keeps split desktop web rows the same height with or without a byline, with the actions beside the byline', () => {
+it('overlays the actions on a split desktop web body row and keeps them off its head row', () => {
   platform.OS = 'web';
-  const part = (value: TranscriptRowPart, id: string, bylined: boolean) => (
-    <TranscriptRowPartContext.Provider key={`${id}-${value}`} value={value}>
-      <SwipeToReply messageId={id} isDesktop bylined={bylined} onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()}>
-        <span>{`${id} ${value}`}</span>
+  const onReply = vi.fn();
+  const onActions = vi.fn();
+  const part = (value: TranscriptRowPart) => (
+    <TranscriptRowPartContext.Provider key={value} value={value}>
+      <SwipeToReply messageId="m" isDesktop onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()} onReply={onReply} onActions={onActions}>
+        <span>{value}</span>
       </SwipeToReply>
     </TranscriptRowPartContext.Provider>
   );
-  const actionsOf = (renderer: any, text: string) => renderer.root.findAllByType('XStack')
-    .find((node: any) => node.props.className === 'transcript-pointer-row' && node.findByType('span').props.children === text)
-    .findAllByType('YStack').find((node: any) => String(node.props.className).startsWith('transcript-pointer-actions'));
   let renderer: any;
   try {
-    act(() => { renderer = create(<>{part('head', 'named', true)}{part('body', 'named', true)}{part('body', 'follow', false)}</>); });
-    // The actions overlay every split row instead of setting its height.
-    for (const text of ['named head', 'named body', 'follow body']) expect(actionsOf(renderer, text).props.height).toBe(0);
-    // A bylined message shows its actions beside the byline; its body keeps a hidden copy for their width.
-    expect(actionsOf(renderer, 'named head').findAllByProps({ testID: 'message-actions-named' })).not.toHaveLength(0);
-    expect(actionsOf(renderer, 'named body').props.className).toContain('transcript-pointer-actions-reserve');
-    expect(actionsOf(renderer, 'named body').findAllByProps({ testID: 'message-actions-named' })).toHaveLength(0);
-    // A follow-up's actions stay in its body row.
-    expect(actionsOf(renderer, 'follow body').findAllByProps({ testID: 'message-actions-follow' })).not.toHaveLength(0);
-    // Pointing at the body shows the actions in the head row, as over a whole row.
-    const body = renderer.root.findAllByType('XStack').find((node: any) =>
-      node.props.className === 'transcript-pointer-row' && node.findByType('span').props.children === 'named body');
-    act(() => body.props.onMouseEnter());
-    expect(actionsOf(renderer, 'named head').props.className).toContain('transcript-pointer-actions-shown');
-    act(() => body.props.onMouseLeave());
-    expect(actionsOf(renderer, 'named head').props.className).not.toContain('transcript-pointer-actions-shown');
+    act(() => { renderer = create(<>{part('head')}{part('body')}</>); });
+    // The head row draws only its byline: its actions would be lost once it scrolls away.
+    expect(renderer.root.findAllByType('XStack').filter((node: any) => node.props.className === 'transcript-pointer-row')).toHaveLength(1);
+    const row = renderer.root.findByProps({ className: 'transcript-pointer-row' });
+    expect(row.findByType('span').props.children).toBe('body');
+    // The actions sit at the top of the visible text without setting the row's height.
+    const overlay = row.findAllByType('YStack').find((node: any) => node.props.className === 'transcript-pointer-actions');
+    expect(overlay.props.height).toBe(0);
+    act(() => overlay.findByProps({ testID: 'reply-button-m' }).props.onPress());
+    act(() => overlay.findByProps({ testID: 'more-button-m' }).props.onPress());
+    expect(onReply).toHaveBeenCalledOnce();
+    expect(onActions).toHaveBeenCalledOnce();
   } finally {
     platform.OS = 'android';
     act(() => renderer?.unmount());
