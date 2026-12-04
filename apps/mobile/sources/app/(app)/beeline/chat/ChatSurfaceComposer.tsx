@@ -3,6 +3,7 @@ import { ErrorBanner } from '@/components/buzz/ErrorBanner';
 import React from 'react';
 import { Platform, type TextInput } from 'react-native';
 import { XStack, YStack } from 'tamagui';
+import { space } from '@beeline/design-tokens';
 import { MonolithRigTransport } from '@/sync/transport';
 import type { GitHubInstallationAccess } from '@/buzz/github-access-surface';
 import { type ChannelSuggestion } from '@/buzz/channel-suggestions';
@@ -133,9 +134,8 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
   // On a call, the status line names the agent while it talks (the composer waveform is the caller's mic).
   const speakingName = callVoice?.call && callVoice.speaker
     ? callVoice.agents.find(agent => agent.pubkey === callVoice.speaker)?.name ?? 'Agent' : null;
+  const showTurnStatus = Boolean(composerAck || speakingName);
   const mentionPlace = isCorner ? 'this thread' : !isDirectMessage && roomName ? `#${roomName}` : undefined;
-  // Keep the in-flow status band and every gap around the field above the
-  // scrolling transcript, on the same opaque canvas (`buzz/room-bottom-chrome.ts`).
   // On the phone, a tall @, # or / list can need more height than the keyboard
   // leaves. The chrome and the composer row may shrink (React Native items do
   // not by default); only the list's scroll inside them gives up height, so the
@@ -152,7 +152,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                 position="relative"
                 zIndex={1}
                 {...phoneShrink}
-                backgroundColor="canvas"
+                backgroundColor={showTurnStatus || isReadOnlyDirectMessage ? 'canvas' : 'transparent'}
                 width={desktopExperience ? '100%' : undefined}
                 maxWidth={desktopExperience ? 720 : undefined}
                 alignSelf={desktopExperience ? 'center' : undefined}
@@ -164,7 +164,11 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                 typing in. The Room's corners door in the header is the one way
                 in; the corner's own state is read there, in the corners list,
                 and on the Room-list row. */}
-                  {transcriptHydrationFailed && !!transcriptHydrationError && <IndexRow title={transcriptHydrationError} testID="room-read-error" />}
+                  {transcriptHydrationFailed && !!transcriptHydrationError && (
+                    <YStack backgroundColor="canvas">
+                      <IndexRow title={transcriptHydrationError} testID="room-read-error" />
+                    </YStack>
+                  )}
                 {isReadOnlyDirectMessage ? (
                   <ReadOnlyFooter inset={readOnlyFooterInset}>
                     Announcements only · you can't reply here
@@ -174,12 +178,22 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                     position="relative"
                     {...phoneShrink}
                     paddingHorizontal="4"
-                    paddingTop="2"
-                    // The Room-open geometry's 1px edge, painted as the same opaque canvas.
+                    paddingTop={space.sm}
                     borderTopWidth={1}
-                    borderTopColor="canvas"
-                    backgroundColor="canvas"
+                    borderTopColor={showTurnStatus ? 'canvas' : 'transparent'}
                   >
+                    {/* The composer keeps its canvas below the reserved status space. */}
+                    {!showTurnStatus && (
+                      <YStack
+                        position="absolute"
+                        top={space.sm + TURN_LINE_BOX_HEIGHT}
+                        right={0}
+                        bottom={0}
+                        left={0}
+                        backgroundColor="canvas"
+                        pointerEvents="none"
+                      />
+                    )}
                     <XStack
                       alignItems="center"
                       height={TURN_LINE_BOX_HEIGHT}
@@ -189,7 +203,7 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       testID="turn-status-band"
                     >
                       <YStack flex={1} minWidth={0} justifyContent="center">
-                        {composerAck || speakingName ? (
+                        {showTurnStatus ? (
                           <TurnProgressLine
                             inset={false}
                             agents={composerAck?.agents}

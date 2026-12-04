@@ -253,12 +253,12 @@ it.each([
   expect(renderer!.root.findByType('MentionMenu').props.place).toBe(expectedPlace);
 });
 
-it.each([false, true])('reserves the same fixed-height in-flow status row across idle, working, speaking, and settled states (desktop=%s)', (desktopExperience) => {
+it.each([false, true])('keeps the status row fixed and paints it only while a label is shown (desktop=%s)', (desktopExperience) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const props = {
     commandController: {}, desktopExperience, pendingAttachments: [],
     pendingAttachmentsRef: { current: [] }, composerTagHandles: new Set(), insertedStarterRef: { current: null },
-    voice: {}, composerRoom: { hasAgentMembers: true, canSend: true }, composerInputRevisionRef: { current: 0 },
+    isDirectMessage: true, voice: {}, composerRoom: { hasAgentMembers: true, canSend: true }, composerInputRevisionRef: { current: 0 },
     composerHeight: 26, setComposerHeight: () => undefined, inputText: '', inputTextRef: { current: '' },
   } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });
@@ -266,16 +266,41 @@ it.each([false, true])('reserves the same fixed-height in-flow status row across
   const height = slot().props.height;
   expect(height).toBeGreaterThan(0);
   expect(slot().props.overflow).toBe('visible');
-  for (const status of [
-    { composerAck: { label: 'working', live: true } },
-    { composerAck: { label: 'finished', live: false } },
-    {},
-  ] as Partial<Props>[]) {
+  const speakingAgent = { kind: 'agent', pubkey: 'agent', name: 'Agent' } as const;
+  const states: Array<{ status: Partial<Props>; label: string | null }> = [
+    { status: {}, label: null },
+    { status: { composerAck: { label: 'working' } }, label: 'working' },
+    {
+      status: {
+        voice: {
+          ...props.voice,
+          call: { id: 'call', roomId: 'room', startedAt: 0, participants: [speakingAgent] },
+          speaker: speakingAgent.pubkey,
+          agents: [speakingAgent],
+        },
+      },
+      label: 'Agent speaking',
+    },
+    { status: { composerAck: { label: 'finished', live: false } }, label: 'finished' },
+    { status: {}, label: null },
+  ];
+  for (const { status, label } of states) {
     act(() => renderer!.update(<ChatSurfaceComposer {...props} {...status} />));
     expect(slot().props.height).toBe(height);
     expect(slot().props.flexShrink).toBe(0);
-    if (status.composerAck) {
-      expect(renderer!.root.findByType('TurnProgressLine').props.inset).toBe(false);
+    const chrome = renderer!.root.findByProps({ testID: 'room-bottom-chrome' });
+    const paintedBackgrounds = [slot(), slot().parent!, chrome]
+      .map((node) => node.props.backgroundColor)
+      .filter((color) => color && color !== 'transparent');
+    const lines = slot().findAllByType('TurnProgressLine');
+    if (label === null) {
+      expect(lines).toHaveLength(0);
+      expect(paintedBackgrounds).toEqual([]);
+      expect(slot().parent!.props.borderTopColor).toBe('transparent');
+    } else {
+      expect(lines).toHaveLength(1);
+      expect(lines[0].props).toMatchObject({ label, inset: false });
+      expect(paintedBackgrounds).toContain('canvas');
     }
   }
   // Read-only direct messages omit the status band.
@@ -319,7 +344,7 @@ it.each([
   act(() => { renderer = create(<ChatSurfaceComposer {...props} />); });
   const composer = renderer!.root.findByType('Composer');
   const row = composer.parent!.parent!;
-  const children = row.children.filter((c: any) => typeof c === 'object' && c !== null) as any[];
+  const children = row.children.filter((c: any) => typeof c === 'object' && c !== null && c.props?.position !== 'absolute') as any[];
   const bandIndex = children.findIndex((c) => c.props?.testID === 'turn-status-band');
   const menuTag = menu === 'mention' ? 'MentionMenu' : menu === 'channel' ? 'ChannelMenu' : 'SlashMenu';
   const menuIndex = children.findIndex((c) => c.children?.[0]?.type === menuTag || c.type === menuTag);
