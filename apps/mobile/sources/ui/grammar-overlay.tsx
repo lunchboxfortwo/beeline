@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useOpenedSheet } from './use-opened-sheet';
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useWindowDimensions } from './window-dimensions';
 import { lowerKeyboard } from '@/ui/lower-keyboard';
@@ -51,6 +52,7 @@ const CHAT_LAYER = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 
 export type OverlaySheetProps = {
     open: boolean;
     close: () => void;
+    onDismiss?: () => void;
     /** The sheet's name; screen readers read it, and it is the visible title unless `heading` replaces it. */
     title: string;
     /** A richer title row drawn in place of the plain title (Close stays on desktop). */
@@ -80,6 +82,7 @@ export type OverlaySheetProps = {
 export function OverlaySheet({
     open,
     close,
+    onDismiss,
     title,
     heading,
     testID,
@@ -96,10 +99,8 @@ export function OverlaySheet({
     const step = useStep();
     // Lower the keyboard as a sheet opens so a focused composer never covers it.
     useEffect(() => { if (open) lowerKeyboard(); }, [open]);
-    const opened = React.useRef(false);
-    if (open) opened.current = true;
     // Retain an opened sheet wrapper for native dismissal; unopened sheets mount nothing.
-    if (!opened.current) return null;
+    if (!useOpenedSheet(open)) return null;
 
     const content = scrollable || (!desktop && !bodyOwnsScroll) ? (
         <PhoneSheetScrollView
@@ -119,6 +120,7 @@ export function OverlaySheet({
         <HullModal
             visible={open}
             onRequestClose={close}
+            onDismiss={onDismiss}
             placement={desktop ? 'center' : 'bottom'}
             contentMaxWidth={maxWidth}
             contentMaxHeight={desktop ? Math.round(height * DESKTOP_SHEET_MAX_HEIGHT_FRACTION) : undefined}

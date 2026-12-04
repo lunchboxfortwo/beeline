@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { firebasePushMessage } from '../../../server/src/firebase-push';
+import { apnsPushRequest } from '../../../server/src/apns-push';
 import { mapNotificationContent } from '../../node_modules/expo-notifications/build/utils/mapNotificationResponse';
 import { initialNotificationPath, routeBuzzNotificationResponse } from './notification-response';
 import { getBuzzNotificationTargetFromData, notificationStackRoutes, resolveBuzzNotificationTarget, type BuzzNotificationTarget } from '@/utils/notificationRouting';
@@ -76,6 +77,33 @@ for (const corner of [false, true]) {
     expect(await initialNotificationPath('/', entries)).toBe('/');
   });
 }
+
+it('opens the exact APNs message from the native trigger on cold and warm taps', async () => {
+  const { payload } = apnsPushRequest('device', {
+    type: 'message', target: 'message', workspaceId: 'workspace', roomId: 'room', channelId: 'room',
+    messageId, deliveryId: 'ios-delivery', text: 'An older message',
+  }, 'app.usebeeline.mobile', 'test-provider');
+  const response = {
+    actionIdentifier: defaultAction,
+    notification: { request: { identifier: 'ios-native', content: { data: null }, trigger: { type: 'push', payload } } },
+  };
+  const path = await initialNotificationPath('/', { getLastResponse: async () => response, defaultActionIdentifier: defaultAction });
+  const url = new URL(path, 'https://web.usebeeline.app');
+  expect(url.pathname).toBe('/beeline/chat/room');
+  expect(url.searchParams.get('notificationMessageId')).toBe(messageId);
+  expect(url.searchParams.get('notificationResponseId')).toBe('ios-delivery');
+
+  const openStack = vi.fn();
+  await routeBuzzNotificationResponse(response, {
+    navigator: { openStack }, handled: new Set(), defaultActionIdentifier: defaultAction,
+    suppressPendingInitialLanding: () => {}, clearLastResponse: async () => {},
+    resolveTarget: async (target) => target, log: () => {},
+  });
+  expect(openStack).toHaveBeenCalledOnce();
+  expect(openStack.mock.calls[0]![0].at(-1)).toMatchObject({ name: 'beeline/chat/[channelId]', params: {
+    channelId: 'room', notificationMessageId: messageId, notificationResponseId: 'ios-delivery',
+  } });
+});
 
 it.each([
   '/beeline/chat/explicit?notificationMessageId=message',

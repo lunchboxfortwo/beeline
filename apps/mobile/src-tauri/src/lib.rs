@@ -28,6 +28,46 @@ async fn desktop_open_auth_url(url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|error| error.to_string())
 }
 
+/// Tauri's desktop notification shim displays the banner without a click callback.
+#[tauri::command]
+async fn desktop_notify_message(
+    window_handle: tauri::WebviewWindow,
+    title: String,
+    body: String,
+) -> Result<Option<bool>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use notify_rust::{Notification, NotificationResponse};
+
+        let handle = Notification::new()
+            .appname("Beeline")
+            .summary(&title)
+            .body(&body)
+            .auto_icon()
+            .action("default", "Open")
+            .show_async()
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut opened = false;
+        handle
+            .wait_for_action_async(|response| {
+                opened = matches!(response, NotificationResponse::Default);
+            })
+            .await;
+        if opened {
+            let _ = window_handle.unminimize();
+            let _ = window_handle.show();
+            let _ = window_handle.set_focus();
+        }
+        Ok(Some(opened))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window_handle, title, body);
+        Ok(None)
+    }
+}
+
 const SESSION_KEYS: [&str; 3] = [
     "buzzy.monolith.refresh.v1",
     "buzzy.monolith.identity.v1",
@@ -232,7 +272,8 @@ pub fn run() {
             desktop_secure_get,
             desktop_secure_set,
             desktop_secure_remove,
-            desktop_open_auth_url
+            desktop_open_auth_url,
+            desktop_notify_message
         ])
         .run(tauri::generate_context!())
         .expect("error while running Beeline desktop");

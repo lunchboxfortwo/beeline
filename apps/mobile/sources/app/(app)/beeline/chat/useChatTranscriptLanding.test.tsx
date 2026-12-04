@@ -159,6 +159,30 @@ it('does not follow the tail while a list opens on a jump target', async () => {
   }
 });
 
+it('keeps the notification target when the transcript changes before the list loads', async () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
+  const older = row('older');
+  const target = row('target');
+  const flash = vi.fn();
+  const list = fakeList();
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows: [target], hostIdsRef: { current: new Map() },
+    surfaceReady: true, openingReady: true, messageAnchorId: 'target',
+    notificationMessageId: 'target', finishTargetJump: vi.fn(), flash,
+    tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => renderer.update(<Transcript rows={[older, target]} />));
+    await act(async () => nav().onLoad());
+    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 2, viewPosition: 0, animated: false });
+    expect(flash).toHaveBeenCalledExactlyOnceWith('target');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
 it('does not flash a jump whose retries run out while only the target’s byline is on screen', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const rows = Array.from({ length: 10 }, (_, index) => row(`m${index}`));

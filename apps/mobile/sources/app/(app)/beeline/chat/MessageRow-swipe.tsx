@@ -140,7 +140,10 @@ function SwipeToReplyLine({
   const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
-    if (!isDesktop || !reactionPickerVisible || !web) {
+    // Only the web picker uses portal coordinates. A layout update from every
+    // recycled native row can stack up while FlashList measures a jump.
+    if (!web || !isDesktop) return;
+    if (!reactionPickerVisible) {
       setPickerPosition(null);
       return;
     }

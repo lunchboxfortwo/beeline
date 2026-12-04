@@ -6,7 +6,7 @@ vi.mock('react-native-keyboard-controller', () => ({ KeyboardChatScrollView: 'Ke
 
 import { chatKeyboardPlatform } from './grammar-chat-keyboard';
 
-it('leaves keyboard dismissal to each platform natively without hijacking Android IME gestures', () => {
+it('keeps native dismissal gestures and preserves web composer focus when the list scrolls', () => {
   platform.OS = 'android';
   platform.Version = 36;
   expect(chatKeyboardPlatform()).toEqual({
@@ -29,7 +29,7 @@ it('leaves keyboard dismissal to each platform natively without hijacking Androi
     os: 'web',
     native: false,
     interactiveDismiss: false,
-    dismissMode: 'on-drag',
+    dismissMode: 'none',
   });
 
   platform.OS = 'android';

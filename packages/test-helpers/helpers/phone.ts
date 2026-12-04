@@ -108,7 +108,7 @@ vi.mock('react-native-reanimated', () => ({
   },
   FadeInDown: animationBuilder,
   FadeOut: animationBuilder,
-  ReduceMotion: { System: 'system' },
+  ReduceMotion: { System: 'system', Never: 'never' },
   cancelAnimation: vi.fn(),
   interpolateColor: (value: number, _input: number[], output: string[]) =>
     value >= 1 ? output[output.length - 1] : output[0],

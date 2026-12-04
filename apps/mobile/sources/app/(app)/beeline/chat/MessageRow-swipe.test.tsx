@@ -3,6 +3,7 @@ import { Text } from 'react-native';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
+import * as rowIdentity from '@/buzz/transcript-row-identity';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, I18nManager: { isRTL: false }, Pressable: 'Pressable', Text: 'Text', View: 'View' }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
@@ -55,6 +56,30 @@ vi.mock('@/components/buzz/TranscriptSwipeable', async () => {
 import { SwipeToReply } from './MessageRow-swipe';
 
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
+
+it('does not schedule picker layout updates when Android reuses a swipe row', () => {
+  const layoutUpdate = vi.fn();
+  const useRowState = rowIdentity.useTranscriptRowState;
+  const spy = vi.spyOn(rowIdentity, 'useTranscriptRowState').mockImplementation(<T,>(initial: T | (() => T)) => {
+    const [value, update] = useRowState(initial);
+    return [value, (next: React.SetStateAction<T>) => {
+      if (initial === null) layoutUpdate(next);
+      update(next);
+    }] as const;
+  });
+  const noop = () => {};
+  const row = (messageId: string) => <SwipeToReply messageId={messageId} isDesktop={false}
+    onLongPress={noop} onReply={noop} onReact={noop} onForward={noop}>Message</SwipeToReply>;
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    act(() => { renderer = create(row('first')); });
+    act(() => renderer!.update(row('second')));
+    expect(layoutUpdate).not.toHaveBeenCalled();
+  } finally {
+    if (renderer) act(() => renderer!.unmount());
+    spy.mockRestore();
+  }
+});
 
 it('draws reply and new thread as grammar swipe actions, with no corner wording', () => {
   let renderer: any;

@@ -25,15 +25,11 @@ export function mentionKeyboardAction(key: string): MentionKeyboardAction | null
   }
 }
 
-/**
- * How a drag on the transcript treats the composer keyboard. iOS users expect
- * the keyboard to track the finger and stay dismissible mid-drag, which is
- * what `interactive` gives; every other platform has no such gesture and drops
- * the keyboard as soon as the drag begins.
- */
-export type TranscriptKeyboardDismissMode = 'interactive' | 'on-drag';
+export type TranscriptKeyboardDismissMode = 'interactive' | 'on-drag' | 'none';
 
+/** Web dismisses on every scroll event, including when the composer grows. */
 export function transcriptKeyboardDismissMode(os: string): TranscriptKeyboardDismissMode {
+  if (os === 'web') return 'none';
   return os === 'ios' ? 'interactive' : 'on-drag';
 }
 

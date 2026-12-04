@@ -53,6 +53,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const jumpRef = useRef(0);
   const jumpingRef = useRef(false);
   const handledRef = useRef<string | null>(null);
+  const pendingJump = useRef<string | null>(null);
+  const loadedRef = useRef(false);
   const latest = useRef(opts);
   latest.current = opts;
 
@@ -60,6 +62,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pinnedRef.current = !latest.current.messageAnchorId;
     jumpingRef.current = false;
     handledRef.current = null;
+    pendingJump.current = null;
+    loadedRef.current = false;
     jumpRef.current += 1;
   }, [opts.decodedId]);
 
@@ -125,7 +129,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const messageId = notificationMessageId?.trim();
     return messageId ? `${notificationResponseId ?? messageId}:${messageId}` : null;
   }, [notificationMessageId, notificationResponseId]);
-  const pendingJump = useRef<number | null>(null);
   /** The row a fresh list opens on: the jump target when it is already loaded. */
   const initialRowId = useMemo(() => {
     const messageId = opts.messageAnchorId;
@@ -134,8 +137,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [opts.messageAnchorId, opts.hostIdsRef, rows]);
   const initialRowIdRef = useRef(initialRowId);
   initialRowIdRef.current = initialRowId;
-  // Set once the list has laid out its rows; a jump before that waits for it.
-  const loadedRef = useRef(false);
   if (rows.length === 0) loadedRef.current = false;
 
   useLayoutEffect(() => {
@@ -145,20 +146,27 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     if (index < 0 && !openingReady) return;
     handledRef.current = targetKey;
     if (index < 0) {
+      pendingJump.current = null;
       // Too old to be loaded: the list stays on the newest rows it opened on.
       latest.current.finishTargetJump();
       if (!initialRowIdRef.current) pinnedRef.current = true;
       return;
     }
     if (loadedRef.current) scrollToRow(index, 0, true);
-    else pendingJump.current = index;
+    else pendingJump.current = messageId;
   }, [targetKey, notificationMessageId, rows, openingReady, surfaceReady, decodedId, scrollToRow]);
 
   const onLoad = useCallback(() => {
     loadedRef.current = true;
-    const index = pendingJump.current;
+    const messageId = pendingJump.current;
     pendingJump.current = null;
-    if (index !== null) scrollToRow(index, 0, true);
+    if (!messageId) return;
+    // A Room read can move the target while the list is still measuring.
+    const { rowsRef, hostIdsRef, openingReady, finishTargetJump } = latest.current;
+    const index = hostRowIndex(rowsRef.current, hostIdsRef.current, messageId);
+    if (index >= 0) scrollToRow(index, 0, true);
+    else if (openingReady) finishTargetJump();
+    else handledRef.current = null;
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
