@@ -253,7 +253,7 @@ it.each([
   expect(renderer!.root.findByType('MentionMenu').props.place).toBe(expectedPlace);
 });
 
-it.each([false, true])('reserves the same fixed-height in-flow status row across idle, delivery, working, speaking, and settled states (desktop=%s)', (desktopExperience) => {
+it.each([false, true])('reserves the same fixed-height in-flow status row across idle, working, speaking, and settled states (desktop=%s)', (desktopExperience) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const props = {
     commandController: {}, desktopExperience, pendingAttachments: [],
@@ -267,8 +267,6 @@ it.each([false, true])('reserves the same fixed-height in-flow status row across
   expect(height).toBeGreaterThan(0);
   expect(slot().props.overflow).toBe('visible');
   for (const status of [
-    { desktopDeliveryState: 'sending' },
-    { desktopDeliveryState: 'delivered' },
     { composerAck: { label: 'working', live: true } },
     { composerAck: { label: 'finished', live: false } },
     {},

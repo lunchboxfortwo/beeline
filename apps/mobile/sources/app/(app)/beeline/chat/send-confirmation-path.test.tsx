@@ -22,7 +22,7 @@ import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 import { selectComposerAckPresentation } from '@/buzz/room-indicators';
 
-it.each([[false, false, false], [false, true, false], [true, false, false], [true, true, false], [true, false, true], [true, true, true]])('ONE-SHAPE / SEND-CONFIRM-1 preserves preparation feedback and sends ready files once (attachment=%s, reply=%s, ready=%s)', async (withAttachment, reply, ready) => {
+it.each([[false, false, false], [false, true, false], [true, false, false], [true, true, false], [true, false, true], [true, true, true]])('ONE-SHAPE / SEND-CONFIRM-1 shows one optimistic row and restores the draft on failure (attachment=%s, reply=%s, ready=%s)', async (withAttachment, reply, ready) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let accept!: (result: object) => void;
   const receipt = new Promise<object>(resolve => { accept = resolve; });
@@ -34,7 +34,18 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const uploader = { state: () => ready ? 'uploaded' : 'uploading', hold: () => () => undefined, uploadAll: vi.fn(() => ready ? Promise.resolve([attachment]) : uploaded) };
   const compose = vi.fn(async () => event);
   const transport = { composeMessage: compose, composeReplyMessage: compose };
-  const outbox = { enqueue: vi.fn(async (_event: unknown, _row: unknown) => undefined), send: vi.fn(() => receipt), get: () => true };
+  // The outbox publishes each queued row to the transcript, as the room subscription does.
+  const showOutboxRow = { current: (_row: ChatDisplayMessage) => undefined as void };
+  const queued = new Set<string>();
+  const outbox = {
+    enqueue: vi.fn(async (queuedEvent: { id: string }, row: { id: string; text: string; attachments?: unknown[] }) => {
+      queued.add(queuedEvent.id);
+      showOutboxRow.current({ id: row.id, text: row.text, ...(row.attachments ? { attachments: row.attachments } : {}) } as ChatDisplayMessage);
+    }),
+    send: vi.fn(() => receipt),
+    get: (id: string) => queued.has(id),
+  };
+  const added: string[] = [];
   let inputRef!: React.RefObject<string>;
   let send!: () => ReturnType<typeof sendChatMessage>;
   const draft = { value: 'Hello agent', set: (value: string) => { draft.value = value; },
@@ -47,8 +58,12 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   function Harness() {
     const confirmation = useSendConfirmationState();
     const [sending, setSending] = useState(false);
-    const [delivery, setDelivery] = useState<'sending' | 'delivered' | 'failed' | null>(null);
     const [messages, setMessages] = useState<ChatDisplayMessage[]>([]);
+    const addMessages = (rows: ChatDisplayMessage[]) => {
+      added.push(...rows.map(row => row.id));
+      setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]);
+    };
+    showOutboxRow.current = row => addMessages([row]);
     const inFlight = useRef(false);
     const input = useRef(draft.value);
     inputRef = input;
@@ -71,13 +86,12 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       setPendingAck: confirmation.setPendingAck,
       setSending: (next: boolean) => { sendingWrites(next); setSending(next); },
       desktopExperience: true,
-      setDesktopDeliveryState: setDelivery,
       roomSurface: null,
       userPubkey: 'viewer',
       sendPreview: { remove: no },
       scrollController: { request: no },
       landAtOwnSend: no,
-      addMessages: (rows: ChatDisplayMessage[]) => setMessages(current => [...current.filter(message => !rows.some(row => row.id === message.id)), ...rows]),
+      addMessages,
       isDirectMessage: true,
       roomRepository: null,
       roomRepositoryResolved: false,
@@ -91,7 +105,6 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       removeOptimistic: (id: string) => setMessages(current => current.filter(message => message.id !== id)),
       attachmentUploader: uploader,
       decodedId: 'room',
-      reconcileOptimistic: (from: string, to: string) => setMessages(current => current.map(message => message.id === from ? { ...message, id: to } : message)),
       activeComposerDraftRef: { current: draft },
       composerInputRevisionRef: { current: 0 },
       composerRef: { current: null },
@@ -118,7 +131,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const ack = selectComposerAckPresentation({ isCorner: true, now: Date.now(),
       ...(confirmation.pendingAck ? { pendingAckSentAt: confirmation.pendingAck.sentAt,
         externalHandles: confirmation.pendingAck.externalHandles } : {}) });
-    return <output data-sending={sending} data-delivery={delivery}>
+    return <output data-sending={sending}>
       {messages.map(message => <p key={message.id} data-message={message}>{message.text}</p>)}
       <span>{ack?.label ?? ''}</span>
     </output>;
@@ -127,14 +140,17 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   try {
     act(() => { tree = create(<Harness />); });
     let pending!: ReturnType<typeof send>;
+    const uploading = withAttachment && !ready;
     await act(async () => {
       pending = send();
-      if (!ready) expect(inputRef.current).toBe('');
-      if (ready) expect(sendingWrites).not.toHaveBeenCalled();
+      expect(sendingWrites).toHaveBeenCalledWith(true);
+      // Only an upload clears the composer before the event is signed.
+      expect(inputRef.current).toBe(uploading ? '' : 'Hello agent');
     });
     expect(tree.root.findByType('p').props.children).toBe('Hello agent');
+    expect(inputRef.current).toBe('');
     expect(tree.root.findByType('span').props.children).toBe('sending…');
-    if (withAttachment && !ready) {
+    if (uploading) {
       expect(outbox.enqueue).not.toHaveBeenCalled();
       expect(transport.composeMessage).not.toHaveBeenCalled();
       expect(tree.root.findByType('p').props['data-message']).toMatchObject({
@@ -146,30 +162,28 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       expect(tree.root.findByType('p').props['data-message'].attachmentUploadPending).toBeUndefined();
     }
     expect(outbox.enqueue).toHaveBeenCalledOnce();
+    // The outbox row is the only optimistic copy; a provisional row exists only during upload.
+    expect(tree.root.findAllByType('p')).toHaveLength(1);
+    expect(tree.root.findByType('p').props['data-message'].id).toBe('signed-message');
+    expect(added.filter(id => id.startsWith('pending:'))).toHaveLength(uploading ? 1 : 0);
     expect(outbox.enqueue.mock.calls[0]?.[1]).toMatchObject(reply ? { reply: reference } : {});
     await act(async () => { accept({ externalAgentHandles: ['atlas'] }); await pending; });
     expect(tree.root.findByType('span').props.children).toBe('Sent to @atlas');
     expect(tree.root.findByType('output').props['data-sending']).toBe(false);
     expect(draft.value).toBe('');
-    // A preparation failure keeps the next draft and reports failed delivery.
+    // A preparation failure leaves no row and keeps the draft in the composer.
     draft.value = 'Keep this draft';
     inputRef.current = draft.value;
     let rejectPreparation!: (error: Error) => void;
     compose.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPreparation = reject; }));
     await act(async () => { pending = send(); });
-    if (!withAttachment) {
-      expect(inputRef.current).toBe('');
-      draft.set('Next draft');
-      inputRef.current = draft.value;
-    }
     await act(async () => {
       rejectPreparation(new Error('signing failed'));
       expect(await pending).toBe(false);
     });
     expect(tree.root.findAllByType('p')).toHaveLength(1);
     expect(tree.root.findByType('span').props.children).toBe('');
-    expect(tree.root.findByType('output').props['data-delivery']).toBe('failed');
-    expect(draft.value).toBe(withAttachment ? 'Keep this draft' : 'Keep this draft\nNext draft');
+    expect(draft.value).toBe('Keep this draft');
     expect(inputRef.current).toBe(draft.value);
   } finally { act(() => tree.unmount()); }
 });

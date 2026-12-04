@@ -24,7 +24,7 @@ import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 
 describe('useChatComposerSend zero-stall immediate dispatch', () => {
-  it('shows the provisional row before signing and persists the outbox before network send', async () => {
+  it('signs, then persists the outbox row before network send, with no provisional row', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const events: string[] = [];
     const transport = {
@@ -85,7 +85,6 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       setPendingAck: confirmation.setPendingAck,
       setSending: setSending,
       desktopExperience: false,
-      setDesktopDeliveryState: no,
       roomSurface: null,
       userPubkey: 'viewer',
       scrollController: { request: no },
@@ -104,7 +103,6 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       removeOptimistic: no,
       attachmentUploader: { state: () => undefined, hold: () => () => undefined, uploadAll: vi.fn() },
       decodedId: 'room-1',
-      reconcileOptimistic: () => events.push('signed row'),
       activeComposerDraftRef: { current: draft },
       composerInputRevisionRef: { current: 0 },
       composerRef: { current: null },
@@ -140,7 +138,7 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
       await act(async () => {
         pending = send();
       });
-      expect(events).toEqual(['provisional row', 'compose', 'signed row', 'outbox.enqueue', 'outbox.send']);
+      expect(events).toEqual(['compose', 'outbox.enqueue', 'outbox.send']);
       await act(async () => {
         resolveSend({ message: { id: 'signed-fast-1' } as ChatDisplayMessage });
         expect(await pending).toBe(true);

@@ -120,7 +120,7 @@ export function useChatWindowOwner({
   const durableRows = source.durableMessages;
   const durableMessages = useMemo(() => mergeDisplayPages(durableRows, liveMessages), [durableRows, liveMessages]);
   const pendingById = useStore(transcriptStore, state => state.pendingById);
-  const { append: addMessages, remove: removeOptimistic, reconcile: reconcileOptimistic, clear: clearOptimistic } = transcriptStore;
+  const { append: addMessages, remove: removeOptimistic, clear: clearOptimistic } = transcriptStore;
 
   bindingsRef.current = {
     resetTranscript: () => { store.reset(); clearOptimistic(); },
@@ -515,7 +515,7 @@ export function useChatWindowOwner({
     visibleMessageById, immediatelyPrecedingVisibleMessageById, pendingCornerRequest,
     pendingTargetBranchProposal, openCurrentBrief, transcriptHistoryLine, transcriptForwardLine,
     loadOlderTranscriptMessages, retryOlderTranscriptMessages: store.retryOlder,
-    addMessages, reconcileOptimistic,
+    addMessages,
     removeOptimistic, optimisticReactionsRef, setOptimisticReactions, setOptimisticDeletes,
     ...roster, agentProfileModelByPubkey, speechHints, participantsHydrated, memberManagement,
     cornerOwnerDisplay, ...header,

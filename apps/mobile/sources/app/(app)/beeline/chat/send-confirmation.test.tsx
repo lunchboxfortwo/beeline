@@ -13,12 +13,11 @@ const turn = { agentPubkey: 'agent', requestId: 'running', status: 'working', cr
 function Harness({ markers = [], active = null }: { markers?: RoomViewAgentTurn[]; active?: RoomViewAgentTurn | null }) {
   state = useSendConfirmationState();
   const [sending, setSending] = useState(false);
-  const [delivery, setDesktopDeliveryState] = useState<'sending' | 'delivered' | 'failed' | null>(null);
-  steps = createSendConfirmation({ ...state, setSending, setDesktopDeliveryState, desktopExperience: true });
+  steps = createSendConfirmation({ ...state, setSending });
   useSendConfirmationReceipts(state.pendingAck, state.setPendingAck, state.receivedSteer, state.setReceivedSteer, markers, active);
   const ack = selectComposerAckPresentation({ isCorner: false, now: Date.now(),
     ...(state.pendingAck ? { pendingAckSentAt: state.pendingAck.sentAt, externalHandles: state.pendingAck.externalHandles } : {}) });
-  return <output data-sending={sending} data-delivery={delivery}>{ack?.label ?? ''}</output>;
+  return <output data-sending={sending}>{ack?.label ?? ''}</output>;
 }
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -33,7 +32,6 @@ it('begin shows the sending bridge and resets an old steer', () => {
   act(() => { state.setReceivedSteer({ agentPubkey: 'old', turnRequestId: 'old', receivedAt: 100_000 }); steps.begin(true); });
   expect(output().children).toBe('sending…');
   expect(output()['data-sending']).toBe(true);
-  expect(output()['data-delivery']).toBe('sending');
   expect(state.receivedSteer).toBeNull();
 });
 it('signed binds confirmation to the event without reviving an expired bridge', () => {
@@ -48,7 +46,6 @@ it('accepted shows external recipients from acceptance time then expires them', 
   act(() => steps.begin(true));
   act(() => steps.accepted('message', { externalAgentHandles: ['atlas'] }, false, null));
   expect(output().children).toBe('Sent to @atlas');
-  expect(output()['data-delivery']).toBe('delivered');
   act(() => vi.advanceTimersByTime(3000));
   expect(output().children).toBe('');
 });
@@ -62,23 +59,10 @@ it('accepted retires only its own native bridge and records a steer on its runni
   act(() => steps.accepted('newer', {}, false, null));
   expect(output().children).toBe('');
 });
-it('cancelled removes local feedback without claiming delivery', () => {
-  act(() => steps.begin(true));
-  act(() => steps.cancelled());
-  expect(output().children).toBe('');
-  expect(output()['data-delivery']).toBeNull();
-});
-it('pending leaves the bridge alive while delivery is unknown', () => {
-  act(() => steps.begin(true));
-  act(() => steps.pending());
-  expect(output().children).toBe('sending…');
-  expect(output()['data-delivery']).toBeNull();
-});
-it('failed clears confirmation and exposes failure', () => {
+it('failed removes local feedback without claiming delivery', () => {
   act(() => steps.begin(true));
   act(() => steps.failed());
   expect(output().children).toBe('');
-  expect(output()['data-delivery']).toBe('failed');
 });
 it('finished releases the sending guard without discarding acceptance', () => {
   act(() => steps.begin(true));

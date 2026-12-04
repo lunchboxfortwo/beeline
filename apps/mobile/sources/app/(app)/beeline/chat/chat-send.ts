@@ -51,7 +51,6 @@ export type SendChatMessageInput = {
   ) => void;
   setReplyTarget: Setter<MessageReplyTarget | null>;
   setSending: Setter<boolean>;
-  setDesktopDeliveryState: Setter<'sending' | 'delivered' | 'failed' | null>;
   room: Pick<
     ChatRoomOwner,
     | 'acknowledgeReadMark' | 'activeCommunityId' | 'applyPendingAgentCommands'
@@ -64,7 +63,7 @@ export type SendChatMessageInput = {
   win: Pick<
     ChatWindowOwner,
     | 'activeAgentTurn' | 'addMessages' | 'landAtOwnSend'
-    | 'reconcileOptimistic' | 'removeOptimistic' | 'roomAgents' | 'roomParticipants'
+    | 'removeOptimistic' | 'roomAgents' | 'roomParticipants'
     | 'setPendingAck' | 'setReceivedSteer'
   >;
 };
@@ -103,6 +102,13 @@ export function replyTargetForMessage(
   };
 }
 
+/**
+ * Sends the composer's message. The outbox row is the message's only
+ * optimistic copy: the event is signed, enqueued, and the outbox shows it as
+ * Sending until the server takes it, or Not sent with a retry. Only a send that
+ * must first wait (attachment uploads, or a thread still being created) shows a
+ * provisional row, which gives way to the outbox row under the same list key.
+ */
 export async function sendChatMessage(
   s: SendChatMessageInput,
   shortcut?: MessageShortcut,
@@ -113,8 +119,6 @@ export async function sendChatMessage(
     setPendingAck: w.setPendingAck,
     setReceivedSteer: w.setReceivedSteer,
     setSending: s.setSending,
-    desktopExperience: r.desktopExperience,
-    setDesktopDeliveryState: s.setDesktopDeliveryState,
   });
   const sendShortcut = shortcut && typeof shortcut.text === 'string' ? shortcut : undefined;
   const clearSubmittedDraft = s.composerDraft.captureMessage();
@@ -153,14 +157,10 @@ export async function sendChatMessage(
     r.isCorner ||
     Boolean(mentionedAgent) ||
     (w.roomAgents.length === 1 && w.roomParticipants.length <= 2);
+  const pendingAttemptId = parsePendingCornerAttemptId(r.decodedId);
   let activeOutbox = r.outbox.current();
   s.sendInFlightRef.current = true;
-  const filesReady =
-    activePendingAttachments.length > 0 &&
-    !viewer?.screenshotBase64 &&
-    activePendingAttachments.every((a) => s.attachmentUploader.state(a) === 'uploaded');
-  const updateSendStatus = () => confirmation.begin(addressesAgent);
-  if (!filesReady) updateSendStatus();
+  confirmation.begin(addressesAgent);
 
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
@@ -190,13 +190,29 @@ export async function sendChatMessage(
     s.setReplyTarget((current) => (current === activeReplyTarget ? null : current));
   };
 
-  let messageCommitted = false;
+  // A send that has to wait before it can be signed shows a provisional row meanwhile.
+  const waitsBeforeSigning =
+    Boolean(pendingAttemptId) ||
+    Boolean(viewer?.screenshotBase64) ||
+    activePendingAttachments.some((a) => s.attachmentUploader.state(a) !== 'uploaded');
+  const provisionalId = waitsBeforeSigning ? `pending:${Date.now()}:${Math.random()}` : null;
+  const releaseUploads = provisionalId && activePendingAttachments.length && !sendShortcut
+    ? s.attachmentUploader.hold(activePendingAttachments)
+    : undefined;
+  let preparedEvent: Awaited<ReturnType<MonolithRigTransport['composeMessage']>> | undefined;
   let composerRestored = false;
-  const restoreComposer = (restorable = submittedDraft) => {
-    if (!composerCleared || messageCommitted || s.activeComposerDraftRef.current !== s.composerDraft) {
-      return false;
-    }
-    messageCommitted = true;
+
+  /**
+   * The one way a send gives up before the outbox holds it: the provisional
+   * row goes, and the text, attachments and reply return to the composer.
+   * Once the outbox holds the event, its row shows Not sent and offers retry,
+   * so nothing is restored.
+   */
+  const abandon = (restorable = submittedDraft) => {
+    confirmation.failed();
+    if (preparedEvent && activeOutbox?.get(preparedEvent.id)) return false;
+    if (provisionalId) w.removeOptimistic(provisionalId);
+    if (!composerCleared || s.activeComposerDraftRef.current !== s.composerDraft) return false;
     composerRestored = true;
     const nextDraft = s.composerDraft.value;
     if (draftCleared && restorable && (!nextDraft || activePendingAttachments.length === 0)) {
@@ -216,10 +232,12 @@ export async function sendChatMessage(
     if (activeReplyTarget) s.setReplyTarget((current) => current ?? activeReplyTarget);
     return true;
   };
+  const dictationCancelled = () => {
+    if (!dictated?.cancelled) return false;
+    abandon(dictated.removeDictation?.(submittedDraft) ?? submittedDraft);
+    return true;
+  };
 
-  let releaseUploads: ((keep: boolean) => void) | undefined;
-  const provisionalId = filesReady ? null : `pending:${Date.now()}:${Math.random()}`;
-  let preparedEvent: Awaited<ReturnType<MonolithRigTransport['composeMessage']>> | undefined;
   try {
     const fallbackAuthor = r.roomSurface?.viewer.identity ?? {
       pubkey: r.userPubkey,
@@ -227,7 +245,8 @@ export async function sendChatMessage(
       name: fallbackMemberName(r.userPubkey),
     };
     if (provisionalId) {
-      const provisional: ChatDisplayMessage = {
+      clearComposer();
+      w.addMessages([{
         id: provisionalId,
         ...(activePendingAttachments.length
           ? {
@@ -247,12 +266,7 @@ export async function sendChatMessage(
         pubkey: r.userPubkey,
         ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
         ...(preparedReply?.reference ? { replyToId: preparedReply.reference.eventId } : {}),
-      };
-      if (activePendingAttachments.length && !sendShortcut) {
-        releaseUploads = s.attachmentUploader.hold(activePendingAttachments);
-      }
-      clearComposer();
-      w.addMessages([provisional]);
+      }]);
       w.landAtOwnSend(provisionalId);
     }
     if (
@@ -273,16 +287,6 @@ export async function sendChatMessage(
       sendTransport = new MonolithRigTransport(identity);
     }
     if (!r.transport) r.setSessionTransport(sendTransport);
-
-    const dictationCancelled = () => {
-      if (!dictated?.cancelled) return false;
-      confirmation.cancelled();
-      restoreComposer(dictated.removeDictation?.(submittedDraft) ?? submittedDraft);
-      if (provisionalId) {
-        w.removeOptimistic(preparedEvent?.id ?? provisionalId);
-      }
-      return true;
-    };
     if (dictationCancelled()) return;
 
     const uploadedSnapshot = viewer?.screenshotBase64
@@ -309,7 +313,6 @@ export async function sendChatMessage(
     ];
     if (dictationCancelled()) return;
 
-    const pendingAttemptId = parsePendingCornerAttemptId(r.decodedId);
     const targetRoomId = pendingAttemptId
       ? await waitForPendingCornerAttempt(pendingAttemptId)
       : r.decodedId;
@@ -332,23 +335,7 @@ export async function sendChatMessage(
               }
             : undefined,
         );
-    if (filesReady) updateSendStatus();
     confirmation.signed(preparedEvent.id, addressesAgent);
-    if (provisionalId) {
-      w.reconcileOptimistic(provisionalId, preparedEvent.id);
-    }
-    const optimistic: ChatDisplayMessage = {
-      id: preparedEvent.id,
-      text,
-      isUser: true,
-      timestamp: preparedEvent.created_at,
-      authorIdentity: fallbackAuthor,
-      pubkey: r.userPubkey,
-      reference: undefined,
-      ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
-      ...(preparedReply?.reference ? { replyToId: preparedReply.reference.eventId } : {}),
-      ...(attachments.length ? { attachments } : {}),
-    };
     activeOutbox ??= r.outbox.current();
     if (!activeOutbox && pendingAttemptId) {
       const viewerCtx = peekBuzzViewerContext();
@@ -365,6 +352,8 @@ export async function sendChatMessage(
       trackDictatedMessage(preparedEvent.id, dictated.timing);
       dictated.committed = true;
     }
+    // The outbox row takes over the provisional row's list key in the same tick.
+    if (provisionalId) w.removeOptimistic(provisionalId);
     await activeOutbox.enqueue(preparedEvent, {
       id: preparedEvent.id,
       text,
@@ -375,15 +364,10 @@ export async function sendChatMessage(
       ...(mentionedPubkeys.length ? { mentionPubkeys: mentionedPubkeys } : {}),
       ...(attachments.length ? { attachments } : {}),
     }, provisionalId ?? undefined);
-    w.landAtOwnSend(optimistic.id);
-    if (activePendingAttachments.length) w.addMessages([optimistic]);
-    messageCommitted = true;
+    w.landAtOwnSend(preparedEvent.id);
     clearComposer();
     const writeResult = await activeOutbox.send(preparedEvent.id);
-    if (!writeResult) {
-      confirmation.pending();
-      return true;
-    }
+    if (!writeResult) return true;
     recordUntaggedSend(preparedEvent.id);
     if (writeResult.message) r.applyRoomMessageResult(writeResult.message);
     if (writeResult.pendingAgentCommands) r.applyPendingAgentCommands(writeResult.pendingAgentCommands);
@@ -392,13 +376,9 @@ export async function sendChatMessage(
     return true;
   } catch (err) {
     console.warn('Send failed:', err);
-    const inOutbox = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
-    const restored = !inOutbox && restoreComposer();
-    if (provisionalId && (!preparedEvent || restored)) {
-      w.removeOptimistic(preparedEvent?.id ?? provisionalId);
-    }
-    confirmation.failed();
-    if (r.isFocused() && (!preparedEvent || !activeOutbox?.get(preparedEvent.id))) {
+    const outboxOwnsIt = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
+    abandon();
+    if (r.isFocused() && !outboxOwnsIt) {
       Modal.alert('Could not prepare message', appErrorCopy(err));
     }
     return false;
