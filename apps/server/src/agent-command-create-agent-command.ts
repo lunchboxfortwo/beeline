@@ -1,15 +1,43 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { CommandRefusalError } from './command-refusal.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
-import { AGENT_SIGN_IN_SERVICE_LABELS, agentSignInUsesKey, isAgentSignInHarness } from '@beeline/api-contract/daemon';
+import { type AgentCommandAction, AGENT_SIGN_IN_SERVICE_LABELS, agentSignInUsesKey, isAgentSignInHarness } from '@beeline/api-contract/daemon';
 import { createHash } from 'node:crypto';
 import type { SqlDatabase } from './database.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { ensureSystemIdentity, systemLine } from './system-line.js';
-import type { AgentCommandInput, CommandRow } from './agent-command.js';
+import type { CommandRow, PrivateCommandPayload } from './agent-command.js';
 import { commitAgentPlaceReset, lockAgentPlace } from './agent-place-reset.js';
 
 
+
+export type AgentCommandInput = {
+  roomId: string;
+  agentId: string;
+  sourceMessageId: string | null;
+  /** Server-resolved human authority for a saved scheduled task. */
+  scheduledHumanCommandMessageId?: string;
+  privatePayload?: PrivateCommandPayload;
+  id?: string;
+  reason: string;
+  action?: AgentCommandAction;
+  /** A wake that continues the parent's turn (an approval or connector answer). */
+  resume?: boolean;
+  parent?: CommandRow;
+  /** Report evidence belongs to the reporting turn, while parent retains the return chain. */
+  reportSource?: CommandRow;
+  /** PR target of an implementer's lifecycle notice at queue time. */
+  prNotice?: { headSha?: string; pullRequest?: number };
+  /** Lifecycle transfer/resumption retains the chain; only agent delegation increments. */
+  retainDepth?: boolean;
+  /** Conversation tags retain chain depth without inheriting assignment privacy. */
+  inheritPrivatePayload?: boolean;
+  avatarJob?: boolean;
+  /** Explicit workflow assignee, excluding ordinary event subscribers. */
+  workflowAssignment?: boolean;
+  /** A line appended to a lifecycle wake's text, fixed at dispatch. */
+  wakeNote?: string;
+};
 
 export const TAGGED_AGENT_LIFECYCLE_COMMANDS = [
   'restart',

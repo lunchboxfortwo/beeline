@@ -1,3 +1,4 @@
+import { stalePrNoticeSql } from './pr-notice.js';
 import { connectorHostAcceptedSql } from './rooms-mcp-delivery.js';
 import { legacyMessageBody } from './messaging-cutover.js';
 import { publicMentionCommandSql } from './owed-mentions.js';
@@ -58,8 +59,7 @@ export function queuedWakeBody(item: CommandRow & { review_rollup?: ReviewRollup
 export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: { roomId?: string; pairedWithMentions?: boolean } = {}) {
   // Idle notices describe one episode, unlike accepted human work. Retire an
   // obsolete episode through the terminal owner before delivering the queue.
-  // An automatic review wake not yet started is obsolete once its head is no
-  // longer the thread head or that head is approved.
+  // Retire unstarted notices for superseded PR targets before returning the queue.
   // Public tags and DMs with a mention record are delivered by message ID.
   // The queued command still owns the request and resolves its reply route.
   const wakeSource = options.pairedWithMentions ? `AND NOT (${publicMentionCommandSql('item')}
@@ -79,8 +79,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          AND item.private_payload->>'automatic'='true' AND item.private_payload->>'idleSince' IS NOT NULL
          AND NOT ${currentIdleReportSql('item')}
        UNION ALL
-       SELECT item.id,'cancelled','stale_review_head',NULL FROM queued item
-       WHERE ${staleReviewWakeSql('item')}
+       SELECT item.id,'cancelled','stale_review_head',NULL FROM queued item WHERE ${stalePrNoticeSql('item')}
        UNION ALL
        SELECT item.id,'cancelled','corner_close',NULL FROM queued item
        JOIN rooms room ON room.id=item.room_id AND room.parent_id IS NOT NULL AND room.archived_at IS NOT NULL
@@ -104,9 +103,16 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
                (message.card ? 'reportStatus' OR message.card->>'kind'='reply')))
          ORDER BY message.created_at DESC,message.id DESC LIMIT 1
        ) report ON true
+     ), locked AS MATERIALIZED (
+       -- Acquire the whole candidate set in the same order as a batch start before finishing any row.
+       SELECT * FROM obsolete WHERE id=ANY(ARRAY(
+         SELECT command.id FROM agent_commands command WHERE command.id IN (SELECT id FROM obsolete)
+         ORDER BY command.id FOR UPDATE OF command
+       ))
      ), retired AS MATERIALIZED (
-       SELECT obsolete.id FROM obsolete LEFT JOIN LATERAL
-         beeline_finish_agent_command(obsolete.id,obsolete.outcome,obsolete.reason,obsolete.result_id) ended ON true
+       SELECT locked.id FROM locked LEFT JOIN LATERAL
+         beeline_finish_agent_command(locked.id,locked.outcome,locked.reason,locked.result_id) ended ON true
+       WHERE locked.reason IS DISTINCT FROM 'stale_review_head' OR ended.id IS NOT NULL
      ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
@@ -119,7 +125,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
          THEN jsonb_build_object(
            'checks',corner_cache.lifecycle->'checks','checksSummary',corner_cache.lifecycle->'checksSummary') END review_rollup,
        CASE WHEN room.parent_id IS NOT NULL THEN COALESCE(
-         NULLIF(item.review_context->>'headSha',''),
+         NULLIF(item.wake_context#>>'{prNotice,headSha}',''), NULLIF(item.review_context->>'headSha',''),
          NULLIF(corner_cache.lifecycle->'pr'->>'headSha','')
        ) END observed_head_sha,
        CASE WHEN thread.role IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('role',thread.role,
@@ -154,24 +160,6 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        ${wakeSource}
      ORDER BY item.inbox_sequence,item.created_at,item.id`, [agentId, options.roomId ?? null]);
  }
-
-/** A pending automatic review wake whose turn never started, for a head, PR or
- * brief revision that is no longer the thread's, or for a head with the reviewer's PASS. */
-export function staleReviewWakeSql(item: string): string {
-  const corner = `COALESCE((${item}.review_context->>'cornerId')::uuid,${item}.room_id)`;
-  const pr = `${cornerLifecycleSql(corner)}->'pr'`;
-  return `(${item}.reason IN ('corner_review_dispatch','subscribed_event')
-    AND ${item}.review_context->>'headSha' IS NOT NULL AND ${item}.review_context->>'purpose' IS NULL
-    AND NOT EXISTS(SELECT 1 FROM agent_turns started WHERE started.agent_id=${item}.agent_id
-      AND started.request_id=${item}.turn_request_id)
-    AND (${item}.review_context->>'headSha' IS DISTINCT FROM ${pr}->>'headSha'
-      OR ${item}.review_context->'pullRequest' IS DISTINCT FROM ${pr}->'number'
-      OR (${item}.review_context->>'briefRevision')::int IS DISTINCT FROM
-        COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=${corner}),0)
-      OR EXISTS(SELECT 1 FROM corner_merge_approvals approval WHERE approval.corner_id=${corner}
-        AND approval.head_sha=${item}.review_context->>'headSha'
-        AND approval.pull_request_number=(${item}.review_context->>'pullRequest')::int)))`;
-}
 
 /** Batch active thread summaries across places in one SQL round-trip. */
 async function readBatchedActiveThreads(
@@ -333,7 +321,7 @@ export async function readAgentCommands(
         item.parent_room_id && (
           AUTHORITATIVE_FETCH_REASONS.has(item.reason) ||
           AUTHORITATIVE_FETCH_EVENTS.has(source.systemEvent?.kind ?? '') ||
-          Boolean(item.review_context?.headSha)
+          Boolean(item.wake_context?.prNotice?.headSha || item.review_context?.headSha)
         ),
       );
       return {

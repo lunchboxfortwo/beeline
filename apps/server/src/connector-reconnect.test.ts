@@ -8,6 +8,7 @@ import {
   opaque,
   createAgentCommand,
   pendingMcpWakes,
+  PUBLIC_CORNER,
   ROOM,
   USER,
   OTHER,
@@ -76,6 +77,36 @@ describe('CONNECTOR-RECONNECT: event-driven retirement on the agent-command queu
       'INSERT INTO messages(id,room_id,author_id,text,request_id) VALUES($1,$2,$3,$4,$5)',
       [randomBytes(32).toString('hex'), ROOM, member, 'on it', request],
     );
+
+  it.each(['webhook', 'events'])('retires superseded PR notices at %s claim', async mechanism => {
+    const fixture = mechanism === 'webhook' ? await connector() : await scope.eventFixture();
+    if ('params' in fixture) await scope.eventCall(fixture.token, 'events/subscribe', fixture.params);
+    const drain = mechanism === 'webhook' ? deliverMcpMemberWebhooks : deliverMcpEvents;
+    const received: string[] = [];
+    const transport = async (_url: string, init: { body: string }) => {
+      received.push(init.body);
+      return new Response(null, { status: 204 });
+    };
+    const setHead = (headSha: string) => scope.db.query(
+      'UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1',
+      [PUBLIC_CORNER, JSON.stringify({ pr: { number: 7, headSha } })]);
+    const queue = (headSha: string) => createAgentCommand(scope.db, {
+      roomId: PUBLIC_CORNER, agentId: fixture.member, sourceMessageId: null, reason: 'corner_merge_refused',
+      prNotice: { pullRequest: 7, headSha },
+    });
+    await setHead('before');
+    const old = await queue('before');
+    await setHead('after');
+    const current = await queue('after');
+    await drain(scope.db, transport);
+    expect(received.join(' ')).toContain(current!.id);
+    expect(received.join(' ')).not.toContain(old!.id);
+    expect((await scope.db.query('SELECT state FROM agent_commands WHERE id=$1', [old!.id])).rows[0]?.state).toBe('cancelled');
+    await setHead('next');
+    const next = await queue('next');
+    expect(await pendingMcpWakes(scope.db, fixture.member)).toContainEqual(expect.objectContaining({ id: next!.id }));
+    expect((await scope.db.query('SELECT state FROM agent_commands WHERE id=$1', [current!.id])).rows[0]?.state).toBe('pending');
+  });
 
   it.each(['webhook', 'events'])('accepts distinct %s orders sharing a tag source', async (mechanism) => {
     const fixture = mechanism === 'webhook' ? await connector() : await scope.eventFixture();
