@@ -39,6 +39,7 @@ import { ChatAddSheet, WorkspaceAddAgentSheet } from '@/ui/screens/members/ChatA
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
 import { T } from '@/ui/grammar';
+import { useOpenedSheet } from '@/ui/use-opened-sheet';
 import * as Clipboard from 'expo-clipboard';
 import { chatMessageLinkToken, copyChatMessageLink } from '@/buzz/message-link';
 import { createWorkItemId } from '@/buzz/work-item-id';
@@ -206,6 +207,7 @@ export function ChatSurfaceOverlays({
   const desktop = useIsDesktop();
   // Mount each sheet on its first opening, then retain it for native dismissal
   // and onDismiss cleanup. Closed sheets do no mount/style work on chat open.
+  const attachmentPickerMounted = useOpenedSheet(attachmentPickerVisible);
   const messageActionsMounted = useOpenedSheet(Boolean(messageActionsTarget));
   const forwardCornerMounted = useOpenedSheet(Boolean(forwardCornerPrompt));
   const forwardMessageMounted = useOpenedSheet(Boolean(forwardTarget));
@@ -214,7 +216,7 @@ export function ChatSurfaceOverlays({
   const messageLinkToken = messageActionsTarget ? chatMessageLinkToken(messageActionsTarget) : null;
   return (
     <>
-      {attachmentPickerVisible && (
+      {attachmentPickerMounted && (
         <AttachmentPickerSheet
           visible={attachmentPickerVisible}
           onClose={() => setAttachmentPickerVisible(false)}
@@ -742,10 +744,4 @@ export function ChatSurfaceOverlays({
       ) : null}
     </>
   );
-}
-
-function useOpenedSheet(visible: boolean): boolean {
-  const opened = React.useRef(false);
-  if (visible) opened.current = true;
-  return opened.current;
 }

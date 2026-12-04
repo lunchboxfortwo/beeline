@@ -37,17 +37,21 @@ it('OPEN-SHEET-1: skips unopened sheets and retains an opened sheet through dism
     roomSurface: null, setDmActionsVisible: vi.fn() } as unknown as React.ComponentProps<typeof ChatSurfaceOverlays>;
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(<ChatSurfaceOverlays {...props} />); });
-  for (const type of ['Sheet', 'Dialog', 'ForwardMessagePickerSheet', 'ForwardCornerSheet']) {
+  for (const type of ['Sheet', 'Dialog', 'ForwardMessagePickerSheet', 'ForwardCornerSheet', 'AttachmentPickerSheet']) {
     expect(tree.root.findAllByType(type)).toHaveLength(0);
   }
-  act(() => tree.update(<ChatSurfaceOverlays {...props} dmActionsVisible />));
+  act(() => tree.update(<ChatSurfaceOverlays {...props} dmActionsVisible attachmentPickerVisible />));
   const sheet = tree.root.findByType('Sheet');
+  const attachmentPicker = tree.root.findByType('AttachmentPickerSheet');
   expect(sheet.props.visible).toBe(true);
+  expect(attachmentPicker.props.visible).toBe(true);
   act(() => sheet.props.onClose());
   expect(props.setDmActionsVisible).toHaveBeenCalledWith(false);
-  act(() => tree.update(<ChatSurfaceOverlays {...props} dmActionsVisible={false} />));
+  act(() => tree.update(<ChatSurfaceOverlays {...props} dmActionsVisible={false} attachmentPickerVisible={false} />));
   expect(tree.root.findByType('Sheet')).toBe(sheet);
   expect(sheet.props.visible).toBe(false);
+  expect(tree.root.findByType('AttachmentPickerSheet')).toBe(attachmentPicker);
+  expect(attachmentPicker.props.visible).toBe(false);
   act(() => tree.unmount());
 });
 

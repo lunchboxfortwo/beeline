@@ -19,6 +19,7 @@ export function AttachmentPickerSheet({
   onPickPhoto,
   onPickPasted,
 }: AttachmentPickerSheetProps) {
+  const pendingPick = React.useRef<(() => void) | null>(null);
   React.useLayoutEffect(() => {
     if (!visible || Platform.OS !== 'android') return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -27,13 +28,20 @@ export function AttachmentPickerSheet({
     });
     return () => back.remove();
   }, [visible, onClose]);
-  // The sheet is drawn in-app (no native modal), so a native picker can open at once.
   const choose = (action: () => void) => {
+    if (pendingPick.current) return;
+    // iOS dismisses the sheet's native modal and any picker presented over it together.
+    if (Platform.OS === 'ios') pendingPick.current = action;
     onClose();
-    action();
+    if (Platform.OS !== 'ios') action();
+  };
+  const onDismiss = () => {
+    const pick = pendingPick.current;
+    pendingPick.current = null;
+    pick?.();
   };
   return (
-    <SheetFrame open={visible} close={onClose} title="Attach" testID="attachment-picker-sheet">
+    <SheetFrame open={visible} close={onClose} onDismiss={onDismiss} title="Attach" testID="attachment-picker-sheet">
       <SheetRow
         icon={<Glyph icon={Photo} />}
         label="Photos"

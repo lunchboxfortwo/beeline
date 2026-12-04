@@ -1057,6 +1057,7 @@
       "WorkspaceTabShell"
     ],
     "ui/tamagui.config.ts": [],
+    "ui/use-opened-sheet.ts": [],
     "ui/web-control-props.ts": [],
     "ui/window-dimensions.ts": []
   },

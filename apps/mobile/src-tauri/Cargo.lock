@@ -246,6 +246,7 @@ version = "0.0.0"
 dependencies = [
  "keyring",
  "libc",
+ "notify-rust",
  "serde",
  "serde_json",
  "tauri",
