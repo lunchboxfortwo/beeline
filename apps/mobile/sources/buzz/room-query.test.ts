@@ -18,10 +18,10 @@ import { resetClientState } from '@/sync/client-reset';
 import { observeRoomLiveState } from './room-live-state';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import {
-  appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail,
+  appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail, restorePersistedRooms,
   roomQueryClient, roomQueryKey, tailView, upsertRoomMessage, type RoomPages,
 } from './room-query';
-import { fetchAround, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
+import { fetchAround, fetchOlderRoomPage, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
 import { InfiniteQueryObserver } from '@tanstack/react-query';
 import { purgeRoom } from './room-store';
 import { readmitRoom } from './room-fence';
@@ -334,6 +334,51 @@ describe('Room reads', () => {
     expect(cached()).toBeUndefined();
     await flushPersistedRooms();
     expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
+  });
+
+  it('keeps a save that was in flight at sign-out from writing the Room back', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('private', 1)] }));
+    const saving = flushPersistedRooms();
+    resetClientState();
+    await saving;
+    expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
+  });
+
+  it('keeps a restore that was reading disk at sign-out out of memory', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('private', 1)] }));
+    await flushPersistedRooms();
+    roomQueryClient.clear();
+    const restoring = restorePersistedRooms();
+    resetClientState();
+    await restoring;
+    expect(cached()).toBeUndefined();
+  });
+
+  it('drops a tail read queued behind history when the account changes while it waits', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    server.history = () => new Promise(() => undefined);
+    server.room = vi.fn(async () => emptyRoom());
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, ROOM));
+    void observer.fetchNextPage().catch(() => undefined);
+    const read = refreshRoomTail(scope, ROOM);
+    resetClientState();
+    await expect(read).rejects.toThrow('earlier session or a removed Room');
+    expect(server.room).not.toHaveBeenCalled();
+  });
+
+  it('lets a socket-gap read finish when the reader loads older history, and keeps both', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('tail', 10)] }));
+    let respond!: (view: RoomView) => void;
+    server.room = () => new Promise((resolve) => { respond = resolve; });
+    server.history = async () => ({ roomId: ROOM, messages: [message('old', 5)] });
+    const gap = refreshRoomTail(scope, ROOM);
+    const observer = new InfiniteQueryObserver(roomQueryClient, roomQueryOptions(scope, ROOM));
+    const older = fetchOlderRoomPage(scope, ROOM, (options) => observer.fetchNextPage(options));
+    respond({ ...emptyRoom(), messages: [message('tail', 10), message('missed', 11)] });
+    await gap;
+    await older;
+    expect(ids(tailView(cached()))).toEqual(['tail', 'missed']);
+    expect(olderRows(cached()).map((row) => row.id)).toEqual(['old']);
   });
 
   it('refuses a read that started before the account changed', async () => {

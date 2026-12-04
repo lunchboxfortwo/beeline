@@ -13,7 +13,7 @@ import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
-  compareRoomRows, findRoomMessage, olderRows, roomPersister, roomQueryClient, roomQueryKey, roomWrites, tailView,
+  compareRoomRows, findRoomMessage, olderRows, restorePersistedRooms, roomQueryClient, roomQueryKey, roomWrites, tailView,
   type RoomPages,
 } from '@/buzz/room-query';
 import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
@@ -118,7 +118,7 @@ export function useRoom({
   const onRefused = useCallback((visit: number, error: unknown) => {
     if (visit === visitEpochRef.current) refuseRef.current?.(error);
   }, []);
-  const history = useRoomOlderPages(query, data, historyRows, currentVisit, onRefused);
+  const history = useRoomOlderPages(scope, channelId, query, data, historyRows, currentVisit, onRefused);
 
   const [clients, setClients] = useState<Clients>({ transport: null, roomClient: null });
   const [userPubkey, setUserPubkey] = useState(viewer?.viewerPubkey ?? '');
@@ -297,7 +297,7 @@ export function useRoom({
           failHydration('Room access ended.');
         });
         if (!roomQueryClient.getQueryData(key))
-          await roomPersister.restoreQueries(roomQueryClient, { queryKey: key, exact: true }).catch(() => undefined);
+          await restorePersistedRooms(key, true).catch(() => undefined);
         if (!isCurrentVisit()) return;
         const heldView = tailView(roomQueryClient.getQueryData<RoomPages>(key));
         if (heldView?.coverageWatermark && !readRoomCoverageWatermark(visitScope, channelId))

@@ -11,9 +11,10 @@ import {
   type RoomViewAgentTurn,
   type RoomViewMessage,
 } from '@beeline/api-contract/phone';
-import { subscribeClientReset } from '@/sync/client-reset';
+import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
 import { PhoneSocketError, RoomViewHttpError } from '@/sync/transport/phone-socket-error';
-import { isRoomPurged, roomStoreKey } from './room-fence';
+import { isRoomPurged, purgeCutoff, roomStoreKey } from './room-fence';
+import { nextSurfaceStamp } from './surface-clock';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
 
@@ -350,6 +351,14 @@ const PERSIST_PREFIX = 'room';
 const PERSIST_BUSTER = 'room-pages-1';
 const PERSIST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const PERSIST_DELAY_MS = 1_000;
+type Started = { generation: number; stamp: number; queryKey: QueryKey };
+const pendingWrites = new Map<string, Started>();
+const started = (queryKey: QueryKey): Started => ({ generation: clientResetGeneration(), stamp: nextSurfaceStamp(), queryKey });
+function isCurrent({ generation, stamp, queryKey }: Started): boolean {
+  const parts = roomKeyParts(queryKey);
+  return Boolean(parts) && generation === clientResetGeneration() &&
+    purgeCutoff(roomStoreKey(parts!.scope, parts!.roomId)) < stamp && !isRoomPurged(roomStoreKey(parts!.scope, parts!.roomId));
+}
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function persistedKey(scope: string, roomId: string) {
@@ -387,7 +396,13 @@ function readPersistedValue(raw: string): PersistedRoom {
 export const roomPersister = experimental_createQueryPersister<string>({
   storage: {
     getItem: (key) => storage.getString(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
+    setItem: (key, value) => {
+      // Commit only a write whose Room is still current: no account change,
+      // no purge since it started, still in the cache.
+      const started = pendingWrites.get(key);
+      if (!started || !isCurrent(started) || !roomQueryClient.getQueryCache().find({ queryKey: started.queryKey, exact: true })) return;
+      storage.set(key, value);
+    },
     removeItem: (key) => storage.delete(key),
     entries: () => storage.getAllKeys().filter((key) => key.startsWith(`${PERSIST_PREFIX}-`))
       .flatMap((key) => {
@@ -426,6 +441,7 @@ export function readPersistedRoom(scope: string, roomId: string): RoomPages | un
 function persistRoom(scope: string, roomId: string): Promise<void> {
   persistTimers.delete(roomStoreKey(scope, roomId));
   if (isRoomPurged(roomStoreKey(scope, roomId)) || !roomQueryClient.getQueryData(roomQueryKey(scope, roomId))) return Promise.resolve();
+  pendingWrites.set(persistedKey(scope, roomId), started(roomQueryKey(scope, roomId)));
   return roomPersister.persistQueryByKey(roomQueryKey(scope, roomId), roomQueryClient);
 }
 
@@ -449,8 +465,17 @@ roomQueryClient.getQueryCache().subscribe((event) => {
 });
 
 /** Load every saved Room into the cache (app start), before a Room renders. */
-export function restorePersistedRooms(): Promise<void> {
-  return roomPersister.restoreQueries(roomQueryClient, { queryKey: ['room'] });
+export function restorePersistedRooms(queryKey: QueryKey = ['room'], exact = false): Promise<void> {
+  // A restore reads disk asynchronously; an account change or a purge
+  // meanwhile keeps its result out of memory.
+  const generation = clientResetGeneration();
+  const stamp = nextSurfaceStamp();
+  const fenced = {
+    setQueryData(key: QueryKey, data: unknown, options?: { updatedAt?: number }) {
+      if (isCurrent({ generation, stamp, queryKey: key })) roomQueryClient.setQueryData(key, data, options);
+    },
+  } as unknown as QueryClient;
+  return roomPersister.restoreQueries(fenced, { queryKey, exact });
 }
 
 /** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */
@@ -501,6 +526,7 @@ export function removeRoomQuery(scope: string, roomId: string): void {
 }
 
 export function clearRoomQueries(): void {
+  pendingWrites.clear();
   liveDuringReads.clear();
   for (const timer of persistTimers.values()) clearTimeout(timer);
   persistTimers.clear();

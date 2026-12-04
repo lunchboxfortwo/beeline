@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import type { UseInfiniteQueryResult } from '@tanstack/react-query';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
 import type { RoomPages } from '@/buzz/room-query';
-import { isRefusal } from '@/buzz/room-read';
+import { fetchOlderRoomPage, isRefusal, StaleRoomReadError } from '@/buzz/room-read';
 
 export type TranscriptHistoryStatus = 'idle' | 'loading' | 'error' | 'complete';
 
@@ -12,6 +12,8 @@ export type TranscriptHistoryStatus = 'idle' | 'loading' | 'error' | 'complete';
  * whose cursor the pages no longer end at.
  */
 export function useRoomOlderPages(
+  scope: string | null,
+  roomId: string,
   query: UseInfiniteQueryResult<RoomPages, Error>,
   data: RoomPages | undefined,
   rows: readonly RoomViewMessage[],
@@ -20,13 +22,15 @@ export function useRoomOlderPages(
 ) {
   const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = query;
   const requestOlder = useCallback((retry: boolean) => {
-    if (!data || !hasNextPage || isFetchingNextPage || (isFetchNextPageError && !retry)) return;
+    if (!scope || !data || !hasNextPage || isFetchingNextPage || (isFetchNextPageError && !retry)) return;
     const visit = currentVisit();
-    void fetchNextPage().then((result) => {
+    void fetchOlderRoomPage(scope, roomId, fetchNextPage).then((result) => {
       // The read already purged a refused Room; only the visit that asked ends.
       if (result.isFetchNextPageError && isRefusal(result.error)) onRefused(visit, result.error);
+    }, (error) => {
+      if (!(error instanceof StaleRoomReadError)) throw error;
     });
-  }, [currentVisit, data, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, onRefused]);
+  }, [currentVisit, data, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, onRefused, roomId, scope]);
   const loadOlder = useCallback(() => requestOlder(false), [requestOlder]);
   const retryOlder = useCallback(() => requestOlder(true), [requestOlder]);
   const status: TranscriptHistoryStatus = isFetchingNextPage ? 'loading' : isFetchNextPageError ? 'error'
