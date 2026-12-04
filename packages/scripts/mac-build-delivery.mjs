@@ -2,6 +2,8 @@ import { appendFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const DONYMAC_START_GRACE_MS = 60_000;
+const DISPATCH_LOOKUP_TIMEOUT_MS = 3_000;
+const DISPATCH_LOOKUP_POLL_MS = 500;
 
 function beganOnRunner(job) {
   // The Jobs API can report a running job before it exposes any steps.
@@ -10,9 +12,19 @@ function beganOnRunner(job) {
       step.status === 'in_progress' || (step.status === 'completed' && step.conclusion !== 'skipped')));
 }
 
-function hasBuildResult(run, job) {
-  return run.conclusion === 'success' || job?.conclusion === 'success' ||
-    (job?.conclusion === 'failure' && beganOnRunner(job));
+function startedOrSucceeded(run, job) {
+  return beganOnRunner(job) || run.conclusion === 'success' || job?.conclusion === 'success';
+}
+
+async function findDispatchedRun(api, workflowPath, requestId) {
+  const cleanupSignal = AbortSignal.timeout(DISPATCH_LOOKUP_TIMEOUT_MS);
+  while (true) {
+    const { workflow_runs } = await api('GET', `${workflowPath}/runs?event=workflow_dispatch&per_page=30`, undefined, { cleanupSignal });
+    const run = workflow_runs.find((candidate) =>
+      Number.isSafeInteger(candidate.id) && candidate.display_title?.endsWith(`· ${requestId}`));
+    if (run) return run.id;
+    await delay(DISPATCH_LOOKUP_POLL_MS, undefined, { signal: cleanupSignal });
+  }
 }
 
 export async function deliverMacBuild({
@@ -45,9 +57,7 @@ export async function deliverMacBuild({
       if (!signal?.aborted) throw error;
       // GitHub may have accepted the request even if no response reached us.
       try {
-        const { workflow_runs } = await api('GET', `${workflowPath}/runs?event=workflow_dispatch&per_page=30`, undefined, { cleanup: true });
-        active = workflow_runs.find((run) => run.display_title?.endsWith(`· ${requestId}`))?.id;
-        if (active === undefined) log(`Could not find ${buildName} attempt ${requestId} to cancel`);
+        active = await findDispatchedRun(api, workflowPath, requestId);
       } catch (lookupError) {
         log(`Could not find ${buildName} attempt ${requestId} to cancel: ${lookupError.message}`);
       }
@@ -71,15 +81,15 @@ export async function deliverMacBuild({
       while (true) {
         run = await runState(active);
         const job = await macJob(active);
-        if (beganOnRunner(job) || hasBuildResult(run, job)) break;
+        if (startedOrSucceeded(run, job)) break;
         const remaining = deadline - now();
         if (run.status === 'completed' || remaining <= 0) {
           if (run.status !== 'completed') {
             await cancel(active);
-            // Preserve a build that finished as we canceled. GitHub may take
+            // Preserve a build that started as we canceled. GitHub may take
             // longer to stop a queued run, so only check its state once.
             const [latestRun, latestJob] = await Promise.all([runState(active), macJob(active)]);
-            if (hasBuildResult(latestRun, latestJob)) {
+            if (startedOrSucceeded(latestRun, latestJob)) {
               run = latestRun;
               break;
             }
@@ -118,9 +128,11 @@ export async function runMacDelivery(deliver, inputs, buildName) {
     process.once(signal, () => abort.abort(new Error(`${buildName} delivery cancelled`)));
   }
   const api = async (method, path, body, {
-    allowConflict = false, allowNotFound = false, cleanup = false, finishOnAbort = false,
+    allowConflict = false, allowNotFound = false, cleanup = false, cleanupSignal, finishOnAbort = false,
   } = {}) => {
-    const timeout = AbortSignal.timeout(cleanup ? 5_000 : 15_000);
+    const timeout = cleanupSignal ?? AbortSignal.timeout(cleanup ? 5_000 : 15_000);
+    const parentSignal = finishOnAbort ? dispatchAbort.signal : abort.signal;
+    const signal = cleanup || cleanupSignal ? timeout : AbortSignal.any([parentSignal, timeout]);
     const response = await fetch(`${env.GITHUB_API_URL}/${path}`, {
       method,
       headers: {
@@ -130,7 +142,7 @@ export async function runMacDelivery(deliver, inputs, buildName) {
         'X-GitHub-Api-Version': '2022-11-28',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: cleanup ? timeout : AbortSignal.any([finishOnAbort ? dispatchAbort.signal : abort.signal, timeout]),
+      signal,
     });
     if ((allowConflict && response.status === 409) || (allowNotFound && response.status === 404)) return;
     if (!response.ok) throw new Error(`GitHub ${method} ${path} returned HTTP ${response.status}`);

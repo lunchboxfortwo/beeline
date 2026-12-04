@@ -722,6 +722,7 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
     ['failed after starting', ['donymac'], undefined],
     ['finished before cancellation', ['donymac'], 1],
     ['failed before cancellation', ['donymac'], undefined],
+    ['failed after post-cancel check', ['donymac'], undefined],
     ['aborted', ['donymac'], undefined],
   ]) await t.test(state, async () => {
     const workers = [], cancellations = [], abort = new AbortController();
@@ -745,8 +746,10 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
         return;
       }
       const hosted = workers[id - 1] === 'hosted';
-      const failedDuringCancel = state === 'failed before cancellation' && cancellations.length > 0;
-      const started = state === 'idle' || state === 'failed after starting' || failedDuringCancel;
+      const startedDuringCancel = cancellations.length > 0 &&
+        ['failed before cancellation', 'failed after post-cancel check'].includes(state);
+      const failedDuringCancel = startedDuringCancel && (state === 'failed before cancellation' || clock >= 75_000);
+      const started = state === 'idle' || state === 'failed after starting' || startedDuringCancel;
       let conclusion = null;
       if (hosted || (state === 'idle' && clock >= 75_000) ||
           (state === 'finished before cancellation' && cancellations.length)) conclusion = 'success';
@@ -774,24 +777,30 @@ test('ARM Mac helper delivery selects a verified run or reports its failure', as
     });
     if (state === 'aborted') {
       await assert.rejects(execution, /Mac helper delivery cancelled/);
-    } else if (state === 'failed after starting' || state === 'failed before cancellation') {
+    } else if (expectedRun === undefined) {
       await assert.rejects(execution, { message: `Mac helper build failed on GitHub: ${arm.html_url}` });
     } else {
       assert.deepEqual(await execution, { run_id: expectedRun, artifact: `daemon-darwin-arm64-${inputs.release_version}-${inputs.release_sha}` });
     }
     assert.deepEqual(workers, expectedWorkers);
-    assert.deepEqual(cancellations, ['unclaimed', 'finished before cancellation', 'failed before cancellation', 'aborted'].includes(state) ? [1] : []);
+    assert.deepEqual(cancellations,
+      ['unclaimed', 'finished before cancellation', 'failed before cancellation', 'failed after post-cancel check', 'aborted']
+        .includes(state) ? [1] : []);
   });
 });
 
-for (const includesRunId of [true, false]) test(`ARM Mac helper CLI cancels an interrupted dispatch (${includesRunId ? 'response includes run ID' : 'look up request ID'})`, async t => {
+for (const [scenario, expectedLookups] of [
+  ['response includes run ID', 0],
+  ['first lookup finds the run', 1],
+  ['second lookup finds the run', 2],
+]) test(`ARM Mac helper CLI cancels an interrupted dispatch (${scenario})`, async t => {
   const directory = temporary(), calls = [];
   const actions = '/repos/fixture/repo/actions';
   const dispatch = `${actions}/workflows/mac-helpers.yml/dispatches`;
   const lookup = `${actions}/workflows/mac-helpers.yml/runs?event=workflow_dispatch&per_page=30`;
   const cancel = `${actions}/runs/42/cancel`;
   const output = join(directory, 'output');
-  let child;
+  let child, lookups = 0;
   const server = createServer((request, response) => {
     calls.push([request.method, request.url]);
     request.resume();
@@ -799,7 +808,7 @@ for (const includesRunId of [true, false]) test(`ARM Mac helper CLI cancels an i
       if (request.url === dispatch) {
         child.kill('SIGTERM');
         setTimeout(() => {
-          if (includesRunId) {
+          if (!expectedLookups) {
             response.writeHead(200, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify({ workflow_run_id: 42 }));
           } else {
@@ -807,8 +816,9 @@ for (const includesRunId of [true, false]) test(`ARM Mac helper CLI cancels an i
           }
         }, 100);
       } else if (request.url === lookup) {
+        lookups++;
         response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ workflow_runs: [
+        response.end(JSON.stringify({ workflow_runs: lookups < expectedLookups ? [] : [
           { id: 12, display_title: 'Mac helpers v1.2.3-rc.1 · delivery-other-1-donymac' },
           { id: 42, display_title: 'Mac helpers v1.2.3-rc.1 · delivery-parent-1-donymac' },
         ] }));
@@ -844,9 +854,7 @@ for (const includesRunId of [true, false]) test(`ARM Mac helper CLI cancels an i
   });
   child = execution.child;
   await assert.rejects(execution, error => error.code === 1 && /Mac helper delivery cancelled/.test(error.stderr));
-  const expected = [['POST', dispatch]];
-  if (!includesRunId) expected.push(['GET', lookup]);
-  expected.push(['POST', cancel]);
+  const expected = [['POST', dispatch], ...Array.from({ length: expectedLookups }, () => ['GET', lookup]), ['POST', cancel]];
   assert.deepEqual(calls, expected);
   assert.equal(existsSync(output), false);
 });
