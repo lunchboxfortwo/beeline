@@ -113,6 +113,31 @@ for (const os of ['ios', 'android', 'web'] as const) {
   });
 }
 
+it('keeps the Android baseline centered when a leading tag alternates line and view height reports', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  Platform.OS = 'android';
+  settings.size = 16;
+  settings.scale = 1;
+  const tagHandles = new Set(['ruby']);
+  const draw = (value: string, height: number) =>
+    <ConversationComposer {...props} value={value} height={height} tagHandles={tagHandles} />;
+  let tree: any;
+  act(() => { tree = create(draw('@ruby ', 26)); });
+  const input = () => tree.root.findByType('NativeTypeInput' as any);
+
+  // The Room rounds the native text and fallback view heights up, then clamps
+  // them to the minimum (20.19 and 26.67 become 26 and 27).
+  for (const [value, height] of [['@ruby h', 27], ['@ruby hi', 26], ['@ruby hi a', 27]] as const) {
+    act(() => tree.update(draw(value, height)));
+    expect(input().props.centered).toBe(true);
+  }
+  act(() => tree.update(draw('@ruby hi\nsecond line', 41)));
+  expect(input().props.centered).toBe(false);
+  act(() => tree.update(draw('@ruby hi', 27)));
+  expect(input().props.centered).toBe(true);
+  act(() => tree.unmount());
+});
+
 it('ignores native size reports from the input consumed by send', () => {
   Platform.OS = 'android';
   let revision = 0;
