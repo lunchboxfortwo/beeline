@@ -445,11 +445,9 @@ export type MessageBookmarkView = {
 
 
 /**
- * One cell in the viewer's "Needs you" tray. A message qualifies when it tags
- * the viewer AND asks (ends with `?`, or says please/approve/feedback); a
- * pending agent-grant card the viewer can decide qualifies as it is. The
- * server owns the whole projection — which items, their text, and when they
- * leave — so every device shows the same tray.
+ * One cell in the viewer's "Needs you" tray: an ask or report addressed to them,
+ * a person's tag of them, or an approval they can decide. The server owns the
+ * whole projection, so every device shows the same tray.
  */
 export type NeedsYouItemView = {
   readonly messageId: string;
@@ -477,6 +475,8 @@ export type NeedsYouItemView = {
   readonly author?: RoomViewIdentity;
   /** Present when the cell is a pending approval card the viewer can decide. */
   readonly approval?: NeedsYouApprovalView;
+  /** A person tagged the viewer: opening the cell handles it (`clearNeedsYou`). */
+  readonly clearsOnOpen?: true;
 };
 
 

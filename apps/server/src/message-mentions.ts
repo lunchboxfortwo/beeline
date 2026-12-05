@@ -51,7 +51,7 @@ export function hasSystemReportMention(text: string): boolean {
 }
 
 /** Exact @handles written as standalone tokens outside code and quotes. */
-function* mentionTokens(message: string) {
+export function* mentionTokens(message: string) {
   const text = maskCode(message.replace(FORWARD_CAPTION, ''))
     .replace(DOUBLE_QUOTES, (span) => ' '.repeat(span.length));
   for (const match of text.matchAll(MENTION_TOKEN)) {

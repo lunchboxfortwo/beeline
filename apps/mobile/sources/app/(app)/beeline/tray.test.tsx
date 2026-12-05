@@ -134,6 +134,15 @@ describe('Tasks tab', () => {
     await press(tree, 'Clear all');
     expect(state.operation).toHaveBeenCalledWith('clearNeedsYouSection', { workspaceId: 'ws' });
   });
+  it.each([true, false])('clears the row on open only for a person tag (%s)', async (tagged) => {
+    const base = ask();
+    serve([ask({ ask: { ...base.ask!, ...(tagged ? { clearsOnOpen: true as const } : {}) } })]);
+    const tree = await renderTags();
+    await act(async () => { tree.root.findByProps({ testID: 'work-ask-ask' }).props.onPress(); });
+    const cleared = (state.operation.mock.calls as unknown[][]).filter(([name]) => name === 'clearNeedsYou');
+    expect(cleared).toEqual(tagged ? [['clearNeedsYou', { workspaceId: 'ws', messageId: 'ask' }]] : []);
+    expect(state.push).toHaveBeenCalled();
+  });
   it('posts an inline answer as an ordinary quote reply to the call site', async () => {
     serve([ask()]);
     const tree = await renderTags();
