@@ -1,4 +1,4 @@
-import { isOpen, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { abortRequestError, isOpen, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -410,7 +410,7 @@ export class LiveConnection {
     diagnostic?: ReturnType<NonNullable<Dependencies['telemetry']>['origin']>,
     onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void,
   ): Promise<unknown> {
-    if (options.signal?.aborted) return Promise.reject(this.abortError());
+    if (options.signal?.aborted) return Promise.reject(abortRequestError());
     // Native close callbacks can arrive late. Settle the old socket's requests
     // before admitting a replacement, so their deadlines cannot undo recovery.
     if (this.socket && this.socket.readyState > 1) this.dropConnection(true);
@@ -454,7 +454,7 @@ export class LiveConnection {
           reject(error);
         },
       };
-      const abort = () => request.reject(this.abortError());
+      const abort = () => request.reject(abortRequestError());
       const deadline = setTimeout(() => {
         request.reject(
           Object.assign(new MonolithRequestTimeoutError(), { socketRequest: true }),
@@ -493,11 +493,6 @@ export class LiveConnection {
     }, 0);
   }
 
-  private abortError(): Error {
-    const error = new Error('The request was aborted.');
-    error.name = 'AbortError';
-    return error;
-  }
   private sendPending(socket: WebSocket): void {
     const requests = [...this.requests.values()].filter(request => !request.socket);
     // Move a visit ahead of queued reads, preserving every write boundary.

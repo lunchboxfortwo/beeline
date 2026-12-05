@@ -1037,6 +1037,7 @@
     "ui/shell/panel.ts": [],
     "ui/shell/PhoneTabScreen.tsx": [
       "PhoneTabBar",
+      "PhoneTabFrame",
       "PhoneTabScreen",
       "SharedTabBarHeight",
       "SharedTabHeaderHeight",
@@ -1053,7 +1054,8 @@
       "StandaloneTabRail",
       "TabHeader",
       "TabHeaderHost",
-      "TabRail"
+      "TabRail",
+      "standIn"
     ],
     "ui/shell/WorkspaceTabShell.tsx": [
       "PathnameWorkspaceShell",

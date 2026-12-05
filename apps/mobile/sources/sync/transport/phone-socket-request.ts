@@ -42,6 +42,12 @@ export function requestRoomId(args: unknown): string | undefined {
     : undefined;
 }
 
+export function abortRequestError(): Error {
+  const error = new Error('The request was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
 export function parseLiveFrame(event: MessageEvent): unknown {
   try {
     return JSON.parse(String(event.data));
