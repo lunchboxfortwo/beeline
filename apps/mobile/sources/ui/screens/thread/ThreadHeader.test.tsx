@@ -95,16 +95,21 @@ it('keeps the bar slim, and gives it the title with a work-state glyph once the 
   act(() => tree.unmount());
 });
 
-it('expands the full header from a tap on the slim bar, and shows it under the bar', () => {
+it.each([false, true])('expands the full header under the bar (desktop=%s)', desktop => {
   const expand = vi.fn();
+  const h = { ...reconnect, state: 'working' as const, workingAgentName: 'Ruby' };
   let tree: any;
-  act(() => { tree = create(<ThreadBar h={reconnect} collapsed openChat={vi.fn()} expand={expand} />); });
+  act(() => { tree = create(<ThreadBar h={h} collapsed openChat={vi.fn()} expand={expand} desktop={desktop} />); });
   act(() => byTestID(tree, 'thread-bar-title')[0].props.onPress());
   expect(expand).toHaveBeenCalledTimes(1);
-  act(() => tree.update(<ThreadBar h={reconnect} collapsed openChat={vi.fn()} expand={expand} expanded={<ThreadTitleBlock h={reconnect} />} />));
+  act(() => tree.update(<ThreadBar h={h} collapsed openChat={vi.fn()} expand={expand} expanded={<ThreadTitleBlock h={h} />} desktop={desktop} />));
   act(() => byTestID(tree, 'corner-session-header')[0].props.onLayout({ nativeEvent: { layout: { y: 12, height: 48 } } }));
   expect(byTestID(tree, 'thread-header-overlay')[0].props).toMatchObject({ position: 'absolute', top: 60 });
-  expect(byTestID(tree, 'thread-bar-title')[0].props.opacity).toBe(0);
+  const rows = byTestID(tree, 'thread-bar-names')[0].children;
+  expect(rows.map((row: { props: { testID: string } }) => row.props.testID)).toEqual(desktop
+    ? ['thread-chat-link', 'thread-bar-title', 'thread-header-working']
+    : ['thread-chat-link', 'thread-header-working']);
+  if (desktop) expect(byTestID(tree, 'thread-bar-title')[0].props.opacity).toBe(0);
   expect(byTestID(tree, 'thread-title')[0].findByType('T').props.children).toBe('Reconnect keeps place');
   act(() => tree.unmount());
 });

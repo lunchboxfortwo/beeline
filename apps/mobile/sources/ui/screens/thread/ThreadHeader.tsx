@@ -55,10 +55,11 @@ function HeaderMark({ h }: { h: ThreadHeaderData }) {
     return mark ? <WorkStateMark state={mark.state} idle={mark.idle} /> : null;
 }
 
-export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, openActions, safeTop = true, barRef, onBarLayout }: {
+export function ThreadBar({ h, collapsed, expanded, desktop = false, back, openChat, expand, openActions, safeTop = true, barRef, onBarLayout }: {
     h: ThreadHeaderData; collapsed: boolean;
     /** The full header, shown under the bar while the title block is away. */
     expanded?: React.ReactNode;
+    desktop?: boolean;
     back?: () => void; openChat: () => void;
     expand?: () => void; openActions?: () => void; safeTop?: boolean;
     barRef?: React.Ref<View>; onBarLayout?: () => void;
@@ -93,7 +94,7 @@ export function ThreadBar({ h, collapsed, expanded, back, openChat, expand, open
                                     <T v="meta" color="secondary" flexShrink={1}>{h.chatTag}</T>
                                 </XStack>
                             ) : null}
-                            {collapsed ? (
+                            {collapsed && (!expanded || desktop) ? (
                                 <ListItem opacity={expanded ? 0 : 1} pointerEvents={expanded ? 'none' : 'auto'}
                                     accessibilityElementsHidden={Boolean(expanded)} importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}
                                     padding="0" minHeight={0} gap="2" alignItems="flex-start"
