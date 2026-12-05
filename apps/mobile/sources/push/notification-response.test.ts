@@ -77,6 +77,42 @@ it.each(['index', 'beeline/channels'])('opens on the mounted %s deck when its Wo
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
 });
 
+it('normalizes the seeded index ancestor with inherited child params and retains the opened Room', () => {
+  const deck = { key: 'held-deck', name: 'index', params: { channelId: 'room' } };
+  const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room', notificationResponseId: 'delivery' } };
+  const openedRoom = { ...destination, key: 'held-room' };
+  const stack = { key: 'stack', index: 1, routeNames: options.routeNames, routes: [deck, openedRoom] };
+  const wanted = [{ name: 'beeline/channels' as const, params: { communityId: 'workspace' } }, destination];
+  const dispatch = vi.fn();
+  const navigator = createNotificationNavigator({ getRootState: () => stack, dispatch }, () => 'workspace');
+
+  navigator.openStack(wanted);
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'RESET', target: 'stack',
+    payload: expect.objectContaining({ index: 1, routes: [wanted[0], openedRoom] }),
+  }));
+});
+
+it('resets a stack with two mounted decks without dropping the original Back screen', () => {
+  let state = stackRouter.getInitialState(options);
+  const original = state.routes[0];
+  state = stackRouter.getStateForAction(state, { type: 'PUSH', payload: { name: 'beeline/channels' } }, options)!;
+  const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room' } };
+  const dispatch = vi.fn((action: NotificationNavigationAction) => {
+    state = stackRouter.getRehydratedState(stackRouter.getStateForAction(state, action as never, options)!, options);
+  });
+  const navigator = createNotificationNavigator({ getRootState: () => state, dispatch }, () => 'workspace');
+
+  navigator.openStack([{ name: 'beeline/channels', params: { communityId: 'workspace' } }, destination]);
+
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'RESET', target: state.key,
+    payload: expect.objectContaining({ index: 1, routes: [original, destination] }),
+  }));
+  expect(state.routes[0]).toBe(original);
+  expect(state.routes[1]).toMatchObject(destination);
+});
+
 for (const [wrapper, wrap] of Object.entries(wrappers)) {
   for (const entry of ['cold', 'background', 'foreground'] as const) {
     it.each(['room', 'other-room'])(`opens the new message after an inline action: ${entry}, ${wrapper}, from %s`, async (currentRoom) => {

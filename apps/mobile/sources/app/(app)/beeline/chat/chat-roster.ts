@@ -406,14 +406,16 @@ export function buildThreadHeaderData({
 
 export function buildRoomChannelReferences({
   workspaceChats,
-  roomSurface,
+  parentRoomId,
+  parentRoomName,
   parentChannelId,
   decodedId,
   resolvedChannelName,
   routeChannelTitle,
 }: {
   workspaceChats: readonly ChatListItem[];
-  roomSurface: RoomView | null;
+  parentRoomId?: string;
+  parentRoomName?: string;
   parentChannelId: string | undefined;
   decodedId: string;
   resolvedChannelName: string | null;
@@ -424,9 +426,10 @@ export function buildRoomChannelReferences({
       ...workspaceChats
         .filter((item) => !item.directMessage)
         .map((item) => ({ channelId: item.room.id, name: item.room.name }))
-        .sort((a, b) => a.channelId.localeCompare(b.channelId)),
-      ...(roomSurface?.parent
-        ? [{ channelId: roomSurface.parent.id, name: roomSurface.parent.name }]
+        // The opaque IDs only need a stable order for the presentation key.
+        .sort((a, b) => a.channelId < b.channelId ? -1 : a.channelId > b.channelId ? 1 : 0),
+      ...(parentRoomId && parentRoomName !== undefined
+        ? [{ channelId: parentRoomId, name: parentRoomName }]
         : []),
       ...(parentChannelId
         ? []

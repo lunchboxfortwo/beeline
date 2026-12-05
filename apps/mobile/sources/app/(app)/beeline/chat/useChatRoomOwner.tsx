@@ -386,10 +386,11 @@ export function useChatRoomOwner({
     [roomSurface?.messages, roomSurface?.toolRows],
   );
 
-  const rawChannelReferenceIndex = useMemo(
-    () => buildRoomChannelReferences({ workspaceChats, roomSurface, parentChannelId, decodedId, resolvedChannelName, routeChannelTitle }),
-    [decodedId, parentChannelId, resolvedChannelName, roomSurface, routeChannelTitle, workspaceChats],
-  );
+  const parentRoomId = roomSurface?.parent?.id;
+  const parentRoomName = roomSurface?.parent?.name;
+  const rawChannelReferenceIndex = useMemo(() => buildRoomChannelReferences({
+    workspaceChats, parentRoomId, parentRoomName, parentChannelId, decodedId, resolvedChannelName, routeChannelTitle,
+  }), [decodedId, parentChannelId, parentRoomId, parentRoomName, resolvedChannelName, routeChannelTitle, workspaceChats]);
   const channelReferenceIndex = useStable(
     rawChannelReferenceIndex,
     (prev, next) =>
