@@ -62,6 +62,7 @@ import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import app.usebeeline.shadereply.ColdShadeReply
 import expo.modules.notifications.service.NotificationsService
 import expo.modules.notifications.service.delegates.ExpoHandlingDelegate
 import java.util.concurrent.atomic.AtomicInteger
@@ -108,6 +109,9 @@ object PushRoutingState {
 class PushRoutingLifecycleProvider : ContentProvider() {
   override fun onCreate(): Boolean {
     (context?.applicationContext as? Application)?.let(PushRoutingState::observe)
+    ExpoHandlingDelegate.coldShadeReply = { context, response ->
+      !PushRoutingState.mainActivityIsLive && ColdShadeReply.handle(context, response)
+    }
     ExpoHandlingDelegate.notificationActivityLauncher = { context, response ->
       val destination = PushRoutingState.mainActivityIntent(context, pushTap = true)
       NotificationsService.setNotificationResponseToIntent(destination, response)

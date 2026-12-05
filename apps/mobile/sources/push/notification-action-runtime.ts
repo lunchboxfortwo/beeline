@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { stageCornerComposerDraft } from '@/buzz/message-corner-forward';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
+import { getAndroidShadeReply } from '../../modules/android-shade-reply';
 import {
   NOTIFICATION_ACTION_TASK,
   NOTIFICATION_OUTCOME_CHANNEL,
@@ -80,12 +81,12 @@ const deps: NotificationActionDeps = {
     ),
   newMessageId,
   present,
-  handled: createHandledActionStore(AsyncStorage),
+  handled: getAndroidShadeReply() ?? createHandledActionStore(AsyncStorage),
   inFlight: new Map(),
   log: (message) => console.warn(message),
 };
 
-function answer(payload: unknown): Promise<unknown> {
+export function answerNotificationAction(payload: unknown): Promise<unknown> {
   return handleNotificationAction(payload, deps).catch((error: unknown) => {
     console.warn('[PUSH ACTION] unhandled failure', error);
     return null;
@@ -103,7 +104,7 @@ function onResponse(response: Notifications.NotificationResponse): void {
     stageFailedReply(response);
     return;
   }
-  void answer(response);
+  void answerNotificationAction(response);
 }
 
 /**
@@ -132,7 +133,7 @@ function installNotificationActions(): void {
         NOTIFICATION_ACTION_TASK,
         async ({ data }) => {
           // Every push reaches this task too; only a tapped action is ours.
-          if (data && typeof data === 'object' && 'actionIdentifier' in data) await answer(data);
+          if (data && typeof data === 'object' && 'actionIdentifier' in data) await answerNotificationAction(data);
           return Notifications.BackgroundNotificationTaskResult.NoData;
         },
       );

@@ -25,6 +25,7 @@ import {
 } from '@/buzz/room-fence';
 import { publishPhoneLiveEvent, type LiveWireEvent, type MonolithSurfaceEvent } from './phone-live-events';
 import { subscribeClientReset } from '@/sync/client-reset';
+import { waitForNativeShadeReply } from '../../../modules/android-shade-reply';
 
 type MissedUpdates = { type: 'missed-updates'; roomIds: string[]; streams: string[]; workspace: boolean };
 type SurfaceFilters = readonly {
@@ -95,7 +96,7 @@ const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
 const LIVENESS_PING_TIMEOUT_MS = 2_500;
 
-/** The only phone socket. Screens call request; push listeners call their same read. */
+/** Owns the phone socket once any exclusive Android cold reply has finished. */
 export class LiveConnection {
   private socket?: WebSocket;
   // One owner-held connection promise prevents parallel screens opening two sockets.
@@ -930,7 +931,11 @@ function currentViewerScope(): string | null {
 export function sharedLiveConnection(): LiveConnection {
   if (shared) return shared;
   const connection = (shared = new LiveConnection({
-    authorization: () => monolithSession.authorization(),
+    authorization: () => {
+      const shadeReply = waitForNativeShadeReply();
+      const token = monolithSession.authorization();
+      return shadeReply ? Promise.all([token, shadeReply]).then(([authorized]) => authorized) : token;
+    },
     invalidateAuthorization: (token) => monolithSession.invalidateAuthorization(token),
     liveUrl: () => `${getBuzzRuntimeConfig().monolithUrl.replace(/^http/, 'ws')}/v1/phone/live`,
     subscribeIdentityChange: subscribeClientReset,

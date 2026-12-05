@@ -1,0 +1,13 @@
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+@@ -21,3 +21,4 @@
+   companion object {
++    var coldShadeReply: ((Context, NotificationResponse) -> Boolean)? = null
+     // The host app can preserve its task-routing rules without launching its package launcher.
+     var notificationActivityLauncher: ((Context, NotificationResponse) -> Unit)? = null
+@@ -146,3 +147,4 @@
+   override fun handleNotificationResponse(notificationResponse: NotificationResponse) {
++    if (coldShadeReply?.invoke(context, notificationResponse) == true) return
+     if (notificationResponse.action.opensAppToForeground()) {
+       openAppToForeground(context, notificationResponse)
