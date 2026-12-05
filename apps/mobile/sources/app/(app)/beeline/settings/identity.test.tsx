@@ -121,9 +121,10 @@ vi.mock('@/buzz/runtime-config', () => ({
     pushGatewayUrl: 'https://push.test',
   }),
 }));
-vi.mock('@/sync/appConfig', () => ({
-  loadAppConfig: () => ({ releaseVersion: 'v0.0.1', releaseSha: null }),
-}));
+const desktopShell = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@/utils/isDesktopShell', () => ({ isDesktopShell: desktopShell }));
+const embedded = { releaseVersion: 'v0.3.0-rc.1', releaseSha: 'a'.repeat(40) };
+vi.mock('@/sync/appConfig', () => ({ loadAppConfig: () => embedded }));
 vi.mock('@/components/buzz/MonoHull', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: React.Attributes) => ReactModule.createElement(name, props);
@@ -437,6 +438,29 @@ describe('Settings tab', () => {
       expect(text).toContain(label);
     expect(text).not.toContain('Getting started');
     expect(byId(renderer, 'ota-update-check')).toBeDefined();
+  });
+
+  it('shows the promoted identity in desktop Settings only for the signed candidate', async () => {
+    operations({});
+    desktopShell.mockReturnValue(true);
+    const receipt = { version: 'v0.3.0', promotedFrom: embedded.releaseVersion, sourceSha: embedded.releaseSha };
+    const download = vi.fn();
+    vi.stubGlobal('fetch', download);
+    try {
+      for (const [response, label] of [
+        [new Response(null, { status: 404 }), embedded.releaseVersion],
+        [Response.json({ ...receipt, sourceSha: 'b'.repeat(40) }), embedded.releaseVersion],
+        [Response.json(receipt), receipt.version],
+      ] as const) {
+        download.mockResolvedValue(response);
+        const renderer = await renderScreen();
+        expect(renderer.root.findAllByType('Text').flatMap((node: { props: { children: unknown[] } }) => node.props.children)).toContain(label + ' · ' + embedded.releaseSha.slice(0, 12));
+        await act(async () => renderer.unmount());
+      }
+    } finally {
+      desktopShell.mockReturnValue(false);
+      vi.unstubAllGlobals();
+    }
   });
 
   it('asks before deleting the account', async () => {

@@ -34,6 +34,9 @@ export async function promote(directory, next, staged, previous, dispatchedBy, e
       !staged.webDeployment || !staged.easProject?.extra?.eas?.projectId) {
     throw new Error(`Publish a complete next candidate before promoting ${version}`);
   }
+  if (next.components['mobile-ota']?.sourceSha !== sourceSha) {
+    throw new Error('Publish and test the phone OTA at the candidate commit before promotion');
+  }
   mkdirSync(directory, { recursive: true });
   // eas-cli prints a git-root warning on stdout outside a repository, which breaks its --json output.
   run('git', ['init', '--quiet', directory], { stdio: 'inherit', timeout: 60_000 });
@@ -84,6 +87,9 @@ export async function promote(directory, next, staged, previous, dispatchedBy, e
   const pointer = join(directory, 'latest-release.json');
   write(pointer, { version: stable, sourceSha });
   await put('', 'latest-release.json', pointer);
+  const receipt = join(directory, 'desktop-promotion.json');
+  write(receipt, { promotedFrom: version, version: stable, sourceSha });
+  await put('dl/promotions', version + '.json', receipt);
   run('gh', ['release', 'edit', stable, '--draft=false', '--latest'],
     { stdio: 'inherit', timeout: 60_000 });
   console.log(`Promoted ${stable}@${sourceSha} in ${Math.round((performance.now() - start) / 1000)}s`);

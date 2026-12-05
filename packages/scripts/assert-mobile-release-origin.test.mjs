@@ -29,3 +29,16 @@ test('unrecognized functions and unproven overwritten register values fail close
   assert.throws(() => assertProductionBundleDump('Function<somethingElse>(1 params):\n'), /expected one loadAppConfig/);
   assert.throws(() => assertProductionBundleDump(dump(PRODUCTION_MOBILE_ORIGIN, '[@ 137] Call1 2<Reg8>, 3<Reg8>, 4<Reg8>\n')), /unverified value/);
 });
+
+test('promotion requires both final release identity fields in the phone bundle', () => {
+  const identity = { releaseVersion: 'v0.3.0', releaseSha: 'a'.repeat(40) };
+  const table = Object.entries(identity).map(([field, value], index) =>
+    `i${10 + index}[ASCII, 1..8]: ${field}\ns${20 + index}[ASCII, 1..8]: ${value}`).join('\n');
+  const writes = Object.keys(identity).map((_, index) =>
+    `[@ 142] LoadConstString 2<Reg8>, ${20 + index}<UInt16>\n[@ 146] PutById 1<Reg8>, 2<Reg8>, 1<UInt8>, ${10 + index}<UInt16>`).join('\n');
+  const bundle = table + '\n' + dump(PRODUCTION_MOBILE_ORIGIN).replace('[@ 149]', writes + '\n[@ 149]');
+  assertProductionBundleDump(bundle, identity);
+  for (const field of Object.keys(identity)) {
+    assert.throws(() => assertProductionBundleDump(bundle, { ...identity, [field]: 'wrong' }), new RegExp(field));
+  }
+});

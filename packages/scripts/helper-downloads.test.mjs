@@ -228,6 +228,12 @@ test('helper promote dry run publishes and reads both exact channels through the
     assert.deepEqual(Buffer.from(await (await worker.fetch(request('/dl/beeline-linux-x64.tar.gz'))).arrayBuffer()), bytes);
     objects.set(`${promoted.version}/Beeline-universal.dmg`, Buffer.from('already staged DMG'));
     assert.equal(await (await worker.fetch(new Request('https://downloads.usebeeline.app/latest/Beeline-universal.dmg'))).text(), 'already staged DMG');
+    const receipt = `dl/promotions/${promoted.version}.json`;
+    const identity = { version: 'v0.1.2', sourceSha: promoted.sourceCommit, promotedFrom: promoted.version };
+    objects.set(receipt, Buffer.from(JSON.stringify(identity)));
+    const result = await worker.fetch(request('/' + receipt));
+    assert.equal(result.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(await result.json(), identity);
     const stable = 'v0.1.2';
     objects.set('latest-release.json', Buffer.from(JSON.stringify({ version: stable })));
     objects.set(`${stable}/Beeline-universal.dmg`, objects.get(`${promoted.version}/Beeline-universal.dmg`));

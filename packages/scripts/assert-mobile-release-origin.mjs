@@ -16,15 +16,16 @@ export function assertProductionAppConfig(config) {
   }
 }
 
-export function assertProductionBundleDump(dump) {
+export function assertProductionBundleDump(dump, expectedIdentity) {
   const strings = new Map();
-  for (const line of dump.split('\n')) {
+  for (const line of dump.slice(0, dump.indexOf('\nFunction<')).split('\n')) {
     const match = /^[si](\d+)\[ASCII,[^\]]+\](?: #[A-Fa-f0-9]+)?: (.*)$/.exec(line);
     if (match) strings.set(Number(match[1]), match[2]);
   }
   const functions = [...dump.matchAll(/^Function<loadAppConfig>[^\n]*\n([\s\S]*?)(?=^Function<|$(?![\s\S]))/gm)];
   if (functions.length !== 1) throw new Error('Cannot verify production bundle: expected one loadAppConfig function');
   const registers = new Map();
+  const fields = new Map();
   for (const line of functions[0][1].split('\n')) {
     const instruction = /^\[@\s*\d+\]\s+(\w+)\s+(.*)$/.exec(line);
     if (!instruction) continue;
@@ -35,7 +36,9 @@ export function assertProductionBundleDump(dump) {
     } else if (op === 'Mov' || op === 'MovLong') {
       registers.set(args[0], registers.get(args[1]));
     } else if (op.startsWith('PutById')) {
-      if (strings.get(args.at(-1)) !== 'buzzyMonolithUrl') continue;
+      const field = strings.get(args.at(-1));
+      fields.set(field, registers.get(args[1]));
+      if (field !== 'buzzyMonolithUrl') continue;
       const origin = registers.get(args[1]);
       if (origin !== PRODUCTION_MOBILE_ORIGIN) {
         throw new Error(`Production embedded JS overrides monolith origin with ${JSON.stringify(origin) ?? 'an unverified value'}`);
@@ -46,6 +49,18 @@ export function assertProductionBundleDump(dump) {
       registers.delete(args[0]);
     }
   }
+  if (expectedIdentity) {
+    for (const [field, expected] of Object.entries(expectedIdentity)) {
+      if (fields.get(field) !== expected) throw new Error(`Phone bundle ${field} differs from ${expected}`);
+    }
+  }
+}
+
+export function verifyPhoneBundle(bundle, mobile, releaseVersion, releaseSha) {
+  const platform = process.platform === 'darwin' ? 'osx-bin' : 'linux64-bin';
+  const compiler = join(mobile, 'node_modules/hermes-compiler/hermesc', platform, 'hermesc');
+  assertProductionBundleDump(command(compiler, ['-b', '-dump-bytecode', '-pretty-disassemble=false', bundle]),
+    { releaseVersion, releaseSha });
 }
 
 function command(program, args) {

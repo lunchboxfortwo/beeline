@@ -8,13 +8,14 @@ export async function serveDownloads(request, fetchImpl = fetch) {
   const path = new URL(request.url).pathname;
   const helper = /^\/dl\/(next\/)?(manifest\.json|beeline-bootstrap\.mjs(?:\.sha256)?|beeline-(?:linux-x64|darwin-arm64|darwin-x64)\.tar\.gz(?:\.sha256)?)$/.exec(path);
   const desktop = /^\/latest\/(Beeline-[a-zA-Z0-9_.-]+)$/.exec(path);
-  if (!helper && !desktop) return new Response('Download not found\n', { status: 404 });
+  const promotion = /^\/dl\/promotions\/v\d+\.\d+\.\d+-rc\.[1-9]\d*\.json$/.test(path);
+  if (!helper && !desktop && !promotion) return new Response('Download not found\n', { status: 404 });
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method not allowed\n', { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
   let objectPath = path;
   try {
-    if (!helper?.[1]) {
+    if (!promotion && !helper?.[1]) {
       const pointer = await fetchImpl(`${ORIGIN}${POINTER}?channel_check=${Date.now()}`, { cache: 'no-store' });
       if (pointer.ok) {
         const { version } = await pointer.json();

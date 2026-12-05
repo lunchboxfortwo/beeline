@@ -32,6 +32,11 @@ test('promotion refuses a missing or mismatched staged candidate before calling 
   for (const staged of [undefined, { ...website, sourceSha: 'b'.repeat(40) }]) {
     await assert.rejects(promote('/unused', delivered, staged, {}, {}, {}, unexpected, unexpected, unexpected), /Publish a complete next candidate/);
   }
+  await assert.rejects(promote('/unused', { ...delivered, version: 'v0.1.249-rc.22' }, website, {}, {}, {},
+    unexpected, unexpected, unexpected), /v0.3.0 line or later/);
+  const carried = { ...delivered, components: { ...delivered.components,
+    'mobile-ota': { ...delivered.components['mobile-ota'], sourceSha: 'b'.repeat(40) } } };
+  await assert.rejects(promote('/unused', carried, website, {}, {}, {}, unexpected, unexpected, unexpected), /OTA.*candidate commit/);
   assert.equal(assignReleaseVersion({ releases: [], previous: { ...delivered, channel: 'latest' }, sha: sourceSha }).version, 'v0.3.1-rc.1');
 });
 
@@ -102,6 +107,13 @@ test('promotion publishes a stable release from the tested candidate and retries
       writes.push('download pointer');
       return cloudflare({});
     }
+    if (options.method === 'PUT' && path.endsWith('/objects/dl/promotions/' + version + '.json')) {
+      const chunks = [];
+      for await (const chunk of options.body) chunks.push(chunk);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { promotedFrom: version, version: stableVersion, sourceSha });
+      writes.push('desktop promotion');
+      return cloudflare({});
+    }
     assert.fail(`Unexpected URL ${url}`);
   };
   await assert.rejects(promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare), /temporary Expo failure/);
@@ -109,7 +121,7 @@ test('promotion publishes a stable release from the tested candidate and retries
   failStage = false;
   await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare);
   const expected = ['GitHub create', 'GitHub upload', 'GitHub upload', 'npm latest', 'channel:edit', 'deploy:alias', 'Pages manifest',
-    'server', 'server', 'download pointer', 'GitHub edit'];
+    'server', 'server', 'download pointer', 'desktop promotion', 'GitHub edit'];
   assert.deepEqual(writes, expected);
   await promote(directory, delivered, website, record, dispatch, {}, run, eas, fetchImpl, prepare);
   assert.deepEqual(writes, expected);

@@ -53,7 +53,17 @@ the npm manifest and native helper version metadata, recalculates checksums,
 and exports web and OTA bundles at the same commit with the stable release
 version. It runs the npm install smoke check, helper update proof, web
 deployment check, and OTA runtime coverage check before publishing the stable
-GitHub release. Its `release.json` records the tested rc in `promotedFrom`.
+GitHub release. Promotion requires a tested OTA export at the candidate commit.
+It checks the version and SHA in the served Hermes bundle for every candidate and
+stable runtime, including groups reused on retry. Deliver a new candidate if its
+phone update was carried from another commit.
+
+Desktop Settings reads the promotion record for its embedded candidate at
+`/dl/promotions/<candidate>.json`. It shows the stable label once the candidate
+and commit match, and remembers that match locally for offline use. The signed
+installer and desktop updater version are reused during promotion.
+
+The stable release's `release.json` records the tested rc in `promotedFrom`.
 
 Deploy the [download pointer Worker](../apps/infra/helper-downloads/README.md#rollout)
 before the first stable pointer. Configure the promotion job's `FLY_API_TOKEN`

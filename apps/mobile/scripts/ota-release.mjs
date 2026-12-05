@@ -407,7 +407,10 @@ function publish(options) {
   const updates = assertBranchCovers({ branch, targets, branchUpdates: after, sha: options.sha });
   console.log(`branch_targets=${updates.map((update) => `${targetKey(update)}:${update.group}`).join(',')}`);
   // Every live runtime is on the branch before any channel moves.
-  if (options.command === 'stage') return;
+  if (options.command === 'stage') {
+    writeJson(options.output, updates);
+    return;
+  }
   const pointer = pointChannel(channel, branch);
   const facts = {
     branch, channel, sourceSha: options.sha, targets,
@@ -457,6 +460,7 @@ function verifyBranch(options) {
   const targets = options.targets ? readJson(options.targets).targets : null;
   if (!branch || !Array.isArray(targets)) fail('verify-branch requires --branch and --targets');
   const updates = assertBranchCovers({ branch, targets, branchUpdates: listBranch(branch), sha: options.sha });
+  writeJson(options.output, updates);
   for (const update of updates) console.log(`${targetKey(update)} group=${update.group} message="${update.message}"`);
 }
 

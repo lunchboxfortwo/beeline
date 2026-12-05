@@ -7,6 +7,43 @@ import { publishDesktopR2 } from './desktop-r2.mjs';
 import { verifyWebExportIdentity } from './verify-web-deployment.mjs';
 import { verifyDesktopUpdateManifest } from './desktop-update.mjs';
 import { stageStableHelpers } from './promotion-helper.mjs';
+import { runEas } from '../../apps/mobile/scripts/ota-release.mjs';
+import { verifyPhoneBundle } from './assert-mobile-release-origin.mjs';
+
+export async function verifyPhoneUpdates(updates, directory, mobile, branch, version, sha, eas = runEas) {
+  const checked = new Set();
+  for (const { group, platform, runtimeVersion } of updates) {
+    const details = eas(['update:view', group, '--json'], { cwd: mobile });
+    const update = details.find(row => row.branch === branch && row.group === group &&
+      row.platform === platform && row.runtimeVersion === runtimeVersion && !row.isRollBackToEmbedded);
+    if (!update?.manifestPermalink) throw new Error(`Missing OTA manifest for ${platform}@${runtimeVersion}`);
+    const response = await fetch(update.manifestPermalink, { headers: {
+      Accept: 'multipart/mixed', 'expo-protocol-version': '1', 'expo-platform': platform, 'expo-runtime-version': runtimeVersion,
+    } });
+    if (!response.ok) throw new Error(`Cannot read OTA manifest for ${update.id}`);
+    // Expo sends the manifest and extensions as named MIME parts.
+    const type = response.headers.get('content-type') ?? '';
+    if (!type.startsWith('multipart/mixed;')) throw new Error('Expected a multipart OTA manifest');
+    const parts = await new Response(response.body, { headers: {
+      'Content-Type': type.replace('multipart/mixed;', 'multipart/form-data;'),
+    } }).formData();
+    const manifest = JSON.parse(parts.get('manifest'));
+    if (manifest.id !== update.id || manifest.runtimeVersion !== runtimeVersion || !manifest.launchAsset?.hash) {
+      throw new Error(`Unconfirmed OTA launch asset for ${update.id}`);
+    }
+    const { url, hash, key } = manifest.launchAsset;
+    if (checked.has(hash)) continue;
+    const extensions = JSON.parse(parts.get('extensions') ?? '{}');
+    const asset = await fetch(url, { headers: extensions.assetRequestHeaders?.[key] });
+    if (!asset.ok) throw new Error(`Cannot read OTA bundle for ${update.id}`);
+    const bytes = Buffer.from(await asset.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('base64url') !== hash) throw new Error('OTA bundle hash mismatch');
+    const path = join(directory, 'phone.hbc');
+    writeFileSync(path, bytes);
+    verifyPhoneBundle(path, mobile, version, sha);
+    checked.add(hash);
+  }
+}
 
 export async function preparePromotion(directory, next, stable, put) {
   const source = join(directory, 'candidate');
@@ -69,9 +106,12 @@ export async function preparePromotion(directory, next, stable, put) {
   writeFileSync(plan, JSON.stringify({ targets }));
   const branch = `release-${stable}`;
   const ota = join(import.meta.dirname, '../../apps/mobile/scripts/ota-release.mjs');
-  run('node', [ota, 'verify-branch', '--sha', phone.sourceSha, '--branch', phone.otaBranch, '--targets', plan], mobile);
-  run('node', [ota, 'stage', '--sha', next.sourceSha, '--branch', branch, '--release-version', stable, '--targets', plan],
+  const output = join(directory, 'ota-updates.json');
+  run('node', [ota, 'verify-branch', '--sha', next.sourceSha, '--branch', phone.otaBranch, '--targets', plan, '--output', output], mobile);
+  await verifyPhoneUpdates(JSON.parse(readFileSync(output)), directory, mobile, phone.otaBranch, next.version, next.sourceSha);
+  run('node', [ota, 'stage', '--sha', next.sourceSha, '--branch', branch, '--release-version', stable, '--targets', plan, '--output', output],
     mobile, { NODE_PATH: join(mobile, 'node_modules') });
+  await verifyPhoneUpdates(JSON.parse(readFileSync(output)), directory, mobile, branch, stable, next.sourceSha);
   const webDeployment = JSON.parse(readFileSync(env.WEB_DEPLOYMENT_JSON, 'utf8')).identifier;
   if (!webDeployment) throw new Error('Missing stable web deployment');
   return { helpers, branch, webDeployment, tarball, npmExists: published.ok, files: [...desktopFiles.map(file => join(assets, file)), checksum] };

@@ -743,6 +743,9 @@ appendFileSync(process.env.STUB_CALLS, JSON.stringify({ args, debugId: map.debug
   assert.deepEqual(JSON.parse(readFileSync(store, 'utf8')).channels, state.channels);
   publish('v0.1.2', 'production', 'stage');
   assert.equal(updates().length, 4);
+  const staged = JSON.parse(readFileSync(join(directory, 'production-facts.json')));
+  assert.deepEqual(staged.map(({ platform, group }) => [platform, group]),
+    [['android', 'release-v0.1.2-android'], ['ios', 'release-v0.1.2-ios']]);
 }));
 
 
