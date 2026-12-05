@@ -77,19 +77,20 @@ it.each(['index', 'beeline/channels'])('opens on the mounted %s deck when its Wo
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
 });
 
-it('leaves a correct cold stack in place when the index ancestor inherits the Room path param', () => {
+it('normalizes the seeded index ancestor with inherited child params and retains the opened Room', () => {
   const deck = { key: 'held-deck', name: 'index', params: { channelId: 'room' } };
   const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room', notificationResponseId: 'delivery' } };
-  const stack = { key: 'stack', index: 1, routeNames: options.routeNames, routes: [deck, { ...destination, key: 'held-room' }] };
+  const openedRoom = { ...destination, key: 'held-room' };
+  const stack = { key: 'stack', index: 1, routeNames: options.routeNames, routes: [deck, openedRoom] };
   const wanted = [{ name: 'beeline/channels' as const, params: { communityId: 'workspace' } }, destination];
   const dispatch = vi.fn();
   const navigator = createNotificationNavigator({ getRootState: () => stack, dispatch }, () => 'workspace');
 
   navigator.openStack(wanted);
-  expect(dispatch).not.toHaveBeenCalled();
-
-  navigator.openStack([{ ...wanted[0]!, params: { communityId: 'other-workspace' } }, destination]);
-  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'RESET', target: 'stack',
+    payload: expect.objectContaining({ index: 1, routes: [wanted[0], openedRoom] }),
+  }));
 });
 
 it('resets a stack with two mounted decks without dropping the original Back screen', () => {

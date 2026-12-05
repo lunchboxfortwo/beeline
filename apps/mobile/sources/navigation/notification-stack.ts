@@ -60,20 +60,6 @@ function screenIdentity(name: string, params: object | undefined): string {
   return name;
 }
 
-function matchesWorkspaceDeck(
-  current: StackRoute,
-  workspaceId: string,
-  activeWorkspaceId: string | null | undefined,
-): boolean {
-  if (current.name !== 'index' && current.name !== 'beeline/channels') return false;
-  const params = (current.params ?? {}) as Record<string, unknown>;
-  // Expo Router copies the linked Room's path parameter onto the initial index
-  // route. The deck consumes the Workspace and its own action parameters only.
-  return (params.communityId ?? activeWorkspaceId) === workspaceId && Object.keys(params).every(
-    (key) => key === 'communityId' || (current.name === 'index' && key === 'channelId'),
-  );
-}
-
 /**
  * Keep an already mounted screen only where it already sits, so the Room list
  * the reader was on is not rebuilt. A screen is never moved to another slot:
@@ -89,9 +75,10 @@ function keepMountedInPlace(
     const previousParams = (current?.params ?? {}) as Record<string, unknown>;
     // Both deck URLs render the same list. An omitted Workspace means the
     // selected one. Keep that deck's key and scroll position on a same-Workspace push.
-    if (current &&
+    if (current && (current.name === 'index' || current.name === 'beeline/channels') &&
       route.name === 'beeline/channels' && Object.keys(route.params).length === 1 &&
-      route.params.communityId && matchesWorkspaceDeck(current, route.params.communityId, activeWorkspaceId)) return current;
+      route.params.communityId === (previousParams.communityId ?? activeWorkspaceId) &&
+      Object.keys(previousParams).every(key => key === 'communityId')) return current;
     if (!current || screenIdentity(current.name, current.params) !== screenIdentity(route.name, route.params)) {
       return route;
     }
@@ -130,8 +117,6 @@ export function createNotificationNavigator(
           ref.dispatch({ type: 'PUSH', payload: destination, target: stack.key });
           return;
         }
-        // Removing a duplicate Chats scene through REPLACE can leave the
-        // native content blank on a subsequent deep link to Chats.
         ref.dispatch({
           type: 'RESET',
           payload: {
