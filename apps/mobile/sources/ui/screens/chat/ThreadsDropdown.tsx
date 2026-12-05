@@ -13,6 +13,26 @@ import { ThreadLine } from '@/ui/screens/thread/ThreadLine';
 /** The list is at most this share of the window and scrolls inside itself. */
 export const THREADS_DROPDOWN_SHARE = 0.45;
 
+type Span = { top: number; bottom: number };
+type Layout = { nativeEvent: { layout: { y: number; height: number } } };
+
+/**
+ * The list's visible height. When rows run past `cap`, it ends through the
+ * middle of a row, so the half row showing says the list scrolls. A height
+ * that ended on a row boundary looked like the whole list and hid the oldest
+ * threads below it.
+ */
+export function threadsDropdownHeight(cap: number, rows: readonly Span[]): number {
+    const end = rows.at(-1)?.bottom ?? 0;
+    if (end <= cap) return cap;
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const { top, bottom } = rows[index];
+        const middle = (top + bottom) / 2;
+        if (top < cap && middle <= cap) return Math.round(middle);
+    }
+    return cap;
+}
+
 type Line = Pick<ChatListCorner, 'id' | 'blocker' | 'reason' | 'workingAgentName'> & { title: string; state: CornerState };
 
 const DropdownContext = React.createContext<{
@@ -103,19 +123,38 @@ function ThreadsDropdownList({ roomId, chatName, count, fallback, viewer, openTh
         : fallback.map((corner) => ({ id: corner.id, title: cornerShortTitle(chatName, corner.name, corner.id),
             workingAgentName: corner.workingAgentName, state: corner.state, blocker: corner.blocker, reason: corner.reason }));
     const more = corners.record?.nextOpen ? Math.max(0, count - lines.length) : 0;
+    // Row spans inside the list column, and that column's offset in the list.
+    const [column, setColumn] = useState(0);
+    const [spans, setSpans] = useState<Readonly<Record<string, Span>>>({});
+    const measure = (key: string) => (event: Layout) => {
+        const { y, height: rowHeight } = event.nativeEvent.layout;
+        setSpans((held) => held[key]?.top === y && held[key]?.bottom === y + rowHeight
+            ? held : { ...held, [key]: { top: y, bottom: y + rowHeight } });
+    };
+    const keys = [...lines.map((line) => line.id), ...(more ? ['more'] : [])];
+    const measured = keys.every((key) => spans[key]);
+    const cap = Math.round(height * THREADS_DROPDOWN_SHARE);
+    const maxHeight = measured
+        ? threadsDropdownHeight(cap, keys.map((key) => ({ top: column + spans[key].top, bottom: column + spans[key].bottom })))
+        : cap;
     return (
-        <ScrollView maxHeight={Math.round(height * THREADS_DROPDOWN_SHARE)} keyboardShouldPersistTaps="handled" testID="threads-dropdown-list">
-            <YStack marginLeft="6" marginRight="4" marginTop="1" paddingLeft="3" borderLeftWidth={1} borderColor="strongStroke">
+        <ScrollView maxHeight={maxHeight} keyboardShouldPersistTaps="handled" testID="threads-dropdown-list">
+            <YStack marginLeft="6" marginRight="4" marginTop="1" paddingLeft="3" borderLeftWidth={1} borderColor="strongStroke"
+                onLayout={(event: Layout) => setColumn(event.nativeEvent.layout.y)}>
                 {lines.map((line) => (
-                    <ThreadLine key={line.id} title={line.title} state={line.state} blocker={line.blocker} reason={line.reason} workingAgentName={line.workingAgentName} viewer={viewer}
-                        onPress={() => openThread(line.id)} testID={`thread-row-${line.id}`} />
+                    <YStack key={line.id} onLayout={measure(line.id)}>
+                        <ThreadLine title={line.title} state={line.state} blocker={line.blocker} reason={line.reason} workingAgentName={line.workingAgentName} viewer={viewer}
+                            onPress={() => openThread(line.id)} testID={`thread-row-${line.id}`} />
+                    </YStack>
                 ))}
                 {more ? (
-                    <Btn kind="quiet" label={`${more} more threads`} justifyContent="flex-start" gap="2"
-                        onPress={() => void corners.loadMoreOpen()} testID="threads-dropdown-more">
-                        <Copy small quiet>{`${more} more`}</Copy>
-                        <Glyph icon={ChevronDown} size={14} />
-                    </Btn>
+                    <YStack onLayout={measure('more')}>
+                        <Btn kind="quiet" label={`${more} more threads`} justifyContent="flex-start" gap="2"
+                            onPress={() => void corners.loadMoreOpen()} testID="threads-dropdown-more">
+                            <Copy small quiet>{`${more} more`}</Copy>
+                            <Glyph icon={ChevronDown} size={14} />
+                        </Btn>
+                    </YStack>
                 ) : null}
             </YStack>
         </ScrollView>
