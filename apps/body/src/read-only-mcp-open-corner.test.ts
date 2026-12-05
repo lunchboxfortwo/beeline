@@ -201,6 +201,9 @@ it('forwards structured receipts and provenance from openCorner, closeCorner, wa
 
   const createdSubscription = await callAgentTool('wake', { action: 'create', trigger: 'event', ...eventInput }, 'call-wake-create-event');
   expect(JSON.parse(createdSubscription)).toEqual(eventSubscription);
+  await expect(callAgentTool('wake', {
+    action: 'update', trigger: 'event', subscriptionId: eventSubscription.id,
+  }, 'call-wake-update-event')).rejects.toThrow('event wakes support create and delete; delete it and create it again');
   const listedWakes = await callAgentTool('wake', { action: 'list' }, 'call-wake-list');
   expect(JSON.parse(listedWakes).subscriptions).toEqual({ subscriptions: [eventSubscription] });
 
