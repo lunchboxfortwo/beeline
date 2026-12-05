@@ -5,6 +5,7 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
+import { compactPreparationText } from './tool-output-budget.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -197,6 +198,9 @@ export class SessionResources {
     } catch (error) {
       this.status.setup = String(error);
       if (this.options.checkout) this.status.checkout = String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const compact = compactPreparationText(message);
+      if (compact !== message) throw new Error(compact, { cause: error });
       throw error;
     }
   }
@@ -218,9 +222,32 @@ export class SessionResources {
   }
 
   read(): unknown {
+    const { checkout, setup, ...status } = this.status;
+    const { configuration, grants, modelCatalog, roster, threads } = this.context;
+    return {
+      status: {
+        checkout: checkout === undefined ? undefined : compactPreparationText(checkout),
+        setup: setup === undefined ? undefined : compactPreparationText(setup, 1_024),
+        ...Object.fromEntries(Object.entries(status).map(([key, value]) =>
+          [key, compactPreparationText(value, 1_024)],
+        )),
+      },
+      counts: {
+        grants: grants?.grants.length,
+        members: roster?.members.filter(member => member.identityId !== this.options.agentId).length,
+        threads: threads?.corners.length,
+        commands: configuration?.commands.length,
+        registryMcpRoutes: configuration?.registryMcpRoutes?.length,
+        modelOptions: modelCatalog?.reduce((count, item) => count + item.options.length, 0),
+      },
+      details: 'read(facet:session,name:details)',
+      next: 'read(facet:session,name:prepare) installs optional skills and setup and makes the repository checkout.',
+    };
+  }
+
+  readDetails(): unknown {
     const { checkout, ...status } = this.status;
     return {
-      // Keep checkout details in the head excerpt when the MCP result is capped.
       status: { checkout, ...status },
       ...this.context,
       ...(this.context.roster ? { roster: {
@@ -246,7 +273,7 @@ export class SessionResources {
     );
     if (!route || !this.options.brokerSocket)
       throw new Error(
-        'Registry MCP route is not available yet; read(facet:session) shows its load result',
+        'Registry MCP route is not available yet; read(facet:session,name:details) shows session configuration',
       );
     const send = async (connectionId: string, method: string, params: unknown, id?: number) => {
       const messages = await brokerRequest(this.options.brokerSocket!, {

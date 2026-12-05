@@ -222,7 +222,7 @@ export class AgentRunner {
         }
         if (input.action === 'context') {
           if (input.prepare === true) await session.resources.prepare();
-          return session.resources.read();
+          return input.details === true ? session.resources.readDetails() : session.resources.read();
         }
         if (!session.current) throw new Error('Registry MCP requires the current request');
         return session.resources.mcp(input, {

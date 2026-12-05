@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { GrantCommandRunner } from './grant-runner.js';
 import { HostMcpAuthError } from './host-mcp-authority.js';
+import { compactPreparationText } from './tool-output-budget.js';
 import { listen, type Listening } from './wait.js';
 
 export type HostMcpRole = 'room' | 'corner' | 'reviewer';
@@ -28,6 +29,7 @@ export interface GrantRunnerEndpoint {
 export type SessionToolInput = {
   action?: unknown;
   prepare?: unknown;
+  details?: unknown;
   app?: unknown;
   tool?: unknown;
   args?: unknown;
@@ -226,12 +228,8 @@ export class GrantRunnerServer {
           finish(403, { error: 'capability parent room mismatch' });
           return;
         }
-        finish(200, {
-          text: await this.workspace(
-            placeId,
-            capability ? capability.parentRoomId : suppliedParent,
-          ),
-        });
+        const text = await this.workspace(placeId, capability ? capability.parentRoomId : suppliedParent);
+        finish(200, { text: compactPreparationText(text) });
       } else {
         finish(
           200,
@@ -245,9 +243,8 @@ export class GrantRunnerServer {
       if (error instanceof HostMcpAuthError) {
         finish(error.status, { error: error.message });
       } else if (request.url === '/workspace') {
-        finish(200, {
-          text: `The checkout could not be made: ${error instanceof Error ? error.message : String(error)}`,
-        });
+        const message = error instanceof Error ? error.message : String(error);
+        finish(200, { text: compactPreparationText(`The checkout could not be made: ${message}`) });
       } else {
         finish(400, { error: error instanceof Error ? error.message : String(error) });
       }

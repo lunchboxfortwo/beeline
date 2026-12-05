@@ -3,6 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+export const TOOL_OUTPUT_CAP_BYTES = 32_768;
+
+/** Leave room for the rest of the result, including the MCP envelope. */
+export function compactPreparationText(text: string, maxBytes = 16_384): string {
+  const suffix = '… [truncated]';
+  // Session status values are encoded once inside the response text and again by MCP.
+  if (Buffer.byteLength(JSON.stringify(JSON.stringify(text))) <= maxBytes) return text;
+  // A UTF-16 code unit can take up to seven bytes after both JSON encodings.
+  return text.slice(0, Math.floor((maxBytes - 4 - Buffer.byteLength(suffix)) / 7)) + suffix;
+}
+
 /** One model-facing MCP result. Save the original before replacing its body. */
 export async function boundToolResult<T>(result: T, root = process.env.BEELINE_ATTACH_SCRATCH_ROOT ?? homedir()): Promise<T | {
   content: { type: string; text?: string; [key: string]: unknown }[]; isError?: boolean; _meta: { originalOutputBytes: number };
@@ -16,7 +27,7 @@ export async function boundToolResult<T>(result: T, root = process.env.BEELINE_A
   const serialized = JSON.stringify(result);
   const original = Buffer.from(serialized);
   const textBytes = Buffer.from(JSON.stringify(textResult));
-  if (textBytes.byteLength <= 32_768) return result;
+  if (textBytes.byteLength <= TOOL_OUTPUT_CAP_BYTES) return result;
   const directory = join(root, 'tool-output');
   const path = join(directory, `${randomUUID()}.json`);
   let recovery: string;

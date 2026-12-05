@@ -52,7 +52,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
             "usage",
             "session"
           ],
-          "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads optional configuration and capability load results."
+          "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads checkout status and resource counts."
         },
         "state": {"type": "string", "enum": ["needs-you", "in-progress", "in-review", "backlog", "done"], "description": "Optional work state filter for facet tasks."},
         "cursor": {
@@ -69,7 +69,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
         "messageId": {"type": "string"},
         "attachmentId": {"type": "string"},
         "slug": {"type": "string"},
-        "name": {"type": "string", "description": "Alias for procedure slug."},
+        "name": {"type": "string", "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for full context and grants."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Requested count, 1–100. messages returns at most 8, fewer when limit is smaller."},
         "from": {"type": "string", "enum": ["oldest", "newest"]},
         "activeOnly": {"type": "boolean"},
