@@ -95,12 +95,7 @@ export interface SessionPromptContext {
    * role the prompt is built from; whether to write code is the agent's call.
    */
   readonly reviewer?: boolean;
-  /**
-   * Whether this checkout's own package.json defines a `corner:prepare`
-   * script (`corner-prepare-script.ts`). Beeline's own checkout does; another
-   * repository does not, and a corner told to run it would fail on its first
-   * command. Undefined means no.
-   */
+  /** Whether the checkout defines the prepare script. Omit when the manifest is unknown. */
   readonly cornerPrepareScript?: boolean;
 }
 
@@ -478,7 +473,9 @@ Exit code 2: absent branch; push. Other exit: stop.`;
       return paragraphs(
         `Implementer rules: the rules below${reviewer ? ', up to the reviewer rules,' : ''} apply whenever you write code.`,
         CORNER_CLAIM_RULE,
-        repositoryWork && cornerPrepareScript === true && 'Run npm run corner:prepare first.',
+        repositoryWork && cornerPrepareScript !== false && (cornerPrepareScript
+          ? 'Run npm run corner:prepare first.'
+          : "If the checkout's root package.json defines the corner:prepare script, run npm run corner:prepare first."),
         repositoryWork &&
           (githubCli === 'rest'
             ? `${push} Open it with \`gh pr create\` and read it with \`gh pr view\`; this host has no gh, so the Beeline launcher answers both over the GitHub REST API with the app token.`

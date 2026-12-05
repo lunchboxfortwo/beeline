@@ -1,4 +1,6 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { fixture, pendingRead } from './place-session.test-support.js';
 import { CORNER_AUTHOR_CONTRACT, CORNER_RUNTIME_AUTHOR_CONTRACT } from './prompt-assembly.js';
@@ -75,7 +77,7 @@ it('sends a late brief’s pull request rules once without restarting the sessio
   }
 });
 
-it('adds no replacement rules when the brief was present at session start', async () => {
+it.each([false, true])('delivers a conditional prepare instruction (script present: %s)', async (hasScript) => {
   const f = await fixture(true);
   f.config.agentBinary = 'claude-agent-acp';
   const context = f.session.resources.context as Record<string, unknown>;
@@ -85,7 +87,12 @@ it('adds no replacement rules when the brief was present at session start', asyn
     lifecycle: {},
     brief: { revision: 1, spec: '## Intent\n\nFix it.', repositoryWork: true, attachments: [] },
   };
+  const folder = f.session.folder();
   try {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'package.json'), JSON.stringify({
+      scripts: hasScript ? { 'corner:prepare': 'echo prepared' } : { build: 'echo built' },
+    }));
     for (let index = 0; index < 2; index++) {
       await f.session.start(f.item);
       await f.session.deliver(f.item, []);
@@ -93,6 +100,9 @@ it('adds no replacement rules when the brief was present at session start', asyn
     }
     const systemPrompt = vi.mocked(f.client.sessionNew).mock.calls[0]![0].systemPrompt!;
     expect(systemPrompt).toContain(CORNER_AUTHOR_CONTRACT);
+    expect(systemPrompt.split('\n').filter(line => line.includes('npm run corner:prepare'))).toEqual([
+      "If the checkout's root package.json defines the corner:prepare script, run npm run corner:prepare first.",
+    ]);
   } finally {
     await f.session.dispose();
   }

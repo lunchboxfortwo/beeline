@@ -1,13 +1,12 @@
 import type { CornerBrief } from '@beeline/api-contract/daemon';
 import {
   assembleSessionPrompt,
-  cornerHasRepositoryWork,
   sessionSections,
   type AssembledSessionPrompt,
   type SessionPromptContext,
 } from './prompt-assembly.js';
 
-export type BriefFreeContext = Omit<SessionPromptContext, 'brief' | 'cornerPrepareScript'>;
+export type BriefFreeContext = Omit<SessionPromptContext, 'brief'>;
 
 interface RulesForTurn {
   /** Changed sections for a harness that holds the rules as its system prompt. */
@@ -27,10 +26,8 @@ export class SessionRules {
   private delivered: ReadonlyMap<string, string>;
   readonly initial: AssembledSessionPrompt;
 
-  /** `cornerPrepare`: a repository-backed thread whose checkout defines corner:prepare. */
   constructor(
     private readonly context: BriefFreeContext,
-    private readonly cornerPrepare: boolean,
     brief: CornerBrief | undefined,
   ) {
     this.initial = assembleSessionPrompt(this.withBrief(brief));
@@ -62,7 +59,6 @@ export class SessionRules {
     return {
       ...this.context,
       ...(brief ? { brief } : {}),
-      cornerPrepareScript: this.cornerPrepare && cornerHasRepositoryWork(brief),
     };
   }
 }
