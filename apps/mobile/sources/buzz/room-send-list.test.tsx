@@ -92,9 +92,10 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
+import { MultiTypeAverageWindow } from '@shopify/flash-list/dist/utils/AverageWindow';
 import { createTranscriptPositions } from './transcript-positions';
 import { useTranscriptRowState } from './transcript-row-identity';
-import { RoomSendList, TranscriptCell } from './room-send-list';
+import { RoomSendList, TranscriptCell, transcriptItemType } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
@@ -102,6 +103,15 @@ const message = (id: string, text = id): ChatDisplayMessage => ({
   text,
   timestamp: 1,
   isUser: true,
+});
+
+it('keeps a long Android message from changing the estimated height of short prose', () => {
+  const short = transcriptItemType(message('short', 'The target message'));
+  const long = transcriptItemType(message('long', 'A long streamed answer '.repeat(480)));
+  const measuredHeights = new MultiTypeAverageWindow(5, 200);
+  measuredHeights.addValue(35, short);
+  measuredHeights.addValue(6_448, long);
+  expect(measuredHeights.getCurrentValue(short)).toBe(35);
 });
 
 let renderer: ReactTestRenderer | undefined;

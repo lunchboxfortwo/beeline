@@ -12,7 +12,11 @@ import { hasCardBody, isPillMessage } from './transcript-pills';
 import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex } from './transcript-row-part';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
-export type TranscriptItemType = 'prose' | 'pill' | 'activity' | 'card';
+export type TranscriptItemType = 'prose' | 'long-prose' | 'pill' | 'activity' | 'card';
+
+// A body of this length can fill a phone viewport on its own. FlashList
+// estimates unmeasured heights by item type, so keep it apart from short prose.
+const LONG_PROSE_LENGTH = 1_024;
 
 /** Classify a transcript row into one of four stable recycling buckets. */
 export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType {
@@ -21,6 +25,7 @@ export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType
   if (hasCardBody(item) && (!item.choice || item.choice.mode === 'poll' || item.choice.runId)) {
     return 'card';
   }
+  if (Platform.OS === 'android' && item.text.length >= LONG_PROSE_LENGTH) return 'long-prose';
   return 'prose';
 }
 
