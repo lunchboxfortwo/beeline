@@ -196,8 +196,8 @@ function ConversationComposerContent({
   const singleLineInputHeight = Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
   // Android can report the pixel-rounded view height while the IME rebuilds
   // its text layout. The Room rounds that fallback up to the next point.
-  const multilineThreshold = singleLineInputHeight + (Platform.OS === 'android' ? 1 : 0);
-  const multiline = Boolean(value) && height > multilineThreshold;
+  const multiline = Boolean(value)
+    && height > singleLineInputHeight + (Platform.OS === 'android' ? 1 : 0);
   const webLineHeight = 20;
   const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
     : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
