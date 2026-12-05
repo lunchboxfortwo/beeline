@@ -26,12 +26,6 @@ export type WorkbenchConnectorId =
  */
 export type WorkbenchRowId = WorkbenchConnectorId | (string & {});
 
-export function isGoogleToolConnectorId(
-  id: string,
-): id is 'google-gmail' | 'google-calendar' | 'google-drive' | 'google-youtube' {
-  return id.startsWith('google-');
-}
-
 export type WorkbenchConnectorStatus = 'disconnected' | 'installing' | 'connected' | 'error';
 
 export type WorkbenchConnector = {
