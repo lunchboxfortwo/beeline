@@ -1,12 +1,7 @@
 import { shortenAsk } from '@beeline/api-contract/phone';
 import { describe, expect, it } from 'vitest';
-import {
-  askSql,
-  needsYouRowText,
-  needsYouSentence,
-  needsYouTagText,
-  withoutReaderTags,
-} from './needs-you.js';
+import { askSql } from './needs-you.js';
+import { needsYouRowText, needsYouSentence, needsYouTagText, withoutReaderTags } from './needs-you-text.js';
 import { PgliteDatabase } from './test-support.js';
 
 describe('the Needs-you ask rule', () => {
