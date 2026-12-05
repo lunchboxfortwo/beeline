@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run through an approved host command grant so the job outlives the harness.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -40,7 +40,17 @@ if (action === 'status') {
     try { process.kill(-child.pid, signal); return true; }
     catch (error) { if (error.code !== 'ESRCH') throw error; return false; }
   };
-  const finish = result => writeFileSync(resolve(root, 'result.json'), JSON.stringify({ ...result, finishedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  const finish = result => {
+    const resultPath = resolve(root, 'result.json');
+    const temporaryPath = `${resultPath}.${process.pid}.tmp`;
+    try {
+      writeFileSync(temporaryPath, JSON.stringify({ ...result, finishedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+      renameSync(temporaryPath, resultPath);
+    } catch (error) {
+      rmSync(temporaryPath, { force: true });
+      throw error;
+    }
+  };
   child.once('error', error => { console.error(error.message); finish({ exitCode: null, error: error.message }); process.exitCode = 1; });
   child.once('exit', async (exitCode, signal) => {
     // timeout stops watching when its immediate child exits, even if that child
