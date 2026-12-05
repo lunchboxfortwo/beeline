@@ -7,7 +7,8 @@ import { RoomsMcpAgentTools } from './rooms-mcp-agent.js';
 import { A,advanceCorner,itemPrompt,assignCornerWorker,B,C,claim,commands,createAgentCommand,DaemonService,describe,expect,greenHead,H,it,LiveHub,PushDeliveryLoop,R,reconcileConfiguredCornerReviewers,result,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,rootFixture,routeSystemCommand,systemLine,vi,W } from './test-support-corner-review-dispatch.test-support.js';
 
 describe('corner message attribution', () => {
-  it.each(['fits', 'multiple findings over budget', 'first finding over budget', 'oversized heading with steps'] as const)(
+  it.each(['fits', 'multiple findings over budget', 'first finding over budget',
+    'oversized heading with steps', 'oversized underlined heading with steps'] as const)(
     'Reproduction feedback/review-wake-duplicate: delivers a review once (%s)',
     async (size) => {
       const { db, daemon, phone } = rootFixture;
@@ -20,9 +21,11 @@ describe('corner message attribution', () => {
         [C, H, 'An unrelated thread message.'],
       );
 
-      const hasSteps = size === 'oversized heading with steps';
+      const underlined = size === 'oversized underlined heading with steps';
+      const hasSteps = underlined || size === 'oversized heading with steps';
       const firstOverBudget = hasSteps || size === 'first finding over budget';
-      const firstTitle = hasSteps ? '### Finding 1. Missing validation.' : '1. Missing validation.';
+      const firstTitle = underlined ? 'Missing validation\n------------------'
+        : hasSteps ? '### Finding 1. Missing validation.' : '1. Missing validation.';
       const first = [
         firstTitle,
         '   ```text',
@@ -32,7 +35,8 @@ describe('corner message attribution', () => {
         '   Repeat the request after refreshing. '.repeat(firstOverBudget ? 450 : 50),
         '   The prompt must explain how to recover.',
       ].join('\n');
-      const second = hasSteps ? '### Finding 2. Missing status.' : '2. Missing status. Show the saved state after reopening the thread.';
+      const second = underlined ? 'Missing status\n=============='
+        : hasSteps ? '### Finding 2. Missing status.' : '2. Missing status. Show the saved state after reopening the thread.';
       const third = `3. Missing confirmation. ${'Include the outcome. '.repeat(800)}Done.`;
       const prefix = ['FAIL', first, second].join('\n\n');
       const verdict = size === 'fits' ? prefix : `${prefix}\n\n${third}`;
@@ -52,7 +56,7 @@ describe('corner message attribution', () => {
           expect(prompt).toContain(verdict);
           expect(prompt.split('1. Missing validation.')).toHaveLength(2);
         } else {
-          const pointer = `Read the full review with read(facet:message, address:"${C}", messageId:"${messageId}").`;
+          const pointer = `Read the full review with read(facet:message, address:"${C}", messageId:"${handbacks[0]!.id}").`;
           const preview = firstOverBudget ? pointer : `${prefix}\n\n${pointer}`;
           expect(handbacks[0]!.source.body).toBe(preview);
           expect(prompt).toContain(preview);
@@ -62,10 +66,14 @@ describe('corner message attribution', () => {
       }
       await expect(daemon.execute('getRoomMessage', { roomId: C, messageId }, A))
         .resolves.toMatchObject({ body: verdict });
+      if (size !== 'fits') {
+        await expect(daemon.execute('getRoomMessage', { roomId: C, messageId: handbacks[0]!.id }, A))
+          .resolves.toMatchObject({ body: verdict });
+      }
     },
   );
 
-  it.each(['private report', 'off-thread transcript'] as const)(
+  it.each(['private report', 'off-thread transcript', 'shared-ID transcript card'] as const)(
     'Reproduction feedback/review-wake-duplicate: opens the full legacy %s via the wake', async source => {
       const { db, daemon, phone } = rootFixture;
       await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
@@ -74,13 +82,19 @@ describe('corner message attribution', () => {
       await claim(review!);
       const first = 'FAIL\n\n1. Missing status. Show the saved state.';
       const verdict = `${first}\n\n2. Missing confirmation. ${'Include the outcome. '.repeat(800)}Done.`;
-      const sourceId = 'f'.repeat(64);
+      const sharedId = source === 'shared-ID transcript card';
+      const sourceId = (sharedId ? 'e' : 'f').repeat(64);
       const sourceRoom = '44444444-4444-4444-8444-444444444444';
-      if (source === 'private report') {
+      if (source !== 'off-thread transcript') {
         await db.query(`INSERT INTO agent_commands(id,room_id,agent_id,turn_request_id,action,reason,
           root_command_id,root_source_message_id,agent_depth,state,private_payload)
           VALUES($1,$2,$3,$1,'input','report',$1,$1,0,'complete',$4::jsonb)`,
-        [sourceId, C, H, JSON.stringify({ kind: 'report', authorId: B, fromRoomId: C, text: verdict })]);
+        [sourceId, C, H, JSON.stringify({ kind: 'report', authorId: sharedId ? H : B, fromRoomId: C,
+          text: sharedId ? 'Unrelated private handoff' : verdict })]);
+        if (sharedId) {
+          await db.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,card_type,card)
+            VALUES($1,$2,$3,$4,'card','agent-command',jsonb_build_object('text',$4::text))`, [sourceId, C, B, verdict]);
+        }
       } else {
         await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Private review source')", [sourceRoom, W]);
         await db.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)', [sourceId, sourceRoom, B, verdict]);

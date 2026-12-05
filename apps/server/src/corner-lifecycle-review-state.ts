@@ -137,7 +137,7 @@ export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, h
 // External wake delivery caps the body at this length.
 const REVIEW_WAKE_CHARS = 16_000;
 const FINDING_HEADING = /^(?:(?:\d{1,9}[.)]|[-+*])\s+)?(?:#{1,6}\s+|\*\*)?(?:(?:Finding|Blocker)(?:\s+\d+\b|:)|\[P\d+\])/i;
-const OTHER_HEADING = /^(?:#{1,6}\s+|\*\*[^*]+\*\*\s*$)/;
+const OTHER_HEADING = /^(?:#{1,6}\s+|\*\*[^*]+\*\*\s*$| {0,3}(?:=+|-+)[ \t]*$)/;
 const LIST_ITEM = /^(?:\d{1,9}([.)])|([-+*]))\s/;
 
 /** Keep complete findings in the wake and point to the full review. */
@@ -184,13 +184,13 @@ export const reviewHandbackId = (cornerId: string, head: string, reviewId: strin
 export function reviewHandback(cornerId: string, head: string, review: NonNullable<CornerMachineFacts['reviewEnded']>) {
   const { findings, messageId } = review;
   const id = reviewHandbackId(cornerId, head, review.id);
-  const text = reviewWakeText(findings!, cornerId, messageId ?? id);
+  const text = reviewWakeText(findings!, cornerId, id);
   return {
     id, omitFromConversation: messageId,
     privatePayload: {
       kind: 'lifecycle' as const, authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(text),
-      // Legacy results may lack a transcript the implementer can read.
-      ...(!messageId && text !== findings ? { fullReviewText: findings } : {}),
+      // Keep the pointer on the private wake so transcript IDs cannot shadow it.
+      ...(text !== findings ? { fullReviewText: findings } : {}),
     },
   };
 }
