@@ -230,8 +230,7 @@
       "android": {
         "exclude": [
           "@sentry/react-native",
-          "@expo/ui",
-          "expo-mesh-gradient"
+          "@expo/ui"
         ]
       }
     }
