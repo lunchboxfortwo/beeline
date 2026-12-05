@@ -194,7 +194,10 @@ function ConversationComposerContent({
   const capOffset = em * (700 - 984 + 292) / 2000;
   const lineHeight = Platform.OS === 'android' ? em * 1.276 : body.lineHeight * fontScale;
   const singleLineInputHeight = Math.max(COMPOSER_SINGLE_LINE_INPUT_HEIGHT, Math.ceil(lineHeight));
-  const multiline = Boolean(value) && height > singleLineInputHeight;
+  // Android can report the pixel-rounded view height while the IME rebuilds
+  // its text layout. The Room rounds that fallback up to the next point.
+  const multiline = Boolean(value)
+    && height > singleLineInputHeight + (Platform.OS === 'android' ? 1 : 0);
   const webLineHeight = 20;
   const extraLeading = Platform.OS === 'web' ? COMPOSER_SINGLE_LINE_INPUT_HEIGHT - webLineHeight
     : Platform.OS === 'ios' && !multiline ? Math.max(0, COMPOSER_SINGLE_LINE_INPUT_HEIGHT - lineHeight) : 0;
@@ -413,11 +416,8 @@ function ConversationComposerContent({
           <NativeTypeInput
             ref={setInputRef}
             autoFocus={focused}
-            // Not the body line height on web: kept below Space Grotesk's real
-            // glyph bounds so centering never crops accents or descenders
-            // (`chat.composer-layout.test.ts`). Android unsets it: an inline tag
-            // starts the text span mid-line and Android's partial relayout then
-            // drops the tag's line from the measured height on alternate keystrokes.
+            // Web uses the glyph bounds for centering. Android uses the
+            // font's natural line metrics while the IME edits the text.
             line={Platform.OS === 'ios' ? 'type' : Platform.OS === 'android' ? 'unset' : webLineHeight}
             centered={Platform.OS === 'android' && !multiline}
             trimFontPadding={Platform.OS === 'android'}
