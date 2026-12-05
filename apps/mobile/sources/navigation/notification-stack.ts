@@ -20,7 +20,7 @@ export type NotificationResetAction = {
 };
 
 export type NotificationNavigationAction = NotificationResetAction | {
-  type: 'PUSH';
+  type: 'PUSH' | 'REPLACE';
   payload: { name: string; params?: object };
   target: string;
 };
@@ -60,6 +60,20 @@ function screenIdentity(name: string, params: object | undefined): string {
   return name;
 }
 
+function matchesWorkspaceDeck(
+  current: StackRoute,
+  workspaceId: string,
+  activeWorkspaceId: string | null | undefined,
+): boolean {
+  if (current.name !== 'index' && current.name !== 'beeline/channels') return false;
+  const params = (current.params ?? {}) as Record<string, unknown>;
+  // Expo Router copies the linked Room's path parameter onto the initial index
+  // route. The deck consumes the Workspace and its own action parameters only.
+  return (params.communityId ?? activeWorkspaceId) === workspaceId && Object.keys(params).every(
+    (key) => key === 'communityId' || (current.name === 'index' && key === 'channelId'),
+  );
+}
+
 /**
  * Keep an already mounted screen only where it already sits, so the Room list
  * the reader was on is not rebuilt. A screen is never moved to another slot:
@@ -75,10 +89,9 @@ function keepMountedInPlace(
     const previousParams = (current?.params ?? {}) as Record<string, unknown>;
     // Both deck URLs render the same list. An omitted Workspace means the
     // selected one. Keep that deck's key and scroll position on a same-Workspace push.
-    if (current && (current.name === 'index' || current.name === 'beeline/channels') &&
+    if (current &&
       route.name === 'beeline/channels' && Object.keys(route.params).length === 1 &&
-      route.params.communityId === (previousParams.communityId ?? activeWorkspaceId) &&
-      Object.keys(previousParams).every(key => key === 'communityId')) return current;
+      route.params.communityId && matchesWorkspaceDeck(current, route.params.communityId, activeWorkspaceId)) return current;
     if (!current || screenIdentity(current.name, current.params) !== screenIdentity(route.name, route.params)) {
       return route;
     }
@@ -101,21 +114,27 @@ export function createNotificationNavigator(
 ): NotificationNavigator {
   return {
     openStack(routes) {
-      const stack = findStackFor(ref.getRootState(), routes[0]!.name);
+      const deck = routes[0]!;
+      const stack = findStackFor(ref.getRootState(), deck.name);
       if (stack) {
         const retained = keepMountedInPlace(routes, stack.routes, activeWorkspaceId());
-        if (stack.index === routes.length - 1 && stack.routes.length === routes.length &&
-          stack.routes.every((route, index) => retained[index] === route)) return;
-        // The exact ancestry is already on screen. Use the same native push
-        // as a Room-list tap instead of replacing the mounted stack.
-        if (
-          stack.routes.length === routes.length - 1 &&
-          stack.index === stack.routes.length - 1 &&
-          stack.routes.every((route, index) => retained[index] === route)
-        ) {
-          const destination = routes.at(-1)!;
-          ref.dispatch({ type: 'PUSH', payload: destination, target: stack.key });
-          return;
+        const destinationIndex = routes.length - 1;
+        const destination = routes[destinationIndex]!;
+        const mountedAncestors = retained.slice(0, destinationIndex).every((route, index) => route === stack.routes[index]);
+        if (mountedAncestors) {
+          if (stack.routes.length === destinationIndex && stack.index === destinationIndex - 1) {
+            ref.dispatch({ type: 'PUSH', payload: destination, target: stack.key });
+            return;
+          }
+          if (stack.routes.length === routes.length && stack.index === destinationIndex) {
+            if (retained[destinationIndex] === stack.routes[destinationIndex]) return;
+            // The Back screens are already correct. Change only the route at
+            // the top when the target does not reuse that screen's key.
+            if (destinationIndex > 0 && retained[destinationIndex] === destination) {
+              ref.dispatch({ type: 'REPLACE', payload: destination, target: stack.key });
+              return;
+            }
+          }
         }
         ref.dispatch({
           type: 'RESET',

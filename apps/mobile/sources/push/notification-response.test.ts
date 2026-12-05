@@ -77,6 +77,38 @@ it.each(['index', 'beeline/channels'])('opens on the mounted %s deck when its Wo
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
 });
 
+it('leaves a correct cold stack in place when the index ancestor inherits the Room path param', () => {
+  const deck = { key: 'held-deck', name: 'index', params: { channelId: 'room' } };
+  const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room', notificationResponseId: 'delivery' } };
+  const stack = { key: 'stack', index: 1, routeNames: options.routeNames, routes: [deck, { ...destination, key: 'held-room' }] };
+  const wanted = [{ name: 'beeline/channels' as const, params: { communityId: 'workspace' } }, destination];
+  const dispatch = vi.fn();
+  const navigator = createNotificationNavigator({ getRootState: () => stack, dispatch }, () => 'workspace');
+
+  navigator.openStack(wanted);
+  expect(dispatch).not.toHaveBeenCalled();
+
+  navigator.openStack([{ ...wanted[0]!, params: { communityId: 'other-workspace' } }, destination]);
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
+});
+
+it('replaces only a redundant focused deck when the same Workspace deck is already underneath', () => {
+  let state = stackRouter.getInitialState(options);
+  const original = state.routes[0];
+  state = stackRouter.getStateForAction(state, { type: 'PUSH', payload: { name: 'beeline/channels' } }, options)!;
+  const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room' } };
+  const dispatch = vi.fn((action: NotificationNavigationAction) => {
+    state = stackRouter.getRehydratedState(stackRouter.getStateForAction(state, action as never, options)!, options);
+  });
+  const navigator = createNotificationNavigator({ getRootState: () => state, dispatch }, () => 'workspace');
+
+  navigator.openStack([{ name: 'beeline/channels', params: { communityId: 'workspace' } }, destination]);
+
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'REPLACE', target: state.key, payload: destination });
+  expect(state.routes[0]).toBe(original);
+  expect(state.routes[1]).toMatchObject(destination);
+});
+
 for (const [wrapper, wrap] of Object.entries(wrappers)) {
   for (const entry of ['cold', 'background', 'foreground'] as const) {
     it.each(['room', 'other-room'])(`opens the new message after an inline action: ${entry}, ${wrapper}, from %s`, async (currentRoom) => {

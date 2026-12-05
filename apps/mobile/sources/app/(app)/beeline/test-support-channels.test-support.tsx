@@ -265,6 +265,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 
 vi.mock('@react-navigation/native', () => ({
+  useIsFocused: () => deck.pathname === '/',
   // One focused visit per mount; the test blurs and refocuses by hand.
   useFocusEffect: (effect: () => void | (() => void)) => {
     React.useEffect(() => {

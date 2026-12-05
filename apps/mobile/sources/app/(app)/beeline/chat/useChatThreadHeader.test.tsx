@@ -18,10 +18,31 @@ vi.mock('@/buzz/room-corner-store', () => ({
 vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadTitleBlock: 'ThreadTitleBlock' }));
 vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({ useTitleBlockVisibility: () => ({ collapsed: false }) }));
 import React from 'react';
-import { threadActivityLabel } from '@beeline/api-contract/phone';
+import { threadActivityLabel, type ChatListItem } from '@beeline/api-contract/phone';
 import { findRoomCornerRow, useRoomCornerRecord } from '@/buzz/room-corner-store';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
-import { buildThreadHeaderData, resolveThreadActivity } from './chat-roster';
+import { buildRoomChannelReferences, buildThreadHeaderData, resolveThreadActivity } from './chat-roster';
+
+it('orders opaque Room routing keys without locale collation', () => {
+  const workspaceChats = ['room-30', 'room-10', 'room-20'].map((id) => ({
+    room: { id, name: id } as ChatListItem['room'],
+  }));
+  const collation = vi.spyOn(String.prototype, 'localeCompare');
+  let orderedIds: readonly string[];
+  let usedCollation: boolean;
+  try {
+    const index = buildRoomChannelReferences({
+      workspaceChats, parentChannelId: 'room-30', decodedId: 'thread',
+      resolvedChannelName: 'First frame', routeChannelTitle: undefined,
+    });
+    orderedIds = index.rooms.map((room) => room.channelId);
+    usedCollation = collation.mock.calls.length > 0;
+  } finally {
+    collation.mockRestore();
+  }
+  expect(orderedIds).toEqual(['room-10', 'room-20', 'room-30']);
+  expect(usedCollation).toBe(false);
+});
 
 function useThreadTitleBlock({
   isCorner,
