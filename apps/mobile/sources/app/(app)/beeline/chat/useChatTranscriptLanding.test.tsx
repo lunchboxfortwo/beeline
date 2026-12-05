@@ -275,6 +275,46 @@ it('uses one index scroll when earlier unmeasured rows can move the initial targ
   }
 });
 
+it.each([35, 900])('places an initial latest target of height %i with the matching scroll owner', async (height) => {
+  const rows = ['older', 'target'].map(id => ({ id, text: id, timestamp: 1, isUser: false }));
+  const flash = vi.fn();
+  const viewport = { startIndex: 2, endIndex: 3 };
+  const nativeScrollToEnd = vi.fn();
+  const list = {
+    ...fakeList(viewport),
+    getLayout: () => ({ x: 0, y: 2_100, width: 390, height,
+      isHeightMeasured: true, isWidthMeasured: true }),
+    getFirstItemOffset: () => 16,
+    getAbsoluteLastScrollOffset: () => 700,
+    getWindowSize: () => ({ width: 390, height: 600 }),
+    getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: 'target', notificationMessageId: 'target', finishTargetJump: vi.fn(), flash,
+    tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  const renderer = await act(async () => create(<Transcript />));
+  try {
+    await act(async () => nav().onLoad());
+    if (height > 600) {
+      expect(list.scrollToIndex).toHaveBeenCalledWith({ index: 2, viewPosition: 0, animated: false });
+      expect(nativeScrollToEnd).not.toHaveBeenCalled();
+      return;
+    }
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(flash).not.toHaveBeenCalled();
+
+    act(() => nav().observeScroll({ contentOffset: { x: 0, y: 1_580 },
+      contentSize: { width: 390, height: 2_180 }, layoutMeasurement: { width: 390, height: 600 } }));
+    expect(flash).toHaveBeenCalledExactlyOnceWith('target');
+    expect(nav().isPinnedToTail()).toBe(true);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
+});
+
 it('flashes a visible notification target while FlashList is still settling its scroll', async () => {
   const rows = ['m1', 'm2', 'm3'].map(id => ({ id, text: id, timestamp: 1, isUser: false }));
   const visible = { startIndex: 0, endIndex: 4 };

@@ -83,7 +83,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     if (!list || !id) return;
     const jump = ++jumpRef.current;
     jumpingRef.current = true;
-    setPinned(false);
     // A jump shows the message's head row, so the day caption and byline
     // come into view with the text.
     const head = transcriptListIndex(index);
@@ -110,6 +109,18 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingFlash.current = flash ? flashIfVisible : null;
     const body = initial ? list.getLayout?.(bodyIndex) : undefined;
     const measuredBody = body?.isHeightMeasured && body.isWidthMeasured;
+    const tail = Platform.OS === 'android' && measuredBody && index === latest.current.rowsRef.current.length - 1 &&
+      body.height < list.getWindowSize().height ? list.getNativeScrollRef?.() : null;
+    if (tail) {
+      // Use the native content edge, the same landing as an ordinary open at
+      // the tail. An index scroll can move it back into an estimated row above.
+      jumpingRef.current = false;
+      setPinned(true);
+      if (visible()) flashIfVisible();
+      else tail.scrollToEnd({ animated: false });
+      return;
+    }
+    setPinned(false);
     if (initial && body && list.computeVisibleIndices().startIndex <= head && visible() &&
         (measuredBody || latest.current.isRowViewable?.(id))) {
       // Near the tail, FlashList can clamp the offset and still show both parts of the target row.
