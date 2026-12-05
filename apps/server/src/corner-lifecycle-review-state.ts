@@ -1,5 +1,6 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash } from 'node:crypto';
+import type { PrivateCommandPayload } from './agent-command.js';
 import { reportAgentAttention } from './commander.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import type { activeCornerHolds } from './corner-holds.js';
@@ -135,31 +136,58 @@ export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, h
 
 // External wake delivery caps the body at this length.
 const REVIEW_WAKE_CHARS = 16_000;
-const FINDING_START = /^(?:(?:\d{1,9}[.)]|[-+*])\s|(?:#{1,6}\s+|\*\*)(?:(?:Finding|Blocker)\s+\d+|\[P\d+\]))/i;
+const FINDING_HEADING = /^(?:(?:\d{1,9}[.)]|[-+*])\s+)?(?:#{1,6}\s+|\*\*)?(?:(?:Finding|Blocker)(?:\s+\d+\b|:)|\[P\d+\])/i;
+const OTHER_HEADING = /^(?:#{1,6}\s+|\*\*[^*]+\*\*\s*$)/;
+const LIST_ITEM = /^(?:\d{1,9}([.)])|([-+*]))\s/;
 
-/** Keep complete findings in the wake and point to the original transcript. */
-export function reviewWakeText(findings: string, cornerId: string, messageId?: string): string {
-  if (!messageId || findings.length <= REVIEW_WAKE_CHARS) return findings;
+/** Keep complete findings in the wake and point to the full review. */
+function reviewWakeText(findings: string, cornerId: string, messageId: string): string {
+  if (findings.length <= REVIEW_WAKE_CHARS) return findings;
   const pointer = `Read the full review with read(facet:message, address:"${cornerId}", messageId:"${messageId}").`;
   const previewBudget = REVIEW_WAKE_CHARS - pointer.length - 2;
-  let end = 0;
-  let sawFinding = false;
+  const headings: number[] = [];
+  const listItems: number[] = [];
+  let listMarker: string | undefined;
+  let hasOtherHeading = false;
   let fence: string | undefined;
-  // Free-form reviews may have no recognizable boundaries. In that case the
-  // pointer alone avoids passing an incomplete finding off as a whole one.
   for (const { 0: line, index } of findings.matchAll(/[^\r\n]+/g)) {
-    if (index > previewBudget) break;
     const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
     } else if (marker) {
       fence = marker[1];
-    } else if (FINDING_START.test(line)) {
-      if (sawFinding) end = index;
-      sawFinding = true;
+    } else if (FINDING_HEADING.test(line)) {
+      headings.push(index);
+    } else if (OTHER_HEADING.test(line)) {
+      hasOtherHeading = true;
+    } else {
+      const item = LIST_ITEM.exec(line);
+      if (!item) continue;
+      const kind = item[1] ?? item[2];
+      listMarker ??= kind;
+      if (kind === listMarker) listItems.push(index);
     }
   }
-  return end ? `${findings.slice(0, end).trimEnd()}\n\n${pointer}` : pointer;
+  // In a heading-based review, lists can be evidence or steps inside a finding.
+  // For an unrecognized heading structure, give the pointer without a preview.
+  const starts = headings.length ? headings : hasOtherHeading ? [] : listItems;
+  for (let index = starts.length - 1; index > 0; index--) {
+    const end = starts[index]!;
+    if (end <= previewBudget) return `${findings.slice(0, end).trimEnd()}\n\n${pointer}`;
+  }
+  return pointer;
+}
+
+
+export function reviewWakePayload(
+  findings: string, cornerId: string, handbackId: string, messageId?: string,
+): PrivateCommandPayload {
+  const text = reviewWakeText(findings, cornerId, messageId ?? handbackId);
+  return {
+    kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(text),
+    // Legacy results may lack a transcript the implementer can read.
+    ...(!messageId && text !== findings ? { fullReviewText: findings } : {}),
+  };
 }
 
 

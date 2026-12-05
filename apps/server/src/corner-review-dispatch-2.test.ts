@@ -3,10 +3,11 @@ import { legacyReviewMessage } from './test-fixtures/queued-turn.test-support.js
 import { commanderReportAddress } from './commander.js';
 import { cornerReviewWokenSql,noteReviewDispatchFailure } from './corner-lifecycle-review-state.js';
 import { queueReviewerCommand } from './corner-lifecycle.js';
-import { A,advanceCorner,itemPrompt,assignCornerWorker,B,C,claim,commands,createAgentCommand,DaemonService,describe,expect,greenHead,H,it,LiveHub,PushDeliveryLoop,R,reconcileConfiguredCornerReviewers,result,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,rootFixture,routeSystemCommand,systemLine,vi } from './test-support-corner-review-dispatch.test-support.js';
+import { RoomsMcpAgentTools } from './rooms-mcp-agent.js';
+import { A,advanceCorner,itemPrompt,assignCornerWorker,B,C,claim,commands,createAgentCommand,DaemonService,describe,expect,greenHead,H,it,LiveHub,PushDeliveryLoop,R,reconcileConfiguredCornerReviewers,result,REVIEWER_DISPATCH_REASONS,reviewerDispatchCarriesHead,rootFixture,routeSystemCommand,systemLine,vi,W } from './test-support-corner-review-dispatch.test-support.js';
 
 describe('corner message attribution', () => {
-  it.each(['fits', 'multiple findings over budget', 'first finding over budget'] as const)(
+  it.each(['fits', 'multiple findings over budget', 'first finding over budget', 'oversized heading with steps'] as const)(
     'Reproduction feedback/review-wake-duplicate: delivers a review once (%s)',
     async (size) => {
       const { db, daemon, phone } = rootFixture;
@@ -19,15 +20,19 @@ describe('corner message attribution', () => {
         [C, H, 'An unrelated thread message.'],
       );
 
+      const hasSteps = size === 'oversized heading with steps';
+      const firstOverBudget = hasSteps || size === 'first finding over budget';
+      const firstTitle = hasSteps ? '### Finding 1. Missing validation.' : '1. Missing validation.';
       const first = [
-        '1. Missing validation.',
+        firstTitle,
         '   ```text',
         '2. This is sample output inside the finding.',
         '   ```',
-        '   Repeat the request after refreshing. '.repeat(size === 'first finding over budget' ? 450 : 50),
+        ...(hasSteps ? ['', '- Open the form.', '- Submit the request.', '- Refresh and retry.'] : []),
+        '   Repeat the request after refreshing. '.repeat(firstOverBudget ? 450 : 50),
         '   The prompt must explain how to recover.',
       ].join('\n');
-      const second = '2. Missing status. Show the saved state after reopening the thread.';
+      const second = hasSteps ? '### Finding 2. Missing status.' : '2. Missing status. Show the saved state after reopening the thread.';
       const third = `3. Missing confirmation. ${'Include the outcome. '.repeat(800)}Done.`;
       const prefix = ['FAIL', first, second].join('\n\n');
       const verdict = size === 'fits' ? prefix : `${prefix}\n\n${third}`;
@@ -48,15 +53,55 @@ describe('corner message attribution', () => {
           expect(prompt.split('1. Missing validation.')).toHaveLength(2);
         } else {
           const pointer = `Read the full review with read(facet:message, address:"${C}", messageId:"${messageId}").`;
-          const preview = size === 'first finding over budget' ? pointer : `${prefix}\n\n${pointer}`;
+          const preview = firstOverBudget ? pointer : `${prefix}\n\n${pointer}`;
           expect(handbacks[0]!.source.body).toBe(preview);
           expect(prompt).toContain(preview);
-          expect(prompt.split('1. Missing validation.')).toHaveLength(size === 'first finding over budget' ? 1 : 2);
+          expect(prompt.split(firstTitle)).toHaveLength(firstOverBudget ? 1 : 2);
           expect(prompt).not.toContain('3. Missing confirmation.');
         }
       }
       await expect(daemon.execute('getRoomMessage', { roomId: C, messageId }, A))
         .resolves.toMatchObject({ body: verdict });
+    },
+  );
+
+  it.each(['private report', 'off-thread transcript'] as const)(
+    'Reproduction feedback/review-wake-duplicate: opens the full legacy %s via the wake', async source => {
+      const { db, daemon, phone } = rootFixture;
+      await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
+      await greenHead(12, '1'.repeat(40));
+      const [review] = await commands(B, C);
+      await claim(review!);
+      const first = 'FAIL\n\n1. Missing status. Show the saved state.';
+      const verdict = `${first}\n\n2. Missing confirmation. ${'Include the outcome. '.repeat(800)}Done.`;
+      const sourceId = 'f'.repeat(64);
+      const sourceRoom = '44444444-4444-4444-8444-444444444444';
+      if (source === 'private report') {
+        await db.query(`INSERT INTO agent_commands(id,room_id,agent_id,turn_request_id,action,reason,
+          root_command_id,root_source_message_id,agent_depth,state,private_payload)
+          VALUES($1,$2,$3,$1,'input','report',$1,$1,0,'complete',$4::jsonb)`,
+        [sourceId, C, H, JSON.stringify({ kind: 'report', authorId: B, fromRoomId: C, text: verdict })]);
+      } else {
+        await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Private review source')", [sourceRoom, W]);
+        await db.query('INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,$4)', [sourceId, sourceRoom, B, verdict]);
+      }
+      await db.query('UPDATE agent_commands SET result_message_id=$2 WHERE id=$1', [review!.id, sourceId]);
+      await result(review!, '');
+      await advanceCorner(db, C, { kind: 'reconcile' });
+
+      const [wake, ...extra] = await commands(A, C);
+      expect(extra).toHaveLength(0);
+      expect(wake?.reason).toBe('corner_review_needed');
+      const prompt = itemPrompt(wake!, { fresh: true });
+      expect(prompt).toContain(first);
+      expect(prompt).not.toContain('2. Missing confirmation.');
+      const pointer = /read\(facet:message, address:"([^"]+)", messageId:"([^"]+)"\)/.exec(prompt);
+      expect(pointer).not.toBeNull();
+      const tools = new RoomsMcpAgentTools(db, daemon);
+      const read = { facet: 'message', address: pointer![1], messageId: pointer![2] };
+      await expect(tools.call(A, 'read', read)).resolves.toMatchObject({ body: verdict });
+      await expect(tools.call(B, 'read', read)).rejects.toThrow('message access denied');
+      await expect(tools.call(A, 'read', { ...read, address: C, messageId: sourceId })).rejects.toThrow('message access denied');
     },
   );
 

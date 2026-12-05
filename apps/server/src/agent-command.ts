@@ -238,6 +238,8 @@ export type PrivateCommandPayload = PayloadVoice & {
   originCornerId?: string;
   /** The explicit public post this command's current generation made. */
   publicPostId?: string;
+  /** Full legacy verdict for a shortened review wake, readable as a private hand-off. */
+  fullReviewText?: string;
 };
 export type CommandRow = {
   created_at: Date;
