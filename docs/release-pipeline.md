@@ -156,11 +156,13 @@ The website stages both origins on `next`. The shared `pages-leg` composite
 assembles the static marketing site without downloads and uses Wrangler to
 upload a preview to the existing Cloudflare Pages project. It saves the
 uploaded asset manifest on the candidate release.
-The EAS web leg exports once, uploads private source maps when configured,
+The next EAS web leg exports once, uploads private source maps when configured,
 and verifies the immutable preview URL. The same release asset saves its EAS deployment ID and the Expo project
 identity read from that candidate configuration.
 Promotion submits the recorded asset manifest to the Pages production branch
-and assigns the verified stable EAS deployment to the production alias.
+and assigns the verified stable EAS deployment to the production alias. The stable
+export clears Metro’s cache and checks the version and source SHA inside the JavaScript
+bundle before deployment. A cached candidate can otherwise pass a marker-only check.
 
 The website uses the existing `CLOUDFLARE_PAGES_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` on both paths. Cloudflare Pages and EAS remain the

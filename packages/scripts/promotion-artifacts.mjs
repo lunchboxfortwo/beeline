@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repackHelperPackage, smokeHelperPackage } from './smoke-helper-package.mjs';
 import { publishDesktopR2 } from './desktop-r2.mjs';
+import { verifyWebExportIdentity } from './verify-web-deployment.mjs';
 import { verifyDesktopUpdateManifest } from './desktop-update.mjs';
 import { stageStableHelpers } from './promotion-helper.mjs';
 
@@ -13,7 +14,8 @@ export async function preparePromotion(directory, next, stable, put) {
   const env = { ...process.env, RELEASE_SHA: next.sourceSha, RELEASE_VERSION: stable,
     EXPO_PUBLIC_BEELINE_RELEASE_SHA: next.sourceSha, EXPO_PUBLIC_BEELINE_RELEASE_VERSION: stable,
     WEB_DEPLOYMENT_JSON: join(directory, 'web-deployment.json') };
-  const run = (command, args, cwd = source) => execFileSync(command, args, { cwd, env, stdio: 'inherit' });
+  const run = (command, args, cwd = source, inputs = {}) =>
+    execFileSync(command, args, { cwd, env: { ...env, ...inputs }, stdio: 'inherit' });
   run('git', ['worktree', 'add', '--detach', source, next.sourceSha], process.cwd());
   const candidate = next.version.slice(1);
   const number = stable.slice(1);
@@ -49,10 +51,11 @@ export async function preparePromotion(directory, next, stable, put) {
 
   run('bash', ['packages/scripts/npm-ci-timed.sh']);
   for (const pkg of ['@beeline/nostr', '@beeline/api-contract', '@beeline/design-tokens']) run('npm', ['run', 'build', '-w', pkg]);
-  const web = join(source, 'packages/scripts/release-steps/web-app-leg.sh');
+  const web = join(import.meta.dirname, 'release-steps/web-app-leg.sh');
   run('bash', [web, 'step0'], mobile);
   run('npm', ['run', 'eas-build-post-install'], mobile);
-  execFileSync('bash', [web, 'step1'], { cwd: mobile, env: { ...env, NODE_ENV: 'production' }, stdio: 'inherit' });
+  run('bash', [web, 'step1', '--clear'], mobile, { NODE_ENV: 'production' });
+  await verifyWebExportIdentity(join(mobile, 'dist'), stable, next.sourceSha);
   for (const step of ['step2', 'step3', 'step4', 'step5', 'step6']) {
     run('bash', [web, step], ['step2', 'step5'].includes(step) ? mobile : source);
   }
@@ -67,7 +70,8 @@ export async function preparePromotion(directory, next, stable, put) {
   const branch = `release-${stable}`;
   const ota = join(import.meta.dirname, '../../apps/mobile/scripts/ota-release.mjs');
   run('node', [ota, 'verify-branch', '--sha', phone.sourceSha, '--branch', phone.otaBranch, '--targets', plan], mobile);
-  run('node', [ota, 'stage', '--sha', next.sourceSha, '--branch', branch, '--release-version', stable, '--targets', plan], mobile);
+  run('node', [ota, 'stage', '--sha', next.sourceSha, '--branch', branch, '--release-version', stable, '--targets', plan],
+    mobile, { NODE_PATH: join(mobile, 'node_modules') });
   const webDeployment = JSON.parse(readFileSync(env.WEB_DEPLOYMENT_JSON, 'utf8')).identifier;
   if (!webDeployment) throw new Error('Missing stable web deployment');
   return { helpers, branch, webDeployment, tarball, npmExists: published.ok, files: [...desktopFiles.map(file => join(assets, file)), checksum] };

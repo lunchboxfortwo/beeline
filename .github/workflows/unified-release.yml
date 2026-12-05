@@ -107,6 +107,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           DISPATCHED_BY: ${{ inputs.dispatched_by }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           REQUESTED_SHA: ${{ inputs.release_sha }}
           REQUESTED_VERSION: ${{ inputs.release_version }}
           STORE_TRACK: ${{ inputs.store_track }}

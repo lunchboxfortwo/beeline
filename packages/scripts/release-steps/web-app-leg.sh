@@ -6,7 +6,8 @@ step0)
 bash ../../packages/scripts/npm-ci-timed.sh
 ;;
 step1)
-npx expo export --platform web --source-maps --output-dir dist
+# Promotion passes --clear when the same commit gets a new version label.
+npx expo export --platform web --source-maps --output-dir dist "${@:2}"
 ;;
 step2)
 node scripts/prepare-web-sourcemaps.mjs dist "$RELEASE_SHA"
