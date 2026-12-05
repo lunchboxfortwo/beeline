@@ -521,12 +521,12 @@ async function prepareCheckoutAtPath(
   const indexStatus = indexed
     ? 'The code index is ready.'
     : 'The code index was not built; use the shell and file tools.';
-  if (notReady) return `Checkout at ${path} on ${where} is not ready: ${notReady} ${indexStatus}`;
+  const location = `${path} on ${where}`;
+  if (notReady) return `Checkout at ${location} is not ready: ${notReady} ${indexStatus}`;
   const head = await runOwnedFile('git', ['-C', path, 'rev-parse', '--verify', 'HEAD']).then(
     ({ stdout }) => stdout.trim(),
     () => undefined,
   );
-  return head
-    ? `Checkout ready at ${path} on ${where}. HEAD is ${head}. ${indexStatus}`
-    : `Checkout ready at ${path} on ${where} (repository is empty; no commits on ${targetBranch} yet). ${indexStatus}`;
+  const revision = head ? `. HEAD is ${head}.` : ` (repository is empty; no commits on ${targetBranch} yet).`;
+  return `Checkout ready at ${location}${revision} ${indexStatus}`;
 }

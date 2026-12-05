@@ -9,7 +9,7 @@ import { readGrantScript } from './read-only-mcp-agent-grant-deps.js';
 import { roomReplySteps } from './room-turn-steps.js';
 import { sessionCommandContext, sessionToolRequest } from './session-tool-connection.js';
 import type { GrantOutputLine } from './grant-runner-output.js';
-import { TOOL_OUTPUT_CAP_BYTES, boundToolResult } from './tool-output-budget.js';
+import { boundToolResult } from './tool-output-budget.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -317,7 +317,7 @@ it.each(['not ready', 'failed'])('keeps a %s workspace response readable with a 
       BEELINE_GRANT_RUNNER_URL: endpoint.url, BEELINE_GRANT_RUNNER_TOKEN: endpoint.token,
     }) as { text: string };
     const result = { content: [{ type: 'text', text }] };
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(TOOL_OUTPUT_CAP_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
     expect(await boundToolResult(result)).toBe(result);
     expect(text).toContain(checkout);
     expect(text).toContain('Dependency setup failed.');

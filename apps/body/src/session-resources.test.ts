@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
-import { TOOL_OUTPUT_CAP_BYTES, boundToolResult } from './tool-output-budget.js';
+import { boundToolResult } from './tool-output-budget.js';
 
 vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, request) => {
   const rpc = JSON.parse(request.line);
@@ -46,17 +46,17 @@ it('keeps session reads under the tool cap with checkout status first despite la
 
   const output = JSON.stringify(f.resources.read());
   const result = { content: [{ type: 'text', text: output }] };
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(TOOL_OUTPUT_CAP_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
   expect(await boundToolResult(result, f.root)).toBe(result);
-  expect(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},"setup":"ready"`)).toBe(true);
+  expect(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`)).toBe(true);
   expect(JSON.parse(output)).toMatchObject({
-    status: { roster: 'Roster read failed.', threads: expect.stringContaining('Thread read failed.') },
-    counts: { grants: 300, commands: 1 },
+    status: { setup: 'ready', roster: 'Roster read failed.', threads: expect.stringContaining('Thread read failed.') },
+    counts: { grants: 300, resources: 2 },
     details: 'read(facet:session,name:details)',
   });
   expect(output).not.toContain('/work/shared/');
   expect(output).not.toContain(description);
-  expect(f.resources.readDetails()).toMatchObject({
+  expect(f.resources.read(true)).toMatchObject({
     configuration: f.resources.context.configuration,
     grants: f.resources.context.grants,
   });
@@ -138,11 +138,11 @@ it.each(['success', 'failure'] as const)('ignores a superseded thread read endin
   const duringTurn = f.resources.refreshThreads();
   const afterTurn = f.resources.refreshThreads();
   await afterTurn;
-  expect(f.resources.readDetails()).toMatchObject({ threads: latest, status: { threads: 'ready' } });
+  expect(f.resources.read(true)).toMatchObject({ threads: latest, status: { threads: 'ready' } });
   if (outcome === 'success') resolveOlder({ corners: [] });
   else rejectOlder(new Error('old request failed'));
   await duringTurn;
-  expect(f.resources.readDetails()).toMatchObject({ threads: latest, status: { threads: 'ready' } });
+  expect(f.resources.read(true)).toMatchObject({ threads: latest, status: { threads: 'ready' } });
   await vi.waitFor(async () => expect(JSON.parse(await readFile(f.cachePath, 'utf8')).threads).toEqual(latest));
 });
 
@@ -170,7 +170,6 @@ it('omits the caller from the session read roster', async () => {
   const self = { identityId: 'agent', kind: 'agent', name: 'Worker', role: 'member' } as const;
   const other = { identityId: 'other', kind: 'human', name: 'Owner', role: 'owner' } as const;
   f.resources.context.roster = { members: [self, other] };
-  expect(f.resources.read()).toMatchObject({ counts: { members: 1 } });
-  expect(f.resources.readDetails()).toMatchObject({ roster: { members: [other] } });
+  expect(f.resources.read(true)).toMatchObject({ roster: { members: [other] } });
   expect(f.resources.context.roster.members).toEqual([self, other]);
 });

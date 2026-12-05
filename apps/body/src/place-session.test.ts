@@ -413,7 +413,7 @@ it('keeps a cold repository thread able to check out and push after session cont
   await f.session.start();
   expect(f.execute).not.toHaveBeenCalled();
   await f.session.deliver(f.item, []);
-  await vi.waitFor(() => expect(f.session.resources.readDetails()).toMatchObject({ repository, restore }));
+  await vi.waitFor(() => expect(f.session.resources.read(true)).toMatchObject({ repository, restore }));
   const systemPrompt = vi.mocked(f.session.client!.sessionNew).mock.calls[0]![0].systemPrompt!;
   expect(systemPrompt).not.toContain('repo-less thread');
   expect(systemPrompt).not.toContain('Do not initialize a repository');

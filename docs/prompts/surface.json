@@ -539,7 +539,7 @@
         "usage",
         "session"
        ],
-       "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads optional configuration and capability load results."
+       "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads checkout status and resource counts."
       },
       "state": {
        "type": "string",
@@ -584,7 +584,7 @@
       },
       "name": {
        "type": "string",
-       "description": "Alias for procedure slug."
+       "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for full context and grants."
       },
       "limit": {
        "type": "integer",

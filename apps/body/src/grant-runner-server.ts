@@ -29,7 +29,7 @@ export interface GrantRunnerEndpoint {
 export type SessionToolInput = {
   action?: unknown;
   prepare?: unknown;
-  details?: unknown;
+  name?: unknown;
   app?: unknown;
   tool?: unknown;
   args?: unknown;
@@ -113,9 +113,7 @@ export class GrantRunnerServer {
   async start(): Promise<GrantRunnerEndpoint> {
     if (this.endpoint) return this.endpoint;
     const token = randomBytes(32).toString('base64url');
-    const server = createServer((request, response) => {
-      void this.handle(request, response, token);
-    });
+    const server = createServer((request, response) => void this.handle(request, response, token));
     const listening = await listen(server, { port: 0, host: '127.0.0.1' });
     server.unref?.();
     const address = server.address() as AddressInfo;
@@ -138,29 +136,24 @@ export class GrantRunnerServer {
     response: import('node:http').ServerResponse,
     token: string,
   ): Promise<void> {
+    const { headers, method, url } = request;
     const send = (status: number, body: unknown) => {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
     };
-    const authHeader = request.headers.authorization;
-    const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7)
-      : undefined;
+    const bearer = headers.authorization?.match(/^Bearer (.*)$/s)?.[1];
     const capability = bearer ? this.capabilities.get(bearer) : undefined;
     if (!capability && (this.options?.requireCapability || bearer !== token)) {
-      send(401, {
+      return send(401, {
         error: this.options?.requireCapability
           ? 'capability expired or revoked'
           : 'grant runner token required',
       });
-      return;
     }
     if (
-      request.method !== 'POST' ||
-      !['/run', '/workspace', '/session'].includes(request.url ?? '')
+      method !== 'POST' || !['/run', '/workspace', '/session'].includes(url ?? '')
     ) {
-      send(404, { error: 'not found' });
-      return;
+      return send(404, { error: 'not found' });
     }
     response.writeHead(200, { 'content-type': 'application/x-ndjson' });
     response.flushHeaders();
@@ -176,78 +169,64 @@ export class GrantRunnerServer {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      const requestedPlaceId = request.url === '/run' ? body.roomId : body.placeId;
+      const requestedPlaceId = url === '/run' ? body.roomId : body.placeId;
       if (capability) {
         // Capability-bound endpoint: never trust a caller-supplied place, invocation,
         // reset generation, or agent identity to cross boundaries.
         if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
-          finish(403, { error: 'capability is bound to another place' });
-          return;
+          return finish(403, { error: 'capability is bound to another place' });
         }
         if (typeof body.invocationId === 'string' && body.invocationId !== capability.invocationId) {
-          finish(403, { error: 'capability invocation mismatch' });
-          return;
+          return finish(403, { error: 'capability invocation mismatch' });
         }
-        const resetHeader = request.headers['x-beeline-place-reset'];
+        const resetHeader = headers['x-beeline-place-reset'];
         const normalizedReset = Array.isArray(resetHeader) ? resetHeader[0] : resetHeader;
         if (normalizedReset && capability.resetId !== normalizedReset) {
-          finish(403, { error: 'session reset revoked capability' });
-          return;
+          return finish(403, { error: 'session reset revoked capability' });
         }
+        const inputAgentId = body.action === 'operation' ? body.input?.agentId : undefined;
         if (
-          request.url === '/session' &&
-          body.action === 'operation' &&
-          body.input &&
-          typeof body.input === 'object' &&
-          typeof (body.input as Record<string, unknown>).agentId === 'string' &&
-          (body.input as Record<string, unknown>).agentId !== capability.agentId
+          url === '/session' &&
+          typeof inputAgentId === 'string' && inputAgentId !== capability.agentId
         ) {
-          finish(403, { error: 'capability agent mismatch' });
-          return;
+          return finish(403, { error: 'capability agent mismatch' });
         }
       }
       // Revalidate capability immediately before dispatch across all routes so
       // a revocation or turn replacement during body streaming cannot execute.
       if (capability && !this.isLiveCapability(bearer, capability)) {
-        finish(401, { error: 'capability expired or revoked' });
-        return;
+        return finish(401, { error: 'capability expired or revoked' });
       }
       const placeId = capability ? capability.placeId : requestedPlaceId;
       if (typeof placeId === 'string' && this.currentSession &&
-          !this.currentSession(placeId, request.headers['x-beeline-place-reset']))
+          !this.currentSession(placeId, headers['x-beeline-place-reset']))
         throw new Error('this daemon is not serving that chat');
-      if (request.url === '/session') {
+      if (url === '/session') {
         if (!this.session || typeof placeId !== 'string')
           throw new Error('Session tools unavailable');
-        finish(200, await this.session(placeId, body, capability));
-      } else if (request.url === '/workspace') {
+        return finish(200, await this.session(placeId, body, capability));
+      }
+      if (url === '/workspace') {
         if (!this.workspace || typeof placeId !== 'string')
           throw new Error('workspace is unavailable here');
-        const suppliedParent = typeof body.parentRoomId === 'string' && body.parentRoomId ? body.parentRoomId : undefined;
+        const { parentRoomId } = body;
+        const suppliedParent = typeof parentRoomId === 'string' ? parentRoomId || undefined : undefined;
         if (capability && suppliedParent && suppliedParent !== capability.parentRoomId) {
-          finish(403, { error: 'capability parent room mismatch' });
-          return;
+          return finish(403, { error: 'capability parent room mismatch' });
         }
-        const text = await this.workspace(placeId, capability ? capability.parentRoomId : suppliedParent);
-        finish(200, { text: compactPreparationText(text) });
-      } else {
-        finish(
-          200,
-          await this.runner.run(
-            { roomId: placeId, argv: body.argv, stdin: body.stdin, secrets: body.secrets },
-            (output) => frame({ type: 'output', ...output }),
-          ),
-        );
+        const text = await this.workspace(placeId, capability?.parentRoomId ?? suppliedParent);
+        return finish(200, { text: compactPreparationText(text) });
       }
+      const { argv, stdin, secrets } = body;
+      finish(200, await this.runner.run({ roomId: placeId, argv, stdin, secrets },
+        (output) => frame({ type: 'output', ...output }),
+      ));
     } catch (error) {
-      if (error instanceof HostMcpAuthError) {
-        finish(error.status, { error: error.message });
-      } else if (request.url === '/workspace') {
-        const message = error instanceof Error ? error.message : String(error);
-        finish(200, { text: compactPreparationText(`The checkout could not be made: ${message}`) });
-      } else {
-        finish(400, { error: error instanceof Error ? error.message : String(error) });
-      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof HostMcpAuthError) return finish(error.status, { error: message });
+      if (url === '/workspace')
+        return finish(200, { text: compactPreparationText(`The checkout could not be made: ${message}`) });
+      finish(400, { error: message });
     }
   }
 }

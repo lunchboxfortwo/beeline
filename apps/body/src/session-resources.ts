@@ -159,26 +159,23 @@ export class SessionResources {
   private configurationReads = 0;
   private threadReads = 0;
 
-  private load<K extends keyof Context>(
+  private async load<K extends keyof Context>(
     key: K,
     read: () => Promise<Context[K]>,
     loaded?: (value: Context[K]) => void,
     current: () => boolean = () => true,
   ): Promise<void> {
     this.status[key] = 'loading';
-    return Promise.resolve()
-      .then(read)
-      .then((value) => {
-        if (current()) {
-          this.context[key] = value;
-          this.status[key] = 'ready';
-          this.persist();
-          loaded?.(value);
-        }
-      })
-      .catch((error) => {
-        if (current()) this.status[key] = error instanceof Error ? error.message : String(error);
-      });
+    try {
+      const value = await Promise.resolve().then(read);
+      if (!current()) return;
+      this.context[key] = value;
+      this.status[key] = 'ready';
+      this.persist();
+      loaded?.(value);
+    } catch (error) {
+      if (current()) this.status[key] = error instanceof Error ? error.message : String(error);
+    }
   }
 
   prepare(): Promise<void> {
@@ -197,11 +194,9 @@ export class SessionResources {
       this.status.setup = 'ready';
     } catch (error) {
       this.status.setup = String(error);
-      if (this.options.checkout) this.status.checkout = String(error);
-      const message = error instanceof Error ? error.message : String(error);
-      const compact = compactPreparationText(message);
-      if (compact !== message) throw new Error(compact, { cause: error });
-      throw error;
+      if (this.options.checkout) this.status.checkout = this.status.setup;
+      const message = error instanceof Error ? error.message : this.status.setup;
+      throw new Error(compactPreparationText(message), { cause: error });
     }
   }
 
@@ -214,47 +209,27 @@ export class SessionResources {
     const { grants: _grants, ...metadata } = this.context;
     const snapshot = JSON.stringify(metadata);
     this.writes = this.writes
-      .catch(() => {})
-      .then(() => writePrivateFileAtomically(this.options.cachePath, snapshot));
-    void this.writes.catch((error) =>
-      console.warn('[body] optional context cache not written:', error),
-    );
+      .then(() => writePrivateFileAtomically(this.options.cachePath, snapshot))
+      .catch(error => console.warn('[body] optional context cache not written:', error));
   }
 
-  read(): unknown {
-    const { checkout, setup, ...status } = this.status;
-    const { configuration, grants, modelCatalog, roster, threads } = this.context;
+  read(details = false): unknown {
+    const status = { checkout: this.status.checkout, ...this.status };
+    const { roster } = this.context;
+    if (details) return {
+      status,
+      ...this.context,
+      roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
+    };
     return {
-      status: {
-        checkout: checkout === undefined ? undefined : compactPreparationText(checkout),
-        setup: setup === undefined ? undefined : compactPreparationText(setup, 1_024),
-        ...Object.fromEntries(Object.entries(status).map(([key, value]) =>
-          [key, compactPreparationText(value, 1_024)],
-        )),
-      },
+      status: Object.fromEntries(Object.entries(status).map(([key, value]) =>
+        [key, value && compactPreparationText(value, key === 'checkout' ? 3_072 : key === 'setup' ? 512 : 128)],
+      )),
       counts: {
-        grants: grants?.grants.length,
-        members: roster?.members.filter(member => member.identityId !== this.options.agentId).length,
-        threads: threads?.corners.length,
-        commands: configuration?.commands.length,
-        registryMcpRoutes: configuration?.registryMcpRoutes?.length,
-        modelOptions: modelCatalog?.reduce((count, item) => count + item.options.length, 0),
+        grants: this.context.grants?.grants.length,
+        resources: Object.keys(this.context).length,
       },
       details: 'read(facet:session,name:details)',
-      next: 'read(facet:session,name:prepare) installs optional skills and setup and makes the repository checkout.',
-    };
-  }
-
-  readDetails(): unknown {
-    const { checkout, ...status } = this.status;
-    return {
-      status: { checkout, ...status },
-      ...this.context,
-      ...(this.context.roster ? { roster: {
-        ...this.context.roster,
-        members: this.context.roster.members.filter(member => member.identityId !== this.options.agentId),
-      } } : {}),
-      next: 'read(facet:session,name:prepare) installs optional skills and setup and makes the repository checkout. Unavailable resources are tool errors. Trusty Squire uses app_tool(app:"registry-mcp:squire"). Registry MCP uses app_tool(app:"registry-mcp:<serverName>"); approved paths and devices are available to run_granted_command without remounting this session.',
     };
   }
 
