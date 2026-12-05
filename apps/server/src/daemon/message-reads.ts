@@ -122,7 +122,8 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
       attachments: DaemonAttachment[]; readable: boolean;
     }>(
       `SELECT command.private_payload->>'authorId' author_id,
-              command.private_payload->>'text' body,
+              COALESCE(CASE WHEN command.reason='corner_review_needed' THEN command.private_payload->>'fullReviewText' END,
+                command.private_payload->>'text') body,
               command.private_payload->'attachments' attachments,
               ${privateHandoffReadableSql('command', '$2', '$3::boolean')} readable
        FROM agent_commands command

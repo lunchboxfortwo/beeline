@@ -82,7 +82,7 @@ export type CornerMachineFacts = {
   /** An actual request for this head; reviewer activity also includes event notices. */
   reviewRequestActive?: boolean;
   reviewRequests?: number;
-  reviewEnded?: { id: string; findings?: string; delivered?: boolean };
+  reviewEnded?: { id: string; findings?: string; messageId?: string; delivered?: boolean };
   idleSince?: string;
   idleEligible?: boolean;
   checkSourceId?: string;

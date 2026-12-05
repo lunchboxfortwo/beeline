@@ -742,7 +742,7 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   )).rows[0] ?? (await db.query<CommandRow>(
     'SELECT * FROM agent_commands WHERE id=$1',[id],
   )).rows[0];
-  if (saved) saved = await attachQueuedContext(db, saved, chat.members);
+  if (saved) saved = await attachQueuedContext(db, saved, chat.members, input.omitFromConversation);
   if (saved && chat.parent_id && ['corner_objective','human_tag'].includes(input.reason))
     await initializeThreadImplementer(db, chat.id);
   if (saved && mention && input.sourceMessageId) await recordQueuedMention(db,mention,input.agentId,chat.id,input.sourceMessageId);
