@@ -3,7 +3,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ summary: undefined as any, corners: undefined as any, blur: () => {}, platform: 'web' }));
+const fixture = vi.hoisted(() => ({ summary: undefined as any, corners: undefined as any, blur: () => {}, platform: 'web', windowHeight: 844 }));
 vi.mock('expo-router', async () => {
   const R = await import('react');
   return {
@@ -16,7 +16,7 @@ vi.mock('expo-router', async () => {
 });
 // Screens take useFocusEffect from React Navigation; this file's mock above stays its focus wiring.
 vi.mock('@react-navigation/native', async () => ({ useFocusEffect: (await import('expo-router')).useFocusEffect }));
-vi.mock('react-native', () => ({ Platform: { get OS() { return fixture.platform; } }, useWindowDimensions: () => ({ width: 390, height: 844 }) }));
+vi.mock('react-native', () => ({ Platform: { get OS() { return fixture.platform; } }, useWindowDimensions: () => ({ width: 390, height: fixture.windowHeight }) }));
 vi.mock('tamagui', async () => {
   const R = await import('react');
   const Open = R.createContext<any>(null);
@@ -59,7 +59,7 @@ import { openPlace } from '@/ui/shell/panel';
 
 const byTestID = (tree: any, testID: string) => tree.root.findAll((node: any) => node.props.testID === testID && typeof node.type === 'string');
 
-beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; fixture.platform = 'web'; });
+beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; fixture.platform = 'web'; fixture.windowHeight = 844; });
 
 it('switches the same row between the idle ring and a named running turn', () => {
   const idle = { id: 'a', name: 'Thread', state: 'working' };
@@ -213,6 +213,33 @@ it('names the active count, then lists every thread inside a list capped at 45% 
   expect(openThread).toHaveBeenCalledWith('b');
   act(() => byTestID(tree, 'threads-dropdown-more')[0].props.onPress());
   expect(loadMoreOpen).toHaveBeenCalledTimes(1);
+  act(() => tree.unmount());
+});
+
+it.each([
+  // #beeline's 7 open threads and the 9-thread capture, on phone-size windows.
+  [7, 62, 844], [9, 62, 844], [9, 62, 915], [9, 74, 844], [7, 62, 700], [9, 55, 640],
+])('never ends the list on a row boundary while more rows sit below it (%i threads, %ipx rows, %ipx window)', (count, row, window) => {
+  fixture.windowHeight = window;
+  const ids = Array.from({ length: count }, (_, index) => `t${index}`);
+  fixture.summary = { cornerCount: count, openCorners: [] };
+  fixture.corners = { openRows: ids.map((id) => ({ corner: { id, name: id }, state: 'idle' })), record: {} };
+  let tree: any;
+  act(() => { tree = create(<ThreadsDropdown roomId="r" chatName="beeline" openThread={vi.fn()} onNewThread={vi.fn()} />); });
+  act(() => byTestID(tree, 'threads-dropdown-trigger')[0].props.onPress());
+  const scroll = () => tree.root.findByType('ScrollView');
+  const column = scroll().props.children;
+  const offset = 4;
+  act(() => column.props.onLayout({ nativeEvent: { layout: { x: 0, y: offset, width: 300, height: count * row } } }));
+  for (const [index, wrapper] of column.props.children[0].entries())
+    act(() => wrapper.props.onLayout({ nativeEvent: { layout: { x: 0, y: index * row, width: 300, height: row } } }));
+  const cap = Math.round(window * 0.45);
+  const height = scroll().props.maxHeight;
+  expect(offset + count * row).toBeGreaterThan(cap);
+  expect(height).toBeLessThanOrEqual(cap);
+  // The cut falls through the middle of a row, so half of it shows.
+  const into = (height - offset) % row;
+  expect(Math.abs(into - row / 2)).toBeLessThanOrEqual(1);
   act(() => tree.unmount());
 });
 
