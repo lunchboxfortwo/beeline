@@ -168,11 +168,12 @@ export class SessionResources {
     this.status[key] = 'loading';
     try {
       const value = await Promise.resolve().then(read);
-      if (!current()) return;
-      this.context[key] = value;
-      this.status[key] = 'ready';
-      this.persist();
-      loaded?.(value);
+      if (current()) {
+        this.context[key] = value;
+        this.status[key] = 'ready';
+        this.persist();
+        loaded?.(value);
+      }
     } catch (error) {
       if (current()) this.status[key] = error instanceof Error ? error.message : String(error);
     }
