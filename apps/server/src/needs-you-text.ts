@@ -37,7 +37,7 @@ export function needsYouTagText(text: string, readerHandle: string | null): stri
   if (!tag) return needsYouRowText(text, readerHandle);
   const after = text.slice(tag.end);
   return shortenAsk(withoutReaderTags(sentences(after).find((sentence) => /[\p{L}\p{N}]/u.test(sentence))
-    ?? sentences(text.slice(0, tag.end) + after.split(/\s/)[0]).at(-1)!, readerHandle));
+    ?? sentences(text.slice(0, tag.end) + after.split(/(?<=[.!?])\s|\n/)[0]).at(-1)!, readerHandle));
 }
 
 /**

@@ -54,6 +54,8 @@ describe('the person-tag row text', () => {
       .toBe('can you check the notes today.');
     expect(needsYouTagText('@ada. Please look at the copy. Is it ok?', 'ada')).toBe('Please look at the copy.');
     expect(needsYouTagText('Can you look at the launch copy @ada?', 'ada')).toBe('Can you look at the launch copy?');
+    expect(needsYouTagText('Could you check @ada ?', 'ada')).toBe('Could you check?');
+    expect(needsYouTagText('Look @ada. :)', 'ada')).toBe('Look.');
     expect(needsYouTagText('@adam look. @ada ship it.', 'ada')).toBe('ship it.');
     expect(needsYouTagText('Thanks @ada. Check the notes.', 'ada')).toBe('Check the notes.');
   });
