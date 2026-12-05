@@ -222,7 +222,7 @@ export async function requestGrant(
         : `approved: ${ask} [grant ${grantId}], but only device nodes under /dev/ are added to your session, so nothing was added.`;
     }
     if (kind === 'path') return `approved: ${ask} [grant ${grantId}]. Use it now through run_granted_command; its tool sandbox loads the current path grant.`;
-    if (kind === 'mcp') return `approved: ${ask} [grant ${grantId}]. Use your session tools; read(facet:session) shows the route's load result.`;
+    if (kind === 'mcp') return `approved: ${ask} [grant ${grantId}]. Use your session tools; read(facet:session,name:details) shows the route's load result.`;
     if (kind === 'host') return `approved: ${ask} [grant ${grantId}]. ${hostGrantUse(target)}`;
     if (kind === 'secret') return `approved: ${ask} [grant ${grantId}]. ${secretGrantUse(target)}`;
     throw new Error(`grant ${grantId} was approved, but Beeline has no way to use a ${kind} grant in this session.`);
@@ -259,7 +259,7 @@ export async function requestGrant(
     `${authority} must answer ${kind === 'command' ? 'Always, Once, or Deny' : 'ALWAYS, ONCE, or NO'} ${destination}; ` +
     'your turn is paused on this grant. Tell the human what you are waiting for and end your turn now; ' +
     (kind === 'mcp'
-      ? 'the approval wake continues this session; read(facet:session) shows the route load result, then use it with your session tools without restarting or scheduling another turn.'
+      ? 'the approval wake continues this session; read(facet:session,name:details) shows the route load result, then use it with your session tools without restarting or scheduling another turn.'
       : 'you will be woken with the answer.') +
     (kind === 'host'
       ? ` Once approved, in this same session: ${hostGrantUse(target)}`

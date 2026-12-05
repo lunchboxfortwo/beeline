@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DaemonApiClient } from './daemon-api-client.js';
+import { GrantRunnerServer, type GrantCommandRunner } from './grant-runner.js';
+import { callAgentTool } from './read-only-mcp-open-poll.js';
+import { withToolResult } from './read-only-mcp.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
 import { boundToolResult } from './tool-output-budget.js';
@@ -12,7 +15,7 @@ vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, reque
   return rpc.id === undefined ? [] : [JSON.stringify({ id: rpc.id, result: rpc.method === 'tools/list' ? { tools: [{ name: 'lookup' }] } : {} })];
 }) }));
 const roots: string[] = [];
-afterEach(async () => { vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
 async function fixture(checkout?: () => Promise<string>) {
   const root = await mkdtemp(join(tmpdir(), 'session-resources-')); roots.push(root);
@@ -27,23 +30,65 @@ async function fixture(checkout?: () => Promise<string>) {
   return { resources, execute, configured, cachePath, root };
 }
 
-it('keeps the checkout path and branch at the top of a capped prepare result', async () => {
-  const checkout = 'Checkout ready at /work/corners/example on branch feature/corner-example (target main).';
+it.each([
+  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example')],
+  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example')],
+])('keeps full checkout fields in both preparation tools with a %s path', async (label, path) => {
+  const checkout = `Checkout ready at ${path} on branch feature/corner-example (target main). HEAD is ${'a'.repeat(40)}.`;
   const f = await fixture(async () => checkout);
   const description = 'Show session commands and options. '.repeat(1_000);
   f.resources.context.configuration = {
     commands: [{ name: 'help', description }], yoloMode: false, isReviewer: false,
   };
-  f.resources.status.roster = 'Roster read failed. '.repeat(1_000);
-  await f.resources.prepare();
-  f.resources.status.threads = 'Thread read failed. '.repeat(1_000);
-
-  const result = { content: [{ type: 'text', text: JSON.stringify(f.resources.read()) }] };
-  const capped = await boundToolResult(result, f.root);
-  const visible = capped.content[0]?.text ?? '';
-  expect(visible).toContain('[Tool result capped:');
-  expect(visible.split('\n[... omitted ...]')[0]).toContain(checkout);
-  expect(visible).not.toContain(description);
+  f.resources.context.grants = {
+    grants: Array.from({ length: 300 }, (_, index) => ({
+      grantId: `grant-${index}`, workspaceId: 'workspace', roomId: 'room', kind: 'path',
+      target: `/work/shared/${index}`, status: 'approved', requestedBy: 'owner',
+    })),
+  };
+  f.resources.status.threads = 'Thread read failed. ' + '\u0001'.repeat(2_000);
+  f.resources.status.roster = 'Roster read failed.' + (label === 'long JSON-escaped' ? '\u0001'.repeat(2_000) : '');
+  for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
+    f.resources.status[key] = 'Optional read failed. ' + '\u0001'.repeat(2_000);
+  }
+  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout, async (_place, input) => {
+    if (input.prepare) await f.resources.prepare();
+    return f.resources.read(input.name === 'details');
+  });
+  const endpoint = await server.start();
+  vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
+  vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
+  vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
+  vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
+  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', 'corner');
+  vi.stubEnv('BEELINE_CORNER_REPOSITORY', '1');
+  try {
+    const prepared = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'prepare' }, 'prepare'));
+    const workspace = await withToolResult(() => callAgentTool('workspace', {}, 'workspace'));
+    for (const result of [prepared, workspace]) {
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
+      expect(await boundToolResult(result, f.root)).toBe(result);
+    }
+    const output = prepared.content[0]!.text;
+    expect.soft(workspace.content[0]!.text === checkout, 'workspace preserves the full checkout message').toBe(true);
+    expect.soft(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`), 'session puts the full checkout message first').toBe(true);
+    expect(JSON.parse(output)).toMatchObject({
+      status: { setup: 'ready', roster: expect.stringContaining('Roster read failed.'), threads: expect.stringContaining('Thread read failed.') },
+      counts: { grants: 300, resources: 2 },
+      details: 'read(facet:session,name:details)',
+    });
+    const status = await withToolResult(() => callAgentTool('read', { facet: 'session' }, 'status'));
+    expect(status).toEqual(prepared);
+    expect(output).not.toContain('/work/shared/');
+    expect(output).not.toContain(description);
+  } finally {
+    await server.close();
+  }
+  expect(f.resources.read(true)).toMatchObject({
+    configuration: f.resources.context.configuration,
+    grants: f.resources.context.grants,
+    status: f.resources.status,
+  });
 });
 
 it('loads independent capabilities while another optional read hangs and never persists grants', async () => {
@@ -122,11 +167,11 @@ it.each(['success', 'failure'] as const)('ignores a superseded thread read endin
   const duringTurn = f.resources.refreshThreads();
   const afterTurn = f.resources.refreshThreads();
   await afterTurn;
-  expect(f.resources.read()).toMatchObject({ threads: latest, status: { threads: 'ready' } });
+  expect(f.resources.read(true)).toMatchObject({ threads: latest, status: { threads: 'ready' } });
   if (outcome === 'success') resolveOlder({ corners: [] });
   else rejectOlder(new Error('old request failed'));
   await duringTurn;
-  expect(f.resources.read()).toMatchObject({ threads: latest, status: { threads: 'ready' } });
+  expect(f.resources.read(true)).toMatchObject({ threads: latest, status: { threads: 'ready' } });
   await vi.waitFor(async () => expect(JSON.parse(await readFile(f.cachePath, 'utf8')).threads).toEqual(latest));
 });
 
@@ -154,6 +199,6 @@ it('omits the caller from the session read roster', async () => {
   const self = { identityId: 'agent', kind: 'agent', name: 'Worker', role: 'member' } as const;
   const other = { identityId: 'other', kind: 'human', name: 'Owner', role: 'owner' } as const;
   f.resources.context.roster = { members: [self, other] };
-  expect(f.resources.read()).toMatchObject({ roster: { members: [other] } });
+  expect(f.resources.read(true)).toMatchObject({ roster: { members: [other] } });
   expect(f.resources.context.roster.members).toEqual([self, other]);
 });

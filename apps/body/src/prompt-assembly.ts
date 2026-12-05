@@ -321,7 +321,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
             .join(' '),
         surface === 'code-corner' &&
           (repositoryPending
-            ? 'Repository context loads through read(facet:session). Before repository work, call read(facet:session,name:prepare) for GitHub setup and workspace to create your isolated checkout; use the branch and target it returns. If the tool confirms there is no linked repository, create files in this thread and deliver them with post_artifact.'
+            ? 'Repository context loads through read(facet:session,name:details). Before repository work, call read(facet:session,name:prepare) for GitHub setup and workspace to create your isolated checkout; use the branch and target it returns. If the tool confirms there is no linked repository, create files in this thread and deliver them with post_artifact.'
             : `You are in an isolated git worktree on ${worktree?.featureBranch ?? 'the feature branch'}, targeting ${worktree?.targetBranch ?? 'the target branch'}.`),
         surface === 'code-corner' && CORNER_WRITE_PLACES_RULE,
         surface === 'repo-less-corner' &&

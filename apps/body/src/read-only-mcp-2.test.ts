@@ -3,6 +3,13 @@ import { writeRefusedNote as m9_writeRefusedNote } from './native-shell-output.j
 
 mergedDescribe9("agent-grant-tools.test.ts", () => {
 const scope8 = fixtureScope8();
+m9_it.each([true, false])('points MCP grant requests to session details with auto approval %s', async (auto) => {
+  const reply = await m9_requestGrant({ mode: 'request', kind: 'mcp', target: 'lookup',
+    action: 'Use lookup', purpose: 'find the matching record', reason: 'find the matching record' },
+  scope8.deps({ grantId: 'g', auto }));
+  m9_expect(reply).toMatch(/read\(facet:session,name:details\).*load result/);
+});
+
 m9_describe('request_grant carries the script an interpreter will run', () => {
 const scope12 = fixtureScope12(scope8);
 

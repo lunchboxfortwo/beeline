@@ -9,6 +9,7 @@ import { readGrantScript } from './read-only-mcp-agent-grant-deps.js';
 import { roomReplySteps } from './room-turn-steps.js';
 import { sessionCommandContext, sessionToolRequest } from './session-tool-connection.js';
 import type { GrantOutputLine } from './grant-runner-output.js';
+import { boundToolResult, CheckoutPreparationError } from './tool-output-budget.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -302,3 +303,26 @@ it.each(['/session', '/workspace'])(
     }
   },
 );
+
+it.each(['setup', 'lookup'])('keeps workspace %s failures readable', async (failure) => {
+  const path = join('/work', ...Array(17).fill('x'.repeat(194)), 'example');
+  const checkout = `Checkout at ${path} on branch feature/example (target main) is not ready. HEAD is ${'a'.repeat(40)}.`;
+  const diagnostic = 'Dependency setup failed. 🐝\n'.repeat(2_000);
+  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => {
+    if (failure === 'setup') throw new CheckoutPreparationError(`${checkout}\nDependency setup failed.`);
+    throw new Error(diagnostic);
+  });
+  const endpoint = await server.start();
+  try {
+    const { text } = await sessionToolRequest('/workspace', { placeId: 'place' }, undefined, {
+      BEELINE_GRANT_RUNNER_URL: endpoint.url, BEELINE_GRANT_RUNNER_TOKEN: endpoint.token,
+    }) as { text: string };
+    const result = { content: [{ type: 'text', text }] };
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
+    expect(await boundToolResult(result)).toBe(result);
+    expect(text).toContain('Dependency setup failed.');
+    expect(text).toContain(failure === 'setup' ? checkout : '[truncated]');
+  } finally {
+    await server.close();
+  }
+});

@@ -109,7 +109,7 @@ export function resumePrompt(item: { body: string; systemEvent?: SystemEvent }):
   if (grant?.kind === 'mcp' && grant.decision !== 'deny') {
     return [
       'This is the answer to your grant request; your paused work resumes now.',
-      `The approved ${grant.target} route is available through your session tools; read(facet:session) shows its load result.`,
+      `The approved ${grant.target} route is available through your session tools; read(facet:session,name:details) shows its load result.`,
       'Continue the paused work with that tool now; do not restart, schedule another turn, or request the route again.',
     ].join(' ');
   }

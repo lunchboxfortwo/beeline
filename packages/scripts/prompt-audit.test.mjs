@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { renderAuditPrompts } from './prompt-surface.ts';
+import { extractSurface, renderAuditPrompts } from './prompt-surface.ts';
+import { assembleSessionPrompt } from '../../apps/body/src/prompt-assembly.ts';
 import { INSTRUCTIONS } from '../../apps/server/src/rooms-mcp.ts';
 import { mcpWakeText } from '../../apps/server/src/rooms-mcp-events.ts';
+
+test('cold repository sessions point agents to the details read', () => {
+  const { systemPrompt, turnPrefix } = assembleSessionPrompt({
+    surface: 'code-corner', agentName: 'Bee', agentCommand: 'codex-acp', repositoryPending: true,
+  });
+  const prompt = turnPrefix || systemPrompt;
+  assert.match(prompt, /Repository context loads through read\(facet:session,name:details\)/);
+  assert.match(prompt, /read\(facet:session,name:prepare\)/);
+});
+
+test('MCP grant approval wakes point to the details read', () => {
+  const wake = extractSurface().wakes['body-resume']['mcp-grant'];
+  assert.match(wake, /read\(facet:session,name:details\).*load result/);
+});
 
 test('audit covers every situation in all three runtimes, without replay-controller instructions', async () => {
   const prompts = await renderAuditPrompts();
