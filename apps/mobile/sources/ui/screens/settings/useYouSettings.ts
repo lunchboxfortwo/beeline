@@ -47,7 +47,7 @@ import { saveStoredPushLevel, watchStoredPushLevel } from '@/push/push-level-sto
 import { subscribeOwnIdentityChange } from '@/buzz/identity-live';
 import { reconcilePresentedNotificationBadge } from '@/push/presented-notifications';
 import { useFocusEffect } from '@react-navigation/native';
-import { useSettingsVersion } from './useSettingsVersion';
+import { useSettingsVersion } from '@/hooks/useSettingsVersion';
 import {
   createManualUpdateState,
   isManualUpdateBusy,
