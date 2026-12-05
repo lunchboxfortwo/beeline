@@ -539,7 +539,7 @@
         "usage",
         "session"
        ],
-       "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads optional configuration and capability load results."
+       "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads checkout status and resource counts."
       },
       "state": {
        "type": "string",
@@ -584,7 +584,7 @@
       },
       "name": {
        "type": "string",
-       "description": "Alias for procedure slug."
+       "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for full context and grants."
       },
       "limit": {
        "type": "integer",
@@ -4498,7 +4498,7 @@
    "squire-approval": "This is Trusty Squire's answer to the approval you were waiting on: <decision>. Your paused work resumes now. If it was approved, continue exactly where you left off with Trusty Squire; do not ask the person to approve again, and do not restart the task. If it was denied, stop that Trusty Squire action and say plainly what you cannot do. If it got no answer, the approval expired; say so plainly, and ask again only if the person still wants it.",
    "connector-offer": "This is the answer to your connector offer: <decision>. Your paused work resumes now. The tool is being installed on your machine; its sign-in and status reach the person through the tool’s own status message, not through you. Acknowledge in one short line (for example \"Adding Trusty Squire now.\") and continue the work that needed it, or say plainly what still has to happen before you can.",
    "device-grant": "This is the answer to your grant request; your paused work resumes now. The approved device <device> is available to run_granted_command in this session. Continue the paused work with it now; do not restart, schedule another turn, or request the device again.",
-   "mcp-grant": "This is the answer to your grant request; your paused work resumes now. The approved <route> route is available through your session tools; read(facet:session) shows its load result. Continue the paused work with that tool now; do not restart, schedule another turn, or request the route again.",
+   "mcp-grant": "This is the answer to your grant request; your paused work resumes now. The approved <route> route is available through your session tools; read(facet:session,name:details) shows its load result. Continue the paused work with that tool now; do not restart, schedule another turn, or request the route again.",
    "command-grant": "This is the answer to your grant request; your paused work resumes now. If it was approved and it is a command grant, run it with run_granted_command and the exact argv. If it was declined, try another way or say plainly what you cannot do."
   }
  },

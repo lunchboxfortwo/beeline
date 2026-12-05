@@ -15,6 +15,8 @@ export type AgentCommandInput = {
   roomId: string;
   agentId: string;
   sourceMessageId: string | null;
+  /** Transcript message already included in a private wake. */
+  omitFromConversation?: string;
   /** Server-resolved human authority for a saved scheduled task. */
   scheduledHumanCommandMessageId?: string;
   privatePayload?: PrivateCommandPayload;

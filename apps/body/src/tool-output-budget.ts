@@ -3,20 +3,32 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+export const TOOL_OUTPUT_CAP_BYTES = 32_768;
+
+export const textToolResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
+
+/** A checkout location with an independently bounded diagnostic. */
+export class CheckoutPreparationError extends Error {}
+
+/** Leave room for the rest of the result, including the MCP envelope. */
+export function compactPreparationText(value: unknown, limit = 3_072): string {
+  const text = value instanceof Error ? value.message : String(value);
+  // A UTF-16 code unit can take up to seven bytes after both MCP JSON encodings.
+  return value instanceof CheckoutPreparationError || text.length <= limit ? text : text.slice(0, limit) + '… [truncated]';
+}
+
 /** One model-facing MCP result. Save the original before replacing its body. */
-export async function boundToolResult<T>(result: T, root = process.env.BEELINE_ATTACH_SCRATCH_ROOT ?? homedir()): Promise<T | {
-  content: { type: string; text?: string; [key: string]: unknown }[]; isError?: boolean; _meta: { originalOutputBytes: number };
-}> {
+export async function boundToolResult<T>(result: T, root = process.env.BEELINE_ATTACH_SCRATCH_ROOT ?? homedir()) {
   // Images and audio have their own model accounting. Preserve them rather
   // than turning a screenshot into an unreadable fragment of base64.
-  const media = result && typeof result === 'object' && 'content' in result && Array.isArray(result.content)
-    ? result.content.filter(block => block && (block.type === 'image' || block.type === 'audio')) : [];
-  const textResult = media.length && result && typeof result === 'object' && 'content' in result
-    ? { ...result, content: (result.content as unknown[]).filter(block => !media.includes(block)) } : result;
-  const serialized = JSON.stringify(result);
-  const original = Buffer.from(serialized);
-  const textBytes = Buffer.from(JSON.stringify(textResult));
-  if (textBytes.byteLength <= 32_768) return result;
+  const { content, isError } = (result ?? {}) as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const blocks = Array.isArray(content) ? content : [];
+  const media = blocks.filter(block => block?.type === 'image' || block?.type === 'audio');
+  const original = Buffer.from(JSON.stringify(result));
+  const textBytes = media.length
+    ? Buffer.from(JSON.stringify({ ...result, content: blocks.filter(block => !media.includes(block)) }))
+    : original;
+  if (textBytes.byteLength <= TOOL_OUTPUT_CAP_BYTES) return result;
   const directory = join(root, 'tool-output');
   const path = join(directory, `${randomUUID()}.json`);
   let recovery: string;
@@ -29,13 +41,13 @@ export async function boundToolResult<T>(result: T, root = process.env.BEELINE_A
   }
   const text = `[Tool result capped: original ${original.byteLength} UTF-8 bytes.] ${recovery}\nHEAD:\n${textBytes.subarray(0, 6_144).toString('utf8')}\n[... omitted ...]\nTAIL:\n${textBytes.subarray(-6_144).toString('utf8')}`;
   return { content: [{ type: 'text', text }, ...media], _meta: { originalOutputBytes: original.byteLength },
-    ...(result && typeof result === 'object' && 'isError' in result && result.isError === true ? { isError: true } : {}) };
+    ...(isError === true ? { isError } : {}) };
 }
 
 /** Correlated transport responses only; never rewrite protocol or schema messages. */
 export async function boundToolResponse(message: Record<string, unknown>): Promise<string> {
-  if (message.result && typeof message.result === 'object' && 'content' in message.result) {
-    return JSON.stringify({ ...message, result: await boundToolResult(message.result) });
-  }
+  const { result } = message;
+  if (result && typeof result === 'object' && 'content' in result)
+    message = { ...message, result: await boundToolResult(result) };
   return JSON.stringify(message);
 }

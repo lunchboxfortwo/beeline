@@ -5,6 +5,7 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
+import { compactPreparationText, textToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -158,26 +159,24 @@ export class SessionResources {
   private configurationReads = 0;
   private threadReads = 0;
 
-  private load<K extends keyof Context>(
+  private async load<K extends keyof Context>(
     key: K,
     read: () => Promise<Context[K]>,
     loaded?: (value: Context[K]) => void,
     current: () => boolean = () => true,
   ): Promise<void> {
     this.status[key] = 'loading';
-    return Promise.resolve()
-      .then(read)
-      .then((value) => {
-        if (current()) {
-          this.context[key] = value;
-          this.status[key] = 'ready';
-          this.persist();
-          loaded?.(value);
-        }
-      })
-      .catch((error) => {
-        if (current()) this.status[key] = error instanceof Error ? error.message : String(error);
-      });
+    try {
+      const value = await Promise.resolve().then(read);
+      if (current()) {
+        this.context[key] = value;
+        this.status[key] = 'ready';
+        this.persist();
+        loaded?.(value);
+      }
+    } catch (error) {
+      if (current()) this.status[key] = error instanceof Error ? error.message : String(error);
+    }
   }
 
   prepare(): Promise<void> {
@@ -195,9 +194,10 @@ export class SessionResources {
       if (checkout !== undefined) this.status.checkout = checkout;
       this.status.setup = 'ready';
     } catch (error) {
-      this.status.setup = String(error);
-      if (this.options.checkout) this.status.checkout = String(error);
-      throw error;
+      const message = compactPreparationText(error);
+      this.status.setup = message;
+      if (this.options.checkout) this.status.checkout = message;
+      throw new Error(message, { cause: error });
     }
   }
 
@@ -210,25 +210,37 @@ export class SessionResources {
     const { grants: _grants, ...metadata } = this.context;
     const snapshot = JSON.stringify(metadata);
     this.writes = this.writes
-      .catch(() => {})
-      .then(() => writePrivateFileAtomically(this.options.cachePath, snapshot));
-    void this.writes.catch((error) =>
-      console.warn('[body] optional context cache not written:', error),
-    );
+      .then(() => writePrivateFileAtomically(this.options.cachePath, snapshot))
+      .catch(error => console.warn('[body] optional context cache not written:', error));
   }
 
-  read(): unknown {
-    const { checkout, ...status } = this.status;
-    return {
-      // Keep checkout details in the head excerpt when the MCP result is capped.
-      status: { checkout, ...status },
+  read(details = false): unknown {
+    const { checkout, setup, ...optional } = this.status;
+    const { roster } = this.context;
+    if (details) return {
+      status: { checkout, setup, ...optional },
       ...this.context,
-      ...(this.context.roster ? { roster: {
-        ...this.context.roster,
-        members: this.context.roster.members.filter(member => member.identityId !== this.options.agentId),
-      } } : {}),
-      next: 'read(facet:session,name:prepare) installs optional skills and setup and makes the repository checkout. Unavailable resources are tool errors. Trusty Squire uses app_tool(app:"registry-mcp:squire"). Registry MCP uses app_tool(app:"registry-mcp:<serverName>"); approved paths and devices are available to run_granted_command without remounting this session.',
+      roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
     };
+    const status: Record<string, string | undefined> = { checkout };
+    const summary = {
+      status,
+      counts: {
+        grants: this.context.grants?.grants.length,
+        resources: Object.keys(this.context).length,
+      },
+      details: 'read(facet:session,name:details)',
+    };
+    // Measure the MCP text envelope because it escapes the serialized session JSON again.
+    for (const [key, value] of Object.entries({ setup, ...optional })) {
+      if (!value) continue;
+      for (const limit of [key === 'setup' ? 512 : 128, 32]) {
+        status[key] = compactPreparationText(value, limit);
+        if (Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(summary)))) <= TOOL_OUTPUT_CAP_BYTES) break;
+        delete status[key];
+      }
+    }
+    return summary;
   }
 
   /** Registry routes join the existing app_tool surface as soon as they load. */
@@ -246,7 +258,7 @@ export class SessionResources {
     );
     if (!route || !this.options.brokerSocket)
       throw new Error(
-        'Registry MCP route is not available yet; read(facet:session) shows its load result',
+        'Registry MCP route is not available yet; read(facet:session,name:details) shows session configuration',
       );
     const send = async (connectionId: string, method: string, params: unknown, id?: number) => {
       const messages = await brokerRequest(this.options.brokerSocket!, {

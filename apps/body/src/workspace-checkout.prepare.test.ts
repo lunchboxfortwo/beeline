@@ -381,8 +381,9 @@ it.each([
 );
 
 it('prepare reports a failed build step instead of a ready checkout', async () => {
-  const f = await fixture({ build: 'node -e "process.exit(3)"' });
-  await expect(f.prepare('room')).rejects.toThrow(/is not ready: npm run build failed/);
+  const f = await fixture({ build: 'node -e "console.error(\'x\'.repeat(4000)); process.exit(3)"' });
+  const head = (await exec('git', ['rev-parse', 'HEAD'], { cwd: f.source })).stdout.trim();
+  await expect(f.prepare('room')).rejects.toThrow(new RegExp(`is not ready\\. HEAD is ${head}\\.\\nnpm run build failed:[\\s\\S]*\\[truncated\\]`));
 });
 
 it('installs a pnpm checkout from its lockfile before building', async () => {
@@ -461,9 +462,7 @@ it('prepare says the checkout is not ready when no OS sandbox can run its script
   delete f.config.bwrapPath;
   const result = await f.prepare('room');
   expect(result).not.toContain('Checkout ready');
-  expect(result).toContain(
-    'is not ready: packages were not installed and the build step did not run',
-  );
+  expect(result).toMatch(/is not ready\. HEAD is [a-f0-9]+\. packages were not installed and the build step did not run/);
 });
 
 it('prepare hands its step the thread brief and a writable temp folder tests can use', async () => {
