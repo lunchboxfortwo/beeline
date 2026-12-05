@@ -13,7 +13,7 @@ import { releaseArchivedCornerHolds } from './corner-holds.js';
 import { alignProjectedIdle,cornerIdleSql,type CornerIdleRow } from './corner-idle.js';
 import { CORNER_IDLE_REPORT_BUDGET } from './corner-idle-budget.js';
 import { loadCorner,type CornerRow } from './corner-lifecycle-read-state.js';
-import { cornerMergeGate,independentReviewerConfigured,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewWakePayload } from './corner-lifecycle-review-state.js';
+import { cornerMergeGate,independentReviewerConfigured,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewHandback,reviewHandbackId } from './corner-lifecycle-review-state.js';
 import { OK,reviewChecksSql,type Applied,type CornerAdvance,type CornerClosedBy,type CornerEvent,type CornerGithubFact,type CornerMergeSummary,type RevisionWake } from './corner-lifecycle-values.js';
 import { transitionCorner,type CornerMachine,type CornerMachineFacts } from './corner-machine.js';
 import { deliverableCommandSql } from './chat-corner-counts.js';
@@ -641,12 +641,9 @@ async function writeCornerAdvance(
           );
           break;
         case 'review-findings': {
-          const { id, findings, messageId } = facts.reviewEnded!;
-          const handbackId = reviewHandbackId(cornerId, head!, id);
           const command = corner.worker_agent_id ? await createAgentCommand(db,{
-            id:handbackId,
+            ...reviewHandback(cornerId,head!,facts.reviewEnded!),
             roomId:cornerId,agentId:corner.worker_agent_id,sourceMessageId:null,reason:'corner_review_needed',
-            omitFromConversation:messageId,privatePayload:reviewWakePayload(findings!,cornerId,handbackId,messageId),
           }) : undefined;
           result={ok:true,wake:{queued:Boolean(command),...(command?{agentId:command.agent_id}:{})}};
           break;
@@ -737,10 +734,6 @@ export async function noteMissingReviewer(
   );
 }
 
-
-/** The once-per-head-and-review handback command for review findings. */
-const reviewHandbackId = (cornerId: string, head: string, reviewId: string) =>
-  createHash('sha256').update(`review-failed:${cornerId}:${head}:${reviewId}`).digest('hex');
 
 /**
  * One handback for every review gap, in the thread. The implementer owns

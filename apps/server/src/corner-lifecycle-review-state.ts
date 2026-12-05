@@ -1,6 +1,5 @@
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash } from 'node:crypto';
-import type { PrivateCommandPayload } from './agent-command.js';
 import { reportAgentAttention } from './commander.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import type { activeCornerHolds } from './corner-holds.js';
@@ -13,6 +12,7 @@ import { ROUTER_AUTHORITY_LOCK } from './router-authority-lock.js';
 import { claimCornerLand } from './corner-lifecycle.js';
 import { CornerRow,loadCorner } from './corner-lifecycle-read-state.js';
 import { CORNER_LIFECYCLE_SLUG,greenReviewRequestSql } from './corner-lifecycle-values.js';
+import type { CornerMachineFacts } from './corner-machine.js';
 import { SYSTEM_AUTHOR_ID,systemText } from './message-origin.js';
 
 
@@ -170,23 +170,28 @@ function reviewWakeText(findings: string, cornerId: string, messageId: string): 
   }
   // In a heading-based review, lists can be evidence or steps inside a finding.
   // For an unrecognized heading structure, give the pointer without a preview.
-  const starts = headings.length ? headings : hasOtherHeading ? [] : listItems;
-  for (let index = starts.length - 1; index > 0; index--) {
-    const end = starts[index]!;
-    if (end <= previewBudget) return `${findings.slice(0, end).trimEnd()}\n\n${pointer}`;
-  }
-  return pointer;
+  const starts = headings.length || hasOtherHeading ? headings : listItems;
+  const end = starts.slice(1).filter(start => start <= previewBudget).at(-1);
+  return end ? `${findings.slice(0, end).trimEnd()}\n\n${pointer}` : pointer;
 }
 
 
-export function reviewWakePayload(
-  findings: string, cornerId: string, handbackId: string, messageId?: string,
-): PrivateCommandPayload {
-  const text = reviewWakeText(findings, cornerId, messageId ?? handbackId);
+/** Stable across retries for this review and head. */
+export const reviewHandbackId = (cornerId: string, head: string, reviewId: string) =>
+  createHash('sha256').update(`review-failed:${cornerId}:${head}:${reviewId}`).digest('hex');
+
+
+export function reviewHandback(cornerId: string, head: string, review: NonNullable<CornerMachineFacts['reviewEnded']>) {
+  const { findings, messageId } = review;
+  const id = reviewHandbackId(cornerId, head, review.id);
+  const text = reviewWakeText(findings!, cornerId, messageId ?? id);
   return {
-    kind: 'lifecycle', authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(text),
-    // Legacy results may lack a transcript the implementer can read.
-    ...(!messageId && text !== findings ? { fullReviewText: findings } : {}),
+    id, omitFromConversation: messageId,
+    privatePayload: {
+      kind: 'lifecycle' as const, authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(text),
+      // Legacy results may lack a transcript the implementer can read.
+      ...(!messageId && text !== findings ? { fullReviewText: findings } : {}),
+    },
   };
 }
 
