@@ -64,6 +64,8 @@ describe('the person-tag row text', () => {
     expect(needsYouTagText('@Ada wrong case. @ada right one.', 'ada')).toBe('right one.');
     expect(needsYouTagText('Please check the notes @ada.\n\nFORWARDED FROM #launch · @juniper', 'ada'))
       .toBe('Please check the notes.');
+    expect(needsYouTagText('Please check the notes @ada.\n\n[FORWARDED FROM #launch · @juniper](beeline://message-source/r1/m1)', 'ada'))
+      .toBe('Please check the notes.');
   });
 
   it('falls back to the message text for a tag-only message and caps at 140', () => {

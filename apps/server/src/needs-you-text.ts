@@ -1,5 +1,8 @@
 import { plainAsk, shortenAsk } from '@beeline/api-contract/phone';
-import { FORWARD_CAPTION, mentionTokens } from './message-mentions.js';
+import { mentionTokens } from './message-mentions.js';
+
+/** A forward's closing attribution line, plain or linked to its source message. */
+const FORWARD_CAPTION = /\n\n\[?FORWARDED FROM #[^\n]+$/;
 
 // The Needs you row text: which sentence of a message the reader sees.
 
