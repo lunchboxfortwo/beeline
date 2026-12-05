@@ -3,10 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+/** A checkout location with an independently bounded diagnostic. */
+export class CheckoutPreparationError extends Error {}
+
 /** Leave room for the rest of the result, including the MCP envelope. */
-export function compactPreparationText(text: string, limit = 3_072): string {
+export function compactPreparationText(value: unknown, limit = 3_072): string {
+  const text = value instanceof Error ? value.message : String(value);
   // A UTF-16 code unit can take up to seven bytes after both MCP JSON encodings.
-  return text.length <= limit ? text : text.slice(0, limit) + '… [truncated]';
+  return value instanceof CheckoutPreparationError || text.length <= limit ? text : text.slice(0, limit) + '… [truncated]';
 }
 
 /** One model-facing MCP result. Save the original before replacing its body. */

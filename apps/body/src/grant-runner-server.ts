@@ -215,18 +215,17 @@ export class GrantRunnerServer {
           return finish(403, { error: 'capability parent room mismatch' });
         }
         const text = await this.workspace(placeId, capability?.parentRoomId ?? suppliedParent);
-        return finish(200, { text: compactPreparationText(text) });
+        return finish(200, { text });
       }
       const { argv, stdin, secrets } = body;
       finish(200, await this.runner.run({ roomId: placeId, argv, stdin, secrets },
         (output) => frame({ type: 'output', ...output }),
       ));
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof HostMcpAuthError) return finish(error.status, { error: message });
+      if (error instanceof HostMcpAuthError) return finish(error.status, { error: error.message });
       if (url === '/workspace')
-        return finish(200, { text: compactPreparationText(`The checkout could not be made: ${message}`) });
-      finish(400, { error: message });
+        return finish(200, { text: `The checkout could not be made: ${compactPreparationText(error)}` });
+      finish(400, { error: error instanceof Error ? error.message : String(error) });
     }
   }
 }

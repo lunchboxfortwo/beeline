@@ -194,10 +194,10 @@ export class SessionResources {
       if (checkout !== undefined) this.status.checkout = checkout;
       this.status.setup = 'ready';
     } catch (error) {
-      this.status.setup = String(error);
-      if (this.options.checkout) this.status.checkout = this.status.setup;
-      const message = error instanceof Error ? error.message : this.status.setup;
-      throw new Error(compactPreparationText(message), { cause: error });
+      const message = compactPreparationText(error);
+      this.status.setup = message;
+      if (this.options.checkout) this.status.checkout = message;
+      throw new Error(message, { cause: error });
     }
   }
 
@@ -224,7 +224,7 @@ export class SessionResources {
     };
     return {
       status: Object.fromEntries(Object.entries(status).map(([key, value]) =>
-        [key, value && compactPreparationText(value, key === 'checkout' ? 3_072 : key === 'setup' ? 512 : 128)],
+        [key, key === 'checkout' || !value ? value : compactPreparationText(value, key === 'setup' ? 512 : 128)],
       )),
       counts: {
         grants: this.context.grants?.grants.length,

@@ -9,7 +9,7 @@ import { readGrantScript } from './read-only-mcp-agent-grant-deps.js';
 import { roomReplySteps } from './room-turn-steps.js';
 import { sessionCommandContext, sessionToolRequest } from './session-tool-connection.js';
 import type { GrantOutputLine } from './grant-runner-output.js';
-import { boundToolResult } from './tool-output-budget.js';
+import { boundToolResult, CheckoutPreparationError } from './tool-output-budget.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -304,12 +304,13 @@ it.each(['/session', '/workspace'])(
   },
 );
 
-it.each(['not ready', 'failed'])('keeps a %s workspace response readable with a long diagnostic', async (outcome) => {
-  const checkout = 'Checkout at /work/example on branch feature/example (target main)';
+it.each(['setup', 'lookup'])('keeps workspace %s failures readable', async (failure) => {
+  const path = join('/work', ...Array(17).fill('x'.repeat(194)), 'example');
+  const checkout = `Checkout at ${path} on branch feature/example (target main) is not ready. HEAD is ${'a'.repeat(40)}.`;
   const diagnostic = 'Dependency setup failed. 🐝\n'.repeat(2_000);
   const server = new GrantRunnerServer({} as GrantCommandRunner, async () => {
-    if (outcome === 'failed') throw new Error(`${checkout}: ${diagnostic}`);
-    return `${checkout} is not ready: ${diagnostic}`;
+    if (failure === 'setup') throw new CheckoutPreparationError(`${checkout}\nDependency setup failed.`);
+    throw new Error(diagnostic);
   });
   const endpoint = await server.start();
   try {
@@ -319,9 +320,8 @@ it.each(['not ready', 'failed'])('keeps a %s workspace response readable with a 
     const result = { content: [{ type: 'text', text }] };
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
     expect(await boundToolResult(result)).toBe(result);
-    expect(text).toContain(checkout);
     expect(text).toContain('Dependency setup failed.');
-    expect(text).toContain('[truncated]');
+    expect(text).toContain(failure === 'setup' ? checkout : '[truncated]');
   } finally {
     await server.close();
   }

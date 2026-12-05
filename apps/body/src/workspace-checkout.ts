@@ -21,6 +21,7 @@ import { withKernelLockWhenFree } from './kernel-lock.js';
 import { prepareCodegraphIndex } from './codegraph.js';
 import type { BodyConfig } from './config.js';
 import { dependencyRequest, prepareWorkspaceDependencies, workspaceDependenciesDir } from './dependency-generation.js';
+import { CheckoutPreparationError, compactPreparationText } from './tool-output-budget.js';
 
 async function mobilePreparationRequested(path: string): Promise<boolean> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -327,9 +328,7 @@ async function readyCheckout(input: {
         env: environment,
       }).catch((error: { stderr?: string; stdout?: string; message?: string }) => {
         const output = (error.stderr || error.stdout || error.message || '').trim().slice(-1500);
-        throw new Error(
-          `Checkout at ${path} is not ready: ${[executable, ...args].join(' ')} failed:\n${output}`,
-        );
+        throw new Error(`${[executable, ...args].join(' ')} failed:\n${output}`);
       });
     }
     if (managed && input.gitCommonDir) {
@@ -436,6 +435,8 @@ async function prepareCheckoutAtPath(
     token?: string;
   },
 ): Promise<string> {
+  const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args]);
+  const hasRef = (ref: string) => git('rev-parse', '--verify', ref).then(() => true, () => false);
   let gitCommonDir: string | undefined;
   let brief: string | undefined;
   let where = `${targetBranch} (read-only)`;
@@ -456,26 +457,19 @@ async function prepareCheckoutAtPath(
     }));
     // A checkout with no work of its own moves to the base just fetched.
     const base = `refs/remotes/origin/${targetBranch}`;
-    const hasHead = await runOwnedFile('git', ['-C', path, 'rev-parse', '--verify', 'HEAD']).then(
-      () => true,
-      () => false,
-    );
-    const hasBase = await runOwnedFile('git', ['-C', path, 'rev-parse', '--verify', base]).then(
-      () => true,
-      () => false,
-    );
+    const hasHead = await hasRef('HEAD');
+    const hasBase = await hasRef(base);
     if (hasHead && hasBase) {
       if (
-        await runOwnedFile('git', ['-C', path, 'merge-base', '--is-ancestor', 'HEAD', base]).then(
+        await git('merge-base', '--is-ancestor', 'HEAD', base).then(
           () => true,
           () => false,
         )
       )
-        await runOwnedFile('git', ['-C', path, 'merge', '--ff-only', '--quiet', base]);
+        await git('merge', '--ff-only', '--quiet', base);
     } else if (!hasHead && hasBase) {
-      const dirty = (await runOwnedFile('git', ['-C', path, 'status', '--porcelain'])).stdout.trim();
-      if (!dirty)
-        await runOwnedFile('git', ['-C', path, 'checkout', '--quiet', '-B', branch, base]);
+      if (!(await git('status', '--porcelain')).stdout.trim())
+        await git('checkout', '--quiet', '-B', branch, base);
     }
     await rememberStorageOwner(input.supervisorRoot, {
       workspaceId: input.workspaceId,
@@ -507,6 +501,11 @@ async function prepareCheckoutAtPath(
       ...(token ? { token } : {}),
     });
   }
+  const location = `${path} on ${where}`;
+  const revision = () => git('rev-parse', '--verify', 'HEAD').then(
+    ({ stdout }) => `. HEAD is ${stdout.trim()}.`,
+    () => ` (repository is empty; no commits on ${targetBranch} yet).`,
+  );
   const notReady = await readyCheckout({
     path,
     config: input.config,
@@ -514,6 +513,8 @@ async function prepareCheckoutAtPath(
     agentId: input.agent.publicKey,
     ...(gitCommonDir ? { gitCommonDir } : {}),
     ...(brief ? { brief } : {}),
+  }).catch(async (error) => {
+    throw new CheckoutPreparationError(`Checkout at ${location} is not ready${await revision()}\n${compactPreparationText(error, 512)}`, { cause: error });
   });
   const indexed = await prepareCodegraphIndex(input.config, path, {
     readonly: !input.parentRoomId,
@@ -521,12 +522,7 @@ async function prepareCheckoutAtPath(
   const indexStatus = indexed
     ? 'The code index is ready.'
     : 'The code index was not built; use the shell and file tools.';
-  const location = `${path} on ${where}`;
-  if (notReady) return `Checkout at ${location} is not ready: ${notReady} ${indexStatus}`;
-  const head = await runOwnedFile('git', ['-C', path, 'rev-parse', '--verify', 'HEAD']).then(
-    ({ stdout }) => stdout.trim(),
-    () => undefined,
-  );
-  const revision = head ? `. HEAD is ${head}.` : ` (repository is empty; no commits on ${targetBranch} yet).`;
-  return `Checkout ready at ${location}${revision} ${indexStatus}`;
+  return notReady
+    ? `Checkout at ${location} is not ready${await revision()} ${compactPreparationText(notReady, 512)} ${indexStatus}`
+    : `Checkout ready at ${location}${await revision()} ${indexStatus}`;
 }
