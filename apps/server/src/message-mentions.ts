@@ -11,7 +11,7 @@ const MENTION_TOKEN = /(?<![\p{L}\p{M}\p{N}_.-])@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{
  * It credits the original author; it does not address them, so its handle is
  * never read as a tag.
  */
-const FORWARD_CAPTION = /\n\nFORWARDED FROM #[^\n]+$/;
+export const FORWARD_CAPTION = /\n\nFORWARDED FROM #[^\n]+$/;
 const FORWARD_CAPTION_SQL = `'\\n\\nFORWARDED FROM #[^\\n]+$'`;
 
 /**

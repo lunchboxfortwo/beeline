@@ -1,5 +1,5 @@
 import { plainAsk, shortenAsk } from '@beeline/api-contract/phone';
-import { mentionTokens } from './message-mentions.js';
+import { FORWARD_CAPTION, mentionTokens } from './message-mentions.js';
 
 // The Needs you row text: which sentence of a message the reader sees.
 
@@ -35,6 +35,8 @@ const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
  * ("Can you look @ada?"). The reader's tag is removed and the row capped at 140.
  */
 export function needsYouTagText(text: string, readerHandle: string | null): string {
+  // A forward's attribution line credits its author; it is never the request.
+  text = text.replace(FORWARD_CAPTION, '');
   const handle = readerHandle?.trim().replace(/^@/, '');
   const tag = [...mentionTokens(text)].find((token) => token.handle === handle);
   if (!tag) return needsYouRowText(text, readerHandle);
