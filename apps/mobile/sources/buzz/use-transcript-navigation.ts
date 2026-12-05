@@ -117,26 +117,14 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       flashIfVisible();
       return;
     }
-    // Rows above can still be estimated: scroll again once they measure, up
-    // to twice more.
+    // Measuring the target does not measure the rows before it. Resolve its
+    // index directly so FlashList can correct the offset as those rows lay out.
     const attempt = async (left: number): Promise<void> => {
       await list.scrollToIndex({ index: head, viewPosition, animated: false });
       if (jump !== jumpRef.current || left === 0) return;
       await nextFrame();
       if (jump === jumpRef.current && !visible()) await attempt(left - 1);
     };
-    const measuredHead = initial && Platform.OS !== 'web' ? list.getLayout?.(head) : undefined;
-    if (measuredHead?.isHeightMeasured && measuredBody) {
-      // Native scrolling is asynchronous. Let its viewport confirm this
-      // placement instead of starting an index scroll before it arrives.
-      list.scrollToOffset({ offset: measuredHead.y, animated: false, skipFirstItemOffset: false });
-      void nextFrame().then(() => {
-        if (jump !== jumpRef.current) return;
-        jumpingRef.current = false;
-        flashIfVisible();
-      });
-      return;
-    }
     void attempt(2)
       .catch(() => undefined)
       .then(() => {
