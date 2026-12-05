@@ -32,6 +32,8 @@ export async function preparePromotion(directory, next, stable, put) {
   if (dist.integrity !== digest(original)) throw new Error('Candidate npm tarball failed its integrity check');
   const tarball = repackHelperPackage(original, candidate, number, directory);
   smokeHelperPackage(tarball, number, { readme: join(source, 'README.md') });
+  const checksum = tarball + '.sha256';
+  writeFileSync(checksum, createHash('sha256').update(readFileSync(tarball)).digest('hex') + '\n');
   const integrity = digest(tarball);
   const published = await fetch(`https://registry.npmjs.org/usebeeline/${number}`);
   if (published.status !== 404 && (!published.ok || (await published.json()).dist?.integrity !== integrity)) {
@@ -68,5 +70,5 @@ export async function preparePromotion(directory, next, stable, put) {
   run('node', [ota, 'stage', '--sha', next.sourceSha, '--branch', branch, '--release-version', stable, '--targets', plan], mobile);
   const webDeployment = JSON.parse(readFileSync(env.WEB_DEPLOYMENT_JSON, 'utf8')).identifier;
   if (!webDeployment) throw new Error('Missing stable web deployment');
-  return { helpers, branch, webDeployment, tarball, npmExists: published.ok, files: desktopFiles.map(file => join(assets, file)) };
+  return { helpers, branch, webDeployment, tarball, npmExists: published.ok, files: [...desktopFiles.map(file => join(assets, file)), checksum] };
 }

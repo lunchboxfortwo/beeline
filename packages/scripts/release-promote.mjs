@@ -70,7 +70,7 @@ export async function promote(directory, next, staged, previous, dispatchedBy, e
   write(record, { ...next, version: stable, channel: 'latest', promotedFrom: version,
     promotedAt: new Date().toISOString(), promotion: { dispatchedBy }, components });
   run('gh', ['release', 'upload', stable, record, '--clobber'], { stdio: 'inherit', timeout: 60_000 });
-  if (!prepared.npmExists) run('npm', ['publish', prepared.tarball, '--ignore-scripts', '--no-provenance', '--tag', 'latest'], { stdio: 'inherit' });
+  if (!prepared.npmExists) run('npm', ['publish', prepared.tarball, '--ignore-scripts', '--no-provenance', '--tag', 'latest'], { cwd: join(directory, 'candidate'), stdio: 'inherit' });
   else run('npm', ['dist-tag', 'add', `usebeeline@${stable.slice(1)}`, 'latest'], { stdio: 'inherit', timeout: 60_000 });
   if (previousBranch !== prepared.branch) expo(['channel:edit', 'production', '--branch', prepared.branch, '--json', '--non-interactive']);
   expo(['deploy:alias', '--prod', '--id', prepared.webDeployment, '--json', '--non-interactive']);
