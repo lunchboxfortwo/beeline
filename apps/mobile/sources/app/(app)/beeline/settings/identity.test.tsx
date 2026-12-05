@@ -310,9 +310,9 @@ const byId = (renderer: ReactTestRenderer, id: string): any => renderer.root.fin
 function managed(avatar?: string): ManagedIdentityResult {
   return { personId: 'a'.repeat(64), name: 'Dan', handle: 'lunchboxfortwo', pushLevel: 'attention', providers: [], ...(avatar ? { avatar } : {}) };
 }
-function operations(state: { avatar?: string }) {
+function operations(state: { avatar?: string; desktopPromotionSha?: string }) {
   phoneOperation.mockImplementation(async (name: string, input?: { avatar?: string }) => {
-    if (name === 'readIdentitySettings') return { identity: managed(state.avatar), workspaces: { workspaces: [] } };
+    if (name === 'readIdentitySettings') return { identity: managed(state.avatar), desktopPromotionSha: state.desktopPromotionSha, workspaces: { workspaces: [] } };
     if (name === 'getManagedIdentity') return managed(state.avatar);
     if (name === 'updatePersonProfile') {
       state.avatar = input?.avatar ? PHOTO : undefined;
@@ -441,25 +441,22 @@ describe('Settings tab', () => {
   });
 
   it('shows the promoted identity in desktop Settings only for the signed candidate', async () => {
-    operations({});
     desktopShell.mockReturnValue(true);
     const receipt = { version: 'v0.3.0', promotedFrom: embedded.releaseVersion, sourceSha: embedded.releaseSha };
-    const download = vi.fn();
-    vi.stubGlobal('fetch', download);
     try {
-      for (const [response, label] of [
-        [new Response(null, { status: 404 }), embedded.releaseVersion],
-        [Response.json({ ...receipt, sourceSha: 'b'.repeat(40) }), embedded.releaseVersion],
-        [Response.json(receipt), receipt.version],
+      for (const [record, label] of [
+        [undefined, embedded.releaseVersion],
+        [{ ...receipt, sourceSha: 'b'.repeat(40) }, embedded.releaseVersion],
+        [receipt, receipt.version],
       ] as const) {
-        download.mockResolvedValue(response);
+        operations({ desktopPromotionSha: record?.sourceSha });
         const renderer = await renderScreen();
+        expect(phoneOperation).toHaveBeenCalledWith('readIdentitySettings', expect.objectContaining({ desktopCandidate: embedded.releaseVersion }));
         expect(renderer.root.findAllByType('Text').flatMap((node: { props: { children: unknown[] } }) => node.props.children)).toContain(label + ' · ' + embedded.releaseSha.slice(0, 12));
         await act(async () => renderer.unmount());
       }
     } finally {
       desktopShell.mockReturnValue(false);
-      vi.unstubAllGlobals();
     }
   });
 

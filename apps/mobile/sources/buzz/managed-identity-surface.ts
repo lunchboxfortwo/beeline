@@ -64,13 +64,13 @@ export async function publishManagedIdentity(result: ManagedIdentityResult): Pro
 
 /** One wire envelope feeds the existing owners; no route retains the envelope. */
 const settingsReads = new Map<string, Promise<PhoneOperationMap['readIdentitySettings']['output']>>();
-export async function readIdentitySettings(workspaceId?: string) {
+export async function readIdentitySettings(workspaceId?: string, desktopCandidate?: string) {
   const { relay, pubkey } = await scope();
   const identityAddress = surfaceAddress(relay, pubkey, '/identity/managed');
   const workspacesAddress = surfaceAddress(relay, pubkey, '/workspaces');
   // Paint held snapshots through the registry, but reconcile on every Settings visit.
   // A complete cached envelope can still predate a profile change on another device.
-  const key = `${relay}\u0000${pubkey}\u0000${workspaceId ?? ''}`;
+  const key = `${relay}\u0000${pubkey}\u0000${workspaceId ?? ''}\u0000${desktopCandidate ?? ''}`;
   let pending = settingsReads.get(key);
   if (!pending) {
     const generation = clientResetGeneration();
@@ -78,7 +78,7 @@ export async function readIdentitySettings(workspaceId?: string) {
       const held = await mobileSurfaceCache.read(identityAddress, isManagedIdentity);
       if (held && generation === clientResetGeneration()) receiveReaderZone(held.timeZone);
       let result = await monolithPhoneOperation('readIdentitySettings',
-        workspaceId ? { workspaceId } : {});
+        { ...(workspaceId ? { workspaceId } : {}), ...(desktopCandidate ? { desktopCandidate } : {}) });
       // An absent field identifies an older server. Only a null field needs seeding.
       if (result.identity.timeZone === null && generation === clientResetGeneration()) {
         const seeded = await monolithPhoneOperation('updateIdentityTimeZone', {

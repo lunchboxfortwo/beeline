@@ -47,8 +47,7 @@ import { saveStoredPushLevel, watchStoredPushLevel } from '@/push/push-level-sto
 import { subscribeOwnIdentityChange } from '@/buzz/identity-live';
 import { reconcilePresentedNotificationBadge } from '@/push/presented-notifications';
 import { useFocusEffect } from '@react-navigation/native';
-import { isDesktopShell } from '@/utils/isDesktopShell';
-import { loadAppConfig } from '@/sync/appConfig';
+import { useSettingsVersion } from './useSettingsVersion';
 import {
   createManualUpdateState,
   isManualUpdateBusy,
@@ -141,8 +140,10 @@ export function useYouSettings({
     else if (githubReconnect === 'failed') setNotice('Could not reconnect GitHub. Try again.');
   }, [githubReconnect, githubConnectionError]);
 
+  const { version, desktopCandidate, confirmPromotion } = useSettingsVersion();
+
   // The profile is read for the current Workspace, again after a switch.
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (settingsWorkspaceId === undefined) return;
     let cancelled = false;
     void (async () => {
@@ -157,12 +158,13 @@ export function useYouSettings({
         if (preferred && !cancelled) setProfileName(preferred);
         setRelay(await getEffectiveRelayUrl());
         const [settings, enabled, registration, permission] = await Promise.all([
-          readIdentitySettings(settingsWorkspaceId ?? undefined),
+          readIdentitySettings(settingsWorkspaceId ?? undefined, desktopCandidate),
           getBuzzPushEnabled(next.publicKey),
           getBuzzPushRegistrationState(next.publicKey),
           getPushPermissionInfo(),
         ]);
         if (cancelled) return;
+        confirmPromotion(settings.desktopPromotionSha);
         setPushEnabledState(enabled);
         setPushRegistration(registration);
         setPushPermission(permission);
@@ -174,7 +176,7 @@ export function useYouSettings({
     return () => {
       cancelled = true;
     };
-  }, [settingsWorkspaceId]);
+  }, [settingsWorkspaceId, desktopCandidate, confirmPromotion]));
 
   useEffect(() => {
     // A change on another device reaches this page through the server's identity subscription.
@@ -377,34 +379,6 @@ export function useYouSettings({
       updateRunning.current = false;
     }
   }, []);
-  const release = loadAppConfig();
-  const { releaseVersion, releaseSha } = release;
-  const [desktopVersion, setDesktopVersion] = useState<string>();
-  useFocusEffect(useCallback(() => {
-    const stable = /^(v\d+\.\d+\.\d+)-rc\.[1-9]\d*$/.exec(releaseVersion ?? '')?.[1];
-    if (!isDesktopShell() || !stable || !releaseSha) return;
-    const controller = new AbortController();
-    const key = `desktop-promotion/${releaseVersion}/${releaseSha}`;
-    async function readPromotion() {
-      try {
-        if (globalThis.localStorage?.getItem(key) === stable) {
-          setDesktopVersion(stable);
-          return;
-        }
-      } catch { /* Storage can be unavailable in a webview. */ }
-      const response = await fetch(`https://usebeeline.app/dl/promotions/${releaseVersion}.json`, { signal: controller.signal });
-      if (!response.ok) return;
-      const record = await response.json();
-      if (!controller.signal.aborted && record.promotedFrom === releaseVersion &&
-          record.version === stable && record.sourceSha === releaseSha) {
-        setDesktopVersion(stable);
-        globalThis.localStorage?.setItem(key, record.version);
-      }
-    }
-    void readPromotion().catch(() => {});
-    return () => controller.abort();
-  }, [releaseVersion, releaseSha]));
-
   const applyPushResult = async (current: Identity, result: BuzzPushRegistrationResult) => {
     setPushRegistration({ ...result, updatedAt: Date.now() });
     setPushEnabledState(await getBuzzPushEnabled(current.publicKey));
@@ -515,7 +489,7 @@ export function useYouSettings({
       message: manualUpdateMessage(manualUpdate),
       label: manualUpdateButtonLabel(manualUpdate),
       check: () => void checkForUpdate(),
-      version: `${desktopVersion ?? release.releaseVersion ?? release.appVersion ?? 'development'}${release.releaseSha ? ` · ${release.releaseSha.slice(0, 12)}` : ''}`,
+      version,
     },
   };
 }

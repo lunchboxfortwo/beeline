@@ -58,8 +58,9 @@ It checks the version and SHA in the served Hermes bundle for every candidate an
 stable runtime, including groups reused on retry. Deliver a new candidate if its
 phone update was carried from another commit.
 
-Desktop Settings reads the promotion record for its embedded candidate at
-`/dl/promotions/<candidate>.json`. It shows the stable label once the candidate
+Desktop Settings asks the server over the existing live socket for its embedded
+candidate's promotion record. The server reads
+`/dl/promotions/<candidate>.json`. Settings shows the stable label once the candidate
 and commit match, and remembers that match locally for offline use. The signed
 installer and desktop updater version are reused during promotion.
 

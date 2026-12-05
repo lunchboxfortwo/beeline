@@ -112,8 +112,8 @@ export type PhoneOperationMap = PhoneRouteOperationMap & {
   readScheduledWork: { input: RoomInput; output: ScheduledWorkResult };
   deleteRoomSubscription: { input: { roomId: string; subscriptionId: string }; output: void };
   setCornerHold: { input: CornerHoldInput; output: { holdId: string; roomId: string } };
-  readWelcomeCards: { input: Record<string, never>; output: WelcomeCardsView };
-  completeWelcomeCards: { input: Record<string, never>; output: WelcomeCardsView };
+  readWelcomeCards: { input: EmptyInput; output: WelcomeCardsView };
+  completeWelcomeCards: { input: EmptyInput; output: WelcomeCardsView };
   /** The viewer's GitHub star card, when a reply milestone and a later win make it due. */
   readStarPrompt: { input: Record<string, never>; output: StarPromptView };
   /** Star (or fall back to the repository link), wait for the next milestone, or stop asking. */
@@ -235,10 +235,10 @@ export type PhoneOperationMap = PhoneRouteOperationMap & {
   recoverGitHubIdentity: { input: CompleteBrowserAuthInput; output: IdentityBindResult };
   getIdentityRecovery: { input: EmptyInput; output: IdentityRecoveryResult };
   getManagedIdentity: { input: EmptyInput; output: ManagedIdentityResult };
-  readIdentitySettings: { input: { readonly workspaceId?: string }; output: {
+  readIdentitySettings: { input: { readonly workspaceId?: string; readonly desktopCandidate?: string }; output: {
     readonly identity: ManagedIdentityResult;
     readonly workspaces: WorkspaceListView;
-    readonly workbench?: WorkbenchView;
+    readonly workbench?: WorkbenchView; readonly desktopPromotionSha?: string;
   } };
   readAgentProfile: { input: WorkspaceAgentInput; output: {
     readonly workspace: WorkspaceView; readonly agent: AgentDetailView;
