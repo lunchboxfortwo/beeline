@@ -1,0 +1,19 @@
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+@@ -20,3 +20,6 @@
+ class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
+   companion object {
++    // The host app can preserve its task-routing rules without launching its package launcher.
++    var notificationActivityLauncher: ((Context, NotificationResponse) -> Unit)? = null
++
+     const val OPEN_APP_INTENT_ACTION = "expo.modules.notifications.OPEN_APP_ACTION"
+@@ -78,4 +81,8 @@
+     fun openAppToForeground(context: Context, notificationResponse: NotificationResponse) {
++      notificationActivityLauncher?.let { launcher ->
++        launcher(context, notificationResponse)
++        return
++      }
+       (getNotificationActionLauncher(context) ?: getMainActivityLauncher(context))?.let { intent ->
+         NotificationsService.setNotificationResponseToIntent(intent, notificationResponse)
+         context.startActivity(intent)

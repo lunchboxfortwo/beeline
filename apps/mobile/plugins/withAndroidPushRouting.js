@@ -10,7 +10,8 @@ const PUSH_ACTIVITY_THEME = '@style/Theme.App.SplashScreen';
  * FCM's default notification intent targets the package launcher. MainActivity
  * cannot be that launcher: Android can resurrect its retained task from an old
  * root intent and lose the fresh tap extras before onNewIntent runs. This
- * short-lived launcher receives both normal opens and notification taps.
+ * short-lived launcher handles ordinary opens and FCM notification-block taps.
+ * Expo's response delegate opens MainActivity using the same task policy.
  *
  * An explicit intent is delivered, but WHERE depends on what is still alive:
  *
@@ -27,7 +28,6 @@ const PUSH_ACTIVITY_THEME = '@style/Theme.App.SplashScreen';
 const pushActivitySource = (packageName) => `package ${packageName}
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
@@ -37,17 +37,12 @@ class PushNotificationActivity : Activity() {
     super.onCreate(savedInstanceState)
     // Transfer the Stone splash to MainActivity without drawing this router.
     splashScreen.setKeepOnScreenCondition { true }
-    val destination = Intent(this, MainActivity::class.java)
-    destination.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    // FCM notification-block taps carry google.message_id. Expo's data-only
-    // delivery uses NotificationForwarderActivity and marshals the response
-    // under notificationResponse instead; either form is an actual push tap.
+    // FCM notification-block taps carry google.message_id. An Expo response
+    // forwarded through a launcher intent carries its notification response.
     val pushTap = intent?.hasExtra("google.message_id") == true ||
       intent?.hasExtra("notificationResponse") == true ||
       intent?.hasExtra("textInputNotificationResponse") == true
-    if (pushTap && !PushRoutingState.mainActivityIsLive) {
-      destination.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-    }
+    val destination = PushRoutingState.mainActivityIntent(this, pushTap)
     val extras = intent?.extras
     if (extras != null) destination.putExtras(extras)
     startActivity(destination)
@@ -62,9 +57,13 @@ import android.app.Activity
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import expo.modules.notifications.service.NotificationsService
+import expo.modules.notifications.service.delegates.ExpoHandlingDelegate
 import java.util.concurrent.atomic.AtomicInteger
 
 object PushRoutingState {
@@ -72,6 +71,14 @@ object PushRoutingState {
 
   val mainActivityIsLive: Boolean
     get() = liveMainActivities.get() > 0
+
+  fun mainActivityIntent(context: Context, pushTap: Boolean): Intent =
+    Intent(context, MainActivity::class.java).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (pushTap && !mainActivityIsLive) {
+        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+      }
+    }
 
   fun observe(application: Application) {
     application.registerActivityLifecycleCallbacks(
@@ -101,6 +108,11 @@ object PushRoutingState {
 class PushRoutingLifecycleProvider : ContentProvider() {
   override fun onCreate(): Boolean {
     (context?.applicationContext as? Application)?.let(PushRoutingState::observe)
+    ExpoHandlingDelegate.notificationActivityLauncher = { context, response ->
+      val destination = PushRoutingState.mainActivityIntent(context, pushTap = true)
+      NotificationsService.setNotificationResponseToIntent(destination, response)
+      context.startActivity(destination)
+    }
     return true
   }
 
