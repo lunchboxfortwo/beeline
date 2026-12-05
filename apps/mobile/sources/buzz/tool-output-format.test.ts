@@ -47,7 +47,7 @@ describe('parseReadableProse', () => {
 });
 
 describe('buildToolSheetPresentation (prose & web search)', () => {
-  it('renders web search prose in Zone 1 with web search subtitle and Arguments & raw footer', () => {
+  it('renders web search prose in Zone 1 with web search subtitle and Arguments footer', () => {
     const sheet = buildToolSheetPresentation({
       title: 'Searched “Claude Code” OpenCode agent activity progress',
       searchScope: 'web',
@@ -61,8 +61,7 @@ describe('buildToolSheetPresentation (prose & web search)', () => {
     });
 
     expect(sheet.subtitle).toBe('web search');
-    expect(sheet.rawLabel).toBe('Arguments & raw');
-    expect(sheet.zone1ShowsMonoVerbatim).toBeUndefined();
+    expect(sheet.rawLabel).toBe('Arguments');
     expect(sheet.body).toEqual({
       kind: 'prose',
       paragraphs: [
@@ -466,25 +465,25 @@ describe('tool sheet audit', () => {
     expect(sheet.body).not.toHaveProperty('truncated');
   });
 
-  it('keeps quoted search phrases together in empty result chips', () => {
+  it('keeps quoted search phrases together in the empty result', () => {
     const sheet = buildToolSheetPresentation({
       title: 'Searched tools',
       input: JSON.stringify({ query: '"Claude Code" progress' }),
       detail: '{"tools":[]}',
     });
-    expect(sheet.body).toMatchObject({ kind: 'empty', chips: ['"Claude Code"', 'progress'] });
+    expect(sheet.body).toMatchObject({ kind: 'empty', query: '"Claude Code" progress' });
   });
 
   it('uses only the reported send result and leaves off the thread task tag for ordinary messages', () => {
     const params = { title: 'message', input: JSON.stringify({ address: 'crayon@corner', type: 'normal', text: 'Check the snapshot.' }) };
     const running = buildToolSheetPresentation({ ...params, outcome: 'running' });
     expect(running.title).not.toContain('Sent');
-    expect(running.subtitle).not.toMatch(/Queued|woke|Sent/);
+    expect(running.subtitle ?? '').not.toMatch(/Queued|woke|Sent/);
     expect(running.body).toMatchObject({ kind: 'sent-message', text: 'Check the snapshot.' });
     expect(running.body).not.toMatchObject({ tag: 'Thread task' });
+    expect(running.body).not.toHaveProperty('status');
     const settled = buildToolSheetPresentation({ ...params, outcome: 'success', detail: '{"queued":true}' });
-    expect(settled.subtitle).toContain('Queued');
-    expect(settled.subtitle).not.toContain('woke');
+    expect(settled.body).toMatchObject({ kind: 'sent-message', status: 'Queued' });
   });
 
   it('uses the running outcome when app_tool is listing tools', () => {
@@ -494,6 +493,6 @@ describe('tool sheet audit', () => {
       outcome: 'running',
     });
     expect(sheet.statusLine).toBe('Running');
-    expect(sheet.subtitle).not.toContain('Succeeded');
+    expect(sheet.subtitle ?? '').not.toContain('Succeeded');
   });
 });

@@ -86,7 +86,7 @@ function render(element: React.ReactElement): ReactTestRenderer {
 const treeText = (renderer: ReactTestRenderer) => JSON.stringify(renderer.toJSON());
 
 describe('ToolOutputSheet (v3 result-first)', () => {
-  it('renders 32261.jpg fenced flat JSON as a kv-card and folds Raw command & JSON in footer', () => {
+  it('renders flat JSON as unboxed rows with the command visible and raw JSON in the footer', () => {
     const fencedJson = [
       '```console',
       JSON.stringify(
@@ -121,6 +121,9 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(initial).toContain('Beeline (@usebeelineapp)');
     expect(initial).toContain('?tab=campaigns');
     expect(initial).not.toContain('```console');
+    expect(renderer.root.findByProps({ testID: 'tool-output-kv-card' }).props.borderWidth).toBeUndefined();
+    expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: 'tool-output-copy' }).props.label).toBe('Copy');
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
 
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
@@ -133,25 +136,26 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     { well: 'diff', props: { title: 'Edited steps.ts', detail: '', files: [
       { path: 'steps.ts', status: 'M', diff: '@@ -1 +1 @@\n-return;\n+return steps;' },
     ] } },
-  ])('gives the embedded $well well its own horizontal scroll and copy control', ({ well, props }) => {
+  ])('wraps the embedded $well well without horizontal scroll and keeps Copy', ({ well, props }) => {
     const renderer = render(<ToolOutputBody embedded onClose={vi.fn()} {...props} />);
-    expect(renderer.root.findByProps({ testID: `${well}-well-scroll-x` }).props.horizontal).toBe(true);
+    expect(renderer.root.findAllByProps({ testID: `${well}-well-scroll-x` })).toHaveLength(0);
     expect(renderer.root.findByProps({ testID: 'tool-output-copy' })).toBeTruthy();
   });
 
   it('keeps the raw disclosure and scroll host while more output arrives', () => {
     const output = (detail: string) => <ToolOutputSheet visible onClose={vi.fn()} title="Running tests"
-      command="npm test" detail={detail} rawOutput={detail} />;
+      command="npm test" input={'{"timeout":30000}'} detail={detail} rawOutput={detail} />;
     const renderer = render(output('Starting'));
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
     const scroll = renderer.root.findByProps({ testID: 'tool-output-scroll' });
     act(() => renderer.update(output('Starting\nPassed')));
     expect(renderer.root.findByProps({ testID: 'tool-output-scroll' })).toBe(scroll);
     expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
     expect(treeText(renderer)).toContain('Passed');
   });
 
-  it('renders 32263.jpg empty tools JSON as an empty-banner with query chips and humanized Squire title', () => {
+  it('renders an unboxed empty tools line with the unbroken query and humanized title', () => {
     const renderer = render(
       <ToolOutputSheet
         visible
@@ -168,15 +172,14 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(renderer.root.findByProps({ testID: 'tool-output-empty' })).toBeTruthy();
     const text = treeText(renderer);
     expect(text).toContain('No matching tools returned');
-    expect(text).toContain('operate_drive');
-    expect(text).toContain('operate_finish');
-    expect(text).toContain('use_credential');
+    expect(text).toContain('operate_drive operate_finish use_credential');
+    expect(text).not.toContain('Succeeded');
     expect(renderer.root.findByType('HullActionSheetModal').props.title).toBe(
       'Searched Trusty Squire tools',
     );
   });
 
-  it('renders JSON arrays as stacked item cards with Bounded badge and _omittedCount note', () => {
+  it('renders JSON arrays as flat rows and explains how many records were omitted', () => {
     const payload = JSON.stringify({
       schedules: [
         {
@@ -204,19 +207,17 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         rawOutput={payload}
       />,
     );
-    expect(renderer.root.findByProps({ testID: 'tool-output-badge' }).findByType('Text').props.children).toBe(
-      'Bounded',
-    );
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-badge' })).toHaveLength(0);
     expect(renderer.root.findByProps({ testID: 'tool-output-array-cards' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-card-0' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-card-1' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-omitted-note' }).props.children).toBe(
-      '+ 6 more schedules omitted at the 4 KiB step cap',
+      '6 more schedules not saved',
     );
     expect(treeText(renderer)).not.toContain('schedule id');
   });
 
-  it('recovers partial top-level fields from truncated >4 KiB JSON and displays Truncated badge', () => {
+  it('recovers partial top-level fields from truncated >4 KiB JSON and shows a plain truncation note', () => {
     const truncated =
       '{"date": "2026-11-25", "status": "ok", "yesterdayRows": [], "yesterdayTotals": {"spend": 0';
     const renderer = render(
@@ -228,19 +229,18 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         rawOutput={truncated}
       />,
     );
-    expect(renderer.root.findByProps({ testID: 'tool-output-badge' }).findByType('Text').props.children).toBe(
-      'Truncated',
-    );
+    expect(renderer.root.findByProps({ testID: 'tool-output-note' }).props.children).toBe('Output truncated');
     expect(renderer.root.findByProps({ testID: 'tool-output-kv-card' })).toBeTruthy();
     expect(treeText(renderer)).toContain('2026-11-25');
   });
 
-  it('renders file edit unified diffs with Option A red/green tokens, dual line gutters, and Raw patch footer', () => {
+  it('renders file edit unified diffs with Option A red/green tokens, dual line gutters, and an Arguments footer without a duplicated patch', () => {
     const renderer = render(
       <ToolOutputSheet
         visible
         onClose={() => undefined}
-        title="Edited room-turn-steps.ts"
+        title="room-turn-steps.ts"
+        input={'{"path":"apps/body/src/room-turn-steps.ts","old_string":"state"}'}
         files={[
           {
             path: 'apps/body/src/room-turn-steps.ts',
@@ -251,12 +251,9 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         detail=""
       />,
     );
-    expect(renderer.root.findByProps({ testID: 'tool-code-filename' }).props.children).toBe(
-      'room-turn-steps.ts',
-    );
-    expect(renderer.root.findByProps({ testID: 'tool-code-subtitle' }).props.children).toBe(
-      'Edited · body/src',
-    );
+    expect(renderer.root.findAllByProps({ testID: 'tool-code-filename' })).toHaveLength(0);
+    const subtitleTexts = renderer.root.findByProps({ testID: 'tool-code-subtitle' }).findAllByType('Text');
+    expect(subtitleTexts.some((node: any) => node.props.children === ' · body/src' && node.props.fontFamily === 'IBMPlexMono-Regular')).toBe(true);
     const stat = renderer.root.findByProps({ testID: 'tool-diff-stat' });
     const statTexts = stat.findAllByType('Text');
     expect(statTexts.some((n: any) => n.props.color === 'added' && n.props.children === '+2')).toBe(true);
@@ -267,13 +264,15 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(texts.some((n: any) => n.props.color === 'diffAddedInk' && String(n.props.children).includes("'app'"))).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'diffRemovedInk' && n.props.children === '−')).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'diffAddedInk' && n.props.children === '+')).toBe(true);
-    expect(renderer.root.findByProps({ testID: 'tool-output-inscription' }).props.children).toBe(
-      '1 hunk · ts',
-    );
-    expect(treeText(renderer)).toContain('Raw patch');
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-inscription' })).toHaveLength(0);
+    const toggle = renderer.root.findByProps({ testID: 'tool-output-raw-toggle' });
+    expect(toggle.props.accessibilityLabel).toBe('Arguments, expandable');
+    act(() => toggle.props.onPress());
+    expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
   });
 
-  it('renders TodoWrite / ACP plan checklists and supports Copy raw', async () => {
+  it('renders TodoWrite / ACP plan checklists and preserves the copy action', async () => {
     const renderer = render(
       <ToolOutputSheet
         visible
@@ -328,7 +327,8 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(secret.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
   });
 
-  it('renders ordered mixed ACP blocks (caption + unavailable media receipt + structured JSON) with wrapping title', () => {
+  it.each([false, true])('Reproduction R2: discloses saved JSON and copies ACP blocks (mixed: %s)', async (mixed) => {
+    const json = JSON.stringify({ status: 'confirmed', domain: 'whitejade.xyz', total: '$29.00' });
     const renderer = render(
       <ToolOutputSheet
         visible
@@ -336,20 +336,56 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         title="Squire · Capture checkout state for long wrapping subject verification"
         detail={undefined}
         blocks={[
-          { kind: 'text', text: 'Captured billing confirmation after Stripe Link redirect.' },
-          { kind: 'media', mediaKind: 'image', mimeType: 'image/png', sizeBytes: 145_408, available: false },
-          { kind: 'json', text: JSON.stringify({ status: 'confirmed', domain: 'whitejade.xyz', total: '$29.00' }) },
+          ...(mixed ? [
+            { kind: 'text', text: 'Captured billing confirmation after Stripe Link redirect.' },
+            { kind: 'media', mediaKind: 'image', mimeType: 'image/png', sizeBytes: 145_408, available: false },
+          ] as const : []),
+          { kind: 'json', text: json },
         ]}
       />,
     );
-    expect(renderer.root.findByType('HullActionSheetModal').props.wrapTitle).toBe(true);
-    expect(renderer.root.findByProps({ testID: 'tool-output-caption-0' })).toBeTruthy();
-    expect(renderer.root.findByProps({ testID: 'tool-output-media-1' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-kv-card' })).toBeTruthy();
     const text = treeText(renderer);
-    expect(text).toContain('Image · image/png · 142 KB');
-    expect(text).toContain('Media bytes not stored in activity log');
+    if (mixed) {
+      expect(renderer.root.findByProps({ testID: 'tool-output-caption-0' })).toBeTruthy();
+      expect(renderer.root.findByProps({ testID: 'tool-output-media-1' })).toBeTruthy();
+      expect(text).toContain('Image · image/png · 142 KB · not saved');
+    }
     expect(text).toContain('whitejade.xyz');
+    const toggle = renderer.root.findByProps({ testID: 'tool-output-raw-toggle' });
+    expect(toggle.props.accessibilityLabel).toContain('Raw JSON');
+    act(() => toggle.props.onPress());
+    const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text');
+    expect(raw.map((node: any) => node.props.children)).toContain(json);
+    await act(async () => {
+      await renderer.root.findByProps({ testID: 'tool-output-copy' }).props.onPress();
+    });
+    if (mixed) expect(Clipboard.setStringAsync).toHaveBeenCalledWith(expect.stringContaining('Captured billing confirmation'));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(expect.stringContaining('"status":"confirmed"'));
+  });
+
+  it.each([
+    { kind: 'diff', path: 'src/example.ts', diff: '@@ -1 +1 @@\n-before();\n+after();' },
+    { kind: 'text', text: 'src/example.ts:1:after();\nsrc/other.ts:2:after();' },
+  ] as const)('Reproduction R2: keeps separate output for a saved $kind block', (block) => {
+    const sheet = (rawOutput: string) => <ToolOutputSheet visible onClose={vi.fn()} title="Checked example.ts"
+      detail={undefined} rawOutput={rawOutput} blocks={[block]} />;
+    const renderer = render(sheet(block.kind === 'diff' ? block.diff : block.text));
+    expect(renderer.root.findByProps({ testID: block.kind === 'diff' ? 'tool-output-diff' : 'tool-output-matches' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
+    act(() => renderer.update(sheet('Stored tool metadata')));
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toContain('Stored tool metadata');
+  });
+
+  it('Reproduction R2: keeps JSON from blocks alongside distinct saved output', () => {
+    const json = '{"name":"Nightly check"}';
+    const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Listed checks"
+      detail="Saved check metadata" blocks={[{ kind: 'json', text: json }]} />);
+    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findByProps({ testID: 'tool-output-raw-output' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toContain(`Saved check metadata\n\n${json}`);
   });
 
   it('renders signalled bounded terminal excerpt without duplicating raw mono in Zone 2 and labels Copy excerpt', () => {
@@ -368,16 +404,15 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     );
     const text = treeText(renderer);
     expect(text).toContain('Signalled · SIGKILL');
-    expect(text).toContain('Bounded');
+    expect(text).toContain('Output truncated');
     expect(renderer.root.findByProps({ testID: 'tool-output-copy' }).props.label).toBe('Copy excerpt');
 
-    // Expand Zone 2 -> shows Command, does NOT duplicate mono Output!
-    act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-toggle' })).toHaveLength(0);
     expect(renderer.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
   });
 
-  it('distinguishes observed exit 0 (auto-expanding Command) vs unobserved terminal-handle-only completion', () => {
+  it('distinguishes silent exit zero from a terminal handle with no recorded verdict', () => {
     const exitZero = render(
       <ToolOutputSheet
         visible
@@ -389,7 +424,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         detail={undefined}
       />,
     );
-    expect(treeText(exitZero)).toContain('Exited (0) · no output');
+    expect(treeText(exitZero)).toContain('Exit 0 · no output');
     expect(exitZero.root.findByProps({ testID: 'tool-output-command' })).toBeTruthy();
     expect(exitZero.root.findByProps({ testID: 'tool-output-copy' }).props.label).toBe('Copy command');
 
@@ -403,9 +438,9 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         detail={undefined}
       />,
     );
-    expect(treeText(terminalOnly)).toContain('Completed');
-    expect(treeText(terminalOnly)).not.toContain('Exited (0)');
-    expect(treeText(terminalOnly)).toContain('Adapter reported completion without an exit code or captured text.');
+    expect(treeText(terminalOnly)).not.toContain('Completed');
+    expect(treeText(terminalOnly)).not.toContain('Exit 0');
+    expect(treeText(terminalOnly)).toContain('No exit code or output was sent');
   });
 
   it('groups strict file:line:text matches while keeping colon-bearing logs, host:port, and Windows paths as mono', () => {
@@ -453,14 +488,14 @@ describe('ToolOutputSheet (v3 result-first)', () => {
       />,
     );
     const text = treeText(renderer);
-    expect(text).toContain('Link · application/json (not fetched)');
+    expect(text).toContain('Link · application/json · not fetched');
     expect(text).toContain('mcp://linear/issues?token=[REDACTED]');
-    expect(text).toContain('Binary resource bytes not stored in activity log');
-    expect(text).toContain('Unrecognized result block · custom_card');
-    expect(text).toContain('Sanitized');
+    expect(text).toContain('Blob · application/octet-stream · 4 KB · not saved');
+    expect(text).toContain(' · custom_card');
+    expect(text).not.toContain('Sanitized');
   });
 
-  it('uses monochrome Stone tokens for badges, status lines, checklists, and headers while keeping colors exclusively on diff lines', () => {
+  it('renders a plain failure line and preserves the diff and checklist inks', () => {
     const diffSheet = render(
       <ToolOutputSheet
         visible
@@ -479,15 +514,11 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         detail=""
       />,
     );
-    // Badges use monochrome Stone borders/text, not red/amber.
-    const badge0 = diffSheet.root.findByProps({ testID: 'tool-output-badge' });
-    expect(badge0.props.borderColor).toBe('ink');
-    expect(badge0.findByType('Text').props.color).toBe('ink');
-    const badge1 = diffSheet.root.findByProps({ testID: 'tool-output-badge-1' });
-    expect(badge1.props.borderColor).toBe('strongStroke');
-    expect(badge1.findByType('Text').props.color).toBe('secondary');
+    const status = diffSheet.root.findByProps({ testID: 'tool-output-status' });
+    expect(status.props).toMatchObject({ color: 'needsYou', v: 'meta' });
+    expect(status.props.children).toBe('Signalled · SIGKILL');
+    expect(diffSheet.root.findAllByProps({ testID: 'tool-output-badge' })).toHaveLength(0);
 
-    // Diff lines use Option A diffAddedInk/diffRemovedInk + intraline highlights while badges stay monochrome.
     const diff = diffSheet.root.findByProps({ testID: 'tool-output-diff' });
     const diffTexts = diff.findAllByType('Text');
     expect(diffTexts.some((n: any) => n.props.color === 'diffAddedInk' && n.props.children === '+')).toBe(true);
@@ -537,7 +568,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
         ].join('\n')}
       />,
     );
-    expect(renderer.root.findByType('HullActionSheetModal').props.subtitle).toBe('web search');
+    expect(treeText(renderer)).toContain('web search');
     expect(renderer.root.findByProps({ testID: 'tool-output-prose' })).toBeTruthy();
     expect(renderer.root.findByProps({ testID: 'tool-output-prose-links' })).toBeTruthy();
     const text = treeText(renderer);
@@ -551,16 +582,17 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(renderer.root.findByProps({ testID: 'tool-output-raw-panel' })).toBeTruthy();
   });
 
-  it('Reproduction code-viewer-prose-slab: renders file-read excerpts with Two Inks, tabular gutter, clean Copy, stacked Arguments, and full-screen Expand', async () => {
+  it('Reproduction code-viewer-prose-slab: renders file-read excerpts with Two Inks, tabular gutter, clean Copy, extra Arguments, and full-screen Open', async () => {
     vi.mocked(Clipboard.setStringAsync).mockClear();
     vi.mocked(Modal.show).mockClear();
     const excerpt = [
       '424:   const fetched = toolPageLines(page, lookup);',
       '425:   setLoaded((previous) => [...previous, ...fetched]);',
       '426:   setCursor(page.next);',
-      '427:   if (!page.next) setRemoteIndex((index) => index + 1);',
-      '428: })',
-      '429: .catch(() => setFailed(true))',
+      '[… omitted …]',
+      '437:   if (!page.next) setRemoteIndex((index) => index + 1);',
+      '438: })',
+      '439: .catch(() => setFailed(true))',
     ].join('\n');
 
     const renderer = render(
@@ -572,6 +604,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
           Path: 'apps/mobile/sources/components/buzz/ActivityTimeline.tsx',
           StartLine: 420,
           EndLine: 500,
+          encoding: 'utf8',
         })}
         detail={excerpt}
         rawOutput={excerpt}
@@ -582,16 +615,19 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     // Must NEVER misclassify as prose; renders edge-to-edge code well instead.
     expect(renderer.root.findAllByProps({ testID: 'tool-output-prose' })).toHaveLength(0);
     expect(renderer.root.findByProps({ testID: 'tool-output-code' })).toBeTruthy();
-    expect(renderer.root.findByProps({ testID: 'tool-code-filename' }).props.children).toBe(
-      'ActivityTimeline.tsx',
-    );
-    expect(renderer.root.findByProps({ testID: 'tool-code-subtitle' }).props.children).toBe(
-      'components/buzz · lines 420–500',
-    );
+    expect(renderer.root.findAllByProps({ testID: 'tool-code-filename' })).toHaveLength(0);
+    expect(renderer.root.findByType('HullActionSheetModal').props.title).toBe('ActivityTimeline.tsx');
+    const subtitleTexts = renderer.root.findByProps({ testID: 'tool-code-subtitle' }).findAllByType('Text');
+    expect(subtitleTexts.some((node: any) => node.props.children === 'components/buzz' && node.props.fontFamily === 'IBMPlexMono-Regular')).toBe(true);
+    expect(treeText(renderer)).toContain(' · lines 420–500');
 
     // Two Inks tokens + non-selectable tabular gutter numbers.
     const codeWell = renderer.root.findByProps({ testID: 'tool-output-code' });
     const texts = codeWell.findAllByType('Text');
+    const omission = texts.findIndex((node: any) => node.props.children === '[… omitted …]');
+    expect(omission).toBeGreaterThan(texts.findIndex((node: any) => node.props.children === '426'));
+    expect(omission).toBeLessThan(texts.findIndex((node: any) => node.props.children === '437'));
+    expect(texts[omission].props.color).toBe('secondary');
     expect(texts.some((n: any) => n.props.color === 'syntaxName' && n.props.children === 'const')).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'syntaxValue' && n.props.children === 'true')).toBe(true);
     expect(texts.some((n: any) => n.props.color === 'syntaxStructure' && n.props.children === '=')).toBe(true);
@@ -611,9 +647,10 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
     const copiedText = vi.mocked(Clipboard.setStringAsync).mock.calls[0]![0];
     expect(copiedText).not.toMatch(/^\d+:/m);
+    expect(copiedText).not.toContain('[… omitted …]');
     expect(copiedText).toContain('  const fetched = toolPageLines(page, lookup);');
 
-    // Unfolding Arguments reveals stacked File path and Range.
+    // Arguments contain only extra inputs.
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
     const argsText = renderer.root
@@ -621,8 +658,8 @@ describe('ToolOutputSheet (v3 result-first)', () => {
       .findAllByType('Text')
       .map((n: any) => String(n.props.children))
       .join(' ');
-    expect(argsText).toContain('apps/mobile/sources/components/buzz/ActivityTimeline.tsx');
-    expect(argsText).toContain('424–429 (6 lines)');
+    expect(argsText).toContain('utf8');
+    expect(argsText).not.toMatch(/ActivityTimeline|420–500/);
 
     // Tapping Expand opens FullScreenCodeReader in a fill modal.
     await act(async () => {
@@ -657,6 +694,7 @@ describe('ToolOutputSheet (v3 result-first)', () => {
           extLabel: 'tsx',
           lines: [
             { line: 424, indent: 2, content: 'const a = 1;', raw: '  const a = 1;' },
+            { line: null, indent: 0, content: '[… omitted …]', raw: '[… omitted …]' },
             { line: 425, indent: 2, content: 'const b = 2;', raw: '  const b = 2;' },
           ],
           rangeStart: 420,
@@ -681,6 +719,10 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     act(() => reader.root.findByProps({ testID: 'code-reader-wrap-toggle' }).props.onPress());
     expect(reader.root.findByProps({ testID: 'code-well-gutter' })).toBeTruthy();
     expect(reader.root.findByProps({ testID: 'code-well-scroll-x' })).toBeTruthy();
+    expect(reader.root.findByProps({ testID: 'code-well-gutter' }).findAllByType('Text')
+      .map((node: any) => node.props.children)).toEqual(['424', null, '425']);
+    expect(reader.root.findByProps({ testID: 'code-well-scroll-x' }).findAllByType('Text')
+      .some((node: any) => node.props.children === '[… omitted …]' && node.props.color === 'secondary')).toBe(true);
 
     // Copy clean source.
     await act(async () => {
@@ -737,21 +779,21 @@ it('shows why an edit with a captured patch failed', () => {
   const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Edited example.ts"
     outcome="failure" detail="" subtitle="The target lines did not match."
     files={[{ path: 'example.ts', status: 'M', diff: '@@ -1 +1 @@\n-old\n+new' }]} />);
-  const reason = renderer.root.findByProps({ testID: 'tool-code-failure-reason' });
-  expect(reason.props.children).toBe('The target lines did not match.');
+  const reason = renderer.root.findByProps({ testID: 'tool-code-subtitle' });
+  expect(treeText(renderer)).toContain('The target lines did not match.');
   expect(reason.props.numberOfLines).toBeUndefined();
   expect(treeText(renderer)).toContain('Failed');
   expect(treeText(renderer)).not.toContain('Edited');
 });
 
 it.each([
-  ['Copy raw', 'command output'],
-  ['Copy JSON', '{"value":"command output"}'],
-])('%s copies only the command output', async (label, detail) => {
+  ['text', 'command output'],
+  ['JSON', '{"value":"command output"}'],
+])('copies only the command output (%s)', async (_kind, detail) => {
   const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Command"
     command="npm test" input='{"cwd":"src"}' detail={detail} />);
   const copy = renderer.root.findByProps({ testID: 'tool-output-copy' });
-  expect(copy.props.label).toBe(label);
+  expect(copy.props.label).toBe('Copy');
   await act(async () => copy.props.onPress());
   expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(detail);
 });

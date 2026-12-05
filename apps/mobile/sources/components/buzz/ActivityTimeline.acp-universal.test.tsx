@@ -138,15 +138,16 @@ it('steps within one subagent, falls back through surviving ancestors and pops p
   const first = step('first'), second = step('second');
   const main = { ...step('main'), origin: undefined };
   const renderer = render(<ActivityTimeline items={[main, first, second]} />);
-  const press = (label: string) => act(() => renderer.root.findByProps({ label }).props.onPress());
+  const pressGroup = (label: string) => act(() => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress());
   const back = () => act(() => renderer.root.findByProps({ testID: 'activity-inspector-modal' }).props.onRequestClose());
   expandRun(renderer, 'main');
-  press('subagent · Researcher');
+  pressGroup('Subagent Researcher');
+  expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('Ran command');
+  expect(renderedText(renderer)).not.toContain('Researcher');
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-first' }).props.onPress());
-  press('Next sibling');
-  expect(renderer.root.findByProps({ label: 'Next sibling' }).props.disabled).toBe(true);
-  expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('second');
-  press('Previous sibling');
+  expect(renderer.root.findAllByProps({ label: 'Next sibling' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ label: 'Previous sibling' })).toHaveLength(0);
+  expect(renderer.root.findByProps({ testID: 'tool-output-text' }).props.children).toContain('first');
   back();
   expect(renderer.root.findByProps({ testID: 'tool-ledger-line-second' })).toBeTruthy();
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-second' }).props.onPress());
@@ -161,14 +162,17 @@ it('steps within one subagent, falls back through surviving ancestors and pops p
 
 it.each([
   [{ command: 'npm test -- --run' }, 'npm test -- --run'],
-  [{}, 'Command not captured yet'],
+  [{}, 'Running · command not captured yet'],
 ])('a tapped live command row shows its command or says it was not captured (%o)', (extra, expected) => {
   const activeTool = { id: 'c'.repeat(64), kind: 'command' as const, ...extra };
   const renderer = render(<ActivityTimeline active items={[]} activeTool={activeTool} />);
   act(() => renderer.root.findByType(LedgerDisclosure).props.onPress());
   const text = JSON.stringify(renderer.toJSON());
   expect(text).toContain(expected);
-  if (!('command' in extra)) expect(text).toContain("The agent's runtime did not send the command for this step.");
+  if (!('command' in extra)) {
+    expect(text).toContain('Running · command not captured yet');
+    expect(text).not.toContain("The agent's runtime did not send the command for this step.");
+  }
 });
 
 describe('universal ACP twin-item fetch & missing-item handling', () => {
@@ -219,9 +223,9 @@ describe('universal ACP twin-item fetch & missing-item handling', () => {
     expect(twin0.findAll((n: any) => n.props?.direction === 'right')).toHaveLength(0);
 
     // Twin #1 (diff) shows subagent origin + exact +6 -3 + chevron
-    act(() => renderer.root.findByProps({ label: 'subagent · researcher' }).props.onPress());
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Subagent researcher' }).props.onPress());
     const twin1 = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:1` });
-    expect(renderedText(renderer)).toContain('subagent · researcher');
+    expect(renderedText(renderer)).not.toContain('subagent · researcher');
     expect(renderedText(renderer)).toContain('+6');
     expect(renderedText(renderer)).toContain('-3');
 
@@ -436,7 +440,8 @@ it.each([undefined, 'running'])('Reproduction R1: opens the last saved command a
   }]} />);
   expandRun(renderer, 'saved-build');
   act(() => renderer.root.findByProps({ testID: 'tool-ledger-line-saved-build' }).findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
-  expect(renderer.root.findByProps({ testID: 'tool-output-status' }).props.children).toBe('Completed');
+  expect(renderer.root.findByType(ToolOutputBody).props.outcome).toBe('success');
+  expect(renderer.root.findAllByProps({ testID: 'tool-output-status' })).toHaveLength(0);
   expect(renderedText(renderer)).toContain('Build passed.');
 });
 
@@ -446,7 +451,7 @@ it('keeps one running row when a saved command precedes the active call', () => 
     kind: 'tool', id: 'finished', title: 'Bash', toolKind: 'execute', command: 'npm test', status: 'completed',
   }]} />);
   expandRun(renderer, 'finished');
-  act(() => renderer.root.findByProps({ label: 'Turn · 2 steps' }).props.onPress());
+  act(() => renderer.root.findByProps({ accessibilityLabel: 'Back' }).props.onPress());
   const rows = renderer.root.findAll((node: any) =>
     typeof node.type === 'string' && node.props.testID?.startsWith('tool-ledger-line-'),
   );
@@ -466,14 +471,17 @@ it.each([
   const row = renderer.root.findByProps({ testID: 'tool-ledger-line-ordered' });
   act(() => row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
   expect(renderer.root.findByProps({ testID: `tool-output-${expected}` })).toBeTruthy();
+  if (expected === 'diff') {
+    expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('first.ts');
+  }
 });
 
 it.each([
   {
     title: 'mcp.beeline-agent.run_granted_command', status: 'completed',
-    output: 'ran under grant fixture: exit 7\nCommand stopped.', exitCode: 7, reason: 'Exit (7)',
+    output: 'ran under grant fixture: exit 7\nCommand stopped.', exitCode: 7, reason: 'exit 7',
   },
-  { status: 'exit 7', exitCode: 7, reason: 'Exit (7)' },
+  { status: 'exit 7', exitCode: 7, reason: 'exit 7' },
   { status: 'timed out', reason: 'timed out: the run limit killed its process group' },
   { status: 'sandbox failed', reason: 'sandbox failed before command start' },
   { status: 'signalled (SIGKILL)', reason: 'signalled (SIGKILL)' },
@@ -516,15 +524,16 @@ it('counts only unloaded steps and keeps the page error on the retry row', async
   expect(renderedText(renderer)).toContain('This page is restricted.');
   await act(async () => more().props.onPress());
   expect(toolReader).toHaveBeenCalledTimes(3);
-  const visibleRetry = more().findAllByType('Text').map((node: any) => node.props.children);
-  expect(visibleRetry).toContain('Loading… · This page is restricted.');
+  const visibleRetry = renderer.root.findByProps({ testID: 'activity-inspector-list' })
+    .findAllByType('Text').map((node: any) => node.props.children);
+  expect(visibleRetry).toContain('This page is restricted.');
   await act(async () => resolveRetry({ roomId, next: 'next-again', messages: [] }));
   expect(renderedText(renderer)).not.toContain('This page is restricted.');
   expect(renderedText(renderer)).toContain('2 more');
 });
 
 it.each([
-  ['exit 7', { exitCode: 7 }, 'Exit (7)'],
+  ['exit 7', { exitCode: 7 }, 'exit 7'],
   ['timed out: the run limit killed its process group', {}, 'timed out: the run limit killed its process group'],
   ['sandbox failed before command start', {}, 'sandbox failed before command start'],
   ['did not start (SIGTERM)', {}, 'did not start (SIGTERM)'],
@@ -548,6 +557,9 @@ it.each([
   const row = renderer.root.findByProps({ testID: `tool-ledger-line-${anchor}:0` });
   await act(async () => row.findAll((node: any) => node.type === 'XStack' && typeof node.props.onPress === 'function')[0].props.onPress());
   expect(renderer.root.findByType(ToolOutputBody).props).toMatchObject({ outcome: 'failure', ...exit });
-  expect(renderer.root.findByProps({ testID: 'tool-output-status' }).props.children).toBe('Failed');
+  const sheet = renderer.root.findByProps({ testID: 'tool-output-scroll' });
+  expect(sheet.findAllByType('Text').some((node: any) =>
+    typeof node.props.children === 'string' && /\bfailed\b/i.test(node.props.children),
+  )).toBe(true);
   expect(renderedText(renderer)).toContain(reason);
 });

@@ -601,7 +601,7 @@ function buildSheetTitle(
   }
   if (!namedTool && GENERIC_LEDGER_VERBS.has(verb)) {
     if (verb === 'ran' || verb === 'git') {
-      return oneLine(object) || 'Command';
+      return verb === 'git' ? `git ${oneLine(object)}`.trim() : oneLine(object) || 'Command';
     }
     const lead = verb.charAt(0).toUpperCase() + verb.slice(1);
     return `${lead} ${oneLine(object)}`.trim();

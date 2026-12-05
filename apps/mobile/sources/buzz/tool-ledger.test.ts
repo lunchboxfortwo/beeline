@@ -406,8 +406,7 @@ describe('foldConsecutiveReadLines', () => {
     expect(display).toHaveLength(5);
     expect(display[0]).toMatchObject({
       kind: 'read-fold',
-      count: 3,
-      lead: '3 files',
+      verb: 'Read',
       detail: 'ThreadHeader.tsx, ChevronGlyph.tsx +1',
     });
     expect(display[1]).toMatchObject({ kind: 'line', line: { id: 'e1' } });
