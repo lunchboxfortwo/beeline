@@ -1,4 +1,5 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
+import { placeDesktopMessageActions } from '@/buzz/desktop-message-action-placement';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
@@ -56,27 +57,6 @@ function measureRow(node: TamaguiElement | null, done: (pageY: number, height: n
     const box = row.getBoundingClientRect();
     done(box.top + window.scrollY, box.height);
   }
-}
-
-/** Keep the toolbar above the first fence, or below the row when the scroller clips it above. */
-function placeWebMessageActions(node: View | null) {
-  const toolbar = node as unknown as HTMLElement | null;
-  const row = toolbar?.parentElement;
-  if (!toolbar || !row) return;
-  const fence = row.querySelector('.transcript-code-fence');
-  if (!fence) {
-    toolbar.style.removeProperty('--transcript-actions-top');
-    return;
-  }
-
-  const bounds = row.getBoundingClientRect();
-  const height = toolbar.getBoundingClientRect().height;
-  const viewport = row.closest('[data-testid="chat-messages"]')?.getBoundingClientRect();
-  const top = Math.max(viewport?.top ?? 0, 0);
-  const bottom = Math.min(viewport?.bottom ?? window.innerHeight, window.innerHeight);
-  const above = Math.min(bounds.top, fence.getBoundingClientRect().top - height);
-  const showBelow = above < top && bounds.bottom + height <= bottom;
-  toolbar.style.setProperty('--transcript-actions-top', `${(showBelow ? bounds.bottom : above) - bounds.top}px`);
 }
 
 /**
@@ -229,7 +209,7 @@ function SwipeToReplyLine({
     </ContentTarget>
   );
   if (isDesktop) {
-    const placeActions = () => placeWebMessageActions(actionsRef.current);
+    const placeActions = () => placeDesktopMessageActions(actionsRef.current as unknown as HTMLElement | null);
     const focus = web ? placeActions : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
     const actions = (
@@ -239,7 +219,7 @@ function SwipeToReplyLine({
             className={web ? 'transcript-pointer-actions' : undefined}
             position="absolute"
             top={web ? undefined : 0}
-            right={0}
+            right={web ? undefined : 0}
             flexDirection="row"
             opacity={web ? undefined : desktopActionsVisible || desktopRowHovered || reactionPickerVisible ? 1 : 0}
             borderWidth={1}

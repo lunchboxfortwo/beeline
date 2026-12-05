@@ -64,14 +64,16 @@ body {
 
 .transcript-pointer-row > .transcript-pointer-actions {
     top: var(--transcript-actions-top, 0px);
+    right: var(--transcript-actions-right, 0px);
+    width: var(--transcript-actions-width, auto);
     max-width: 100%;
     flex-wrap: wrap;
     opacity: 0;
     pointer-events: none;
 }
 
-.transcript-pointer-row:hover > .transcript-pointer-actions,
-.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
+.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-occluded]),
+.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible):not([data-transcript-actions-occluded]) {
     opacity: 1;
     pointer-events: auto;
 }
