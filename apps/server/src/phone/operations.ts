@@ -1,3 +1,4 @@
+import { phoneIdentitySettings } from './identity-settings.js';
 import { namedTimeZone } from '@beeline/api-contract/report-time';
 import { closeAgentAsk } from '../agent-open-asks.js';
 import { requestPersonalGitHubCatalog } from '../github-account-catalog.js';
@@ -49,7 +50,7 @@ import { phoneReadAgent } from './agent-reads.js';
 import { phoneUpdateAgentYolo, phoneUpdateAgentAccessPolicy, phoneRemoveAgent } from './agent-removal.js';
 import { phoneUpdateProfile, phoneUpdateFace, phoneUpdateRoomPushState, phoneUpdatePushLevel, phoneDeleteAccount } from './account-profile.js';
 import { phoneManagedIdentity, phoneSetRepository, phoneSetTargetBranch, phoneRemoveRepositoryBinding, phoneIdentityRecovery, phoneAdoptGitHubHandle, phoneClaimManagedHandle, phoneListRepositories, phoneRepositoryAccess } from './repositories.js';
-import { phoneReadWorkspaces, phoneReadWorkspace } from './workspaces.js';
+import { phoneReadWorkspace } from './workspaces.js';
 import { phoneReadWorkbench, phoneReadConnectorInstall } from './workbench-reads.js';
 import { phoneRegisterPush, phoneReportUpdate } from './push-updates.js';
 import { phoneSearchWorkbenchApps, phoneViewerWorkbenchWorkspace } from './workbench-catalog.js';
@@ -545,18 +546,8 @@ import { phoneReadConnectionDetail, phoneRevokeConnectionGrants } from './connec
         return (await phoneIdentityRecovery(ctx, viewerId)) as Output<Name>;
       case 'getManagedIdentity':
         return (await phoneManagedIdentity(ctx, viewerId)) as Output<Name>;
-      case 'readIdentitySettings': {
-        const [identity, workspaces] = await Promise.all([
-          phoneManagedIdentity(ctx, viewerId), phoneReadWorkspaces(ctx, viewerId),
-        ]);
-        const requested = (input as Input<'readIdentitySettings'>).workspaceId;
-        const selected = workspaces.workspaces.find((item) => item.id === requested) ?? workspaces.workspaces[0];
-        return {
-          identity, workspaces,
-          ...(selected ? { workbench: await phoneReadWorkbench(ctx, { workspaceId: selected.id }, viewerId)
-            .catch(() => undefined) } : {}),
-        } as Output<Name>;
-      }
+      case 'readIdentitySettings':
+        return await phoneIdentitySettings(ctx, input as Input<'readIdentitySettings'>, viewerId) as Output<Name>;
       case 'readAgentProfile': {
         const { workspaceId, agentId } = input as Input<'readAgentProfile'>;
         const [workspace, agent] = await Promise.all([

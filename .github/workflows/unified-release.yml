@@ -71,7 +71,7 @@ jobs:
   promote:
     if: inputs.channel == 'latest'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
       contents: write
       id-token: write
@@ -88,7 +88,15 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - uses: ./.github/actions/eas-cli
-      - name: Install npm with OIDC dist-tag support
+      - name: Install the Fly CLI for the server version update
+        run: |
+          tool_dir=$(mktemp -d)
+          curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.27/flyctl_0.5.27_Linux_x86_64.tar.gz -o "$tool_dir/flyctl.tgz"
+          (cd "$tool_dir" && echo '62dd00a7672342d264cf60cedd6fd1082497cf9ba4164d01964308121674e1d5  flyctl.tgz' | sha256sum -c -)
+          tar -xzf "$tool_dir/flyctl.tgz" -C "$tool_dir" flyctl
+          echo "$tool_dir" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install npm with OIDC publish and dist-tag support
         run: npm install --global npm@^11.21.0
       - name: Move production to the published candidate
         env:
@@ -98,6 +106,8 @@ jobs:
           CLOUDFLARE_PAGES_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           DISPATCHED_BY: ${{ inputs.dispatched_by }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           REQUESTED_SHA: ${{ inputs.release_sha }}
           REQUESTED_VERSION: ${{ inputs.release_version }}
           STORE_TRACK: ${{ inputs.store_track }}

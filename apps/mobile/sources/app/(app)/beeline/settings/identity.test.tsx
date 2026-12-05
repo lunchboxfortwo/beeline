@@ -121,9 +121,10 @@ vi.mock('@/buzz/runtime-config', () => ({
     pushGatewayUrl: 'https://push.test',
   }),
 }));
-vi.mock('@/sync/appConfig', () => ({
-  loadAppConfig: () => ({ releaseVersion: 'v0.0.1', releaseSha: null }),
-}));
+const desktopShell = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@/utils/isDesktopShell', () => ({ isDesktopShell: desktopShell }));
+const embedded = { releaseVersion: 'v0.3.0-rc.1', releaseSha: 'a'.repeat(40) };
+vi.mock('@/sync/appConfig', () => ({ loadAppConfig: () => embedded }));
 vi.mock('@/components/buzz/MonoHull', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: React.Attributes) => ReactModule.createElement(name, props);
@@ -309,9 +310,9 @@ const byId = (renderer: ReactTestRenderer, id: string): any => renderer.root.fin
 function managed(avatar?: string): ManagedIdentityResult {
   return { personId: 'a'.repeat(64), name: 'Dan', handle: 'lunchboxfortwo', pushLevel: 'attention', providers: [], ...(avatar ? { avatar } : {}) };
 }
-function operations(state: { avatar?: string }) {
+function operations(state: { avatar?: string; desktopPromotionSha?: string }) {
   phoneOperation.mockImplementation(async (name: string, input?: { avatar?: string }) => {
-    if (name === 'readIdentitySettings') return { identity: managed(state.avatar), workspaces: { workspaces: [] } };
+    if (name === 'readIdentitySettings') return { identity: managed(state.avatar), desktopPromotionSha: state.desktopPromotionSha, workspaces: { workspaces: [] } };
     if (name === 'getManagedIdentity') return managed(state.avatar);
     if (name === 'updatePersonProfile') {
       state.avatar = input?.avatar ? PHOTO : undefined;
@@ -437,6 +438,26 @@ describe('Settings tab', () => {
       expect(text).toContain(label);
     expect(text).not.toContain('Getting started');
     expect(byId(renderer, 'ota-update-check')).toBeDefined();
+  });
+
+  it('shows the promoted identity in desktop Settings only for the signed candidate', async () => {
+    desktopShell.mockReturnValue(true);
+    const receipt = { version: 'v0.3.0', promotedFrom: embedded.releaseVersion, sourceSha: embedded.releaseSha };
+    try {
+      for (const [record, label] of [
+        [undefined, embedded.releaseVersion],
+        [{ ...receipt, sourceSha: 'b'.repeat(40) }, embedded.releaseVersion],
+        [receipt, receipt.version],
+      ] as const) {
+        operations({ desktopPromotionSha: record?.sourceSha });
+        const renderer = await renderScreen();
+        expect(phoneOperation).toHaveBeenCalledWith('readIdentitySettings', expect.objectContaining({ desktopCandidate: embedded.releaseVersion }));
+        expect(renderer.root.findAllByType('Text').flatMap((node: { props: { children: unknown[] } }) => node.props.children)).toContain(label + ' · ' + embedded.releaseSha.slice(0, 12));
+        await act(async () => renderer.unmount());
+      }
+    } finally {
+      desktopShell.mockReturnValue(false);
+    }
   });
 
   it('asks before deleting the account', async () => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const WEB_APP_ORIGIN = 'https://web.usebeeline.app';
@@ -8,6 +9,16 @@ export const RELEASE_PATH = '/beeline-web-release.json';
 
 function fail(message) {
   throw new Error(message);
+}
+
+export async function verifyWebExportIdentity(directory, version, sourceSha) {
+  const chunks = join(directory, '_expo/static/js/web');
+  for (const name of await readdir(chunks)) {
+    if (!name.endsWith('.js')) continue;
+    const bytes = await readFile(join(chunks, name));
+    if (bytes.includes(JSON.stringify(version)) && bytes.includes(JSON.stringify(sourceSha))) return;
+  }
+  fail('Web bundle is missing the stable release identity');
 }
 
 export async function verifyWebDeployment({

@@ -86,38 +86,47 @@ test('retired nightly channel is rejected without aliases', () => {
 });
 
 test('next release records cannot become GitHub latest; identities include reserved next releases', () => {
-  const stable = { tag_name: 'v0.1.1', target_commitish: previousSha, published_at: '2026-01-01', draft: false, prerelease: false };
-  const next = { tag_name: 'v0.1.2-rc.3', target_commitish: sha, published_at: '2026-01-02', draft: false, prerelease: true };
+  const stable = { tag_name: 'v0.3.1', target_commitish: previousSha, published_at: '2026-01-01', draft: false, prerelease: false };
+  const next = { tag_name: 'v0.3.2-rc.3', target_commitish: sha, published_at: '2026-01-02', draft: false, prerelease: true };
   const rolling = { tag_name: pagesChannelTag('next'), published_at: '2026-01-03', prerelease: true };
   assert.equal(latestPublished([stable, next, rolling]).tag_name, stable.tag_name);
   assert.equal(latestPublished([stable, next, rolling], 'next').tag_name, next.tag_name);
-  assert.equal(assignReleaseVersion({ releases: [stable, next], previous: delivered(), sha: 'c'.repeat(40) }).version, 'v0.1.2-rc.4');
+  assert.equal(assignReleaseVersion({ releases: [stable, next], previous: delivered('v0.3.1'), sha: 'c'.repeat(40) }).version, 'v0.3.2-rc.4');
+});
+
+test('new candidates start on the approved line and stay above every shipped final', () => {
+  const previous = delivered('v0.1.249-rc.22', sha);
+  previous.channel = 'latest';
+  const releases = [{ tag_name: 'v0.2.17', draft: false }];
+  assert.equal(assignReleaseVersion({ releases, previous, sha }).version, 'v0.3.0-rc.1');
+  assert.equal(assignReleaseVersion({ releases, previous, sha, occupiedVersions: ['v0.4.7'] }).version, 'v0.4.8-rc.1');
+  assert.throws(() => assignReleaseVersion({ releases, previous, sha, requestedVersion: 'v0.1.249-rc.23' }), /version line/);
 });
 
 test('rc versions sort numerically, below their final, and drafts reserve rc counters', () => {
   const release = (tag_name, target_commitish = previousSha, draft = false) => ({ tag_name, target_commitish, draft });
-  const releases = ['v0.1.184-rc.9', 'v0.1.184', 'v0.1.184-rc.10', 'v0.1.184-rc.2'].map(v => release(v));
+  const releases = ['v0.3.184-rc.9', 'v0.3.184', 'v0.3.184-rc.10', 'v0.3.184-rc.2'].map(v => release(v));
   assert.deepEqual(versionedReleases(releases).map(r => r.tag_name),
-    ['v0.1.184', 'v0.1.184-rc.10', 'v0.1.184-rc.9', 'v0.1.184-rc.2']);
-  assert.ok(compareVersions('v0.1.184-rc.10', 'v0.1.184-rc.9') > 0);
-  assert.ok(compareVersions('v0.1.184-rc.10', 'v0.1.184') < 0);
-  const previous = delivered('v0.1.183');
-  assert.equal(assignReleaseVersion({ releases: [], previous, sha }).version, 'v0.1.184-rc.1');
-  const reserved = [release('v0.1.184-rc.9'), release('v0.1.184-rc.10', previousSha, true)];
-  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha }).version, 'v0.1.184-rc.11');
-  reserved.push(release('v0.1.184-rc.11', sha, true));
+    ['v0.3.184', 'v0.3.184-rc.10', 'v0.3.184-rc.9', 'v0.3.184-rc.2']);
+  assert.ok(compareVersions('v0.3.184-rc.10', 'v0.3.184-rc.9') > 0);
+  assert.ok(compareVersions('v0.3.184-rc.10', 'v0.3.184') < 0);
+  const previous = delivered('v0.3.183');
+  assert.equal(assignReleaseVersion({ releases: [], previous, sha }).version, 'v0.3.184-rc.1');
+  const reserved = [release('v0.3.184-rc.9'), release('v0.3.184-rc.10', previousSha, true)];
+  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha }).version, 'v0.3.184-rc.11');
+  reserved.push(release('v0.3.184-rc.11', sha, true));
   assert.equal(assignReleaseVersion({ releases: reserved, previous, sha }).reason, 'resume-draft');
-  assert.deepEqual(assignReleaseVersion({ releases: reserved, previous, sha, occupiedVersions: ['v0.1.184-rc.11'] }),
-    { version: 'v0.1.184-rc.11', reason: 'resume-draft' });
-  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha: 'c'.repeat(40), occupiedVersions: ['v0.1.184-rc.11'] }).version, 'v0.1.184-rc.12');
-  assert.deepEqual(staleDrafts(reserved, 'v0.1.184').map(r => r.tag_name), ['v0.1.184-rc.11', 'v0.1.184-rc.10']);
-  reserved.push(release('v0.1.184', previousSha, true));
-  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha }).version, 'v0.1.185-rc.1');
-  const next = nextRecord();
+  assert.deepEqual(assignReleaseVersion({ releases: reserved, previous, sha, occupiedVersions: ['v0.3.184-rc.11'] }),
+    { version: 'v0.3.184-rc.11', reason: 'resume-draft' });
+  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha: 'c'.repeat(40), occupiedVersions: ['v0.3.184-rc.11'] }).version, 'v0.3.184-rc.12');
+  assert.deepEqual(staleDrafts(reserved, 'v0.3.184').map(r => r.tag_name), ['v0.3.184-rc.11', 'v0.3.184-rc.10']);
+  reserved.push(release('v0.3.184', previousSha, true));
+  assert.equal(assignReleaseVersion({ releases: reserved, previous, sha }).version, 'v0.3.185-rc.1');
+  const next = { ...nextRecord(), version: 'v0.3.2-rc.3' };
   assert.equal(assignReleaseVersion({ releases: [], previous: next, sha }).reason, 'already-published');
-  assert.equal(assignReleaseVersion({ releases: [], previous: next, sha: previousSha }).version, 'v0.1.2-rc.4');
-  assert.throws(() => assignReleaseVersion({ releases: [], previous, sha, requestedVersion: 'v0.1.184' }), /requires an rc/);
-  assert.throws(() => assignReleaseVersion({ releases: [], previous, sha, requestedVersion: 'v0.1.184-rc10' }), /requires an rc/);
+  assert.equal(assignReleaseVersion({ releases: [], previous: next, sha: previousSha }).version, 'v0.3.2-rc.4');
+  assert.throws(() => assignReleaseVersion({ releases: [], previous, sha, requestedVersion: 'v0.3.184' }), /requires an rc/);
+  assert.throws(() => assignReleaseVersion({ releases: [], previous, sha, requestedVersion: 'v0.3.184-rc10' }), /requires an rc/);
 });
 
 // A stub for npm and gh that records each call; gh answers the local hand-off.
@@ -368,11 +377,11 @@ test('durable helper channels retain separately stamped rc and final archives', 
 }));
 
 test('a next at the promoted SHA gets a fresh prerelease identity and cannot demote latest', () => {
-  const previous = delivered('v0.1.2', sha);
-  previous.channel = 'latest'; previous.promotedFrom = 'v0.1.2-rc.3';
+  const previous = delivered('v0.3.0', sha);
+  previous.channel = 'latest'; previous.promotedFrom = 'v0.3.0-rc.3';
   const releases = [{ tag_name: previous.version, target_commitish: sha, draft: false, prerelease: false }];
   const { version } = assignReleaseVersion({ releases, previous, sha });
-  assert.equal(version, 'v0.1.3-rc.1');
+  assert.equal(version, 'v0.3.1-rc.1');
   const next = initializeRelease({ version, sourceSha: sha, previous, channel: 'next', selectedComponents: ['server'] });
   assert.equal(next.state, 'planned');
   assert.equal(next.version, version);
@@ -708,7 +717,7 @@ appendFileSync(process.env.STUB_CALLS, JSON.stringify({ args, debugId: map.debug
   chmodSync(sentry, 0o755);
   const targets = join(directory, 'targets.json');
   writeFileSync(targets, JSON.stringify({ targets: [{ platform: 'android', runtimeVersion: '1' }, { platform: 'ios', runtimeVersion: '2' }] }));
-  const publish = (version, channel) => execFileSync(process.execPath, ['scripts/ota-release.mjs', 'publish',
+  const publish = (version, channel, operation = 'publish') => execFileSync(process.execPath, ['scripts/ota-release.mjs', operation,
     '--sha', sha, '--release-version', version, '--channel', channel, '--targets', targets,
     '--output', join(directory, `${channel}-facts.json`)], { cwd: 'apps/mobile', encoding: 'utf8',
     env: { ...process.env, TMPDIR: directory, EAS_CLI_PATH: eas, STUB_STATE: store, STUB_CALLS: calls,
@@ -729,6 +738,14 @@ appendFileSync(process.env.STUB_CALLS, JSON.stringify({ args, debugId: map.debug
   publish('v0.1.2-rc.3', 'next');
   assert.equal(updates().length, 2);
   assert.equal(uploads().length, 2);
+  publish('v0.1.2', 'production', 'stage');
+  assert.deepEqual(updates().slice(2).map(call => call.version), ['v0.1.2', 'v0.1.2']);
+  assert.deepEqual(JSON.parse(readFileSync(store, 'utf8')).channels, state.channels);
+  publish('v0.1.2', 'production', 'stage');
+  assert.equal(updates().length, 4);
+  const staged = JSON.parse(readFileSync(join(directory, 'production-facts.json')));
+  assert.deepEqual(staged.map(({ platform, group }) => [platform, group]),
+    [['android', 'release-v0.1.2-android'], ['ios', 'release-v0.1.2-ios']]);
 }));
 
 

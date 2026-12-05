@@ -46,7 +46,8 @@ import { clearMobileSurfaceStorage, surfaceAddress } from '@/buzz/surface-storag
 import { saveStoredPushLevel, watchStoredPushLevel } from '@/push/push-level-storage';
 import { subscribeOwnIdentityChange } from '@/buzz/identity-live';
 import { reconcilePresentedNotificationBadge } from '@/push/presented-notifications';
-import { loadAppConfig } from '@/sync/appConfig';
+import { useFocusEffect } from '@react-navigation/native';
+import { useSettingsVersion } from '@/hooks/useSettingsVersion';
 import {
   createManualUpdateState,
   isManualUpdateBusy,
@@ -139,8 +140,10 @@ export function useYouSettings({
     else if (githubReconnect === 'failed') setNotice('Could not reconnect GitHub. Try again.');
   }, [githubReconnect, githubConnectionError]);
 
+  const { version, desktopCandidate, confirmPromotion } = useSettingsVersion();
+
   // The profile is read for the current Workspace, again after a switch.
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (settingsWorkspaceId === undefined) return;
     let cancelled = false;
     void (async () => {
@@ -155,12 +158,13 @@ export function useYouSettings({
         if (preferred && !cancelled) setProfileName(preferred);
         setRelay(await getEffectiveRelayUrl());
         const [settings, enabled, registration, permission] = await Promise.all([
-          readIdentitySettings(settingsWorkspaceId ?? undefined),
+          readIdentitySettings(settingsWorkspaceId ?? undefined, desktopCandidate),
           getBuzzPushEnabled(next.publicKey),
           getBuzzPushRegistrationState(next.publicKey),
           getPushPermissionInfo(),
         ]);
         if (cancelled) return;
+        confirmPromotion(settings.desktopPromotionSha);
         setPushEnabledState(enabled);
         setPushRegistration(registration);
         setPushPermission(permission);
@@ -172,7 +176,7 @@ export function useYouSettings({
     return () => {
       cancelled = true;
     };
-  }, [settingsWorkspaceId]);
+  }, [settingsWorkspaceId, desktopCandidate, confirmPromotion]));
 
   useEffect(() => {
     // A change on another device reaches this page through the server's identity subscription.
@@ -375,8 +379,6 @@ export function useYouSettings({
       updateRunning.current = false;
     }
   }, []);
-  const release = loadAppConfig();
-
   const applyPushResult = async (current: Identity, result: BuzzPushRegistrationResult) => {
     setPushRegistration({ ...result, updatedAt: Date.now() });
     setPushEnabledState(await getBuzzPushEnabled(current.publicKey));
@@ -487,7 +489,7 @@ export function useYouSettings({
       message: manualUpdateMessage(manualUpdate),
       label: manualUpdateButtonLabel(manualUpdate),
       check: () => void checkForUpdate(),
-      version: `${release.releaseVersion ?? release.appVersion ?? 'development'}${release.releaseSha ? ` · ${release.releaseSha.slice(0, 12)}` : ''}`,
+      version,
     },
   };
 }

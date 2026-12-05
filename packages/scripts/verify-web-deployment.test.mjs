@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { verifyWebDeployment, WEB_APP_ORIGIN } from './verify-web-deployment.mjs';
+import { verifyWebDeployment, verifyWebExportIdentity, WEB_APP_ORIGIN } from './verify-web-deployment.mjs';
 import { syncStoneCss } from './generate-stone-css.mjs';
 
 function expectedRelease() {
@@ -36,6 +36,19 @@ test('proves the canonical deployment marker and Expo root', async () => {
   } finally {
     fs.rmSync(fixture.directory, { recursive: true, force: true });
   }
+});
+
+test('rejects a cached candidate bundle at the stable source commit', async t => {
+  const { directory, file } = expectedRelease();
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const { version, sourceSha } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const chunks = path.join(directory, '_expo/static/js/web');
+  fs.mkdirSync(chunks, { recursive: true });
+  const bundle = path.join(chunks, 'index.js');
+  fs.writeFileSync(bundle, JSON.stringify({ releaseVersion: version + '-rc.1', sourceSha }));
+  await assert.rejects(verifyWebExportIdentity(directory, version, sourceSha), /missing the stable release identity/);
+  fs.writeFileSync(bundle, JSON.stringify({ releaseVersion: version, sourceSha }));
+  await verifyWebExportIdentity(directory, version, sourceSha);
 });
 
 test('refuses alternate origins and stale deployments', async () => {

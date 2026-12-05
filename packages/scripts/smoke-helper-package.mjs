@@ -1,10 +1,33 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT_README = resolve(dirname(fileURLToPath(import.meta.url)), '../../README.md');
+
+export function repackHelperPackage(tarball, candidate, stable, directory) {
+  const staging = mkdtempSync(join(directory, 'npm-repack-'));
+  const output = join(directory, `usebeeline-${stable}.tgz`);
+  execFileSync('tar', ['-xzf', tarball, '-C', staging]);
+  const path = join(staging, 'package/package.json');
+  const original = readFileSync(path, 'utf8');
+  const metadata = JSON.parse(original);
+  if (metadata.name !== 'usebeeline' || metadata.version !== candidate) {
+    throw new Error('Candidate npm tarball has the wrong identity');
+  }
+  const updated = original.replace(/("version"\s*:\s*)"([^"]+)"/g, (field, prefix, value) =>
+    value === candidate ? prefix + JSON.stringify(stable) : field);
+  const expected = { ...metadata, version: stable };
+  if (JSON.stringify(JSON.parse(updated)) !== JSON.stringify(expected)) {
+    throw new Error('Cannot isolate the npm version field');
+  }
+  writeFileSync(path, updated);
+  // Produce the same integrity hash when resuming an interrupted publish.
+  execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',
+    '-czf', output, '-C', staging, 'package']);
+  return output;
+}
 
 export function smokeHelperPackage(tarball, version, { readme = ROOT_README } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'helper-package-smoke-'));

@@ -140,6 +140,25 @@ describe('SOCKET-OPS-1 phone request/reply', () => {
     });
   }
 
+  it('reads a desktop candidate promotion through the live socket', async () => {
+    const candidate = 'v0.3.0-rc.1';
+    const receipt = { promotedFrom: candidate, version: 'v0.3.0', sourceSha: 'a'.repeat(40) };
+    const download = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(receipt));
+    const socket = await open();
+    const read = (candidate: string) => request(socket, 'readIdentitySettings', { desktopCandidate: candidate });
+    expect((await read('../latest')).ok).toBe(true);
+    expect(download).not.toHaveBeenCalled();
+    const unpublished = await read(candidate);
+    expect(unpublished.ok).toBe(true);
+    expect(unpublished).not.toHaveProperty('result.desktopPromotionSha');
+    expect(await read(candidate)).toMatchObject({ ok: true, result: { desktopPromotionSha: receipt.sourceSha } });
+    expect(download.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(
+      'https://usebeeline.app/dl/promotions/v0.3.0-rc.1.json',
+    ));
+  });
+
   it('refuses phone-only HTTP writes while socket writes still commit', async () => {
     const execute = vi.spyOn(phone, 'execute');
     const markRead = vi.spyOn(phone, 'markRead');

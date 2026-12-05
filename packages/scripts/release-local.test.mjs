@@ -78,11 +78,11 @@ test('OTA branch inventory paginates so orphaned high rc numbers are reserved', 
   const offsets = [];
   const versions = await readOtaVersions({ EXPO_TOKEN: 'fixture' }, async (_url, options) => {
     const offset = Number(JSON.parse(options.body).query.match(/offset:(\d+)/)[1]); offsets.push(offset);
-    return Response.json({ data: { app: { byId: { updateBranches: offset === 0 ? Array.from({ length: 100 }, (_, i) => ({ name: `release-v0.1.2-rc.${i + 1}` })) : [{ name: 'release-v0.1.2-rc.110' }] } } } });
+    return Response.json({ data: { app: { byId: { updateBranches: offset === 0 ? Array.from({ length: 100 }, (_, i) => ({ name: `release-v0.3.2-rc.${i + 1}` })) : [{ name: 'release-v0.3.2-rc.110' }] } } } });
   });
   assert.deepEqual(offsets, [0, 100]);
-  assert.equal(assignReleaseVersion({ releases: [], previous: { version: 'v0.1.1' }, sha, occupiedVersions: versions }).version, 'v0.1.2-rc.111');
-  assert.equal(assignReleaseVersion({ releases: [], previous: { version: 'v0.1.1' }, sha, occupiedVersions: ['v0.1.2'] }).version, 'v0.1.3-rc.1');
+  assert.equal(assignReleaseVersion({ releases: [], previous: { version: 'v0.3.1' }, sha, occupiedVersions: versions }).version, 'v0.3.2-rc.111');
+  assert.equal(assignReleaseVersion({ releases: [], previous: { version: 'v0.3.1' }, sha, occupiedVersions: ['v0.3.2'] }).version, 'v0.3.3-rc.1');
 });
 test('local preflight requires user GitHub authority instead of App credentials', async () => {
   const missing = missingReleaseCredentials({ channel: 'next' }, {});
@@ -658,7 +658,7 @@ test('git tags discover actual published records without treating tags as succes
   });
   assert.deepEqual(called, ['v0.1.209-rc.1', 'v0.1.208', 'v0.1.207', 'v0.2.10']);
   assert.equal(latestPublished(releases, 'next'), current);
-  assert.equal(assignReleaseVersion({ releases, previous: { version: current.tag_name, sourceSha: oldSha }, sha }).version, 'v0.1.209-rc.2');
+  assert.equal(assignReleaseVersion({ releases, previous: { version: current.tag_name, sourceSha: oldSha }, sha }).version, 'v0.3.0-rc.1');
   assert.throws(() => recoverTaggedReleases(['v0.1.208'], () => null), /no published release/);
   assert.throws(() => recoverTaggedReleases(['v0.1.208'], () => { throw new Error('HTTP 403'); }), /HTTP 403/);
   assert.throws(() => recoverTaggedReleases(['v0.1.208'], () => olderLine), /another identity/);
@@ -688,12 +688,12 @@ else throw new Error('Unexpected GitHub call');
     const args = ['packages/scripts/release-record.mjs', 'identity', '--repository', 'owner/repo', '--channel', 'next', '--sha', sha, '--previous', previousPath];
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BEELINE_LOCAL_RELEASE: 'true' };
     const output = execFileSync(process.execPath, args, { cwd: repository, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.match(output, /version=v0\.1\.209-rc\.1/);
+    assert.match(output, /version=v0\.3\.0-rc\.1/);
     assert.match(output, /has_release=false/);
     assert.deepEqual(JSON.parse(readFileSync(previousPath, 'utf8')), previous);
     // Hosted identity retains its original one-page behavior.
     const hosted = execFileSync(process.execPath, args, { cwd: repository, env: { ...env, BEELINE_LOCAL_RELEASE: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.match(hosted, /version=v0\.0\.1-rc\.1/);
+    assert.match(hosted, /version=v0\.3\.0-rc\.1/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 test('dry initialize runs the committed identity and plan without creating a release', async () => {

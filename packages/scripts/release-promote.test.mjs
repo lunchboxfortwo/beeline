@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promote } from './release-promote.mjs';
 import { assignReleaseVersion } from './release-record.mjs';
 
-const version = 'v0.1.245-rc.10';
+const version = 'v0.3.0-rc.1';
+const stableVersion = 'v0.3.0';
 const sourceSha = 'a'.repeat(40);
 const source = `release-${version}`;
-const target = `release-promoted-${version}`;
 const old = 'release-v0.1.244';
 const desktopVersion = '0.2.11';
 const pages = { id: 'a1-b2', sourceSha, branch: `next-${version}`, manifest: { '/index.html': 'prepared-hash' }, files: { _headers: 'prepared headers' } };
@@ -18,6 +19,7 @@ const website = { webDeployment: 'sample', sourceSha, version, pages, easProject
 const delivered = {
   channel: 'next', state: 'delivered', version, sourceSha, staged: website,
   components: {
+    server: { version, sourceSha, imageRef: 'registry.fly.io/beeline-server:candidate' },
     helper: { version, sourceSha },
     'mobile-ota': { version, sourceSha, otaBranch: source, otaTargets: ['ios@41', 'android@53'] },
     desktop: { version, sourceSha, desktopVersion },
@@ -29,83 +31,75 @@ test('promotion refuses a missing or mismatched staged candidate before calling 
   for (const staged of [undefined, { ...website, sourceSha: 'b'.repeat(40) }]) {
     await assert.rejects(promote('/unused', delivered, staged, {}, {}, {}, unexpected, unexpected, unexpected), /Publish a complete next candidate/);
   }
-  assert.equal(assignReleaseVersion({ releases: [], previous: { ...delivered, channel: 'latest' }, sha: sourceSha }).version, 'v0.1.246-rc.1');
+  await assert.rejects(promote('/unused', { ...delivered, version: 'v0.1.249-rc.22' }, website, {}, {}, {},
+    unexpected, unexpected, unexpected), /v0.3.0 line or later/);
+  const carried = { ...delivered, components: { ...delivered.components,
+    'mobile-ota': { ...delivered.components['mobile-ota'], sourceSha: 'b'.repeat(40) } } };
+  await assert.rejects(promote('/unused', carried, website, {}, {}, {}, unexpected, unexpected, unexpected), /OTA.*candidate commit/);
+  assert.equal(assignReleaseVersion({ releases: [], previous: { ...delivered, channel: 'latest' }, sha: sourceSha }).version, 'v0.3.1-rc.1');
 });
 
-test('promotion reuses published bytes and resumes after a partial OTA republish', async t => {
+test('promotion publishes a stable release from the tested candidate and retries a partial staging failure', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'release-promotion-fixture-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const dispatch = { auditMessageId: 'owner-audit' };
   const previous = { version: 'v0.1.244', components: { 'mobile-ota': { otaBranch: old } } };
-  const env = { GITHUB_REPOSITORY: 'owner/repo', CLOUDFLARE_PAGES_TOKEN: 'fixture', CLOUDFLARE_R2_TOKEN: 'fixture',
-    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), EXPO_TOKEN: 'fixture', EAS_CLI_PATH: 'fixture' };
-  const writes = [], republished = [];
-  let branchExists = false, production = old, failAndroid = true;
-  const channel = branch => ({ branchMapping: { data: [{ branchId: 'b', branchMappingLogic: 'true' }] }, updateBranches: [{ id: 'b', name: branch }] });
-  const original = ['ios', 'android'].map((platform, i) => {
-    const runtimeVersion = ['41', '53'][i];
-    return { group: platform + '-source-group', platform, runtimeVersion, message: `release ${sourceSha.slice(0, 12)} ${platform}@${runtimeVersion}` };
-  });
+  const env = { CLOUDFLARE_PAGES_TOKEN: 'fixture', CLOUDFLARE_R2_TOKEN: 'fixture', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32) };
+  const writes = [], updatedMachines = new Set();
+  let target, record;
+  const groups = new Map();
+  let productionBranch = old;
+  const prepare = async (_directory, candidate, stable, _put, branch) => {
+    assert.equal(candidate, delivered);
+    assert.equal(stable, stableVersion);
+    target = branch;
+    // EAS keeps the first group staged for a target at the same SHA.
+    if (!groups.has(branch)) groups.set(branch, groups.size ? stable : candidate.version);
+    if (groups.get(branch) !== stable) throw new Error('Staged phone bundle has the RC label');
+    return { helpers: { bundles: {} }, files: ['Beeline-universal.dmg'], tarball: 'stable.tgz', webDeployment: 'stable-web' };
+  };
   const run = (tool, args) => {
-    // eas-cli needs a repository root or its git warning corrupts --json output.
-    if (tool === 'git') {
-      assert.deepEqual(args.slice(0, 2), ['init', '--quiet']);
-    } else if (tool === 'npm') {
-      assert.deepEqual(args, ['dist-tag', 'add', `usebeeline@${version.slice(1)}`, 'latest']);
-      writes.push('npm tag');
+    if (tool === 'git') assert.equal(args[0], 'init');
+    else if (tool === 'npm') {
+      assert.deepEqual(args, ['publish', 'stable.tgz', '--ignore-scripts', '--no-provenance', '--tag', 'latest']);
+      writes.push('npm latest');
+    } else if (tool === 'flyctl') {
+      if (args[1] === 'list') return JSON.stringify([{ id: 'a', state: 'started' }, { id: 'b', state: 'started' }]);
+      assert.ok(args.includes('BEELINE_RELEASE_VERSION=' + stableVersion));
+      assert.deepEqual(args.slice(0, 2), ['machine', 'update']);
+      updatedMachines.add(args[2]);
+      writes.push('server');
     } else {
       assert.equal(tool, 'gh');
-      assert.equal(args[0], 'release');
-      if (args[1] === 'upload') {
-        assert.equal(args[2], version);
-        const record = JSON.parse(readFileSync(args[3], 'utf8'));
-        assert.equal(record.channel, 'latest');
+      assert.equal(args[2], stableVersion);
+      if (args[1] === 'create') assert.equal(args[args.indexOf('--target') + 1], sourceSha);
+      if (args[1] === 'upload' && args[3].endsWith('/release.json')) {
+        record = JSON.parse(readFileSync(args[3], 'utf8'));
+        assert.equal(record.version, stableVersion);
         assert.equal(record.sourceSha, sourceSha);
+        assert.equal(record.promotedFrom, version);
         assert.equal(record.components['mobile-ota'].previousOtaBranch, old);
         assert.equal(record.components['mobile-ota'].otaBranch, target);
-        writes.push('promotion record');
-      } else {
-        assert.deepEqual(args.slice(1, 5), ['edit', version, '--prerelease=false', '--latest']);
-        writes.push('GitHub latest');
       }
+      writes.push('GitHub ' + args[1]);
     }
     return '';
   };
-  const eas = (args, options) => {
-    assert.equal(options.env.EAS_NO_VCS, '1');
-    assert.deepEqual(JSON.parse(readFileSync(join(options.cwd, 'app.json'), 'utf8')), { expo: easProject });
-    switch (args[0]) {
-      case 'channel:view': return channel(args[1] === 'next' ? source : production);
-      case 'update:list': return args[2] === source ? original : branchExists ? republished : null;
-      case 'branch:create':
-        assert.equal(args[1], target);
-        branchExists = true;
-        writes.push('OTA branch');
-        return {};
-      case 'update:republish': {
-        assert.equal(args[4], target);
-        const group = original.find(row => row.group === args[2]);
-        assert.equal(args[6], group.platform);
-        if (group.platform === 'android' && failAndroid) throw new Error('temporary Expo failure');
-        republished.push({ ...group, group: 'republished-' + group.group, message: args[8] });
-        writes.push(group.platform);
-        return {};
-      }
-      case 'channel:edit':
-        assert.deepEqual(args.slice(1, 4), ['production', '--branch', target]);
-        production = target;
-        writes.push('production OTA');
-        return {};
-      case 'deploy:alias':
-        assert.deepEqual(args.slice(1, 4), ['--prod', '--id', 'sample']);
-        writes.push('EAS alias');
-        return {};
-      default: assert.fail(`Unexpected EAS command ${args.join(' ')}`);
+  const eas = args => {
+    if (args[0] === 'channel:view') return { branchMapping: { data: [{ branchId: 'b', branchMappingLogic: 'true' }] },
+      updateBranches: [{ id: 'b', name: productionBranch }] };
+    if (args[0] === 'channel:edit') {
+      assert.equal(args[3], target);
+      assert.equal(groups.get(target), stableVersion);
+      productionBranch = target;
     }
+    else assert.deepEqual(args.slice(0, 4), ['deploy:alias', '--prod', '--id', 'stable-web']);
+    writes.push(args[0]);
   };
   const cloudflare = (result) => Response.json({ success: true, result });
   const fetchImpl = async (url, options) => {
     const path = new URL(url).pathname;
+    if (path === '/version') return Response.json({ version: updatedMachines.has(options.headers['fly-force-instance-id']) ? stableVersion : version, sourceSha });
     if (path.endsWith('/deployments') && options.method === 'POST') {
       assert.equal(options.body.get('branch'), 'main');
       assert.equal(options.body.get('manifest'), JSON.stringify(pages.manifest));
@@ -117,19 +111,63 @@ test('promotion reuses published bytes and resumes after a partial OTA republish
     if (options.method === 'PUT' && path.endsWith('/objects/latest-release.json')) {
       const chunks = [];
       for await (const chunk of options.body) chunks.push(chunk);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { version, sourceSha });
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { version: stableVersion, sourceSha });
       writes.push('download pointer');
+      return cloudflare({});
+    }
+    if (options.method === 'PUT' && path.endsWith('/objects/dl/promotions/' + version + '.json')) {
+      const chunks = [];
+      for await (const chunk of options.body) chunks.push(chunk);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { promotedFrom: version, version: stableVersion, sourceSha });
+      writes.push('desktop promotion');
       return cloudflare({});
     }
     assert.fail(`Unexpected URL ${url}`);
   };
-  await assert.rejects(promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl), /temporary Expo failure/);
-  assert.equal(production, old);
-  assert.deepEqual(writes, ['OTA branch', 'ios']);
-  failAndroid = false;
-  const start = performance.now();
-  await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl);
-  t.diagnostic(`Promotion fixture wall time ${Math.round(performance.now() - start)} ms`);
-  assert.deepEqual(writes, ['OTA branch', 'ios', 'android', 'npm tag', 'production OTA', 'EAS alias',
-    'Pages manifest', 'download pointer', 'promotion record', 'GitHub latest']);
+  await assert.rejects(promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare), /Staged phone bundle has the RC label/);
+  assert.deepEqual(writes, []);
+  const rejected = target;
+  await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare);
+  assert.notEqual(target, rejected);
+  assert.equal(groups.get(rejected), version);
+  assert.equal(groups.get(target), stableVersion);
+  const expected = ['GitHub create', 'GitHub upload', 'GitHub upload', 'npm latest', 'channel:edit', 'deploy:alias', 'Pages manifest',
+    'server', 'server', 'download pointer', 'desktop promotion', 'GitHub edit'];
+  assert.deepEqual(writes, expected);
+  await promote(directory, delivered, website, record, dispatch, {}, run, eas, fetchImpl, prepare);
+  assert.deepEqual(writes, expected);
+  assert.equal(groups.size, 2);
+
+  // Resume a run that moved production and stopped before publishing GitHub Latest.
+  const alreadyServing = productionBranch;
+  await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare, { record });
+  assert.notEqual(productionBranch, alreadyServing);
+  assert.equal(record.components['mobile-ota'].previousOtaBranch, old);
+});
+
+test('workflow entry recognizes the stable record after promoting a legacy latest RC', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'completed-promotion-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const candidate = { id: 1, tag_name: version, published_at: '2026-01-01', prerelease: false,
+    assets: [{ name: 'release.json', id: 11 }] };
+  const stable = { id: 2, tag_name: stableVersion, published_at: '2026-01-02', prerelease: false,
+    assets: [{ name: 'release.json', id: 12 }] };
+  const replies = {
+    'repos/test/repo/releases?per_page=100': [stable, candidate],
+    'repos/test/repo/releases/latest': stable,
+    'repos/test/repo/releases/assets/11': delivered,
+    'repos/test/repo/releases/assets/12': { ...delivered, version: stableVersion, channel: 'latest', promotedFrom: version },
+  };
+  writeFileSync(join(directory, 'gh'), `#!${process.execPath}
+const response = JSON.parse(process.env.GH_REPLIES)[process.argv.at(-1)];
+if (process.argv[2] !== 'api' || !response) throw new Error('Unexpected GitHub command');
+console.log(JSON.stringify(response));
+`, { mode: 0o755 });
+  const dispatched = Object.fromEntries(['agentId', 'handle', 'place', 'humanCommandMessageId', 'auditMessageId'].map(key => [key, key]));
+  const output = execFileSync(process.execPath, ['packages/scripts/release-promote.mjs', 'promote', directory], {
+    encoding: 'utf8', env: { ...process.env, PATH: directory + ':' + process.env.PATH,
+      GITHUB_REPOSITORY: 'test/repo', GH_REPLIES: JSON.stringify(replies), GITHUB_REF: 'refs/heads/main',
+      SELECTION: 'auto', STORE_TRACK: 'none', DISPATCHED_BY: JSON.stringify(dispatched) },
+  });
+  assert.equal(output.trim(), stableVersion + ' is already latest');
 });

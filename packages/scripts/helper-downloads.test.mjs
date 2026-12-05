@@ -9,6 +9,7 @@ import { parse } from 'yaml';
 import worker, { serveDownloads } from '../../apps/infra/helper-downloads/worker.mjs';
 import { buildPagesSite } from './pages-site.mjs';
 import { publishPagesChannel, MAC_INPUT_FILES } from './pages-channel.mjs';
+import { stageStableHelpers } from './promotion-helper.mjs';
 import { verifyPagesUpdate } from './verify-pages-update.mjs';
 
 const yaml = async path => parse(await readFile(path, 'utf8'));
@@ -19,10 +20,11 @@ async function helperFixture(directory, version = 'v0.1.1', sha = 'a'.repeat(40)
   await mkdir(join(source, 'lib/beeline/codegraph/bin'), { recursive: true });
   await mkdir(join(source, 'bin'), { recursive: true });
   await writeFile(join(source, 'bin/beeline'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const cli = `console.log(${JSON.stringify(version)});\n`;
+  const recovery = "console.log('fixture bootstrap');\n";
+  const cli = "import { readFileSync } from 'node:fs';\nconsole.log(JSON.parse(readFileSync(new URL('./bundle.json', import.meta.url))).version);\n";
   for (const file of ['beeline-cli.mjs', 'recovery-cli.mjs', 'pi-mcp-adapter.mjs',
     'owned-model-provider.mjs', 'codegraph/bin/codegraph']) {
-    await writeFile(join(source, 'lib/beeline', file), cli);
+    await writeFile(join(source, 'lib/beeline', file), file === 'recovery-cli.mjs' ? recovery : cli);
   }
   await writeFile(join(source, 'lib/beeline/bundle.json'), JSON.stringify({ commit: sha, version }));
   const manifest = { schemaVersion: 1, version, sourceCommit: sha, bundles: {} }, files = [];
@@ -37,9 +39,9 @@ async function helperFixture(directory, version = 'v0.1.1', sha = 'a'.repeat(40)
     manifest.bundles[platform] = { file: name, sha256: digest, bytes: bytes.length, verified: true, commit: sha, version };
     files.push(name, `${name}.sha256`);
   }
-  const recoverySha = createHash('sha256').update(cli).digest('hex');
-  manifest.recovery = { file: 'beeline-bootstrap.mjs', sha256: recoverySha, bytes: Buffer.byteLength(cli) };
-  await writeFile(join(directory, 'beeline-bootstrap.mjs'), cli);
+  const recoverySha = createHash('sha256').update(recovery).digest('hex');
+  manifest.recovery = { file: 'beeline-bootstrap.mjs', sha256: recoverySha, bytes: Buffer.byteLength(recovery) };
+  await writeFile(join(directory, 'beeline-bootstrap.mjs'), recovery);
   await writeFile(join(directory, 'beeline-bootstrap.mjs.sha256'), `${recoverySha}  beeline-bootstrap.mjs\n`);
   for (const name of MAC_INPUT_FILES) await writeFile(join(directory, name), JSON.stringify({ platform: name }));
   await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
@@ -177,7 +179,7 @@ test('helper promote dry run publishes and reads both exact channels through the
         return Response.json({ success: true });
       }
       assert.equal(target.origin, 'https://downloads.usebeeline.app');
-      assert.ok(target.searchParams.has('channel_check'));
+      if (!target.pathname.startsWith('/dl/releases/')) assert.ok(target.searchParams.has('channel_check'));
       const bytes = objects.get(target.pathname.slice(1));
       return new Response(bytes, { status: bytes ? 200 : 404 });
     };
@@ -226,6 +228,28 @@ test('helper promote dry run publishes and reads both exact channels through the
     assert.deepEqual(Buffer.from(await (await worker.fetch(request('/dl/beeline-linux-x64.tar.gz'))).arrayBuffer()), bytes);
     objects.set(`${promoted.version}/Beeline-universal.dmg`, Buffer.from('already staged DMG'));
     assert.equal(await (await worker.fetch(new Request('https://downloads.usebeeline.app/latest/Beeline-universal.dmg'))).text(), 'already staged DMG');
+    const receipt = `dl/promotions/${promoted.version}.json`;
+    const identity = { version: 'v0.1.2', sourceSha: promoted.sourceCommit, promotedFrom: promoted.version };
+    objects.set(receipt, Buffer.from(JSON.stringify(identity)));
+    const result = await worker.fetch(request('/' + receipt));
+    assert.equal(result.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(await result.json(), identity);
+    const stable = 'v0.1.2';
+    objects.set('latest-release.json', Buffer.from(JSON.stringify({ version: stable })));
+    objects.set(`${stable}/Beeline-universal.dmg`, objects.get(`${promoted.version}/Beeline-universal.dmg`));
+    const carried = { ...promoted.bundles['darwin-arm64'] };
+    carried.carriedFrom = { commit: carried.commit, version: carried.version, sha256: carried.sha256, releases: 1 };
+    objects.set(`dl/releases/${promoted.version}/manifest.json`, Buffer.from(JSON.stringify({
+      ...promoted, bundles: { ...promoted.bundles, 'darwin-arm64': carried },
+    })));
+    const stableManifest = await stageStableHelpers(join(directory, 'stable'), promoted.version, stable,
+      promoted.sourceCommit, async (prefix, file, path) => objects.set(`${prefix}/${file}`, await readFile(path)),
+      async url => new Response(objects.get(new URL(url).pathname.slice(1))));
+    assert.equal(stableManifest.version, stable);
+    assert.deepEqual(stableManifest.bundles['darwin-arm64'].carriedFrom, carried.carriedFrom);
+    assert.deepEqual(await (await worker.fetch(request('/dl/manifest.json'))).json(), stableManifest);
+    assert.deepEqual(await (await worker.fetch(request('/dl/next/manifest.json'))).json(), promoted);
+    assert.equal(await (await worker.fetch(request('/latest/Beeline-universal.dmg'))).text(), 'already staged DMG');
     const workflow = await yaml('.github/workflows/unified-release.yml');
     const promote = workflow.jobs.helper.steps.find(step => step.uses === './.github/actions/daemon-leg' && step.with?.manifest_url);
     assert.equal(promote.with.phase, "${{ needs.helper_linux.outputs.shipped == 'true' && 'prove' || 'promote' }}");

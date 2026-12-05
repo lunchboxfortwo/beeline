@@ -18,6 +18,7 @@ export const PROMOTION_RECORD_ASSET = 'promotion.json';
 export const LEGACY_OTA_BRANCH = 'production';
 const COMPONENTS = ['server', 'helper', 'mobile-ota', 'mobile-native', 'desktop', 'website'];
 const VERSION = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?$/;
+export const RELEASE_FLOOR = 'v0.3.0';
 const SHA = /^[0-9a-f]{40}$/;
 
 function fail(message) {
@@ -38,6 +39,11 @@ export function compareVersions(left, right) {
   return Number(a[4]) - Number(b[4]);
 }
 
+export function highestReleaseVersion(versions) {
+  return versions.reduce((highest, version) =>
+    VERSION.test(version ?? '') && compareVersions(version, highest) > 0 ? version : highest, 'v0.0.0');
+}
+
 /** Final and rc releases, newest version first. Rolling channels are ignored. */
 export function versionedReleases(releases) {
   return releases
@@ -47,8 +53,8 @@ export function versionedReleases(releases) {
 
 /**
  * Published final and rc releases, most recently published first. Publication
- * order, not version order: the repository also holds an older v0.2.x line
- * from August that the current v0.1.x line must not be compared against.
+ * order identifies the delivered record. Version allocation separately considers
+ * every occupied tag so a later publication cannot move the release line back.
  */
 export function publishedReleases(releases, channel = 'latest') {
   return releases
@@ -93,27 +99,37 @@ export function assignReleaseVersion({ releases, previous, sha, requestedVersion
       fail(`${version} is a release of ${commitOf(existing) ?? 'another commit'}, not ${sha}`);
     return { version, reason: existing ? 'existing-identity' : reason };
   };
+  const highest = highestReleaseVersion([previous?.version, ...occupiedVersions,
+    ...versioned.filter(item => !item.draft).map(item => item.tag_name)]);
   if (requestedVersion) {
     if (!VERSION.exec(requestedVersion)?.[4]) fail(`next requires an rc release version: ${requestedVersion}`);
+    if (compareVersions(requestedVersion, `${RELEASE_FLOOR}-rc.1`) < 0 || compareVersions(requestedVersion, highest) < 0) {
+      fail(`requested candidate is below the current version line: ${requestedVersion}`);
+    }
     const existing = versioned.find(release => release.tag_name === requestedVersion);
     if (!existing || commitOf(existing) === sha) return reserve(requestedVersion, 'requested');
     if (!existing.draft) return reserve(requestedVersion, 'requested');
     console.error(`::warning::${requestedVersion} is an abandoned draft of another commit; assigning a fresh rc instead`);
   }
-  const floor = VERSION.exec(previous?.version ?? 'v0.0.0');
-  if (!floor) fail(`invalid previous release version: ${previous?.version}`);
-  let patch = Number(floor[3]) + (floor[4] && previous?.channel !== 'latest' ? 0 : 1);
+  if (previous && !VERSION.test(previous.version)) fail(`invalid previous release version: ${previous.version}`);
+  const floor = VERSION.exec(highest);
+  const promoted = previous?.version === highest && previous.channel === 'latest';
+  const patch = Number(floor[3]) + (floor[4] && !promoted ? 0 : 1);
   let base = `v${floor[1]}.${floor[2]}.${patch}`;
-  if (previous?.sourceSha === sha && previous.channel === 'next' && previous.version.startsWith(`${base}-rc.`))
+  if (compareVersions(base, RELEASE_FLOOR) < 0) base = RELEASE_FLOOR;
+  if (previous?.sourceSha === sha && previous.channel === 'next' && previous.version === highest && previous.version.startsWith(`${base}-rc.`))
     return { version: previous.version, reason: 'already-published' };
   // A final draft may already have published npm bytes. New source must use
   // the next free final identity; retrying its rc/promotion keeps the old one.
   const reserved = new Set([...versioned.map(release => release.tag_name), ...occupiedVersions]);
-  while (reserved.has(base)) base = `v${floor[1]}.${floor[2]}.${++patch}`;
+  while (reserved.has(base)) {
+    const [, major, minor, currentPatch] = VERSION.exec(base);
+    base = `v${major}.${minor}.${Number(currentPatch) + 1}`;
+  }
   const candidates = versioned.filter(release => release.tag_name.startsWith(`${base}-rc.`));
   const draft = candidates.find(release => release.draft && commitOf(release) === sha && compareVersions(release.tag_name, previous?.version ?? 'v0.0.0') > 0);
   if (draft) return { version: draft.tag_name, reason: 'resume-draft' };
-  const previousCounter = previous?.version.startsWith(`${base}-rc.`) ? Number(floor[4]) : 0;
+  const previousCounter = highest.startsWith(`${base}-rc.`) ? Number(floor[4]) : 0;
   const counter = Math.max(previousCounter, ...candidates.map(release => Number(VERSION.exec(release.tag_name)[4])),
     ...occupiedVersions.filter(version => version.startsWith(`${base}-rc.`)).map(version => Number(VERSION.exec(version)?.[4] ?? 0))) + 1;
   return { version: `${base}-rc.${counter}`, reason: 'next' };
@@ -290,7 +306,8 @@ function main(argv) {
     const sha = args.sha;
     if (previous) write(args.previous, previous);
     const { version, reason } = assignReleaseVersion({ releases, previous, sha, requestedVersion: args.requested ?? '', channel,
-      occupiedVersions: JSON.parse(process.env.BEELINE_LOCAL_OTA_VERSIONS || '[]') });
+      occupiedVersions: [...execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' }).trim().split('\n'),
+        ...JSON.parse(process.env.BEELINE_LOCAL_OTA_VERSIONS || '[]')] });
     const draft = versionedReleases(releases).find((release) => release.tag_name === version);
     console.error(`release identity ${version}@${sha}: ${reason}${previous ? ` (previous ${previous.version}${previous.migrated ? ', migrated' : ''})` : ''}`);
     process.stdout.write(`version=${version}\nrelease_sha=${sha}\nreason=${reason}\nhas_release=${draft ? 'true' : 'false'}\n`);

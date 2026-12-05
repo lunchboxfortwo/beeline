@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 // Phone OTA delivery by channel pointer (Expo's branch promotion pattern).
 //
-// Every release publishes one EAS branch, `release-<version>`, holding one
-// update per live store runtime. The `beta` channel points at that branch
-// first; promotion points the `production` channel at the SAME branch, so
-// production serves the exact bundles beta tested. Rollback points production
-// back at the previous release's branch.
+// Candidate and stable OTA branches each hold an update per recorded runtime.
+// Promotion stages the stable export before moving the production channel.
+// Rollback restores the previous production branch.
 //
 // Nothing here reads or writes a file that carries state between jobs or
 // runs. Every decision asks EAS itself: which updates the branch already has
@@ -276,31 +274,6 @@ function pointChannel(channel, branch, { dryRun } = {}) {
   return { channel, branch, previousBranch: current, changed: true };
 }
 
-export function republishOta({ version, sourceSha, components }, run) {
-  const list = branch => run(['update:list', '--branch', branch, '--limit', BRANCH_LOOKUP_LIMIT, '--json', '--non-interactive'],
-    { missing: /Could not find (?:a )?branch/i });
-  const ota = components['mobile-ota'];
-  const source = releaseBranchName(version);
-  if (ota.otaBranch !== source || !ota.otaTargets?.length) fail(`${version} has no published OTA targets`);
-  const targets = ota.otaTargets.map(key => {
-    const [platform, runtimeVersion] = key.split('@');
-    return { platform, runtimeVersion };
-  });
-  const updates = assertBranchCovers({ branch: source, targets, branchUpdates: branchState(list(source)), sha: sourceSha });
-  const branch = `release-promoted-${version}`;
-  const previousBranch = channelBranchName(run(['channel:view', 'production', '--json', '--non-interactive']));
-  const published = list(branch);
-  if (!published) run(['branch:create', branch, '--json', '--non-interactive']);
-  const present = new Map(branchState(published).map(update => [targetKey(update), update.message]));
-  for (const update of updates) {
-    const message = `${update.message} promoted from ${update.group}`;
-    if (present.get(targetKey(update)) === message) continue;
-    run(['update:republish', '--group', update.group, '--destination-branch', branch, '--platform', update.platform,
-      '--message', message, '--json', '--non-interactive']);
-  }
-  return { branch, previousBranch };
-}
-
 // Live store runtimes are read from Google Play and App Store Connect. The
 // previous release record supplies identities of store builds this pipeline
 // uploaded and the runtimes it last served (used only if a store is
@@ -434,6 +407,10 @@ function publish(options) {
   const updates = assertBranchCovers({ branch, targets, branchUpdates: after, sha: options.sha });
   console.log(`branch_targets=${updates.map((update) => `${targetKey(update)}:${update.group}`).join(',')}`);
   // Every live runtime is on the branch before any channel moves.
+  if (options.command === 'stage') {
+    writeJson(options.output, updates);
+    return;
+  }
   const pointer = pointChannel(channel, branch);
   const facts = {
     branch, channel, sourceSha: options.sha, targets,
@@ -483,6 +460,7 @@ function verifyBranch(options) {
   const targets = options.targets ? readJson(options.targets).targets : null;
   if (!branch || !Array.isArray(targets)) fail('verify-branch requires --branch and --targets');
   const updates = assertBranchCovers({ branch, targets, branchUpdates: listBranch(branch), sha: options.sha });
+  writeJson(options.output, updates);
   for (const update of updates) console.log(`${targetKey(update)} group=${update.group} message="${update.message}"`);
 }
 
@@ -494,6 +472,7 @@ export function main(argv = process.argv.slice(2)) {
   switch (options.command) {
     case 'targets':
       return targetsCommand(options);
+    case 'stage':
     case 'publish':
       return publish(options);
     case 'rollback':
@@ -504,7 +483,7 @@ export function main(argv = process.argv.slice(2)) {
       console.log(readChannelBranch(options.channel ?? 'production') ?? '');
       return undefined;
     default:
-      fail('Usage: ota-release.mjs <targets|publish|rollback|verify-branch|channel-branch> [options]');
+      fail('Usage: ota-release.mjs <targets|stage|publish|rollback|verify-branch|channel-branch> [options]');
   }
   return undefined;
 }

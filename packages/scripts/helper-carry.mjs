@@ -5,5 +5,6 @@ export function carryHelperPlatform(platform, bundle) {
     throw new Error(`${platform} carry count is unknown; rebuild the helper`);
   const releases = previous + 1;
   if (releases > 3) throw new Error(`${platform} carried for more than 3 releases; rebuild the helper`);
-  return { ...bundle, carriedFrom: { commit: bundle.commit, version: bundle.version, sha256: bundle.sha256, releases } };
+  const { repackedFrom: _originalArchive, ...current } = bundle;
+  return { ...current, carriedFrom: { commit: bundle.commit, version: bundle.version, sha256: bundle.sha256, releases } };
 }
