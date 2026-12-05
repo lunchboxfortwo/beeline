@@ -78,7 +78,7 @@ import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
+import { checkoutHasCornerPrepare, prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
 
 /** Results that did not reach an answer, so this turn's rule changes are sent again. */
@@ -632,7 +632,8 @@ export class PlaceSession {
             }
           : {}),
     };
-    this.sessionRules = new SessionRules(rulesContext, corner && repositoryBacked, brief);
+    const cornerPrepareScript = this.surface === 'code-corner' && await checkoutHasCornerPrepare(folder);
+    this.sessionRules = new SessionRules(rulesContext, cornerPrepareScript, brief);
     const session = this.sessionRules.initial;
     this.turnPrefix = session.turnPrefix;
     this.promptSectionIds = session.report.map(section => section.id);
@@ -786,10 +787,12 @@ export class PlaceSession {
           )
         : [];
     const delivery = this.turnPrefix ? client.promptDelivery(sessionId) : undefined;
+    const cornerPrepareScript = this.surface === 'code-corner' && await checkoutHasCornerPrepare(this.folder());
     signal.throwIfAborted();
     const rules = this.sessionRules?.forTurn(
       this.resources.context.restore?.brief,
       Boolean(this.turnPrefix) && (Boolean(delivery) || !client.supportsStructuredSystemPrompt),
+      cornerPrepareScript,
     );
     if (rules) this.turnPrefix = rules.turnPrefix;
     const prefix = delivery

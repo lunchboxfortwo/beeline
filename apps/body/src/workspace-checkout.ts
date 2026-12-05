@@ -220,6 +220,37 @@ async function materializeRoomCheckout(input: {
   );
 }
 
+function parseWorkspaceManifest(manifest: string) {
+  const { scripts = {}, packageManager } = JSON.parse(manifest) as {
+    scripts?: Record<string, unknown>;
+    packageManager?: string;
+  };
+  return { scripts, packageManager, cornerPrepareScript: scripts['corner:prepare'] };
+}
+
+/** Optional prompt hint from the local checkout, which may not exist yet. */
+export async function checkoutHasCornerPrepare(path: string): Promise<boolean> {
+  try {
+    // Read only an ordinary manifest inside the checkout and bound the prompt-time read.
+    const file = await open(
+      resolve(path, 'package.json'),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > 1024 * 1024) return false;
+      const manifest = Buffer.alloc(stat.size + 1);
+      const { bytesRead } = await file.read(manifest);
+      if (bytesRead !== stat.size) return false;
+      return Boolean(parseWorkspaceManifest(manifest.toString('utf8', 0, bytesRead)).cornerPrepareScript);
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Install the checkout's packages and run its build step in the same OS
  * sandbox as the agent's own commands. A repository's `corner:prepare` is its
@@ -238,12 +269,9 @@ async function readyCheckout(input: {
   const { path, config } = input;
   const manifest = await readFile(resolve(path, 'package.json'), 'utf8').catch(() => undefined);
   if (manifest === undefined) return undefined;
-  const { scripts = {}, packageManager } = JSON.parse(manifest) as {
-    scripts?: Record<string, unknown>;
-    packageManager?: string;
-  };
+  const { scripts, packageManager, cornerPrepareScript } = parseWorkspaceManifest(manifest);
   const steps: [string, ...string[]][] = [];
-  if (scripts['corner:prepare']) steps.push(['npm', 'run', 'corner:prepare']);
+  if (cornerPrepareScript) steps.push(['npm', 'run', 'corner:prepare']);
   else {
     if (existsSync(resolve(path, 'package-lock.json'))) steps.push(['npm', 'ci']);
     else if (existsSync(resolve(path, 'pnpm-lock.yaml'))) {
@@ -265,7 +293,7 @@ async function readyCheckout(input: {
     (await git(['rev-parse', '--git-path', 'beeline-prepared'])).stdout.trim(),
   );
   // A revised brief may touch other workspaces, so it is part of what was prepared.
-  const managed = input.gitCommonDir && scripts['corner:prepare'] === 'node packages/scripts/prepare-corner.mjs';
+  const managed = input.gitCommonDir && cornerPrepareScript === 'node packages/scripts/prepare-corner.mjs';
   const request = resolve(path, dependencyRequest);
   const requestedMobile = managed && await mobilePreparationRequested(request);
   const mobile = resolve(path, 'apps/mobile');

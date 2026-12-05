@@ -1,7 +1,6 @@
 import type { CornerBrief } from '@beeline/api-contract/daemon';
 import {
   assembleSessionPrompt,
-  cornerHasRepositoryWork,
   sessionSections,
   type AssembledSessionPrompt,
   type SessionPromptContext,
@@ -27,13 +26,12 @@ export class SessionRules {
   private delivered: ReadonlyMap<string, string>;
   readonly initial: AssembledSessionPrompt;
 
-  /** `cornerPrepare`: a repository-backed thread whose checkout defines corner:prepare. */
   constructor(
     private readonly context: BriefFreeContext,
-    private readonly cornerPrepare: boolean,
+    cornerPrepareScript: boolean,
     brief: CornerBrief | undefined,
   ) {
-    this.initial = assembleSessionPrompt(this.withBrief(brief));
+    this.initial = assembleSessionPrompt(this.withBrief(brief, cornerPrepareScript));
     this.delivered = hashes(this.initial);
   }
 
@@ -42,8 +40,8 @@ export class SessionRules {
    * holds them as its system prompt gets each changed section once, labeled as
    * replacing the earlier one.
    */
-  forTurn(brief: CornerBrief | undefined, prefixCarriesRules: boolean): RulesForTurn {
-    const context = this.withBrief(brief);
+  forTurn(brief: CornerBrief | undefined, prefixCarriesRules: boolean, cornerPrepareScript: boolean): RulesForTurn {
+    const context = this.withBrief(brief, cornerPrepareScript);
     const assembled = assembleSessionPrompt(context);
     const current = hashes(assembled);
     const commit = () => {
@@ -58,11 +56,11 @@ export class SessionRules {
     return { text: blocks.join('\n\n'), turnPrefix: assembled.turnPrefix, commit };
   }
 
-  private withBrief(brief: CornerBrief | undefined): SessionPromptContext {
+  private withBrief(brief: CornerBrief | undefined, cornerPrepareScript: boolean): SessionPromptContext {
     return {
       ...this.context,
       ...(brief ? { brief } : {}),
-      cornerPrepareScript: this.cornerPrepare && cornerHasRepositoryWork(brief),
+      cornerPrepareScript,
     };
   }
 }

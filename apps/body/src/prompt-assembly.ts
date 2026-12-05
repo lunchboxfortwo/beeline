@@ -95,12 +95,7 @@ export interface SessionPromptContext {
    * role the prompt is built from; whether to write code is the agent's call.
    */
   readonly reviewer?: boolean;
-  /**
-   * Whether this checkout's own package.json defines a `corner:prepare`
-   * script (`corner-prepare-script.ts`). Beeline's own checkout does; another
-   * repository does not, and a corner told to run it would fail on its first
-   * command. Undefined means no.
-   */
+  /** Include the prepare command only when the checkout's manifest defines it. */
   readonly cornerPrepareScript?: boolean;
 }
 
