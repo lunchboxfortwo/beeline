@@ -1,12 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { StackRouter } from '@react-navigation/routers';
 
-const early = vi.hoisted(() => ({ response: null as unknown, prefetch: vi.fn() }));
+const early = vi.hoisted(() => ({ response: null as unknown, prefetch: vi.fn(), platform: { OS: 'android' } }));
 vi.mock('expo-notifications', () => ({
   DEFAULT_ACTION_IDENTIFIER: 'expo.modules.notifications.actions.DEFAULT',
   getLastNotificationResponse: () => early.response,
 }));
-vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+vi.mock('react-native', () => ({ Platform: early.platform }));
 vi.mock('./push-room-prefetch', () => ({ prefetchPushRoom: early.prefetch }));
 import { prefetchLastPushedRoom } from './early-room-prefetch';
 import { firebasePushMessage } from '../../../server/src/firebase-push';
@@ -46,7 +46,16 @@ const wrappers = {
   } as never).data,
 };
 
-beforeEach(() => { resetInitialLandingForTests(); early.response = null; early.prefetch.mockClear(); });
+beforeEach(() => { resetInitialLandingForTests(); early.response = null; early.prefetch.mockClear(); early.platform.OS = 'android'; });
+
+it('prefetches an iOS cold tap from the APNs trigger before the root mounts', async () => {
+  early.platform.OS = 'ios';
+  early.response = { actionIdentifier: defaultAction, notification: { request: {
+    trigger: { type: 'push', payload: serverPush(messageId).data },
+  } } };
+  prefetchLastPushedRoom({ has: async () => false });
+  await vi.waitFor(() => expect(early.prefetch).toHaveBeenCalledExactlyOnceWith('delivery-' + messageId, 'room', messageId));
+});
 
 for (const [wrapper, wrap] of Object.entries(wrappers)) {
   for (const entry of ['cold', 'background', 'foreground'] as const) {
@@ -110,7 +119,7 @@ for (const [wrapper, wrap] of Object.entries(wrappers)) {
       expect(dispatch).not.toHaveBeenCalled();
       expect(clearLastResponse).not.toHaveBeenCalled();
       early.response = response;
-      prefetchLastPushedRoom();
+      prefetchLastPushedRoom(consumed);
       expect(early.prefetch).toHaveBeenCalledExactlyOnceWith('delivery-' + messageId, 'room', messageId);
       const stop = startNotificationResponseEntries({
         addResponseListener: (callback) => { listener = callback; return { remove: vi.fn() }; },

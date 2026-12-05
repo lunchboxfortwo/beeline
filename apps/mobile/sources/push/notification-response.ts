@@ -67,7 +67,7 @@ function parseConsumedResponseIds(raw: string | null): string[] {
   }
 }
 
-function getTappedNotificationTarget(response: TappedNotificationResponse): BuzzNotificationTarget | null {
+export function getTappedNotificationTarget(response: TappedNotificationResponse): BuzzNotificationTarget | null {
   const request = response.notification?.request;
   // Expo iOS exposes the top-level APNs fields on the trigger. It only copies
   // the APNs `body` dictionary into content.data.

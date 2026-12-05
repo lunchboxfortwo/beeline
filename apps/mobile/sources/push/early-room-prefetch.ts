@@ -1,22 +1,23 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { getBuzzNotificationTargetFromData } from '@/utils/notificationRouting';
 import { prefetchPushRoom } from './push-room-prefetch';
-import { getNotificationResponseId } from './notification-response';
+import { getNotificationResponseId, getTappedNotificationTarget, type ConsumedNotificationResponseStore } from './notification-response';
 
 /** Begin the cold push read as the JS bundle starts, before the root mounts. */
-export function prefetchLastPushedRoom(): void {
-  if (Platform.OS !== 'android') return;
+export function prefetchLastPushedRoom(consumed: Pick<ConsumedNotificationResponseStore, 'has'>): void {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
   try {
     const response = Notifications.getLastNotificationResponse();
     if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
     const responseId = getNotificationResponseId(response);
-    const target = getBuzzNotificationTargetFromData(response.notification.request.content.data);
+    const target = getTappedNotificationTarget(response);
     if (
       responseId && target?.target === 'message' && target.workspaceId &&
       target.roomId === target.channelId && !target.cornerId
     ) {
-      prefetchPushRoom(responseId, target.channelId, target.messageId);
+      const prefetch = () => prefetchPushRoom(responseId, target.channelId, target.messageId);
+      if (Platform.OS === 'android') prefetch();
+      else void consumed.has(responseId).then((handled) => { if (!handled) prefetch(); }).catch(() => undefined);
     }
   } catch {
     // Native response replay still runs from the root layout if the sync

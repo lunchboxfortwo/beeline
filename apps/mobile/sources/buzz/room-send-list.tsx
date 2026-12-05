@@ -116,6 +116,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   }), [followThreshold]);
   // A jump opens on the target's head, so its caption and byline show too.
   const initialIndex = initialRowId ? transcriptListIndex(rowIds.indexOf(store.key(initialRowId))) : -1;
+  // FlashList limits this batch to its estimated viewport. Request the whole
+  // viewport on the first pass to avoid measuring a few cells per layout.
+  const overrideProps = Platform.OS === 'android' && initialIndex >= 0
+    ? { ...props.overrideProps, initialDrawBatchSize: ids.length }
+    : props.overrideProps;
 
   return <ContainedList
     {...props}
@@ -133,6 +138,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     }}
     renderItem={render}
     initialScrollIndex={initialIndex >= 0 ? initialIndex : undefined}
+    overrideProps={overrideProps}
     maintainVisibleContentPosition={maintainVisibleContentPosition}
     onLoad={isEmpty ? undefined : props.onLoad}
     {...(Platform.OS !== 'web' && {
