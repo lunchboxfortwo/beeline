@@ -73,13 +73,14 @@ it('names a DM’s peer with its mark and presence, and keeps its actions', () =
   act(() => tree.unmount());
 });
 
-it('gives a thread header B', () => {
+it.each([false, true])('gives a thread header B (desktop=%s)', desktop => {
   const thread = { chatTag: '#beeline', title: 'Reconnect keeps place', state: 'review' as const, running: 0 };
   let tree: any;
-  act(() => { tree = create(<ChatSurfaceHeaderView {...base} isCorner thread={thread} threadCollapsed />); });
+  act(() => { tree = create(<ChatSurfaceHeaderView {...base} isCorner thread={thread} threadCollapsed desktop={desktop} />); });
   const bar = tree.root.findByType('ThreadBar');
   expect(bar.props.h).toBe(thread);
   expect(bar.props.collapsed).toBe(true);
+  expect(bar.props.desktop).toBe(desktop);
   expect(bar.props.openChat).toBe(bar.props.back);
   expect(byTestID(tree, 'chat-header')).toHaveLength(0);
   act(() => tree.unmount());

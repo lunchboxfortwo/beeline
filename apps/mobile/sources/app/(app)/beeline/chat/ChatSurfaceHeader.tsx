@@ -93,7 +93,7 @@ export const ChatSurfaceHeaderView = React.memo(function ChatSurfaceHeaderView({
 }: Props) {
   if (isCorner && thread) {
     return (
-      <ThreadBar h={thread} collapsed={threadCollapsed} expanded={threadExpanded} back={handleBack} openChat={handleBack}
+      <ThreadBar h={thread} collapsed={threadCollapsed} expanded={threadExpanded} desktop={desktop} back={handleBack} openChat={handleBack}
         expand={expandThread} openActions={openCornerActions} barRef={threadBarRef} onBarLayout={onThreadBarLayout} />
     );
   }
