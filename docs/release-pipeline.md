@@ -55,7 +55,9 @@ version. It runs the npm install smoke check, helper update proof, web
 deployment check, and OTA runtime coverage check before publishing the stable
 GitHub release. Promotion requires a tested OTA export at the candidate commit.
 It checks the version and SHA in the served Hermes bundle for every candidate and
-stable runtime, including groups reused on retry. Deliver a new candidate if its
+stable runtime. Each promotion attempt stages OTA on a fresh branch. A retry
+can replace a rejected group without writing to a branch phones already use.
+The stable record names the verified branch and the original rollback branch. Deliver a new candidate if its
 phone update was carried from another commit.
 
 Desktop Settings asks the server over the existing live socket for its embedded
@@ -989,8 +991,8 @@ stage-timing files.
 Each `next` release publishes to its own EAS branch, for example
 `release-v0.1.184-rc.3`, with groups for its recorded runtime targets. Latest
 promotion exports the same source with the stable version and publishes the
-recorded targets on `release-<stable version>`. It verifies runtime coverage
-before pointing `production` at that branch. The `next`
+recorded targets on `release-<stable version>-<attempt UUID>`. It verifies
+runtime coverage and the served bundle identities before pointing `production` at that branch. The `next`
 channel continues to serve the original groups.
 
 `Mobile OTA rollback recovery` points `production` back: to the branch before

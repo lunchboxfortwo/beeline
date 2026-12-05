@@ -45,7 +45,7 @@ export async function verifyPhoneUpdates(updates, directory, mobile, branch, ver
   }
 }
 
-export async function preparePromotion(directory, next, stable, put) {
+export async function preparePromotion(directory, next, stable, put, branch) {
   const source = join(directory, 'candidate');
   const mobile = join(source, 'apps/mobile');
   const env = { ...process.env, RELEASE_SHA: next.sourceSha, RELEASE_VERSION: stable,
@@ -104,7 +104,6 @@ export async function preparePromotion(directory, next, stable, put) {
   });
   const plan = join(directory, 'ota-targets.json');
   writeFileSync(plan, JSON.stringify({ targets }));
-  const branch = `release-${stable}`;
   const ota = join(import.meta.dirname, '../../apps/mobile/scripts/ota-release.mjs');
   const output = join(directory, 'ota-updates.json');
   run('node', [ota, 'verify-branch', '--sha', next.sourceSha, '--branch', phone.otaBranch, '--targets', plan, '--output', output], mobile);
@@ -114,5 +113,5 @@ export async function preparePromotion(directory, next, stable, put) {
   await verifyPhoneUpdates(JSON.parse(readFileSync(output)), directory, mobile, branch, stable, next.sourceSha);
   const webDeployment = JSON.parse(readFileSync(env.WEB_DEPLOYMENT_JSON, 'utf8')).identifier;
   if (!webDeployment) throw new Error('Missing stable web deployment');
-  return { helpers, branch, webDeployment, tarball, npmExists: published.ok, files: [...desktopFiles.map(file => join(assets, file)), checksum] };
+  return { helpers, webDeployment, tarball, npmExists: published.ok, files: [...desktopFiles.map(file => join(assets, file)), checksum] };
 }

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -56,7 +57,10 @@ export async function promote(directory, next, staged, previous, dispatchedBy, e
     return body.version;
   };
   const versions = await Promise.all(serving.map(identity));
-  const prepared = await prepare(directory, next, stable, put);
+  // Groups become visible to phones as soon as their branch serves production.
+  // Stage each attempt separately so a rejected export can be replaced safely.
+  const branch = `release-${stable}-${randomUUID()}`;
+  const prepared = await prepare(directory, next, stable, put, branch);
   const previousBranch = channelBranchName(expo(['channel:view', 'production', '--json', '--non-interactive']));
   if (!previousBranch) throw new Error('Missing production OTA branch');
   if (!draft) run('gh', ['release', 'create', stable, '--target', sourceSha, '--title', stable, '--draft',
@@ -66,16 +70,14 @@ export async function promote(directory, next, staged, previous, dispatchedBy, e
   const components = Object.fromEntries(Object.entries(next.components).map(([name, component]) =>
     [name, component.version === version ? { ...component, version: stable } : component]));
   components.helper.platforms = prepared.helpers.bundles;
-  const rollbackBranch = previousBranch === prepared.branch
-    ? draft?.record?.components?.['mobile-ota']?.previousOtaBranch ?? previous?.components?.['mobile-ota']?.otaBranch
-    : previousBranch;
-  components['mobile-ota'] = { ...components['mobile-ota'], otaBranch: prepared.branch, previousOtaBranch: rollbackBranch };
+  const rollbackBranch = draft?.record?.components?.['mobile-ota']?.previousOtaBranch ?? previousBranch;
+  components['mobile-ota'] = { ...components['mobile-ota'], otaBranch: branch, previousOtaBranch: rollbackBranch };
   write(record, { ...next, version: stable, channel: 'latest', promotedFrom: version,
     promotedAt: new Date().toISOString(), promotion: { dispatchedBy }, components });
   run('gh', ['release', 'upload', stable, record, '--clobber'], { stdio: 'inherit', timeout: 60_000 });
   if (!prepared.npmExists) run('npm', ['publish', prepared.tarball, '--ignore-scripts', '--no-provenance', '--tag', 'latest'], { cwd: join(directory, 'candidate'), stdio: 'inherit' });
   else run('npm', ['dist-tag', 'add', `usebeeline@${stable.slice(1)}`, 'latest'], { stdio: 'inherit', timeout: 60_000 });
-  if (previousBranch !== prepared.branch) expo(['channel:edit', 'production', '--branch', prepared.branch, '--json', '--non-interactive']);
+  expo(['channel:edit', 'production', '--branch', branch, '--json', '--non-interactive']);
   expo(['deploy:alias', '--prod', '--id', prepared.webDeployment, '--json', '--non-interactive']);
   await publishPages(staged.pages, sourceSha, env, fetchImpl);
   for (const [index, machine] of serving.entries()) {

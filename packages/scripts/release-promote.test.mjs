@@ -11,7 +11,6 @@ const version = 'v0.3.0-rc.1';
 const stableVersion = 'v0.3.0';
 const sourceSha = 'a'.repeat(40);
 const source = `release-${version}`;
-const target = `release-${stableVersion}`;
 const old = 'release-v0.1.244';
 const desktopVersion = '0.2.11';
 const pages = { id: 'a1-b2', sourceSha, branch: `next-${version}`, manifest: { '/index.html': 'prepared-hash' }, files: { _headers: 'prepared headers' } };
@@ -47,12 +46,17 @@ test('promotion publishes a stable release from the tested candidate and retries
   const previous = { version: 'v0.1.244', components: { 'mobile-ota': { otaBranch: old } } };
   const env = { CLOUDFLARE_PAGES_TOKEN: 'fixture', CLOUDFLARE_R2_TOKEN: 'fixture', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32) };
   const writes = [], updatedMachines = new Set();
-  let failStage = true, record;
-  const prepare = async (_directory, candidate, stable) => {
+  let target, record;
+  const groups = new Map();
+  let productionBranch = old;
+  const prepare = async (_directory, candidate, stable, _put, branch) => {
     assert.equal(candidate, delivered);
     assert.equal(stable, stableVersion);
-    if (failStage) throw new Error('temporary Expo failure');
-    return { helpers: { bundles: {} }, files: ['Beeline-universal.dmg'], tarball: 'stable.tgz', webDeployment: 'stable-web', branch: target };
+    target = branch;
+    // EAS keeps the first group staged for a target at the same SHA.
+    if (!groups.has(branch)) groups.set(branch, groups.size ? stable : candidate.version);
+    if (groups.get(branch) !== stable) throw new Error('Staged phone bundle has the RC label');
+    return { helpers: { bundles: {} }, files: ['Beeline-universal.dmg'], tarball: 'stable.tgz', webDeployment: 'stable-web' };
   };
   const run = (tool, args) => {
     if (tool === 'git') assert.equal(args[0], 'init');
@@ -83,8 +87,12 @@ test('promotion publishes a stable release from the tested candidate and retries
   };
   const eas = args => {
     if (args[0] === 'channel:view') return { branchMapping: { data: [{ branchId: 'b', branchMappingLogic: 'true' }] },
-      updateBranches: [{ id: 'b', name: old }] };
-    if (args[0] === 'channel:edit') assert.equal(args[3], target);
+      updateBranches: [{ id: 'b', name: productionBranch }] };
+    if (args[0] === 'channel:edit') {
+      assert.equal(args[3], target);
+      assert.equal(groups.get(target), stableVersion);
+      productionBranch = target;
+    }
     else assert.deepEqual(args.slice(0, 4), ['deploy:alias', '--prod', '--id', 'stable-web']);
     writes.push(args[0]);
   };
@@ -116,15 +124,25 @@ test('promotion publishes a stable release from the tested candidate and retries
     }
     assert.fail(`Unexpected URL ${url}`);
   };
-  await assert.rejects(promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare), /temporary Expo failure/);
+  await assert.rejects(promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare), /Staged phone bundle has the RC label/);
   assert.deepEqual(writes, []);
-  failStage = false;
+  const rejected = target;
   await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare);
+  assert.notEqual(target, rejected);
+  assert.equal(groups.get(rejected), version);
+  assert.equal(groups.get(target), stableVersion);
   const expected = ['GitHub create', 'GitHub upload', 'GitHub upload', 'npm latest', 'channel:edit', 'deploy:alias', 'Pages manifest',
     'server', 'server', 'download pointer', 'desktop promotion', 'GitHub edit'];
   assert.deepEqual(writes, expected);
   await promote(directory, delivered, website, record, dispatch, {}, run, eas, fetchImpl, prepare);
   assert.deepEqual(writes, expected);
+  assert.equal(groups.size, 2);
+
+  // Resume a run that moved production and stopped before publishing GitHub Latest.
+  const alreadyServing = productionBranch;
+  await promote(directory, delivered, website, previous, dispatch, env, run, eas, fetchImpl, prepare, { record });
+  assert.notEqual(productionBranch, alreadyServing);
+  assert.equal(record.components['mobile-ota'].previousOtaBranch, old);
 });
 
 test('workflow entry recognizes the stable record after promoting a legacy latest RC', t => {
