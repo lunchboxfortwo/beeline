@@ -112,8 +112,13 @@ export async function computeNativeFingerprints(projectDir) {
       ignorePaths: [
         ...(config.ignorePaths ?? []),
         `plugins/${ignoredPlugin}.js`,
-        // This patch contains Android Kotlin only; iOS needs no new binary.
-        ...(platform === 'ios' ? ['node_modules/expo-navigation-bar/**', 'plugins/withAndroidBuildTooling.js', 'plugins/android-release.pro', 'patches/expo-updates+55.0.26.patch'] : []),
+        ...(platform === 'ios' ? [
+          'node_modules/expo-navigation-bar/**',
+          'plugins/withAndroidBuildTooling.js',
+          'plugins/android-release.pro',
+          'patches/expo-updates+55.0.26.patch',
+          'patches/expo-notifications+55.0.25+001+android-direct-launch.patch',
+        ] : []),
       ],
       // Rules loaded with fs.readFile are not discovered as JS imports.
       extraSources: platform === 'android' ? [{ type: 'file', filePath: 'plugins/android-release.pro', reasons: ['Android release shrinker rules'] }] : [],
