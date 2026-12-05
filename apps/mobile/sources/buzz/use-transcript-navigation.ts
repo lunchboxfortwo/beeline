@@ -37,10 +37,6 @@ function nextFrame(): Promise<void> {
 
 type ScrollShape = Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement'>;
 
-function nativeTail(list: RoomSendListRef) {
-  return Platform.OS === 'android' ? list.getNativeScrollRef?.() : null;
-}
-
 /** Distance from the viewport's bottom edge to the end of the content. */
 export function tailDistance({ contentOffset, contentSize, layoutMeasurement }: ScrollShape): number {
   return Math.max(0, contentSize.height - layoutMeasurement.height - contentOffset.y);
@@ -62,6 +58,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const pendingJump = useRef<string | null>(null);
   const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
+  const lastViewport = useRef<ScrollShape | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
 
@@ -72,6 +69,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingJump.current = null;
     pendingFlash.current = null;
     loadedRef.current = false;
+    lastViewport.current = null;
     jumpRef.current += 1;
   }, [opts.decodedId]);
 
@@ -113,15 +111,16 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingFlash.current = flash ? flashIfVisible : null;
     const body = initial ? list.getLayout?.(bodyIndex) : undefined;
     const measuredBody = body?.isHeightMeasured && body.isWidthMeasured;
-    const tail = measuredBody && index === latest.current.rowsRef.current.length - 1 &&
-      body.height < list.getWindowSize().height ? nativeTail(list) : null;
-    if (tail) {
-      // Use the native content edge, the same landing as an ordinary open at
-      // the tail. An index scroll can move it back into an estimated row above.
+    if (Platform.OS === 'android' && measuredBody && index === latest.current.rowsRef.current.length - 1 &&
+        body.height < list.getWindowSize().height) {
+      // The recycler's projected offset can already include the newest body
+      // while Android is still showing its predecessor. Verify the native
+      // viewport or let the list place its end, including cells it has yet to engage.
       jumpingRef.current = false;
       setPinned(true);
-      if (visible()) flashIfVisible();
-      else tail.scrollToEnd({ animated: false });
+      const viewport = lastViewport.current;
+      if (viewport && tailDistance(viewport) <= latest.current.tailPinThreshold && visible(viewport)) flashIfVisible(viewport);
+      else void list.scrollToEnd({ animated: false });
       return;
     }
     setPinned(false);
@@ -165,7 +164,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [opts.messageAnchorId, opts.hostIdsRef, rows]);
   const initialRowIdRef = useRef(initialRowId);
   initialRowIdRef.current = initialRowId;
-  if (rows.length === 0) loadedRef.current = false;
+  if (rows.length === 0) {
+    loadedRef.current = false;
+    lastViewport.current = null;
+  }
 
   useLayoutEffect(() => {
     const messageId = notificationMessageId?.trim();
@@ -198,6 +200,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
+    lastViewport.current = event;
     // A native viewport can confirm the measured jump after the JavaScript
     // frame that issued it, or before FlashList resolves an index scroll.
     if (Platform.OS !== 'web') pendingFlash.current?.(event);
@@ -240,11 +243,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [rows, toNewest]);
 
   const followTail = useCallback(() => {
-    const list = listRef.current;
-    if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current) return;
-    // The reader is already following the content edge. Layout growth can
-    // temporarily unmount the last cell, which makes FlashList seek by index.
-    (nativeTail(list) ?? list).scrollToEnd({ animated: false });
+    if (loadedRef.current && pinnedRef.current && !jumpingRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.

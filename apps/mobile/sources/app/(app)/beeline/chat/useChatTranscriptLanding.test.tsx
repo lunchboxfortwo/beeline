@@ -285,7 +285,9 @@ it.each([35, 900])('places an initial latest target of height %i with the matchi
     getLayout: () => ({ x: 0, y: 2_100, width: 390, height,
       isHeightMeasured: true, isWidthMeasured: true }),
     getFirstItemOffset: () => 16,
-    getAbsoluteLastScrollOffset: () => 700,
+    // FlashList can report a fully visible projected viewport before the
+    // native ScrollView has reached that offset.
+    getAbsoluteLastScrollOffset: () => height < 600 ? 1_800 : 700,
     getWindowSize: () => ({ width: 390, height: 600 }),
     getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }),
   };
@@ -303,7 +305,8 @@ it.each([35, 900])('places an initial latest target of height %i with the matchi
       return;
     }
     expect(list.scrollToIndex).not.toHaveBeenCalled();
-    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
+    expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
     expect(flash).not.toHaveBeenCalled();
 
     act(() => nav().observeScroll({ contentOffset: { x: 0, y: 1_580 },
@@ -420,8 +423,8 @@ it('leaves the first tail placement to the list and follows later content change
     expect(nativeScrollToEnd).not.toHaveBeenCalled();
     act(() => nav().onLoad());
     act(() => nav().followTail());
-    expect(list.scrollToEnd).not.toHaveBeenCalled();
-    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
