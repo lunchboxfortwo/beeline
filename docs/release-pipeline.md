@@ -14,7 +14,7 @@ job `publish-usebeeline`. After the GitHub commit is mirrored, use GitLab's
 to `vX.Y.Z-rc.N` (or `X.Y.Z-rc.N`). Alternatively push a `usebeeline-vX.Y.Z-rc.N`
 tag to the mirror with a matching `RELEASE_VERSION` CI/CD variable configured.
 Ordinary branch pushes and merge requests do not run this job. RC versions
-publish to `next`. Owner-authorized promotion moves the existing rc package to npm
+publish to `next`. Owner-authorized promotion publishes the stable version to npm
 `latest` through the unified workflow. Do not run the mirror alongside another npm publisher.
 
 In `usebeeline`'s npm package settings, add a **GitLab CI/CD** trusted publisher:
@@ -44,16 +44,21 @@ keeps its candidate version. Delivery legs check their current channel and
 artifact identity before reusing shipped work.
 
 Promotion dispatches the unified workflow's `promote` job and waits for its
-result. It requires explicit owner attribution and keeps the published candidate's
-SHA and rc version even if main has moved. It reads the published references,
-moves the production endpoints and reports elapsed time. It runs without
-checking out candidate source, building, running Checks, exporting bundles, or
-accessing signing credentials. An interrupted promotion can be retried against
-the same published candidate. The command takes the existing per-user lock.
+result. It requires explicit owner attribution and pins the published candidate's SHA even if main has moved. The next delivery starts the new version line at
+`v0.3.0-rc.1`. Promoting it publishes `v0.3.0`. The following next delivery
+starts at `v0.3.1-rc.1`. Allocation respects the highest shipped tag.
 
-Before the first promotion, deploy the [download pointer Worker](../apps/infra/helper-downloads/README.md#rollout)
-and enable **Allow npm dist-tag** on the existing `usebeeline` trusted publisher for
-`unified-release.yml`. The job uses the existing OIDC trust and npm 11.21+.
+Promotion reuses the server image and signed desktop payloads. It repacks
+the npm manifest and native helper version metadata, recalculates checksums,
+and exports web and OTA bundles at the same commit with the stable release
+version. It runs the npm install smoke check, helper update proof, web
+deployment check, and OTA runtime coverage check before publishing the stable
+GitHub release. Its `release.json` records the tested rc in `promotedFrom`.
+
+Deploy the [download pointer Worker](../apps/infra/helper-downloads/README.md#rollout)
+before the first stable pointer. Configure the promotion job's `FLY_API_TOKEN`
+for the server rollout and enable direct publish and **Allow npm dist-tag** on
+the existing `usebeeline` trusted publisher for `unified-release.yml`.
 Candidates published before artifact staging need a new `next` delivery.
 Promotion uses the delivered record and the staged website metadata for the same SHA.
 
@@ -155,7 +160,7 @@ The EAS web leg exports once, uploads private source maps when configured,
 and verifies the immutable preview URL. The same release asset saves its EAS deployment ID and the Expo project
 identity read from that candidate configuration.
 Promotion submits the recorded asset manifest to the Pages production branch
-and assigns the existing EAS deployment to the production alias.
+and assigns the verified stable EAS deployment to the production alias.
 
 The website uses the existing `CLOUDFLARE_PAGES_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` on both paths. Cloudflare Pages and EAS remain the
@@ -219,8 +224,8 @@ enter finalization.
 Windows file transfer uses Chad's existing Python libvirt bindings and guest
 agent with private transport files.
 The existing workflow assigns the next desktop version, stages stable names,
-and stages the set and manifest during next finalization. Latest switches the
-download pointer to that staged set.
+and stages the set and manifest during next finalization. Latest copies the signed payloads to the stable prefix, updates the manifest URLs,
+and switches the download pointer. The desktop updater keeps its independent version.
 
 While `WINDOWS_DESKTOP` in `packages/scripts/release-local-desktop.mjs` is
 `skip` (since 19 Nov 2026: Chad's Windows VM is in use elsewhere), the local
@@ -300,7 +305,7 @@ Next publishes helper bytes under `dl/next/` and `dl/releases/<rc>/`, with
 the manifest last. Helpers select the staged version through the npm dist-tag
 for their channel. Latest also writes one small R2 pointer for the legacy helper
 and desktop download routes. The Worker resolves those paths to their staged
-rc prefixes. GitHub rolling helper releases retain the next backup and the
+versioned prefixes. GitHub rolling helper releases retain the next backup and the
 pre-rollout latest backup.
 
 Provide `CLOUDFLARE_R2_TOKEN` (a Cloudflare API bearer token with R2 object
@@ -442,25 +447,25 @@ npm run lint:workflows
 The workflow has two channels. Routine and recurring releases publish
 `next`. An explicit owner command promotes the current successful `next`
 candidate to `latest`. Both modes use the unified workflow's concurrency group.
-Published versions retain the candidate identifier, for example
+Next versions retain the candidate identifier, for example
 `v0.1.184-rc.3` on GitHub and `0.1.184-rc.3` on npm.
 Draft attempts reserve rc counters. Once a candidate is promoted, the next
 release starts the following patch at `rc.1`.
 
 | Component | Next | Latest promotion |
 | --- | --- | --- |
-| Server | Deploy the shared server with compatibility for the previous app | Keep the already deployed server |
-| Phone OTA | Publish the candidate groups on a release branch and point `next` at it | Republish those exact groups on a production release branch and move `production` to it |
+| Server | Deploy the shared server with compatibility for the previous app | Update the release version in each serving Machine’s environment and verify its version and source SHA |
+| Phone OTA | Publish the candidate groups on a release branch and point `next` at it | Export from the tested commit with the stable label for its recorded runtimes and move `production` to that branch |
 | Store binaries | Explicit `store_track=beta` can build Android | Store submissions are independent of promotion |
-| Helpers | Stage verified rc bundles before publishing the npm package | Select those bundles through npm's `latest` dist-tag |
-| Desktop | Stage signed downloads in R2 and on the rc release | Move the stable download pointer to that rc |
-| Website | Stage the Pages manifest and EAS Hosting preview | Publish the recorded asset manifest and move the EAS production alias |
-| npm and GitHub | Publish the npm package with `--tag next` and mark the GitHub release a prerelease | Move npm's `latest` dist-tag, then mark the same GitHub release latest |
+| Helpers | Stage verified rc bundles before publishing the npm package | Verify and stage version-only repacks under the stable prefix |
+| Desktop | Stage signed downloads in R2 and on the rc release | Copy the signed payloads to the stable prefix and rename the URLs in the updater manifest |
+| Website | Stage the Pages manifest and EAS Hosting preview | Publish the recorded asset manifest and alias the verified stable web export |
+| npm and GitHub | Publish the npm package with `--tag next` and mark the GitHub release a prerelease | Publish the stable npm tarball and a separate stable GitHub release at the candidate commit |
 
-The promotion accepts an optional `release_sha` or `release_version` only when
-it matches the published candidate. It keeps `release.json` as the next record
-and writes `promotion.json` with the production OTA rollback reference before
-advancing GitHub latest. Already-promoted candidates are a no-op.
+Promotion checks an optional candidate SHA or rc version against the current
+candidate. The destination is the candidate version without its rc suffix. The stable
+release records the original candidate, source SHA and OTA rollback branch.
+Repeating a completed promotion of that candidate performs no writes.
 
 Both platforms receive candidate OTA groups. Only Android beta binaries
 subscribe to `next`. iOS and production Android binaries subscribe to
@@ -606,8 +611,7 @@ release and dispatches this workflow with `selection=npm-publish` (plus the
 channel, `release_version` and attribution). That run's only job, `npm_publish`,
 publishes the attached bytes; the local helper leg watches that run (bounded by
 the step's 15-minute timeout) and fails unless it succeeds.
-The rc CLI package publishes with npm tag `next`. Promotion moves npm's
-`latest` tag to that published version. A successful
+The rc CLI package publishes with npm tag `next`. Promotion publishes the stable package with npm tag `latest`. A successful
 `npm publish`, or an already existing version, completes that leg
 without waiting for npm's registry listing. A publish failure still fails the
 release. The final job records the helper version and publishes the GitHub
@@ -971,9 +975,9 @@ stage-timing files.
 
 Each `next` release publishes to its own EAS branch, for example
 `release-v0.1.184-rc.3`, with groups for its recorded runtime targets. Latest
-promotion uses `eas update:republish --group` to place those existing groups
-on `release-promoted-v0.1.184-rc.3`, then points `production` at that branch.
-A retry skips each matching group already on the destination. The `next`
+promotion exports the same source with the stable version and publishes the
+recorded targets on `release-<stable version>`. It verifies runtime coverage
+before pointing `production` at that branch. The `next`
 channel continues to serve the original groups.
 
 `Mobile OTA rollback recovery` points `production` back: to the branch before

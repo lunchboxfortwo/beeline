@@ -2,7 +2,7 @@
 // No download credentials, Pages deployment or archive buffering needed.
 const ORIGIN = 'https://downloads.usebeeline.app';
 const POINTER = '/latest-release.json';
-const RC = /^v\d+\.\d+\.\d+-rc\.[1-9]\d*$/;
+const VERSION = /^v\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/;
 
 export async function serveDownloads(request, fetchImpl = fetch) {
   const path = new URL(request.url).pathname;
@@ -18,7 +18,7 @@ export async function serveDownloads(request, fetchImpl = fetch) {
       const pointer = await fetchImpl(`${ORIGIN}${POINTER}?channel_check=${Date.now()}`, { cache: 'no-store' });
       if (pointer.ok) {
         const { version } = await pointer.json();
-        if (!RC.test(version)) throw new Error('Invalid release pointer');
+        if (!VERSION.test(version)) throw new Error('Invalid release pointer');
         objectPath = helper ? `/dl/releases/${version}/${helper[2]}` : `/${version}/${desktop[1]}`;
       } else if (pointer.status !== 404) throw new Error('Unavailable release pointer');
 

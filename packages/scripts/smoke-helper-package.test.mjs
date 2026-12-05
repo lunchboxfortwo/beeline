@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { smokeHelperPackage } from './smoke-helper-package.mjs';
+import { repackHelperPackage, smokeHelperPackage } from './smoke-helper-package.mjs';
 
 test('npm-delayed-visibility: the exact local tarball installs and starts; broken packages fail before publication', () => {
   const directory = mkdtempSync(join(tmpdir(), 'helper-smoke-fixture-'));
@@ -20,6 +20,12 @@ test('npm-delayed-visibility: the exact local tarball installs and starts; broke
     writeFileSync(readme, '# Beeline\n');
     const tarball = pack("console.log('beeline start [--all|--agent <public key>]')");
     smokeHelperPackage(tarball, '0.0.1', options);
+    const stable = repackHelperPackage(tarball, '0.0.1', '0.0.2', directory);
+    smokeHelperPackage(stable, '0.0.2', options);
+    for (const name of ['dist/cli.js', 'README.md']) {
+      const contents = path => execFileSync('tar', ['-xzOf', path, `package/${name}`]);
+      assert.deepEqual(contents(stable), contents(tarball));
+    }
     assert.throws(() => smokeHelperPackage(tarball, '0.0.2', options), /Unexpected installed package/);
     assert.throws(() => smokeHelperPackage(pack('process.exit(7)'), '0.0.1', options), /Command failed/);
     assert.throws(() => smokeHelperPackage(pack("console.log('broken')"), '0.0.1', options), /Unexpected CLI help/);
