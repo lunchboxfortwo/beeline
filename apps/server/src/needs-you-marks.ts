@@ -6,24 +6,19 @@ import { humanReportCornerSql } from './corner-waiting-report.js';
 import { tagsKnownIdentitySql } from './message-mentions.js';
 
 /**
- * Resolve an incoming request once, in the message's own transaction. The
- * one-time person-tag retirement passes `personTags=false` so it keeps the
- * rule it shipped with.
+ * Resolve an incoming request once, in the message's own transaction. Person
+ * tags count only on messages written after the `needs-you-person-tags-v2`
+ * marker, which the schema writes after the one-time retirement below, so that
+ * retirement keeps the rule it shipped with.
  */
-/** Person tags count only on messages written after this rollout. */
-const PERSON_TAG_ROLLOUT = 'needs-you-person-tags-v2';
-function personTagRolloutSql(message: string): string {
-  return `COALESCE(${message}.created_at>=(SELECT completed_at FROM workflow_backfills
-    WHERE name='${PERSON_TAG_ROLLOUT}'),false)`;
-}
-
-function requestedSql(message = 'm', personTags = true): string {
+function requestedSql(message = 'm'): string {
   return `${message}.deleted_at IS NULL AND ${message}.author_id<>recipient.id AND (
     (${askingMessageSql(message)} AND ${message}.card->>'reportToId'=recipient.id)
     OR (recipient.kind='human' AND ${questionRecipientSql(message, 'recipient.id')})
     OR (recipient.kind='human' AND ${message}.card_type='work-assignment' AND ${message}.card->>'assigneeId'=recipient.id)
-    ${personTags ? `OR (recipient.kind='human' AND ${personTagMessageSql(message)} AND ${personTagRolloutSql(message)}
-      AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.handle', 'recipient.kind', false)})` : ''}
+    OR (recipient.kind='human' AND ${personTagMessageSql(message)} AND ${message}.created_at>=(SELECT completed_at
+      FROM workflow_backfills WHERE name='needs-you-person-tags-v2')
+      AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.handle', 'recipient.kind', false)})
   )`;
 }
 
@@ -256,7 +251,7 @@ DO $question_marks$ BEGIN
   END IF;
 END $question_marks$;
 ${retirePersonTagsOnceSql()}
-INSERT INTO workflow_backfills(name) VALUES('${PERSON_TAG_ROLLOUT}') ON CONFLICT DO NOTHING;
+INSERT INTO workflow_backfills(name) VALUES('needs-you-person-tags-v2') ON CONFLICT DO NOTHING;
 `;
 }
 
@@ -268,7 +263,7 @@ function retirePersonTagsOnceSql(): string {
       FROM messages m,identities recipient
       WHERE mark.message_id=m.id AND recipient.id=mark.identity_id AND mark.cleared_at IS NULL
         AND m.presentation='message'
-        AND (${requestedSql('m', false)}) IS NOT TRUE
+        AND (${requestedSql()}) IS NOT TRUE
         AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=m.id)
         AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=m.id AND choice.mode='question');
       INSERT INTO workflow_backfills(name) VALUES('needs-you-retire-person-tags-v1') ON CONFLICT DO NOTHING;

@@ -265,7 +265,8 @@ describe('Needs you person tags', () => {
        VALUES($1,$2,$3,NULL,NULL),($1,$4,$3,NULL,NULL),($1,$5,$3,now()-interval '1 hour','manual'),($1,$6,$3,NULL,NULL)`,
       [VIEWER, humanMention, WORKSPACE, humanQuestion, alreadyCleared, grantCard],
     );
-    await database.query("DELETE FROM workflow_backfills WHERE name='needs-you-retire-person-tags-v1'");
+    // The deploy before this rollout: neither marker is written yet.
+    await database.query("DELETE FROM workflow_backfills WHERE name IN ('needs-you-retire-person-tags-v1','needs-you-person-tags-v2')");
 
     await database.query(needsYouMarksSchema());
 

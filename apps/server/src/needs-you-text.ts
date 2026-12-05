@@ -1,9 +1,6 @@
 import { plainAsk, shortenAsk } from '@beeline/api-contract/phone';
 import { mentionTokens } from './message-mentions.js';
 
-/** A forward's closing attribution line, plain or linked to its source message. */
-const FORWARD_CAPTION = /\n\n\[?FORWARDED FROM #[^\n]+$/;
-
 // The Needs you row text: which sentence of a message the reader sees.
 
 function sentences(text: string): string[] {
@@ -28,25 +25,19 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
-
 /**
- * A person tag's row: the first sentence that follows the reader's first live
- * tag (`mentionTokens`: exact handle, outside code, quotes and forward
- * captions, the same tag that raised the mark). "Thanks @ada. Check the notes."
- * reads "Check the notes."; when nothing follows, the tag's own sentence
- * ("Can you look @ada?"). The reader's tag is removed and the row capped at 140.
+ * A person tag's row: the first sentence after the reader's first live tag
+ * (`mentionTokens`: exact case, outside code, quotes and forward captions, as
+ * for the mark), else the tag's own sentence. A forward's closing attribution,
+ * plain or linked, is never the row. The reader's tag is removed; 140 max.
  */
 export function needsYouTagText(text: string, readerHandle: string | null): string {
-  // A forward's attribution line credits its author; it is never the request.
-  text = text.replace(FORWARD_CAPTION, '');
-  const handle = readerHandle?.trim().replace(/^@/, '');
-  const tag = [...mentionTokens(text)].find((token) => token.handle === handle);
+  text = text.replace(/\n\n\[?FORWARDED FROM #[^\n]+$/, '');
+  const tag = [...mentionTokens(text)].find((token) => token.handle === readerHandle?.replace(/^@/, ''));
   if (!tag) return needsYouRowText(text, readerHandle);
-  const following = sentences(text.slice(tag.end)).find(hasWords);
-  const own = text.slice(0, tag.start).split(/(?<=[.!?])\s+|\n/).at(-1)!
-    + text.slice(tag.start, tag.end) + /^[^\n]*?(?:[.!?](?=\s|$)|$)/m.exec(text.slice(tag.end))![0];
-  return shortenAsk(withoutReaderTags(following ?? sentences(own).join(' '), readerHandle));
+  const after = text.slice(tag.end);
+  return shortenAsk(withoutReaderTags(sentences(after).find((sentence) => /[\p{L}\p{N}]/u.test(sentence))
+    ?? sentences(text.slice(0, tag.end) + after.split(/\s/)[0]).at(-1)!, readerHandle));
 }
 
 /**
