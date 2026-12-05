@@ -351,20 +351,25 @@ export class MonolithSession {
     const current = this.validAccessToken();
     if (current) return current;
     if (!this.access) {
-      if (!this.accessRestoreAttempted && !this.accessRestoreInFlight) {
-        const restore = this.restoreAccess().catch((error) => {
-          this.accessRestoreAttempted = false;
-          throw error;
-        }).finally(() => {
-          if (this.accessRestoreInFlight === restore) this.accessRestoreInFlight = undefined;
-        });
-        this.accessRestoreInFlight = restore;
-      }
-      if (this.accessRestoreInFlight) await this.accessRestoreInFlight;
+      await this.restoreSavedAccess();
       const restored = this.validAccessToken();
       if (restored) return restored;
     }
     return this.refresh(fetchImpl);
+  }
+
+  /** Read the saved access token without contacting the server. */
+  restoreSavedAccess(): Promise<void> {
+    if (this.accessRestoreInFlight) return this.accessRestoreInFlight;
+    if (this.access || this.sessionRequired || this.accessRestoreAttempted) return Promise.resolve();
+    const restore = this.restoreAccess().catch((error) => {
+      this.accessRestoreAttempted = false;
+      throw error;
+    }).finally(() => {
+      if (this.accessRestoreInFlight === restore) this.accessRestoreInFlight = undefined;
+    });
+    this.accessRestoreInFlight = restore;
+    return restore;
   }
 
   /** A failed live handshake may have presented access the server no longer accepts.

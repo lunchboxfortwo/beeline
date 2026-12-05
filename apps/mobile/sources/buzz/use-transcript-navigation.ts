@@ -121,6 +121,15 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       await nextFrame();
       if (jump === jumpRef.current && !visible()) await attempt(left - 1);
     };
+    const land = async () => {
+      const measuredHead = initial && Platform.OS !== 'web' ? list.getLayout?.(head) : undefined;
+      if (!measuredHead?.isHeightMeasured || !list.getLayout(bodyIndex)?.isHeightMeasured) return attempt(2);
+      // The initial layout has measured both pieces already. Skip the
+      // index scroll's intermediate measurement passes.
+      list.scrollToOffset({ offset: measuredHead.y, animated: false, skipFirstItemOffset: false });
+      await nextFrame();
+      if (jump === jumpRef.current && pendingFlash.current && !visible()) await attempt(1);
+    };
     // Web measures rows only once they draw: settle on the target once more
     // after the rows around it have measured.
     const settle = async () => {
@@ -129,7 +138,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       await nextFrame();
       if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
     };
-    void attempt(2)
+    void land()
       .then(settle)
       .catch(() => undefined)
       .then(() => {

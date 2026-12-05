@@ -57,3 +57,24 @@ it('completes local sign-out while the logout request is still pending', async (
     await completion;
   }
 });
+
+it('shares the saved-token read started before an opening Room asks for authorization', async () => {
+  const identityId = 'a'.repeat(64);
+  let finishRead!: (value: string) => void;
+  const savedAccess = new Promise<string>(resolve => { finishRead = resolve; });
+  const read = vi.fn(async (key: string) => key.includes('.access.') ? savedAccess : identityId);
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const session = new MonolithSession('https://fixture.invalid', fetch, async () => ({
+    getItemAsync: read,
+    setItemAsync: async () => {},
+    deleteItemAsync: async () => {},
+  }));
+  const restore = session.restoreSavedAccess();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith('buzzy.monolith.access.v1'));
+  const authorization = session.authorization();
+  finishRead(JSON.stringify({ token: 'access', expiresAt: Date.now() + 600_000, identityId }));
+  await restore;
+  expect(await authorization).toBe('access');
+  expect(read.mock.calls.filter(([key]) => key === 'buzzy.monolith.access.v1')).toHaveLength(1);
+  expect(fetch).not.toHaveBeenCalled();
+});

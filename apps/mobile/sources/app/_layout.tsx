@@ -36,11 +36,11 @@ import { SafeSides } from '@/ui/grammar';
 import { AppRoot } from '@/ui/grammar-root';
 import { launchFonts } from '@/navigation/launch-fonts-bootstrap';
 import {
-  createConsumedNotificationResponseStore,
   routeBuzzNotificationResponse,
   startNotificationResponseEntries,
   type TappedNotificationResponse,
 } from '@/push/notification-response';
+import { consumedNotificationResponses } from '@/push/consumed-notification-responses';
 import { resolveBuzzNotificationDestination } from '@/push/notification-destination';
 import { routeVoiceResumeNotification } from '@/buzz/voice-transport';
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
@@ -94,7 +94,6 @@ import { startIdentityLive } from '@/buzz/identity-live';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { latencyFrameTraceEnabled, markLatencyRouteNavigation, markLatencyTouch } from '@/buzz/latency-frame-trace';
 
-const consumedNotificationResponses = createConsumedNotificationResponseStore(AsyncStorage);
 
 // Foreground OS-banner policy: while the app is active, pushes for other
 // conversations are shown and listed silently. Native background display and
