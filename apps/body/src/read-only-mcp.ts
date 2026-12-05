@@ -52,7 +52,7 @@ import { READ_ONLY_TOOL_NAMES } from './read-only-policy.js';
 import { assertScratchWriteBudget } from './scratch-lifecycle.js';
 import { sessionCommandContext, sessionToolRequest, transportCause, type SessionCommandContext } from './session-tool-connection.js';
 import { squireReachCause } from './squire-status.js';
-import { boundToolResult } from './tool-output-budget.js';
+import { boundToolResult, textToolResult } from './tool-output-budget.js';
 import { ask } from './wait.js';
 
 export type JsonObject = Record<string, unknown>;
@@ -794,13 +794,11 @@ export async function daemonUploadArtifact(
 /** Every tool returns only its own result. Owed mentions are listed once, at turn start. */
 export async function withToolResult(work: () => Promise<string>) {
   try {
-    return { content: [{ type: 'text' as const, text: await work() }] };
+    return textToolResult(await work());
   } catch (error) {
     return {
       isError: true,
-      content: [
-        { type: 'text' as const, text: error instanceof Error ? error.message : String(error) },
-      ],
+      ...textToolResult(error instanceof Error ? error.message : String(error)),
     };
   }
 }

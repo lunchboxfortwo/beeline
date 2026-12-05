@@ -5,7 +5,7 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
-import { compactPreparationText } from './tool-output-budget.js';
+import { compactPreparationText, textToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -215,23 +215,32 @@ export class SessionResources {
   }
 
   read(details = false): unknown {
-    const status = { checkout: this.status.checkout, ...this.status };
+    const { checkout, setup, ...optional } = this.status;
     const { roster } = this.context;
     if (details) return {
-      status,
+      status: { checkout, setup, ...optional },
       ...this.context,
       roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
     };
-    return {
-      status: Object.fromEntries(Object.entries(status).map(([key, value]) =>
-        [key, key === 'checkout' || !value ? value : compactPreparationText(value, key === 'setup' ? 512 : 128)],
-      )),
+    const status: Record<string, string | undefined> = { checkout };
+    const summary = {
+      status,
       counts: {
         grants: this.context.grants?.grants.length,
         resources: Object.keys(this.context).length,
       },
       details: 'read(facet:session,name:details)',
     };
+    // Measure the MCP text envelope because it escapes the serialized session JSON again.
+    for (const [key, value] of Object.entries({ setup, ...optional })) {
+      if (!value) continue;
+      for (const limit of [key === 'setup' ? 512 : 128, 32]) {
+        status[key] = compactPreparationText(value, limit);
+        if (Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(summary)))) <= TOOL_OUTPUT_CAP_BYTES) break;
+        delete status[key];
+      }
+    }
+    return summary;
   }
 
   /** Registry routes join the existing app_tool surface as soon as they load. */

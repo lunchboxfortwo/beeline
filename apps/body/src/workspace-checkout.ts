@@ -228,15 +228,12 @@ async function materializeRoomCheckout(input: {
  * prepare installs from the lockfile and runs the build when defined. Returns
  * why the checkout is not ready, or undefined once it is.
  */
-async function readyCheckout(input: {
-  path: string;
-  config: BodyConfig;
-  supervisorRoot: string;
-  agentId: string;
-  gitCommonDir?: string;
-  brief?: string;
-}): Promise<string | undefined> {
-  const { path, config } = input;
+async function readyCheckout(
+  { config, supervisorRoot, agent }: WorkspaceInput,
+  path: string,
+  gitCommonDir?: string,
+  brief = '',
+): Promise<string | undefined> {
   const manifest = await readFile(resolve(path, 'package.json'), 'utf8').catch(() => undefined);
   if (manifest === undefined) return undefined;
   const { scripts = {}, packageManager } = JSON.parse(manifest) as {
@@ -266,11 +263,11 @@ async function readyCheckout(input: {
     (await git(['rev-parse', '--git-path', 'beeline-prepared'])).stdout.trim(),
   );
   // A revised brief may touch other workspaces, so it is part of what was prepared.
-  const managed = input.gitCommonDir && scripts['corner:prepare'] === 'node packages/scripts/prepare-corner.mjs';
+  const managed = gitCommonDir && scripts['corner:prepare'] === 'node packages/scripts/prepare-corner.mjs';
   const request = resolve(path, dependencyRequest);
   const requestedMobile = managed && await mobilePreparationRequested(request);
   const mobile = resolve(path, 'apps/mobile');
-  const needsMobile = requestedMobile || /\bmobile\b/i.test(input.brief ?? '');
+  const needsMobile = requestedMobile || /\bmobile\b/i.test(brief);
   const tree = [
     (
       await git(['rev-parse', 'HEAD^{tree}']).catch(() => ({
@@ -278,7 +275,7 @@ async function readyCheckout(input: {
       }))
     ).stdout.trim(),
     createHash('sha256')
-      .update(input.brief ?? '')
+      .update(brief)
       .digest('hex'),
     ...(managed ? [`shared-npm:${process.platform}:${process.arch}:${process.versions.modules}`] : []),
   ].join(' ');
@@ -291,7 +288,7 @@ async function readyCheckout(input: {
   )
     return undefined;
   await rm(marker, { force: true });
-  const state = resolve(input.supervisorRoot, 'beeline');
+  const state = resolve(supervisorRoot, 'beeline');
   const cache = resolve(state, 'npm-cache');
   await mkdir(cache, { recursive: true, mode: 0o700 });
   // The sandbox keeps /tmp private and /var/tmp read-only; tests write here.
@@ -301,7 +298,7 @@ async function readyCheckout(input: {
       PATH: process.env.PATH ?? '',
       HOME: '/tmp',
       TMPDIR: tmp,
-      BEELINE_BRIEF: input.brief ?? '',
+      BEELINE_BRIEF: brief,
       npm_config_cache: cache,
       TURBO_CACHE_DIR: resolve(path, '.turbo', 'cache'),
     };
@@ -311,11 +308,11 @@ async function readyCheckout(input: {
         spec: {
           mode: 'readonly',
           cwd,
-          ...(input.gitCommonDir ? { gitCommonDir: input.gitCommonDir } : {}),
+          ...(gitCommonDir ? { gitCommonDir } : {}),
           additionalWritablePaths: [path, cache, tmp],
           maskPaths: [
             ...sessionCredentialMaskPaths(config, config.operatorHome ?? homedir()),
-            ...siblingAgentMaskPaths(runtimeDirectory(input.supervisorRoot, input.agentId)),
+            ...siblingAgentMaskPaths(runtimeDirectory(supervisorRoot, agent.publicKey)),
           ],
         },
         command: executable,
@@ -331,8 +328,8 @@ async function readyCheckout(input: {
         throw new Error(`${[executable, ...args].join(' ')} failed:\n${output}`);
       });
     }
-    if (managed && input.gitCommonDir) {
-      const storage = resolve(input.gitCommonDir, workspaceDependenciesDir);
+    if (managed && gitCommonDir) {
+      const storage = resolve(gitCommonDir, workspaceDependenciesDir);
       await mkdir(storage, { recursive: true, mode: 0o700 });
       if ((await realpath(storage)) !== storage) throw new Error('Invalid workspace dependency storage');
       const install = async (root: string, mobile: boolean) =>
@@ -506,14 +503,7 @@ async function prepareCheckoutAtPath(
     ({ stdout }) => `. HEAD is ${stdout.trim()}.`,
     () => ` (repository is empty; no commits on ${targetBranch} yet).`,
   );
-  const notReady = await readyCheckout({
-    path,
-    config: input.config,
-    supervisorRoot: input.supervisorRoot,
-    agentId: input.agent.publicKey,
-    ...(gitCommonDir ? { gitCommonDir } : {}),
-    ...(brief ? { brief } : {}),
-  }).catch(async (error) => {
+  const notReady = await readyCheckout(input, path, gitCommonDir, brief).catch(async (error) => {
     throw new CheckoutPreparationError(`Checkout at ${location} is not ready${await revision()}\n${compactPreparationText(error, 512)}`, { cause: error });
   });
   const indexed = await prepareCodegraphIndex(input.config, path, {

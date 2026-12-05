@@ -30,8 +30,10 @@ async function fixture(checkout?: () => Promise<string>) {
   return { resources, execute, configured, cachePath, root };
 }
 
-it('keeps full checkout fields in both preparation tools despite a long path and large context', async () => {
-  const path = join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example');
+it.each([
+  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example')],
+  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example')],
+])('keeps full checkout fields in both preparation tools with a %s path', async (label, path) => {
   const checkout = `Checkout ready at ${path} on branch feature/corner-example (target main). HEAD is ${'a'.repeat(40)}.`;
   const f = await fixture(async () => checkout);
   const description = 'Show session commands and options. '.repeat(1_000);
@@ -44,8 +46,11 @@ it('keeps full checkout fields in both preparation tools despite a long path and
       target: `/work/shared/${index}`, status: 'approved', requestedBy: 'owner',
     })),
   };
-  f.resources.status.roster = 'Roster read failed.';
-  f.resources.status.threads = 'Thread read failed. \u0000'.repeat(2_000);
+  f.resources.status.threads = 'Thread read failed. ' + '\u0001'.repeat(2_000);
+  f.resources.status.roster = 'Roster read failed.' + (label === 'long JSON-escaped' ? '\u0001'.repeat(2_000) : '');
+  for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
+    f.resources.status[key] = 'Optional read failed. ' + '\u0001'.repeat(2_000);
+  }
   const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout, async (_place, input) => {
     if (input.prepare) await f.resources.prepare();
     return f.resources.read(input.name === 'details');
@@ -68,10 +73,12 @@ it('keeps full checkout fields in both preparation tools despite a long path and
     expect.soft(workspace.content[0]!.text === checkout, 'workspace preserves the full checkout message').toBe(true);
     expect.soft(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`), 'session puts the full checkout message first').toBe(true);
     expect(JSON.parse(output)).toMatchObject({
-      status: { setup: 'ready', roster: 'Roster read failed.', threads: expect.stringContaining('Thread read failed.') },
+      status: { setup: 'ready', roster: expect.stringContaining('Roster read failed.'), threads: expect.stringContaining('Thread read failed.') },
       counts: { grants: 300, resources: 2 },
       details: 'read(facet:session,name:details)',
     });
+    const status = await withToolResult(() => callAgentTool('read', { facet: 'session' }, 'status'));
+    expect(status).toEqual(prepared);
     expect(output).not.toContain('/work/shared/');
     expect(output).not.toContain(description);
   } finally {
@@ -80,6 +87,7 @@ it('keeps full checkout fields in both preparation tools despite a long path and
   expect(f.resources.read(true)).toMatchObject({
     configuration: f.resources.context.configuration,
     grants: f.resources.context.grants,
+    status: f.resources.status,
   });
 });
 

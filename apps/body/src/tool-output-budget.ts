@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+export const TOOL_OUTPUT_CAP_BYTES = 32_768;
+
+export const textToolResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
+
 /** A checkout location with an independently bounded diagnostic. */
 export class CheckoutPreparationError extends Error {}
 
@@ -24,7 +28,7 @@ export async function boundToolResult<T>(result: T, root = process.env.BEELINE_A
   const textBytes = media.length
     ? Buffer.from(JSON.stringify({ ...result, content: blocks.filter(block => !media.includes(block)) }))
     : original;
-  if (textBytes.byteLength <= 32_768) return result;
+  if (textBytes.byteLength <= TOOL_OUTPUT_CAP_BYTES) return result;
   const directory = join(root, 'tool-output');
   const path = join(directory, `${randomUUID()}.json`);
   let recovery: string;
