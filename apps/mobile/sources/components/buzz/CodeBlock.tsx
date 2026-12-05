@@ -105,14 +105,11 @@ export function CodeBlock({
     <CodeHighlighter code={peek} language={language} />
   );
   const copy = (
-    <YStack className="transcript-code-actions" flexDirection="row" alignItems="center" gap="2" flexShrink={0}
-      testID={long ? undefined : 'code-short-copy'}>
-      <CopyVerb
-        accessibilityLabel={plainText ? 'Copy all text' : 'Copy all code'}
-        label={copyLabel}
-        onPress={copyAll}
-      />
-    </YStack>
+    <CopyVerb
+      accessibilityLabel={plainText ? 'Copy all text' : 'Copy all code'}
+      label={copyLabel}
+      onPress={copyAll}
+    />
   );
 
   return (
@@ -138,7 +135,7 @@ export function CodeBlock({
           testID="code-open"
         >
           {body}
-          <XStack alignItems="center" gap="2" marginTop="1" paddingVertical="0.5">
+          <XStack className="transcript-code-open-label" alignItems="center" gap="2" marginTop="1" paddingVertical="0.5">
             <Inked color="needsYou" glyph={ChevronGlyph} direction="down" size={CHEVRON_ROW_SIZE} />
             <T v="metaStrong" color="needsYou" textTransform="uppercase">open</T>
             <T v="code" color="secondary">{hidden}</T>
@@ -149,7 +146,9 @@ export function CodeBlock({
           <YStack flex={1} minWidth={0} testID="code-short-body">
             {body}
           </YStack>
-          {copy}
+          <YStack flexShrink={0} testID="code-short-copy">
+            {copy}
+          </YStack>
         </XStack>
       )}
     </YStack>

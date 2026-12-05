@@ -1,5 +1,4 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
-import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react-native';
 import type { TamaguiElement } from 'tamagui';
 import type { MessageReactionEmoji } from '@beeline/api-contract/phone';
@@ -7,15 +6,14 @@ import type { DesktopMessageAction } from '@/components/buzz/DesktopMessageActio
 import { HullActionSheet } from '@/components/buzz/HullActionSheet';
 import { HullModal } from '@/components/buzz/HullDialog';
 import { MessageReactionStrip } from '@/components/buzz/MessageReactionStrip';
+import { positionCompactMessageAction } from '@/buzz/desktop-message-action-placement';
 import { Btn, Glyph, T } from '@/ui/grammar';
 
 export type DesktopMessageMenuItem = Pick<ComponentProps<typeof DesktopMessageAction>, 'action' | 'label' | 'tooltip'> & {
   onPress(): void;
 };
 
-/** Use the fence's existing control line when the floating toolbar cannot fit. */
-export function DesktopMessageActionMenu({ anchor, focus, items, onReact, testID }: {
-  anchor: HTMLElement;
+export function DesktopMessageActionMenu({ focus, items, onReact, testID }: {
   focus: boolean;
   items: readonly DesktopMessageMenuItem[];
   onReact(emoji: MessageReactionEmoji): void;
@@ -25,6 +23,24 @@ export function DesktopMessageActionMenu({ anchor, focus, items, onReact, testID
   const restoreFocus = useRef(focus);
   const [open, setOpen] = useState(false);
   const [showReactions, setShowReactions] = useState(false);
+
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current as HTMLElement | null;
+    const row = trigger?.closest('.transcript-pointer-row');
+    if (!trigger || !row) return;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const place = () => positionCompactMessageAction(trigger);
+    const placeWhileActive = () => {
+      if (row.matches(':hover') || trigger.matches(':focus, [aria-expanded="true"]')) place();
+    };
+    place();
+    trigger.addEventListener('focus', place, { signal });
+    row.addEventListener('pointerenter', place, { signal });
+    row.closest('[data-testid="chat-messages"]')?.addEventListener('scroll', placeWhileActive, { signal, passive: true });
+    window.addEventListener('resize', placeWhileActive, { signal });
+    return () => listeners.abort();
+  }, []);
 
   useLayoutEffect(() => {
     if (open || !restoreFocus.current) return;
@@ -43,14 +59,12 @@ export function DesktopMessageActionMenu({ anchor, focus, items, onReact, testID
   };
   return (
     <>
-      {createPortal(
-        <Btn ref={triggerRef} kind="quiet" label="Message actions" aria-haspopup="dialog" aria-expanded={open}
-          height="auto" minHeight={0} paddingHorizontal="2" paddingVertical={0}
-          onPress={() => setOpen(true)} testID={testID}>
-          <Glyph icon={MoreHorizontal} size={16} />
-        </Btn>,
-        anchor,
-      )}
+      <Btn ref={triggerRef} className="transcript-compact-actions" kind="quiet" label="Message actions"
+        aria-haspopup="dialog" aria-expanded={open} backgroundColor="canvas"
+        height="auto" minHeight={0} paddingHorizontal="2" paddingVertical={0}
+        onPress={() => setOpen(true)} testID={testID}>
+        <Glyph icon={MoreHorizontal} size={16} />
+      </Btn>
       {open ? (
         <HullModal visible animationType="none" accessibilityLabel="Close message actions menu"
           onRequestClose={() => close(true)}>

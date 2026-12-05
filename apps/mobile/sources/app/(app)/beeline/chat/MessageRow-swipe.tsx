@@ -133,7 +133,7 @@ function SwipeToReplyLine({
   const [desktopRowHovered, setDesktopRowHovered] = useTranscriptRowState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useTranscriptRowState(false);
   const actionsRef = useRef<View>(null);
-  const [compactMenu, setCompactMenu] = useTranscriptRowState<{ anchor: HTMLElement; focus: boolean } | null>(null);
+  const [compactMenu, setCompactMenu] = useTranscriptRowState<{ focus: boolean } | null>(null);
   const pickerRef = useRef<View>(null);
   const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
   useEffect(() => {
@@ -238,10 +238,10 @@ function SwipeToReplyLine({
     const placeActions = () => {
       const toolbar = actionsRef.current as unknown as HTMLElement | null;
       if (!toolbar || compactMenu) return;
-      placeDesktopMessageActions(toolbar, anchor => {
+      placeDesktopMessageActions(toolbar, () => {
         const focus = toolbar.contains(document.activeElement);
         toolbar.inert = true;
-        setCompactMenu({ anchor, focus });
+        setCompactMenu({ focus });
       });
     };
     const focus = web ? placeActions : () => setDesktopActionsVisible(true);
@@ -276,7 +276,7 @@ function SwipeToReplyLine({
         onPointerEnter={web ? placeActions : undefined}
         onFocus={web ? event => {
           const target = event.target as unknown as HTMLElement;
-          if (target.matches(':focus-visible') && target.closest('.transcript-code-actions')) placeActions();
+          if (target.matches(':focus-visible') && target.closest('.transcript-code-fence')) placeActions();
         } : undefined}
         {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),

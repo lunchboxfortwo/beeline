@@ -57,7 +57,7 @@ body {
 
 /* The toolbar floats over the row. Browser hover and keyboard focus control
    visibility, including when the pointer leaves the window. */
-[data-transcript-cell]:has(.transcript-pointer-row:hover, .transcript-pointer-actions :focus-visible) {
+[data-transcript-cell]:has(.transcript-pointer-row:hover, .transcript-pointer-actions :focus-visible, .transcript-compact-actions:focus-visible) {
     /* A row's buttons can extend into a neighboring list cell. */
     z-index: 1;
 }
@@ -94,6 +94,20 @@ body {
 .transcript-pointer-actions::backdrop {
     background: transparent;
     pointer-events: none;
+}
+
+.transcript-pointer-row .transcript-compact-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.transcript-pointer-row:hover .transcript-compact-actions[data-transcript-compact-placed],
+.transcript-compact-actions[data-transcript-compact-placed]:is(:focus-visible, [aria-expanded="true"]) {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 .artifact-raster {
