@@ -7,6 +7,7 @@ import { XStack, YStack, type TamaguiElement } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
+import { DesktopMessageMenuContext, type DesktopMessageMenuItem } from '@/buzz/desktop-message-menu-context';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
 import { ContentTarget } from '@/components/buzz/IndexRow';
 import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
@@ -132,13 +133,20 @@ function SwipeToReplyLine({
   const [desktopRowHovered, setDesktopRowHovered] = useTranscriptRowState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useTranscriptRowState(false);
   const actionsRef = useRef<View>(null);
+  const desktopMenu = useContext(DesktopMessageMenuContext);
   const pickerRef = useRef<View>(null);
   const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
   useEffect(() => {
     if (!web || !isDesktop) return;
     const toolbar = actionsRef.current as unknown as HTMLElement | null;
-    return () => closeDesktopMessageActionPopover(toolbar);
-  }, [isDesktop, messageId, web]);
+    return () => {
+      closeDesktopMessageActionPopover(toolbar);
+      if (toolbar) {
+        desktopMenu?.hide(toolbar);
+        delete toolbar.dataset.transcriptActionsCompact;
+      }
+    };
+  }, [desktopMenu, isDesktop, messageId, web]);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
     // Only the web picker uses portal coordinates. A layout update from every
@@ -214,8 +222,28 @@ function SwipeToReplyLine({
     </ContentTarget>
   );
   if (isDesktop) {
-    const placeActions = () => placeDesktopMessageActions(actionsRef.current as unknown as HTMLElement | null);
-    const focus = web ? placeActions : () => setDesktopActionsVisible(true);
+    const items: (DesktopMessageMenuItem | null)[] = [
+      replyOnly ? null : { action: 'copy', label: 'Copy message text', tooltip: 'Copy', onPress: onLongPress },
+      onReply ? { action: 'reply', label: 'Reply to message', tooltip: 'Reply', onPress: onReply } : null,
+      replyOnly ? null : { action: 'react', label: 'React to message', tooltip: 'React',
+        onPress: () => setReactionPickerVisible(visible => !visible) },
+      !replyOnly && onReportIssue
+        ? { action: 'report', label: 'Report an issue with this message', tooltip: 'Report an issue', onPress: onReportIssue } : null,
+      replyOnly ? null : { action: 'forward', label: 'Forward message', tooltip: 'Forward', onPress: onForward },
+      !replyOnly && onSwipeThread
+        ? { action: 'thread', label: 'Open a new thread from this message', tooltip: 'New thread', onPress: onSwipeThread } : null,
+      onActions ? { action: 'more', label: 'More message actions', tooltip: 'More', onPress: onActions } : null,
+    ];
+    const buttons = items.filter(item => item !== null);
+    const placeActions = (keyboard: boolean) => {
+      const toolbar = actionsRef.current as unknown as HTMLElement | null;
+      if (!toolbar) return;
+      const placed = placeDesktopMessageActions(toolbar, focusMenu => {
+        desktopMenu?.show({ toolbar, items: buttons, onReact, keyboard: focusMenu });
+      }, keyboard);
+      if (placed) desktopMenu?.hide(toolbar);
+    };
+    const focus = web ? () => placeActions(true) : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
     const actions = (
           <ButtonRowFrame
@@ -233,26 +261,10 @@ function SwipeToReplyLine({
             backgroundColor="canvas"
             testID={`message-actions-${messageId}`}
           >
-            {!replyOnly ? (
-              <DesktopMessageAction action="copy" label="Copy message text" tooltip="Copy" onPress={onLongPress} onFocus={focus} onBlur={blur} testID={`copy-button-${messageId}`} />
-            ) : null}
-            {onReply ? <DesktopMessageAction action="reply" label="Reply to message" tooltip="Reply" onPress={onReply} onFocus={focus} onBlur={blur} testID={`reply-button-${messageId}`} /> : null}
-            {!replyOnly ? (
-              <>
-                <DesktopMessageAction action="react" label="React to message" tooltip="React" onPress={() => setReactionPickerVisible((visible) => !visible)} onFocus={focus} onBlur={blur} testID={`react-button-${messageId}`} />
-                {onReportIssue ? (
-                  <DesktopMessageAction action="report" label="Report an issue with this message" tooltip="Report an issue" onPress={onReportIssue} onFocus={focus} onBlur={blur} testID={`report-button-${messageId}`} />
-                ) : null}
-                <DesktopMessageAction action="forward" label="Forward message" tooltip="Forward" onPress={onForward} onFocus={focus} onBlur={blur} testID={`forward-button-${messageId}`} />
-                {onSwipeThread ? (
-                  <DesktopMessageAction action="thread" label="Open a new thread from this message" tooltip="New thread" onPress={onSwipeThread} onFocus={focus} onBlur={blur} testID={`thread-button-${messageId}`} />
-                ) : null}
-              </>
-            ) : null}
-            {onActions ? (
-              // The phone's message sheet: Copy link, Select and Delete among the rest.
-              <DesktopMessageAction action="more" label="More message actions" tooltip="More" onPress={onActions} onFocus={focus} onBlur={blur} testID={`more-button-${messageId}`} />
-            ) : null}
+            {buttons.map(item => (
+              <DesktopMessageAction key={item.action} {...item} onFocus={focus} onBlur={blur}
+                testID={`${item.action}-button-${messageId}`} />
+            ))}
           </ButtonRowFrame>
     );
     return (
@@ -260,7 +272,7 @@ function SwipeToReplyLine({
         className={web ? 'transcript-pointer-row' : undefined}
         alignItems="flex-start"
         position="relative"
-        onPointerEnter={web ? placeActions : undefined}
+        onPointerEnter={web ? () => placeActions(false) : undefined}
         {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),
           onMouseLeave: () => setDesktopRowHovered(false),

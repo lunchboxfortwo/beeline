@@ -971,6 +971,11 @@
       "WorkflowRunCard",
       "WorkflowRunCardView"
     ],
+    "ui/screens/transcript/desktop-message-action-menu.tsx": [
+      "sheet",
+      "trigger",
+      "useDesktopMessageMenu"
+    ],
     "ui/screens/transcript/FileRow.tsx": [
       "FileRow"
     ],

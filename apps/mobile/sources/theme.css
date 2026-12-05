@@ -73,8 +73,8 @@ body {
     pointer-events: none;
 }
 
-.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-dismissed]),
-.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
+.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-dismissed], [data-transcript-actions-compact]),
+.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible):not([data-transcript-actions-compact]) {
     opacity: 1;
     pointer-events: auto;
 }
