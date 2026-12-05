@@ -218,7 +218,6 @@ describe('one-line tool ledger', () => {
             title: 'Bash',
             toolKind: 'execute',
             command: 'npm run build',
-            status: 'exit 0',
           },
         ]}
       />,

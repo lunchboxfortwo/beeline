@@ -282,16 +282,15 @@ const HOST_PORT_ONLY = /^(?:[a-z0-9-]+\.)+(?:com|net|org|io|app|dev|ai|co|xyz|go
  * logs, timestamps, URLs/host:port, and Windows drive paths so non-search logs
  * stay honest mono output.
  */
-export function parseStrictSearchMatches(raw: string): SheetMatchGroup[] | undefined {
+export function parseStrictSearchMatches(raw: string, allowSingle = false): SheetMatchGroup[] | undefined {
   const lines = raw
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((l) => l.trimEnd())
     .filter((l) => l.trim().length > 0 && l.trim() !== '--' && l.trim() !== '[… omitted …]');
-  if (lines.length < 2) return undefined;
+  if (lines.length < (allowSingle ? 1 : 2)) return undefined;
 
   const groups = new Map<string, Array<{ line: number; text: string }>>();
-  let matched = 0;
 
   for (const line of lines) {
     if (
@@ -323,10 +322,8 @@ export function parseStrictSearchMatches(raw: string): SheetMatchGroup[] | undef
     const list = groups.get(cleanPath) ?? [];
     list.push({ line: lineNum, text: text.trimStart() });
     groups.set(cleanPath, list);
-    matched += 1;
   }
 
-  if (matched < 2) return undefined;
   return [...groups.entries()].map(([path, matches]) => ({ path, matches }));
 }
 

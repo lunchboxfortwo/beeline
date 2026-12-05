@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runGrantedCommand } from './read-only-mcp-open-poll.js';
 import { toolCallEntries, type AgentTurnStep, type SessionUpdate } from './acp.js';
 import {
   MAX_NOTE_LENGTH,
@@ -17,6 +18,34 @@ const noteText = (rows: ReturnType<typeof roomReplySteps>) =>
   rows.filter((row) => row.kind === 'note').map((row) => row.text).join('');
 
 describe('roomReplySteps', () => {
+  it.each([0, 7])('saves the MCP granted command verdict and exit code (%s)', async (exitCode) => {
+    const text = await runGrantedCommand({ argv: ['fixture'] }, {
+      roomId: 'room',
+      run: async () => ({ grantId: 'fixture', exitCode, timedOut: false, output: 'Command output' }),
+    });
+    const rows = roomReplySteps([{ kind: 'tool', call: {
+      title: 'mcp.beeline-agent.run_granted_command', status: 'completed', content: [{ type: 'text', text }],
+    } }]);
+    expect(rows[0]).toMatchObject({ exitCode, status: exitCode ? 'failed' : 'completed', output: text });
+  });
+
+  it.each([
+    [{ timedOut: true }, 'timed out'],
+    [{ sandboxFailure: true }, 'sandbox failed'],
+    [{}, 'did not start'],
+    [{ signal: 'SIGTERM' }, 'signalled (SIGTERM)'],
+  ] as const)('saves the MCP granted command failure reason (%j)', async (result, status) => {
+    const text = await runGrantedCommand({ argv: ['fixture'] }, {
+      roomId: 'room',
+      run: async () => ({ grantId: 'fixture', exitCode: null, timedOut: false, output: 'Command output', ...result }),
+    });
+    const rows = roomReplySteps([{ kind: 'tool', call: {
+      title: 'mcp.beeline-agent.run_granted_command', status: 'completed', content: [{ type: 'text', text }],
+    } }]);
+    expect(rows[0]).toMatchObject({ status, output: text });
+    expect(rows[0]).not.toHaveProperty('exitCode');
+  });
+
   it('saves redacted head-plus-tail output within a UTF-8 byte cap with an omission marker', () => {
     const step: AgentTurnStep = { kind: 'tool', call: {
       title: 'exec_command', content: [{ type: 'text', text: 'token=planted-secret\n-----BEGIN PRIVATE KEY-----\nplanted-pem\n-----END PRIVATE KEY-----\n' + '😀'.repeat(2000) + '\nexit code 1: final summary' }],

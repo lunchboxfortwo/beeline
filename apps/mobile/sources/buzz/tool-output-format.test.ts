@@ -62,7 +62,6 @@ describe('buildToolSheetPresentation (prose & web search)', () => {
 
     expect(sheet.subtitle).toBe('web search');
     expect(sheet.rawLabel).toBe('Arguments');
-    expect(sheet.zone1ShowsMonoVerbatim).toBeUndefined();
     expect(sheet.body).toEqual({
       kind: 'prose',
       paragraphs: [
@@ -177,7 +176,7 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
       expect(sheet.rawText).toBe(sheet.body.copyText);
       expect(sheet.rawText).not.toMatch(/^\d+:/m);
       expect(sheet.rawText).toContain('  const fetched = toolPageLines(page, lookup);');
-      expect(sheet.body.inscription).toMatch(/^tsx · 81 lines · /);
+      expect(sheet.body.inscription).toMatch(/^tsx · 10 lines · /);
     }
   });
 
@@ -355,5 +354,145 @@ describe('buildToolSheetPresentation (code viewer & Option A diff)', () => {
     const wsTexts = wsRows.map((r) => r.map((s) => s.text).join(''));
     expect(wsTexts.join('')).toBe(wsInput);
     expect(wsRows.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('tool sheet audit', () => {
+  it.each(['Read', 'Search', 'Fetch'])('does not report empty completion while %s is running', (title) => {
+    const sheet = buildToolSheetPresentation({ title, input: '{"query":"example"}', outcome: 'running' });
+    expect(sheet.statusLine).toBe('Running');
+    expect(sheet.blocks).toEqual([]);
+  });
+
+  it.each([
+    ['projection', { pattern: 'projection', path: 'apps/server/src' }, 'Found 1 file\napps/server/src/room-tool-projection.ts', 'mono'],
+    ['Glob', { pattern: '**/*.ts', path: 'apps/server/src' }, 'No matches found', 'mono'],
+    ['Grep', { pattern: 'projection', path: 'apps/server/src' }, 'apps/server/src/projection.ts:42: export const projection = [];', 'matches'],
+  ])('shows %s output without creating numbered source lines', (title, input, detail, kind) => {
+    const sheet = buildToolSheetPresentation({ title, input: JSON.stringify(input), detail });
+    expect(sheet.title).toBe(title);
+    expect(sheet.body.kind).toBe(kind);
+    if (sheet.body.kind === 'matches') expect(sheet.body.groups[0]?.matches[0]?.line).toBe(42);
+  });
+
+  it.each([
+    ['git diff', [
+      'diff --git a/first.ts b/first.ts', 'index 111..222 100644', '--- a/first.ts', '+++ b/first.ts', '@@ -4 +4 @@', '-old', '+new',
+      'diff --git a/second.ts b/second.ts', '--- a/second.ts', '+++ b/second.ts', '@@ -9 +9 @@', '-before', '+after',
+    ]],
+    ['apply_patch', [
+      '*** Begin Patch', '*** Update File: first.ts', '@@ function example()', '-old', '+new',
+      '*** Add File: second.ts', '+after', '*** End of File', '*** End Patch',
+    ]],
+  ])('shows each %s file separately and leaves patch markers out of code', (title, lines) => {
+    const sheet = buildToolSheetPresentation({ title, detail: lines.join('\n') });
+    expect(sheet.body.kind).toBe('diff');
+    if (sheet.body.kind !== 'diff') return;
+    expect(sheet.body.files.map((file) => file.filename)).toEqual(['first.ts', 'second.ts']);
+    expect(sheet.body.files.flatMap((file) => file.lines.filter((line) => line.kind !== 'hunk').map((line) => line.code))).toEqual(
+      title === 'git diff' ? ['old', 'new', 'before', 'after'] : ['old', 'new', 'after'],
+    );
+  });
+
+  it.each(['plain unified patch', 'ordered Git patch', 'path-scoped ordered Git patch'])('retains file boundaries in a %s', (format) => {
+    const ordered = format !== 'plain unified patch';
+    const scoped = format === 'path-scoped ordered Git patch';
+    const diff = [
+      ...(ordered ? ['diff --git a/first.ts b/first.ts'] : []),
+      '--- a/first.ts', '+++ b/first.ts', '@@ -4 +4 @@', '--- old content', '+++ new content',
+      ...(!scoped ? [
+        ...(ordered ? ['diff --git a/second.ts b/second.ts'] : []),
+        '--- /dev/null', '+++ b/second.ts', '@@ -0,0 +1 @@', '+after',
+      ] : []),
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({
+      title: scoped ? 'git diff' : 'Run command',
+      ...(scoped ? { input: '{"path":"first.ts"}' } : {}),
+      ...(ordered ? { blocks: [{ kind: 'text', text: 'Changes:' }, { kind: 'text', text: diff }] } : { detail: diff }),
+    });
+    expect(sheet.blocks.map((block) => block.kind)).toEqual(ordered ? ['caption', 'diff'] : ['diff']);
+    const patch = sheet.blocks.find((block) => block.kind === 'diff');
+    expect(patch?.files).toMatchObject([
+      { filename: 'first.ts', lines: [{ kind: 'hunk' }, { code: '-- old content' }, { code: '++ new content' }] },
+      ...(!scoped ? [{ filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] }] : []),
+    ]);
+  });
+
+  it('shows an ordered file read that includes a patch example as the file', () => {
+    const text = [
+      '# Guide', '', 'Example patch:', '```diff', '--- a/example.ts', '+++ b/example.ts',
+      '@@ -1 +1 @@', '-old', '+new', '```',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({
+      title: 'Read guide.md',
+      input: '{"file_path":"guide.md"}',
+      blocks: [{ kind: 'text', text }],
+    });
+    expect(sheet.body).toMatchObject({ kind: 'code', filename: 'guide.md', copyText: text });
+  });
+
+  it('starts a new unified patch file after an omitted part of a hunk', () => {
+    const diff = [
+      '--- a/first.ts', '+++ b/first.ts', '@@ -4,5 +4,5 @@', '-old', '+new', '[… omitted …]',
+      '--- /dev/null', '+++ b/second.ts', '@@ -0,0 +1 @@', '+after',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({ title: 'Run command', detail: diff });
+    expect(sheet.body).toMatchObject({
+      kind: 'diff',
+      truncated: true,
+      files: [
+        { filename: 'first.ts', lines: [{ kind: 'hunk' }, { code: 'old' }, { code: 'new' }, { hunkRange: '[… omitted …]' }] },
+        { filename: 'second.ts', status: 'added', lines: [{ kind: 'hunk' }, { code: 'after' }] },
+      ],
+    });
+  });
+
+  it('keeps a literal omission marker and header-shaped changes inside a hunk', () => {
+    const diff = [
+      '--- a/first.ts', '+++ b/first.ts', '@@ -1,2 +1,2 @@', ' [… omitted …]',
+      '--- old.ts', '+++ new.ts',
+    ].join('\n');
+    const sheet = buildToolSheetPresentation({ title: 'git diff', detail: diff });
+    expect(sheet.body).toMatchObject({
+      kind: 'diff',
+      files: [{ filename: 'first.ts', lines: [
+        { kind: 'hunk' },
+        { kind: 'context', code: '[… omitted …]' },
+        { kind: 'del', code: '-- old.ts' },
+        { kind: 'add', code: '++ new.ts' },
+      ] }],
+    });
+    expect(sheet.body).not.toHaveProperty('truncated');
+  });
+
+  it('keeps quoted search phrases together in the empty result', () => {
+    const sheet = buildToolSheetPresentation({
+      title: 'Searched tools',
+      input: JSON.stringify({ query: '"Claude Code" progress' }),
+      detail: '{"tools":[]}',
+    });
+    expect(sheet.body).toMatchObject({ kind: 'empty', query: '"Claude Code" progress' });
+  });
+
+  it('uses only the reported send result and leaves off the thread task tag for ordinary messages', () => {
+    const params = { title: 'message', input: JSON.stringify({ address: 'crayon@corner', type: 'normal', text: 'Check the snapshot.' }) };
+    const running = buildToolSheetPresentation({ ...params, outcome: 'running' });
+    expect(running.title).not.toContain('Sent');
+    expect(running.subtitle ?? '').not.toMatch(/Queued|woke|Sent/);
+    expect(running.body).toMatchObject({ kind: 'sent-message', text: 'Check the snapshot.' });
+    expect(running.body).not.toMatchObject({ tag: 'Thread task' });
+    expect(running.body).not.toHaveProperty('status');
+    const settled = buildToolSheetPresentation({ ...params, outcome: 'success', detail: '{"queued":true}' });
+    expect(settled.body).toMatchObject({ kind: 'sent-message', status: 'Queued' });
+  });
+
+  it('uses the running outcome when app_tool is listing tools', () => {
+    const sheet = buildToolSheetPresentation({
+      title: 'app_tool tools',
+      input: '{"app":"registry-mcp:squire","query":"browser"}',
+      outcome: 'running',
+    });
+    expect(sheet.statusLine).toBe('Running');
+    expect(sheet.subtitle ?? '').not.toContain('Succeeded');
   });
 });

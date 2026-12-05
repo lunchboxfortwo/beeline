@@ -7,6 +7,7 @@ import { ScrollView, XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { typeRoles } from '@beeline/design-tokens';
 import type { ToolIdentityLookup } from '@/buzz/tool-identity-lookup';
+import type { ToolFileOperation } from '@/buzz/code-viewer-model';
 import { buildToolSheetPresentation, type ToolSheetCommand } from '@/buzz/tool-output-format';
 import { HULL_SHEET_INSET, HullActionSheetModal } from './HullActionSheet';
 import { Button } from './Button';
@@ -55,7 +56,7 @@ export type ToolOutputSheetProps = {
   sanitized?: boolean;
   terminalOnly?: boolean;
   requester?: string;
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
   error?: string | null;
@@ -119,7 +120,7 @@ export function ToolOutputBody({
   sanitized,
   terminalOnly,
   requester,
-  fileChange,
+  fileOperation,
   commandMissing,
   lookup,
   outputHidden,
@@ -162,7 +163,7 @@ export function ToolOutputBody({
         terminalOnly,
         outputHidden,
         requester,
-        fileChange,
+        fileOperation,
         commandMissing,
         lookup,
       }),
@@ -188,7 +189,7 @@ export function ToolOutputBody({
       terminalOnly,
       outputHidden,
       requester,
-      fileChange,
+      fileOperation,
       commandMissing,
       lookup,
     ],
@@ -203,7 +204,7 @@ export function ToolOutputBody({
     [],
   );
 
-  const copyPayload = presentation.rawText ?? detail ?? undefined;
+  const copyPayload = presentation.rawText;
   const copy = useCallback(async () => {
     if (!copyPayload || outputHidden) return;
     try {

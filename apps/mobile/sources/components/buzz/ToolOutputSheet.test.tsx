@@ -4,11 +4,14 @@ vi.mock('expo-font', () => ({ useFonts: vi.fn(() => [true, null]) }));
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+const openProseUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+
 vi.mock('react-native', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: any) =>
     ReactModule.createElement(name, props, props.children);
   return {
+    Linking: { openURL: openProseUrl },
     PixelRatio: { get: () => 1 },
     Platform: { OS: 'android', select: (choices: Record<string, unknown>) => choices.default },
     Pressable: host('Pressable'),
@@ -571,6 +574,8 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     const text = treeText(renderer);
     expect(text).toContain('docs.anthropic.com/en/docs/claude-code');
     expect(text).toContain('opencode.ai/docs/tui');
+    expect(renderer.root.findByProps({ testID: 'tool-output-prose-links' }).findAllByType('Button')
+      .map((link: any) => link.props.destination)).toEqual(['external', 'external']);
     expect(renderer.root.findByProps({ testID: 'tool-output-raw-toggle' })).toBeTruthy();
     expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-panel' })).toHaveLength(0);
     act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
@@ -768,4 +773,83 @@ describe('ToolOutputSheet (v3 result-first)', () => {
     });
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(`${longLine}\n  return fetched;`);
   });
+});
+
+it('shows why an edit with a captured patch failed', () => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Edited example.ts"
+    outcome="failure" detail="" subtitle="The target lines did not match."
+    files={[{ path: 'example.ts', status: 'M', diff: '@@ -1 +1 @@\n-old\n+new' }]} />);
+  const reason = renderer.root.findByProps({ testID: 'tool-code-subtitle' });
+  expect(treeText(renderer)).toContain('The target lines did not match.');
+  expect(reason.props.numberOfLines).toBeUndefined();
+  expect(treeText(renderer)).toContain('Failed');
+  expect(treeText(renderer)).not.toContain('Edited');
+});
+
+it.each([
+  ['text', 'command output'],
+  ['JSON', '{"value":"command output"}'],
+])('copies only the command output (%s)', async (_kind, detail) => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Command"
+    command="npm test" input='{"cwd":"src"}' detail={detail} />);
+  const copy = renderer.root.findByProps({ testID: 'tool-output-copy' });
+  expect(copy.props.label).toBe('Copy');
+  await act(async () => copy.props.onPress());
+  expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(detail);
+});
+
+it('shows granted command prose once when Raw output is expanded', () => {
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="granted command"
+    input='{"argv":["fly","status"]}'
+    detail={'ran under grant fixture: exit 0\nThe application is running and the latest deployment finished successfully.'} />);
+  expect(renderer.root.findByProps({ testID: 'tool-output-prose' })).toBeTruthy();
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
+  expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
+});
+
+it.each([false, true])('discloses only distinct saved output for an ordered granted command (distinct: %s)', (distinct) => {
+  const blocks = [
+    { kind: 'text', text: 'ran under grant abcd: exit 0\nBuild finished.' },
+    { kind: 'text', text: 'Published build report.' },
+  ] as const;
+  const storedSummary = 'Additional saved execution metadata.';
+  const rawOutput = distinct ? storedSummary : blocks.map(block => block.text).join('\n');
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="granted command"
+    command={{ grantedCommand: 'npm run build' }} input='{"argv":["npm","run","build"],"cwd":"src"}'
+    detail={undefined} rawOutput={rawOutput} blocks={blocks} />);
+
+  const body = treeText(renderer);
+  expect(body).toContain('Build finished.');
+  expect(body).toContain('Published build report.');
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
+  if (distinct) {
+    const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' });
+    expect(raw.findAllByType('Text').map((node: any) => node.props.children)).toContain(storedSummary);
+  } else {
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
+  }
+});
+
+it.each([false, true])('renders prose receipts and citations and discloses saved web output (ordered: %s)', (ordered) => {
+  const url = 'https://example.com/source';
+  const summary = 'This search result has a complete summary with a source readers can open.';
+  const saved = ordered
+    ? `${summary}\n\nSources:\n- [Source article](${url})`
+    : JSON.stringify({ summary, citations: [{ title: 'Source article', url }] });
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Searched web" searchScope="web"
+    receipt="Search receipt" detail={saved}
+    blocks={ordered ? [{ kind: 'text', text: saved }] : undefined} />);
+  const prose = renderer.root.findByProps({ testID: 'tool-output-prose' });
+  const receipt = prose.findByProps({ testID: 'tool-output-receipt' });
+  expect(receipt.props.children).toBe('Search receipt');
+  expect(receipt.props.borderWidth).toBeUndefined();
+  const link = prose.findByType('Button');
+  expect(link.props).toMatchObject({ destination: 'external', label: 'Source article' });
+  act(() => link.props.onPress());
+  expect(openProseUrl).toHaveBeenCalledWith(url);
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' });
+  expect(raw.findAllByType('Text').map((node: any) => node.props.children)).toContain(saved);
 });

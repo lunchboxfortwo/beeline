@@ -1,8 +1,9 @@
 import React from 'react';
 import { XStack, YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
+import { openExternalUrl } from '@/utils/open-external-url';
 import { formatBytesCompact, type ToolSheetBody } from '@/buzz/tool-output-format';
-import { formatProseLinkLabel } from '@/buzz/tool-output-parsers';
+import { Button } from './Button';
 import { LedgerDisclosure } from './LedgerDisclosure';
 import { ToolCodeWell, ToolDiffWell } from './ToolCodeViewer';
 
@@ -192,9 +193,14 @@ export function ToolResultBlock({ block, blockIndex, showAllCards, showRemaining
       {block.links?.length ? (
         <YStack gap="1" testID="tool-output-prose-links">
           {block.links.map((link, index) => (
-            <T key={`${link.url}-${index}`} v={link.label === formatProseLinkLabel(link.url) ? 'code' : 'meta'} color="secondary" userSelect="text">
-              {link.label}
-            </T>
+            <Button
+              key={`${link.url}-${index}`}
+              label={link.label}
+              size="inline"
+              variant="quiet"
+              destination="external"
+              onPress={() => void openExternalUrl(link.url).catch(() => undefined)}
+            />
           ))}
         </YStack>
       ) : null}

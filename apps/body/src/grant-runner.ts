@@ -724,26 +724,20 @@ export class GrantCommandRunner {
     ]
       .filter(Boolean)
       .join(stdout.length && stderr.length ? '\n' : '');
-    const outcome: { exitCode: number | null; signal?: string; timedOut: boolean; output: string } =
-      {
-        exitCode,
-        ...(signal ? { signal } : {}),
-        timedOut:
-          signal === 'SIGKILL' &&
-          limit?.fired() === true &&
-          !(child && this.cancelledChildren.has(child)) &&
-          !failure,
-        output: failure ? `${combined}${combined ? '\n' : ''}${failure.message}` : combined,
-      };
-    // The record says what happened: a refused write is the Room boundary doing
-    // its job, and the agent is told where the work belongs instead.
-    const sandboxStarted = sandboxMarker ? outcome.output.includes(sandboxMarker) : true;
+    const timedOut =
+      signal === 'SIGKILL' &&
+      limit?.fired() === true &&
+      !(child && this.cancelledChildren.has(child)) &&
+      !failure;
+    let runOutput = failure ? `${combined}${combined ? '\n' : ''}${failure.message}` : combined;
+    // Only the sandbox can report that it started the command.
+    const sandboxStarted = !sandboxMarker || runOutput.includes(sandboxMarker);
     if (sandboxMarker && sandboxStarted) {
-      outcome.output = outcome.output.replace(`${sandboxMarker}\n`, '').replace(sandboxMarker, '');
+      runOutput = runOutput.replace(`${sandboxMarker}\n`, '').replace(sandboxMarker, '');
     }
     const deniedPath =
-      outcome.output.match(/['‘“`]([^'’”`\n]+)['’”`][^\n]*(?:Read-only file system|EROFS)/)?.[1] ??
-      outcome.output.match(
+      runOutput.match(/['‘“`]([^'’”`\n]+)['’”`][^\n]*(?:Read-only file system|EROFS)/)?.[1] ??
+      runOutput.match(
         /(?:Read-only file system|EROFS)[^\n]*[, :]\s*['‘“`]([^'’”`\n]+)['’”`]/,
       )?.[1];
     let deniedTarget = deniedPath ? resolve(room.cwd, deniedPath) : undefined;
@@ -756,7 +750,7 @@ export class GrantCommandRunner {
         deniedTarget = parent;
       }
     }
-    const writeRefused = !runsOnHost && WRITE_REFUSED.test(outcome.output);
+    const writeRefused = !runsOnHost && WRITE_REFUSED.test(runOutput);
     // The marker is emitted only after bubblewrap has built the namespace and
     // started its child. Command output is evidence about the command, never
     // evidence that bubblewrap itself failed to start.
@@ -764,23 +758,19 @@ export class GrantCommandRunner {
     const output = capOutput(
       scrubSecrets(
         writeRefused
-          ? `${outcome.output.trimEnd()}\n${ROOM_WRITE_REFUSED_NOTE} Call request_grant(${JSON.stringify({ mode: 'request', action: 'Write the blocked host path', kind: 'path', target: deniedTarget ?? room.cwd, capabilities: 'write', reason: deniedTarget ? 'Write the denied path' : 'Write the command working directory', purpose: 'Complete the blocked host operation' })}).`
-          : outcome.output,
+          ? `${runOutput.trimEnd()}\n${ROOM_WRITE_REFUSED_NOTE} Call request_grant(${JSON.stringify({ mode: 'request', action: 'Write the blocked host path', kind: 'path', target: deniedTarget ?? room.cwd, capabilities: 'write', reason: deniedTarget ? 'Write the denied path' : 'Write the command working directory', purpose: 'Complete the blocked host operation' })}).`
+          : runOutput,
         secrets,
       ),
       cap,
     );
-    const requester = {
-      pubkey: grant.requestedBy,
-      ...(grant.requestedByName ? { name: grant.requestedByName } : {}),
-    };
     const status = sandboxFailure
       ? 'sandbox failed'
-      : outcome.timedOut
+      : timedOut
         ? 'timed out'
-        : outcome.exitCode === null
-          ? 'error'
-          : `exit ${outcome.exitCode}`;
+        : signal
+          ? `signalled (${signal})`
+          : exitCode === null ? 'did not start' : `exit ${exitCode}`;
     if (this.rooms.get(input.roomId) === room) await this.options.api.execute('postAgentActivity', {
       agentId: this.options.agentId,
       roomId: input.roomId,
@@ -789,21 +779,25 @@ export class GrantCommandRunner {
         {
           kind: 'tool',
           title: `ran ${execArgv.join(' ')} under grant ${grant.grantId} · asked by ${
-            requester.name ?? requester.pubkey.slice(0, 12)
+            grant.requestedByName || grant.requestedBy.slice(0, 12)
           }`,
           operation: 'execute',
           status,
+          exitCode: exitCode ?? undefined,
           command: execArgv.join(' '),
           ...(output ? { output } : {}),
-          requestedBy: requester,
+          requestedBy: {
+            pubkey: grant.requestedBy,
+            ...(grant.requestedByName ? { name: grant.requestedByName } : {}),
+          },
         },
       ],
     });
     return {
       grantId: grant.grantId,
-      exitCode: outcome.exitCode,
-      ...(outcome.signal ? { signal: outcome.signal } : {}),
-      timedOut: outcome.timedOut,
+      exitCode,
+      ...(signal ? { signal } : {}),
+      timedOut,
       output,
       ...(writeRefused ? { writeRefused: true } : {}),
       ...(sandboxFailure ? { sandboxFailure: true } : {}),

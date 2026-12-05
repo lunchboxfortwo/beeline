@@ -1,6 +1,8 @@
 import type { ActionWeight, TurnActivityAction, TurnActivityFile } from '@/buzz/activity-timeline';
 import { ACTIVE_TOOL_LABELS, type ActiveToolStep } from '@beeline/api-contract/helper-overlay';
+import { isExplicitFileRead, type ToolFileOperation } from './code-viewer-model';
 import { displayFilePath, extractMcpReceipt } from './tool-call-classify';
+import { awaitsToolResult } from './tool-step-state';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
 import { hasSentMessageBody, parseGrantedCommand } from './tool-output-parsers';
 import {
@@ -70,8 +72,7 @@ export type ToolLedgerLine = {
   /** Detail sheet data, kept separate from the transcript label. */
   sheet?: { title: string; grantedCommand?: string };
   verb?: string;
-  /** True for an edit or write step, whose sheet shows the change or says it was not captured. */
-  fileChange?: true;
+  fileOperation?: ToolFileOperation;
   /** True for a live command step that arrived without its command text. */
   commandMissing?: true;
   outcome: 'running' | 'success' | 'failure';
@@ -126,9 +127,8 @@ function normalizeOneLine(value: string): string {
 }
 
 /**
- * One ledger line per step, in turn order. The turn's final step on a live
- * turn reads as running so the row the agent is inside right now carries the
- * spinner.
+ * One ledger line per step, in turn order. An unreported final tool can
+ * stand in for the live call when the harness has not sent an active overlay.
  */
 export function toolLedgerLines(
   steps: readonly TurnActivityAction[],
@@ -136,9 +136,8 @@ export function toolLedgerLines(
   lookup?: ToolIdentityLookup,
 ): ToolLedgerLine[] {
   return steps.map((step, index) => {
-    const isCurrent = live && index === steps.length - 1;
-    const outcome: ToolLedgerLine['outcome'] =
-      isCurrent && !step.startupWarning ? 'running' : step.outcome;
+    const outcome =
+      live && index === steps.length - 1 && awaitsToolResult(step) ? 'running' : step.outcome;
     const durationMs =
       step.durationMs && step.durationMs >= TOOL_CALL_DURATION_FLOOR_MS
         ? step.durationMs
@@ -153,11 +152,12 @@ export function toolLedgerLines(
       step.outputHidden || ('outputHidden' in detailProps && detailProps.outputHidden),
     );
     const hasDiff = Boolean(step.files?.some((file) => Boolean(file.diff?.trim())));
-    const hasBlocks = Boolean(step.blocks && step.blocks.length > 0);
     const hasPlan = Boolean(step.plan?.items.length);
     const hasRequester = Boolean('requester' in detailProps && detailProps.requester);
     const hasMessageBody = hasSentMessageBody(step.input);
-    const fileChange = rowModel?.verb === 'edited' || rowModel?.verb === 'wrote';
+    const fileOperation = rowModel?.verb === 'edited' || rowModel?.verb === 'wrote'
+      ? 'change'
+      : isExplicitFileRead(step.title, step.toolKind) ? 'read' : 'other';
 
     const cleanedOutput = toolCallOutput(step.output).join('\n').trim();
     // Output earns a chevron unless it is purely redundant with the single-line failure reason already on the row.
@@ -193,10 +193,10 @@ export function toolLedgerLines(
 
     const hasUnseenFact = Boolean(
       remoteBodyAvailable ||
-        hasBlocks ||
+        step.blocks?.length ||
         outputAddsFact ||
         hasDiff ||
-        fileChange ||
+        fileOperation === 'change' ||
         hasPlan ||
         outputHidden ||
         hasRequester ||
@@ -226,9 +226,7 @@ export function toolLedgerLines(
       ...(rowModel?.subjectMono ? { subjectMono: true } : {}),
       ...(rowModel?.stat ? { stat: rowModel.stat } : {}),
       ...(rowModel?.searchScope ? { searchScope: rowModel.searchScope } : {}),
-      ...(rowModel ? { sheet: { title: rowModel.sheetTitle, grantedCommand } } : {}),
-      verb: rowModel?.verb,
-      ...(fileChange ? { fileChange: true as const } : {}),
+      ...(rowModel ? { sheet: { title: rowModel.sheetTitle, grantedCommand }, verb: rowModel.verb, fileOperation } : {}),
       outcome,
       ...(outcome === 'failure' && step.reason ? { reason: step.reason } : {}),
       ...(durationMs ? { durationMs } : {}),

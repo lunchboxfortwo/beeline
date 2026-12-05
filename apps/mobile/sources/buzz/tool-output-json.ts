@@ -66,8 +66,8 @@ export function jsonToSheetBlock(
     ) {
       const key = visibleEntries[0]![0];
       const noun = humanizeFieldKey(key).toLowerCase();
-      const query = key === 'tools' && typeof opts.inputObj?.app === 'string' &&
-        typeof opts.inputObj.query === 'string' ? opts.inputObj.query.trim() : undefined;
+      const query = key === 'tools' && typeof opts.inputObj?.query === 'string'
+        ? opts.inputObj.query.trim() : undefined;
       return {
         kind: 'empty',
         heading: key === 'tools' ? 'No matching tools returned' : `No ${noun} returned`,

@@ -5,9 +5,11 @@ import {
   type ToolIdentityLookup,
 } from './tool-identity-lookup';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
+import { parsePatchBlock } from './tool-output-patch';
+import { formatOrderedTextBlock } from './tool-output-text';
 import { emptyCaptureOptions, withCaptureGap } from './tool-capture-gaps';
 import { extractJsonProseBlock, jsonToSheetBlock } from './tool-output-json';
-import { extractSavedMessageReceipt, formatSentMessage, hasSavedMessageDelivery } from './tool-output-message';
+import { extractSavedMessageReceipt, formatSentMessage, savedMessageDelivery } from './tool-output-message';
 import {
   parseCodeReadBlock,
   parseUnifiedDiffFile,
@@ -16,6 +18,7 @@ import {
   type SheetCodeBlock,
   type SheetDiffFile,
   type SheetDiffLine,
+  type ToolFileOperation,
 } from './code-viewer-model';
 import {
   cleanToolOutputText,
@@ -193,13 +196,15 @@ function buildCopyLabel(opts: {
 function undisplayedBlockOutput(rawSource: string, savedBlocks: readonly string[], shown: ReadonlySet<string>): string | undefined {
   const normalizedBlocks = savedBlocks.map(text => cleanToolOutputText(text).trim());
   const normalizedRaw = cleanToolOutputText(rawSource).trim();
+  const joinedBlocks = cleanToolOutputText(savedBlocks.join('\n')).trim();
   const output = new Map<string, string>();
-  if (normalizedRaw && !shown.has(normalizedRaw) && normalizedRaw !== normalizedBlocks.join('\n\n')) {
+  if (normalizedRaw && !shown.has(normalizedRaw) &&
+    normalizedRaw !== joinedBlocks && normalizedRaw !== normalizedBlocks.join('\n\n')) {
     output.set(normalizedRaw, rawSource.trim());
   }
   for (const [index, text] of savedBlocks.entries()) {
     const normalized = normalizedBlocks[index]!;
-    if (normalized && !shown.has(normalized) && !output.has(normalized)) output.set(normalized, text);
+    if (normalized && !shown.has(normalized) && !output.has(normalized)) output.set(normalized, text.trim());
   }
   return [...output.values()].join('\n\n') || undefined;
 }
@@ -235,7 +240,7 @@ export function buildToolSheetPresentation(params: {
   terminalOnly?: boolean;
   outputHidden?: boolean;
   requester?: string;
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   commandMissing?: boolean;
   lookup?: ToolIdentityLookup;
 }): ToolSheetPresentation {
@@ -275,8 +280,12 @@ export function buildToolSheetPresentation(params: {
   } else if (isWebSearch && !subtitle && !/\bweb\b/i.test(title)) {
     subtitle = 'web search';
   }
+  const isCodeSearch = params.searchScope === 'code' ||
+    /^(?:grep|glob)\b/i.test(title) ||
+    typeof inputObj?.pattern === 'string' || typeof inputObj?.glob === 'string';
+  const isGrantedCommand = /^(?:granted command|(?:mcp\.[\w-]+\.)?run_granted_command)$/i.test(title);
   const allowProseFormatting =
-    !command?.trim() &&
+    !isCodeSearch && !command?.trim() &&
     params.outcome !== 'failure' &&
     !params.signal &&
     !(typeof params.exitCode === 'number' && params.exitCode !== 0);
@@ -288,13 +297,14 @@ export function buildToolSheetPresentation(params: {
     statusTone = 'danger';
     if (!subtitle?.includes(params.signal)) statusLine = `Signalled · ${params.signal}`;
   } else if (typeof params.exitCode === 'number' && params.exitCode !== 0) {
+    statusLine = 'Failed';
     statusTone = 'danger';
     if (!subtitle?.toLowerCase().includes(`exit ${params.exitCode}`) &&
       !subtitle?.includes(`Exit (${params.exitCode})`)) statusLine = `Exit ${params.exitCode}`;
   } else if (params.outcome === 'failure') {
     statusLine = 'Failed';
     statusTone = 'danger';
-  } else if (params.outcome === 'running') {
+  } else if (params.outcome === 'running' && params.exitCode === undefined) {
     statusLine = 'Running';
   }
 
@@ -315,21 +325,11 @@ export function buildToolSheetPresentation(params: {
   }
 
   const savedBlockText = (params.blocks ?? []).flatMap(block =>
-    (block.kind === 'text' || block.kind === 'json') && block.text.trim() ? [block.text.trim()] : [],
+    (block.kind === 'text' || block.kind === 'json') && block.text.trim() ? [block.text] : [],
   );
-  const savedOutput = rawSource.trim() || savedBlockText.join('\n\n') || undefined;
-  const rawSections: string[] = [];
-  if (command?.trim()) rawSections.push(command.trim());
-  if (params.input?.trim()) {
-    try {
-      rawSections.push(JSON.stringify(JSON.parse(params.input.trim()), null, 2));
-    } catch {
-      rawSections.push(params.input.trim());
-    }
-  }
-  if (cleanedRaw.trim()) rawSections.push(cleanedRaw.trim());
-  else rawSections.push(...savedBlockText);
-  const rawText = rawSections.join('\n\n') || undefined;
+  const blockOutput = savedBlockText.map(text => text.trim()).join('\n\n');
+  const savedOutput = rawSource.trim() || blockOutput || undefined;
+  const rawText = cleanedRaw.trim() || blockOutput || undefined;
 
   const finalize = (opts: {
     blocks: ToolSheetBody[];
@@ -347,7 +347,8 @@ export function buildToolSheetPresentation(params: {
     const isBoundedOrTruncated = Boolean(
       opts.badge || params.outputTruncated || opts.isDiffBounded || params.omittedCount,
     );
-    const finalTitle = opts.titleOverride ?? title;
+    const finalTitle = opts.titleOverride ?? (statusTone === 'danger' && opts.blocks[0]?.kind === 'diff'
+      ? title.replace(/^(?:Edited|Wrote)\s+/i, '') : title);
     const blocks = withCaptureGap(opts.blocks, { ...params, command }).map(block => {
       if ('receipt' in block && block.receipt && finalTitle.toLowerCase().includes(block.receipt.toLowerCase())) {
         return { ...block, receipt: undefined };
@@ -412,11 +413,12 @@ export function buildToolSheetPresentation(params: {
   const message = formatSentMessage(inputObj, title, params.lookup);
   if (message) {
     const receipt = shownReceipt ?? extractSavedMessageReceipt(savedBlockText, params.lookup);
-    const messageStatus = receipt ?? (params.outcome === 'success' &&
-      hasSavedMessageDelivery([cleanedSource, ...savedBlockText]) ? 'Sent' : undefined);
+    const delivery = params.outcome === 'failure' ? 'Failed' : savedMessageDelivery([cleanedSource, ...savedBlockText]);
+    const messageStatus = receipt ?? delivery;
     return finalize({
-      titleOverride: message.title,
-      blocks: [{ ...message.block, status: messageStatus === subtitle ? undefined : messageStatus }],
+      titleOverride: delivery === 'Sent' || (receipt && delivery === undefined)
+        ? message.title : message.title.replace(/^Sent message/, 'Message'),
+      blocks: [{ ...message.block, ...(messageStatus && messageStatus !== subtitle ? { status: messageStatus } : {}) }],
       rawLabel: 'Raw JSON',
       isJson: true,
     });
@@ -434,46 +436,23 @@ export function buildToolSheetPresentation(params: {
     for (const block of params.blocks) {
       if (block.kind === 'text') {
         if (block.truncated) anyTruncated = true;
-        const cleaned = cleanToolOutputText(block.text).trim();
-        if (!cleaned) continue;
-        const isMixed = params.blocks.length > 1;
-        if (isMixed && !cleaned.includes('\n') && cleaned.length <= 220) {
-          rendered.push({ kind: 'caption', text: cleaned, ...(block.truncated ? { truncated: true } : {}) });
-        } else {
-          const matches = parseStrictSearchMatches(cleaned);
-          if (matches) {
-            rendered.push({ kind: 'matches', groups: matches, ...(block.truncated ? { truncated: true } : {}) });
-          } else {
-            const codeBlock = parseCodeReadBlock({
-              title,
-              command,
-              fileChange: params.fileChange,
-              inputObj,
-              files: params.files,
-              cleanedSource: cleaned,
-              truncated: block.truncated,
-            });
-            if (codeBlock) {
-              rendered.push(codeBlock);
-            } else {
-              const prose = allowProseFormatting
-                ? parseReadableProse(cleaned, { isWebSearch })
-                : undefined;
-              if (prose) {
-                rendered.push({
-                  kind: 'prose',
-                  ...(rendered.length === 0 && shownReceipt ? { receipt: shownReceipt } : {}),
-                  paragraphs: prose.paragraphs,
-                  ...(prose.links ? { links: prose.links } : {}),
-                  ...(block.truncated ? { truncated: true } : {}),
-                });
-              } else {
-                rendered.push({ kind: 'mono', text: cleaned, ...(block.truncated ? { truncated: true } : {}) });
-              }
-            }
-          }
-        }
-        if (rendered.at(-1)?.kind !== 'prose') shownBlockText.add(cleaned);
+        const body = formatOrderedTextBlock(block, {
+          title,
+          command,
+          fileOperation: params.fileOperation,
+          inputObj,
+          files: params.files,
+          outputTruncated: params.outputTruncated,
+          mixed: params.blocks.length > 1,
+          isCodeSearch,
+          isWebSearch,
+          allowProse: allowProseFormatting,
+          receipt: rendered.length === 0 ? shownReceipt : undefined,
+        });
+        if (!body) continue;
+        if (body.kind === 'diff' && body.truncated) anyDiffTruncated = true;
+        rendered.push(body);
+        if (body.kind !== 'prose' || isGrantedCommand) shownBlockText.add(cleanToolOutputText(block.text).trim());
       } else if (block.kind === 'json') {
         anyJson = true;
         if (block.truncated) anyTruncated = true;
@@ -603,24 +582,11 @@ export function buildToolSheetPresentation(params: {
       rawTextOverride: rawText || rawDiff,
     });
   }
-  if (/^(?:@@\s+-\d+|---\s+\S+\n\+\+\+\s+\S+|\*\*\*\s+Begin Patch)/m.test(cleanedSource)) {
-    const diffTruncated = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
+  const patch = parsePatchBlock(cleanedSource, params.files?.[0]?.path ?? 'Patch', params.outputTruncated);
+  if (patch) {
     return finalize({
-      blocks: [
-        {
-          kind: 'diff',
-          files: [
-            parseUnifiedDiffFile({
-              path: params.files?.[0]?.path ?? 'Patch',
-              diff: cleanedSource,
-              truncated: diffTruncated,
-            }),
-          ],
-          filelessPatch: !params.files?.[0],
-          ...(diffTruncated ? { truncated: true } : {}),
-        },
-      ],
-      isDiffBounded: diffTruncated,
+      blocks: [{ ...patch, filelessPatch: !params.files?.[0] && patch.files.every(file => file.path === 'Patch') }],
+      isDiffBounded: patch.truncated,
       sourceShown: true,
       rawLabel: 'Arguments',
     });
@@ -690,10 +656,10 @@ export function buildToolSheetPresentation(params: {
     const summaryAddsDetail = Boolean(
       shownSummary && shownSummary.replace(/\s+/g, ' ') !== title.replace(/\s+/g, ' '),
     );
-    if (params.outcome === 'running' && !command?.trim() && !params.input?.trim()) {
+    if (statusLine === 'Running' && !command?.trim()) {
       return finalize({
         blocks: summaryAddsDetail ? [{ kind: 'caption', text: shownSummary! }] : [],
-        rawLabel: 'Raw output',
+        rawLabel: params.input?.trim() ? 'Raw arguments' : 'Raw output',
       });
     }
     if (params.exitCode === 0 && command?.trim()) {
@@ -738,7 +704,7 @@ export function buildToolSheetPresentation(params: {
   }
 
   // Strict grouped matches
-  const strictMatches = parseStrictSearchMatches(cleanedSource);
+  const strictMatches = parseStrictSearchMatches(cleanedSource, isCodeSearch);
   if (strictMatches) {
     return finalize({
       blocks: [
@@ -755,10 +721,10 @@ export function buildToolSheetPresentation(params: {
 
   // File-read code excerpts (must run before prose so numbered source never becomes prose)
   const isTruncatedText = Boolean(params.outputTruncated || cleanedSource.includes('[… omitted …]'));
-  const codeBlock = parseCodeReadBlock({
+  const codeBlock = isCodeSearch ? undefined : parseCodeReadBlock({
     title,
     command,
-    fileChange: params.fileChange,
+    fileOperation: params.fileOperation,
     inputObj,
     files: params.files,
     cleanedSource,
@@ -791,6 +757,7 @@ export function buildToolSheetPresentation(params: {
           },
         ],
         badge: isTruncatedText ? 'Bounded' : undefined,
+        sourceShown: isGrantedCommand,
         rawLabel: params.input?.trim() ? 'Arguments' : 'Raw output',
       });
     }
