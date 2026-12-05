@@ -4,6 +4,7 @@ import type { SigninFunnelEvent } from '@beeline/api-contract/signin-funnel';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { OidcBindError } from '@/auth/oidc-bind';
 import { monolithSecureStorage, type MonolithSecureStorage } from '@/auth/monolith-secure-storage';
+import { ACCESS_KEY, IDENTITY_KEY, readSavedMonolithAccess, type MonolithSavedAccess } from './monolith-saved-access';
 import { isDesktopShell } from '@/utils/isDesktopShell';
 import { webRuntimeStorage } from '@/utils/web-storage';
 import { resetClientState } from '@/sync/client-reset';
@@ -14,8 +15,6 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 loadXPixel(readWebXAttribution());
 
 const REFRESH_KEY = 'buzzy.monolith.refresh.v1';
-const IDENTITY_KEY = 'buzzy.monolith.identity.v1';
-const ACCESS_KEY = 'buzzy.monolith.access.v1';
 
 async function monolithFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   if (!isDesktopShell()) {
@@ -95,7 +94,7 @@ export class MonolithSession {
   private readonly identityListeners = new Set<() => void>();
   private readonly sessionRequiredListeners = new Set<() => void>();
   private sessionRequired = false;
-  private access?: { token: string; expiresAt: number; identityId: string };
+  private access?: MonolithSavedAccess;
   private refreshToken?: string;
   private refreshInFlight?: Promise<string>;
   private accessRestoreInFlight?: Promise<void>;
@@ -391,35 +390,16 @@ export class MonolithSession {
     const revision = this.credentialRevision;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MONOLITH_REFRESH_TIMEOUT_MS);
-    let raw: string | null;
-    let identityId: string | null;
     try {
-      [raw, identityId] = await untilAborted(this.secureStorage().then(storage => Promise.all([
-        storage.getItemAsync(ACCESS_KEY), storage.getItemAsync(IDENTITY_KEY),
-      ])), controller.signal);
+      const access = await untilAborted(readSavedMonolithAccess(this.secureStorage()), controller.signal);
+      if (!access || this.access || revision !== this.credentialRevision) return;
+      this.access = access;
+      this.reportErrorUser(access.identityId);
     } catch (error) {
       if (controller.signal.aborted) throw new MonolithRequestTimeoutError();
       throw error;
     } finally {
       clearTimeout(timer);
-    }
-    if (!raw || this.access || revision !== this.credentialRevision) return;
-    try {
-      const value: unknown = JSON.parse(raw);
-      if (
-        value &&
-        typeof value === 'object' &&
-        typeof (value as { token?: unknown }).token === 'string' &&
-        typeof (value as { expiresAt?: unknown }).expiresAt === 'number' &&
-        typeof (value as { identityId?: unknown }).identityId === 'string' &&
-        (value as { identityId: string }).identityId === identityId
-      )
-      {
-        this.access = value as { token: string; expiresAt: number; identityId: string };
-        this.reportErrorUser(this.access.identityId);
-      }
-    } catch {
-      // An old or partial secure-store value simply takes the refresh path.
     }
   }
 
