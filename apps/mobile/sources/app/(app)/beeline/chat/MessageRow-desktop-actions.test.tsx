@@ -189,7 +189,7 @@ it('floats whole-row web toolbars and delegates leave and keyboard focus to the 
       expect(row.props.onMouseEnter).toBeUndefined();
       expect(row.props.onMouseLeave).toBeUndefined();
       expect(row.findByType('ButtonRowFrame').props).toMatchObject({
-        className: 'transcript-pointer-actions', position: 'absolute', top: undefined, right: undefined, opacity: undefined,
+        className: 'transcript-pointer-actions', position: undefined, top: undefined, right: undefined, opacity: undefined,
       });
       expect(row.findByType('span').props.children).toBe(id);
     }
@@ -219,7 +219,7 @@ it('overlays the actions on a split desktop web body row and keeps them off its 
     expect(row.findByType('span').props.children).toBe('body');
     // The actions sit at the top of the visible text without setting the row's height.
     const overlay = row.findByType('ButtonRowFrame');
-    expect(overlay.props).toMatchObject({ className: 'transcript-pointer-actions', position: 'absolute', top: undefined, right: undefined });
+    expect(overlay.props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, top: undefined, right: undefined });
     act(() => overlay.findByProps({ testID: 'reply-button-m' }).props.onPress());
     act(() => overlay.findByProps({ testID: 'more-button-m' }).props.onPress());
     expect(onReply).toHaveBeenCalledOnce();

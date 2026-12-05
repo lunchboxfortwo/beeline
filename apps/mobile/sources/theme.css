@@ -63,6 +63,7 @@ body {
 }
 
 .transcript-pointer-row > .transcript-pointer-actions {
+    position: absolute;
     top: var(--transcript-actions-top, 0px);
     right: var(--transcript-actions-right, 0px);
     width: var(--transcript-actions-width, auto);
@@ -72,10 +73,27 @@ body {
     pointer-events: none;
 }
 
-.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-occluded]),
-.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible):not([data-transcript-actions-occluded]) {
+.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-dismissed]),
+.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* The compact-pane fallback keeps the existing buttons outside the scroll clip. */
+.transcript-pointer-row > .transcript-pointer-actions[data-transcript-actions-popover] {
+    position: fixed;
+    left: auto;
+    bottom: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.transcript-pointer-actions::backdrop {
+    background: transparent;
+    pointer-events: none;
 }
 
 .artifact-raster {

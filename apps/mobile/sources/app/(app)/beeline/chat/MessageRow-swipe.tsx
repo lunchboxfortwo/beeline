@@ -1,5 +1,5 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
-import { placeDesktopMessageActions } from '@/buzz/desktop-message-action-placement';
+import { closeDesktopMessageActionPopover, placeDesktopMessageActions } from '@/buzz/desktop-message-action-placement';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { TranscriptRowPartContext } from '@/buzz/transcript-row-part';
 import { Platform, type View } from 'react-native';
@@ -134,6 +134,11 @@ function SwipeToReplyLine({
   const actionsRef = useRef<View>(null);
   const pickerRef = useRef<View>(null);
   const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!web || !isDesktop) return;
+    const toolbar = actionsRef.current as unknown as HTMLElement | null;
+    return () => closeDesktopMessageActionPopover(toolbar);
+  }, [isDesktop, messageId, web]);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
     // Only the web picker uses portal coordinates. A layout update from every
@@ -217,7 +222,7 @@ function SwipeToReplyLine({
             ref={actionsRef}
             accessibilityLabel="Message actions"
             className={web ? 'transcript-pointer-actions' : undefined}
-            position="absolute"
+            position={web ? undefined : 'absolute'}
             top={web ? undefined : 0}
             right={web ? undefined : 0}
             flexDirection="row"
