@@ -1,0 +1,44 @@
+diff --git a/node_modules/@livekit/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModulePackage.java b/node_modules/@livekit/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModulePackage.java
+--- a/node_modules/@livekit/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModulePackage.java
++++ b/node_modules/@livekit/react-native-webrtc/android/src/main/java/com/oney/WebRTCModule/WebRTCModulePackage.java
+@@ -3,4 +3,8 @@
+-import com.facebook.react.ReactPackage;
+-import com.facebook.react.bridge.NativeModule;
+-import com.facebook.react.bridge.ReactApplicationContext;
+-import com.facebook.react.uimanager.ViewManager;
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import com.facebook.react.BaseReactPackage;
++import com.facebook.react.bridge.NativeModule;
++import com.facebook.react.bridge.ReactApplicationContext;
++import com.facebook.react.module.model.ReactModuleInfo;
++import com.facebook.react.module.model.ReactModuleInfoProvider;
++import com.facebook.react.uimanager.ViewManager;
+@@ -8,2 +12,3 @@
+-import java.util.Arrays;
+-import java.util.List;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
+@@ -11,5 +16,16 @@
+-public class WebRTCModulePackage implements ReactPackage {
+-    @Override
+-    public List<NativeModule> createNativeModules(ReactApplicationContext reactContext) {
+-        return Arrays.<NativeModule>asList(new WebRTCModule(reactContext));
+-    }
++public class WebRTCModulePackage extends BaseReactPackage {
++    private static final String MODULE_NAME = "WebRTCModule";
++
++    @Nullable
++    @Override
++    public NativeModule getModule(@NonNull String name, @NonNull ReactApplicationContext reactContext) {
++        return MODULE_NAME.equals(name) ? new WebRTCModule(reactContext) : null;
++    }
++
++    @NonNull
++    @Override
++    public ReactModuleInfoProvider getReactModuleInfoProvider() {
++        // Loading a chat should not initialize the call engine or enumerate codecs.
++        return () -> Collections.singletonMap(MODULE_NAME,
++                new ReactModuleInfo(MODULE_NAME, WebRTCModule.class.getName(), false, false, false, false));
++    }

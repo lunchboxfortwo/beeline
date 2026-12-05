@@ -18,7 +18,7 @@ import { clientResetGeneration, resetClientState } from '@/sync/client-reset';
 import { observeRoomLiveState } from './room-live-state';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import {
-  appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail, restorePersistedRooms,
+  appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail, restorePersistedRoom,
   roomQueryClient, roomQueryKey, tailView, upsertRoomMessage, type RoomPages,
 } from './room-query';
 import { fetchAround, fetchOlderRoomPage, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
@@ -34,11 +34,12 @@ const viewer = { relayUrl: 'https://relay.test', viewerPubkey: 'viewer' };
 const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
 const key = roomQueryKey(scope, ROOM);
 const stored = new Map<string, string>();
+const storageKeys = vi.fn(() => [...stored.keys()]);
 configureRoomQueryStorage({
   getString: (name) => stored.get(name),
   set: (name, value) => { stored.set(name, value); },
   delete: (name) => { stored.delete(name); },
-  getAllKeys: () => [...stored.keys()],
+  getAllKeys: storageKeys,
 });
 const stopLive = observeRoomLiveState(() => viewer);
 afterAll(stopLive);
@@ -344,14 +345,25 @@ describe('Room reads', () => {
     expect(readPersistedRoom(scope, ROOM)).toBeUndefined();
   });
 
-  it('keeps a restore that was reading disk at sign-out out of memory', async () => {
-    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('private', 1)] }));
+  it('does not restore the saved page after sign-out clears the Room', async () => {
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message('b'.repeat(64), 1)] }));
+    await flushPersistedRooms();
+    resetClientState();
+    restorePersistedRoom(scope, ROOM);
+    expect(cached()).toBeUndefined();
+  });
+
+  it('restores an opening Room without scanning the other saved Rooms', async () => {
+    const saved = message('a'.repeat(64), 1);
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [saved] }));
     await flushPersistedRooms();
     roomQueryClient.clear();
-    const restoring = restorePersistedRooms();
-    resetClientState();
-    await restoring;
-    expect(cached()).toBeUndefined();
+    storageKeys.mockClear();
+
+    restorePersistedRoom(scope, ROOM);
+
+    expect(ids(tailView(cached()))).toEqual([saved.id]);
+    expect(storageKeys).not.toHaveBeenCalled();
   });
 
   it('drops a tail read queued behind history when the account changes while it waits', async () => {

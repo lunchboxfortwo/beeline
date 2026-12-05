@@ -404,11 +404,6 @@ export const roomPersister = experimental_createQueryPersister<string>({
       storage.set(key, value);
     },
     removeItem: (key) => storage.delete(key),
-    entries: () => storage.getAllKeys().filter((key) => key.startsWith(`${PERSIST_PREFIX}-`))
-      .flatMap((key) => {
-        const value = storage.getString(key);
-        return value === undefined ? [] : [[key, value] as [string, string]];
-      }),
   },
   prefix: PERSIST_PREFIX,
   buster: PERSIST_BUSTER,
@@ -424,18 +419,26 @@ export const roomPersister = experimental_createQueryPersister<string>({
   deserialize: (raw) => readPersistedValue(raw) as never,
 });
 
-/** The saved newest page, read synchronously. */
-export function readPersistedRoom(scope: string, roomId: string): RoomPages | undefined {
-  const raw = storage.getString(persistedKey(scope, roomId));
+function loadPersistedRoom(scope: string, roomId: string): PersistedRoom | undefined {
+  const queryHash = hashKey(roomQueryKey(scope, roomId));
+  const storageKey = `${PERSIST_PREFIX}-${queryHash}`;
+  const raw = storage.getString(storageKey);
   if (!raw) return undefined;
   try {
     const value = readPersistedValue(raw);
-    if (value.buster === PERSIST_BUSTER && Date.now() - value.state.dataUpdatedAt <= PERSIST_MAX_AGE_MS) return value.state.data;
+    const updatedAt = value.state.dataUpdatedAt;
+    if (value.queryHash === queryHash && hashKey(value.queryKey) === queryHash && value.buster === PERSIST_BUSTER &&
+        Number.isFinite(updatedAt) && updatedAt > 0 && Date.now() - updatedAt <= PERSIST_MAX_AGE_MS) return value;
   } catch {
     // An unreadable copy is dropped below.
   }
-  storage.delete(persistedKey(scope, roomId));
+  storage.delete(storageKey);
   return undefined;
+}
+
+/** The saved newest page, read synchronously. */
+export function readPersistedRoom(scope: string, roomId: string): RoomPages | undefined {
+  return loadPersistedRoom(scope, roomId)?.state.data;
 }
 
 function persistRoom(scope: string, roomId: string): Promise<void> {
@@ -464,18 +467,17 @@ roomQueryClient.getQueryCache().subscribe((event) => {
   persistTimers.set(key, setTimeout(() => void persistRoom(parts.scope, parts.roomId), PERSIST_DELAY_MS));
 });
 
-/** Load every saved Room into the cache (app start), before a Room renders. */
-export function restorePersistedRooms(queryKey: QueryKey = ['room'], exact = false): Promise<void> {
-  // A restore reads disk asynchronously; an account change or a purge
-  // meanwhile keeps its result out of memory.
-  const generation = clientResetGeneration();
-  const stamp = nextSurfaceStamp();
-  const fenced = {
-    setQueryData(key: QueryKey, data: unknown, options?: { updatedAt?: number }) {
-      if (isCurrent({ generation, stamp, queryKey: key })) roomQueryClient.setQueryData(key, data, options);
-    },
-  } as unknown as QueryClient;
-  return roomPersister.restoreQueries(fenced, { queryKey, exact });
+/** Hydrate only the Room being opened for this viewer. */
+export function restorePersistedRoom(scope: string, roomId: string): void {
+  const key = roomQueryKey(scope, roomId);
+  if (roomQueryClient.getQueryData(key) || isRoomPurged(roomStoreKey(scope, roomId))) return;
+  let saved: PersistedRoom | undefined;
+  try {
+    saved = loadPersistedRoom(scope, roomId);
+  } catch {
+    return;
+  }
+  if (saved) roomQueryClient.setQueryData(key, saved.state.data, { updatedAt: saved.state.dataUpdatedAt });
 }
 
 /** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */

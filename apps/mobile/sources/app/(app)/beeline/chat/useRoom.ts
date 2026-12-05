@@ -13,7 +13,7 @@ import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
-  compareRoomRows, findRoomMessage, olderRows, restorePersistedRooms, roomQueryClient, roomQueryKey, roomWrites, tailView,
+  compareRoomRows, findRoomMessage, olderRows, restorePersistedRoom, roomQueryClient, roomQueryKey, roomWrites, tailView,
   type RoomPages,
 } from '@/buzz/room-query';
 import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
@@ -295,9 +295,7 @@ export function useRoom({
           denyVisit();
           failHydration('Room access ended.');
         });
-        if (!roomQueryClient.getQueryData(key))
-          await restorePersistedRooms(key, true).catch(() => undefined);
-        if (!isCurrentVisit()) return;
+        restorePersistedRoom(visitScope, channelId);
         const heldView = tailView(roomQueryClient.getQueryData<RoomPages>(key));
         if (heldView?.coverageWatermark && !readRoomCoverageWatermark(visitScope, channelId))
           recordRoomCoverageWatermark(visitScope, channelId, heldView.coverageWatermark);
