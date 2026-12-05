@@ -406,7 +406,8 @@ it('does not flash when the list counts the target visible but its measured row 
 });
 
 it('leaves the first tail placement to the list and follows later content changes', async () => {
-  const list = fakeList();
+  const nativeScrollToEnd = vi.fn();
+  const list = { ...fakeList(), getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }) };
   const { Transcript, nav } = mount(list, {
     decodedId: 'room', rows: [{ id: 'first', text: 'first', timestamp: 1, isUser: false }],
     hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true, messageAnchorId: '',
@@ -416,10 +417,11 @@ it('leaves the first tail placement to the list and follows later content change
   try {
     await act(async () => { renderer = create(<Transcript />); });
     act(() => nav().followTail());
-    expect(list.scrollToEnd).not.toHaveBeenCalled();
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
     act(() => nav().onLoad());
     act(() => nav().followTail());
-    expect(list.scrollToEnd).toHaveBeenCalledOnce();
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

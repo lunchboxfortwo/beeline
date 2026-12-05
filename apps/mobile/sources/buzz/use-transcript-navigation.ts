@@ -37,6 +37,10 @@ function nextFrame(): Promise<void> {
 
 type ScrollShape = Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement'>;
 
+function nativeTail(list: RoomSendListRef) {
+  return Platform.OS === 'android' ? list.getNativeScrollRef?.() : null;
+}
+
 /** Distance from the viewport's bottom edge to the end of the content. */
 export function tailDistance({ contentOffset, contentSize, layoutMeasurement }: ScrollShape): number {
   return Math.max(0, contentSize.height - layoutMeasurement.height - contentOffset.y);
@@ -109,8 +113,8 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingFlash.current = flash ? flashIfVisible : null;
     const body = initial ? list.getLayout?.(bodyIndex) : undefined;
     const measuredBody = body?.isHeightMeasured && body.isWidthMeasured;
-    const tail = Platform.OS === 'android' && measuredBody && index === latest.current.rowsRef.current.length - 1 &&
-      body.height < list.getWindowSize().height ? list.getNativeScrollRef?.() : null;
+    const tail = measuredBody && index === latest.current.rowsRef.current.length - 1 &&
+      body.height < list.getWindowSize().height ? nativeTail(list) : null;
     if (tail) {
       // Use the native content edge, the same landing as an ordinary open at
       // the tail. An index scroll can move it back into an estimated row above.
@@ -236,9 +240,11 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [rows, toNewest]);
 
   const followTail = useCallback(() => {
-    if (loadedRef.current && pinnedRef.current && !jumpingRef.current) {
-      listRef.current?.scrollToEnd({ animated: false });
-    }
+    const list = listRef.current;
+    if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current) return;
+    // The reader is already following the content edge. Layout growth can
+    // temporarily unmount the last cell, which makes FlashList seek by index.
+    (nativeTail(list) ?? list).scrollToEnd({ animated: false });
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.
