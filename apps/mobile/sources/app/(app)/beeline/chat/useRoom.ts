@@ -200,10 +200,10 @@ export function useRoom({
     sessionStartedRef.current = true;
     isCornerRef.current = false;
     liveDraftStore.setActive(true);
-    setSettled((current) => ({ ...current, room: null, authoritative: false }));
-    setHydration({ failed: false, error: null });
-    setDenied(false);
     if (!firstSession) {
+      setSettled((current) => ({ ...current, room: null, authoritative: false }));
+      setHydration({ failed: false, error: null });
+      setDenied(false);
       lanes.reset();
       outboxControl.reset();
       bindingsRef.current.resetTranscript();

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
@@ -61,7 +62,10 @@ export type ChatRoomActionContext = {
   activeCommunityId: string | null;
   cacheViewerPubkey: string;
   chatListKey: ChatListKey | null;
-  navigation: { getState(): { routes?: unknown[] } | undefined };
+  navigation: {
+    getState(): { routes?: unknown[] } | undefined;
+    dispatch(action: { type: 'PUSH'; payload: { name: string; params: ReturnType<typeof cornerHref>['params'] } }): void;
+  };
   roomSurface: RoomView | null;
   roomClient: RoomClient | null;
   transport: MonolithRigTransport | null;
@@ -335,8 +339,17 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
         return;
       }
       prefetchRoomOpen(action.cornerId);
-      if (s.desktopExperience) s.openDesktopCorner(s.decodedId, action.cornerId);
-      else router.push(cornerHref(action.cornerId, s.decodedId));
+      if (s.desktopExperience) {
+        s.openDesktopCorner(s.decodedId, action.cornerId);
+        return;
+      }
+      const href = cornerHref(action.cornerId, s.decodedId);
+      if (Platform.OS === 'android') {
+        // This destination is already named in the same mounted stack.
+        s.navigation.dispatch({ type: 'PUSH', payload: { name: href.pathname.slice(1), params: href.params } });
+      } else {
+        router.push(href);
+      }
     },
     handleConnectAgent: () => {
       const s = ref.current;

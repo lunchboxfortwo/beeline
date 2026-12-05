@@ -4,6 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { prefetchRoomOpen } from '@/push/push-room-prefetch';
 import { router } from 'expo-router';
+import { Platform } from 'react-native';
 
 vi.mock('react-native', () => ({
   View: 'View',
@@ -110,6 +111,32 @@ it.each([false, true])('starts the selected thread read before opening its scree
   expect(order).toEqual(['read thread', 'navigate']);
   startRead.mockReset();
   push.mockReset();
+});
+
+it('dispatches an Android thread directly on the current stack and keeps its parent', () => {
+  const platform = Platform as { OS: string };
+  const previousPlatform = platform.OS;
+  const dispatch = vi.fn();
+  const order: string[] = [];
+  vi.mocked(prefetchRoomOpen).mockImplementationOnce(() => { order.push('read'); });
+  dispatch.mockImplementation(() => { order.push('push'); });
+  vi.mocked(router.push).mockClear();
+  try {
+    platform.OS = 'android';
+    const actions = createChatRoomActions({ current: {
+      decodedId: 'parent', desktopExperience: false, navigation: { dispatch },
+    } as unknown as ChatRoomActionContext });
+    actions.openCorner('thread');
+    expect(order).toEqual(['read', 'push']);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+      type: 'PUSH', payload: { name: 'beeline/chat/[channelId]', params: { channelId: 'thread', parent: 'parent' } },
+    });
+    expect(router.push).not.toHaveBeenCalled();
+  } finally {
+    platform.OS = previousPlatform;
+    vi.mocked(prefetchRoomOpen).mockReset();
+    vi.mocked(router.push).mockReset();
+  }
 });
 
 it('guards corner creation without redrawing the departing conversation', async () => {
