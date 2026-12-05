@@ -16,15 +16,8 @@ import {
   connectionSpendCap,
   connectionTitle,
   connectionsForViewer,
-  connectorDescription,
-  connectorExpandedActions,
-  connectorInstrument,
   connectionGrantPending,
   connectionRevokeOffered,
-  GOOGLE_CONNECTOR_ORDER,
-  googleEntryConnector,
-  googleEntryState,
-  isGoogleToolConnectorId,
   ledgerBytes,
   ledgerStamp,
   resolveGoogleConnectTarget,
@@ -46,16 +39,7 @@ it('describes managed app sign-in without naming its provider', () => {
 });
 
 const view: WorkbenchView = {
-  connectors: [
-    {
-      id: 'trusty-squire',
-      name: 'Trusty Squire',
-      description:
-        'With Trusty Squire, just by linking your Google account, Beeline agents can sign up for software services for you without you having to be involved.',
-      available: true,
-    },
-    { id: 'wallet', name: 'Wallet', description: 'crypto wallet for agents', available: false },
-  ],
+  connectors: [],
   connections: [
     {
       ref: 'cred_vercel',
@@ -100,149 +84,6 @@ describe('Workbench sovereignty', () => {
 
   it('shows an unknown viewer nothing', () => {
     expect(connectionsForViewer(view, 'human-nobody')).toEqual([]);
-  });
-});
-
-describe('connector row copy', () => {
-  it('reads soon connectors and never lets them act', () => {
-    expect(connectorInstrument('soon')).toEqual({
-      value: 'soon',
-      connect: false,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(view.connectors[1].available).toBe(false);
-  });
-
-  it('reads a disconnected connector as its Connect button, no state word', () => {
-    expect(connectorInstrument(undefined)).toEqual({
-      connect: true,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('disconnected')).toEqual({
-      connect: true,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-  });
-
-  it('reads the settled, in-flight and broken states with their dots', () => {
-    expect(connectorInstrument('connected')).toEqual({
-      value: 'connected',
-      glyph: 'live',
-      connect: false,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('installing')).toEqual({
-      value: 'installing',
-      glyph: 'pulse',
-      valueTone: 'accent',
-      connect: false,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('error')).toEqual({
-      connect: true,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-  });
-
-  it('offers no Connect on a dynamic Registry row, which has no connect flow', () => {
-    const registryRow = '22222222-2222-4222-8222-222222222222';
-    for (const status of ['error', 'disconnected', undefined] as const) {
-      expect(connectorInstrument(status, registryRow)).toEqual({
-        connect: false,
-        reconnect: false,
-        disconnect: false,
-        revokeGrants: false,
-      });
-    }
-  });
-
-  it('takes Squire and YouTube Workbench controls from the typed adapter', () => {
-    expect(connectorInstrument(undefined, 'trusty-squire')).toEqual({
-      connect: true,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('installing', 'trusty-squire')).toEqual({
-      value: 'installing',
-      glyph: 'pulse',
-      valueTone: 'accent',
-      connect: false,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('connected', 'trusty-squire')).toEqual({
-      value: 'connected',
-      glyph: 'live',
-      connect: false,
-      reconnect: true,
-      disconnect: true,
-      revokeGrants: true,
-    });
-    expect(connectorInstrument('error', 'trusty-squire')).toEqual({
-      connect: true,
-      reconnect: true,
-      disconnect: false,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('connected', 'google-youtube')).toEqual({
-      value: 'connected',
-      glyph: 'live',
-      connect: false,
-      reconnect: true,
-      disconnect: true,
-      revokeGrants: false,
-    });
-    expect(connectorInstrument('connected', 'google-gmail')).toEqual({
-      value: 'connected',
-      glyph: 'live',
-      connect: false,
-      reconnect: false,
-      disconnect: false,
-      revokeGrants: false,
-    });
-  });
-
-  it('lists adapter reconnect and disconnect in expanded details, and Squire revoke on keys', () => {
-    expect(connectorExpandedActions(connectorInstrument('connected', 'trusty-squire'))).toEqual([
-      { action: 'reconnect', label: 'Reconnect' },
-      { action: 'disconnect', label: 'Disconnect' },
-    ]);
-    expect(connectorExpandedActions(connectorInstrument(undefined, 'trusty-squire'))).toEqual([]);
-    expect(connectionRevokeOffered()).toBe(true);
-    expect(connectionGrantPending({ grantId: 'hoots', revokingAt: 1 })).toBe(true);
-    expect(connectionGrantPending({ grantId: 'hoots' })).toBe(false);
-  });
-
-  it('describes a connected connector by what it runs on', () => {
-    expect(
-      connectorDescription({
-        ...view.connectors[0],
-        status: 'connected',
-        helperName: 'squire-box',
-        agentCount: 3,
-        signedInAs: 'dani@…',
-      }),
-    ).toBe('on squire-box · 3 agents · signed in as dani@…');
-  });
-
-  it('keeps the user-story description while disconnected', () => {
-    expect(connectorDescription(view.connectors[0])).toBe(
-      'With Trusty Squire, just by linking your Google account, Beeline agents can sign up for software services for you without you having to be involved.',
-    );
   });
 });
 
@@ -351,6 +192,12 @@ describe('key row copy', () => {
 });
 
 describe('connection detail copy', () => {
+  it('offers Squire grant revocation and tracks pending revokes', () => {
+    expect(connectionRevokeOffered()).toBe(true);
+    expect(connectionGrantPending({ grantId: 'hoots', revokingAt: 1 })).toBe(true);
+    expect(connectionGrantPending({ grantId: 'hoots' })).toBe(false);
+  });
+
   it('joins hosts and dashes an empty session list', () => {
     expect(connectionHostsLine(detail.connection)).toBe('api.vercel.com');
     expect(connectionHostsLine(view.connections[1])).toBe('—');
@@ -420,7 +267,7 @@ describe('connection detail copy', () => {
   });
 });
 
-describe('the ONE Google entry', () => {
+describe('legacy Google connect target', () => {
   const tool = (
     id: WorkbenchConnectorId,
     status?: WorkbenchConnectorStatus,
@@ -438,38 +285,6 @@ describe('the ONE Google entry', () => {
     tool('google-drive'),
     tool('google-youtube'),
   ];
-
-  it('folds the four tools into one row that reports the worst severity across them', () => {
-    expect(googleEntryState(catalog)).toBe('connect');
-    expect(
-      googleEntryState(
-        catalog.map((c) => (c.id === 'google-gmail' ? tool('google-gmail', 'connected') : c)),
-      ),
-    ).toBe('repair');
-    expect(
-      googleEntryState([
-        tool('google-gmail', 'connected'),
-        tool('google-calendar', 'error'),
-        tool('google-drive'),
-        tool('google-youtube'),
-      ]),
-    ).toBe('error');
-    expect(
-      googleEntryState([
-        tool('google-gmail', 'installing'),
-        tool('google-calendar', 'error'),
-        tool('google-drive'),
-        tool('google-youtube'),
-      ]),
-    ).toBe('error');
-    expect(
-      googleEntryState(
-        catalog.map((c) =>
-          isGoogleToolConnectorId(c.id) ? { ...c, status: 'connected' as const } : c,
-        ),
-      ),
-    ).toBe('connected');
-  });
 
   it('resolves the connect target to the first unconnected tool in canonical order', () => {
     expect(resolveGoogleConnectTarget(catalog)).toBe('google-gmail');
@@ -494,41 +309,11 @@ describe('the ONE Google entry', () => {
     ).toBe('google-gmail');
   });
 
-  it('reports a failed Google tool as Google’s own, whatever its text', () => {
-    const failed = [
-      tool('trusty-squire', 'connected'),
-      { ...tool('google-gmail'), status: 'error' as const, errorMessage: 'scope refused' },
-      tool('google-calendar'),
-      tool('google-drive'),
-      tool('google-youtube'),
-    ];
-    expect(googleEntryState(failed)).toBe('error');
-    expect(googleEntryConnector(failed)?.errorMessage).toBe('scope refused');
-    // The server clears a re-armed row's error, so none is stale: even a
-    // browser-shaped message on a Google row is a Google failure.
-    const browser = failed.map((c) =>
-      c.id === 'google-gmail'
-        ? { ...c, errorMessage: 'another Trusty Squire session is already using the browser' }
-        : c,
-    );
-    expect(googleEntryState(browser)).toBe('error');
-  });
-
-  it('is not an error once a fresh grant re-arms every Google tool', () => {
-    // What the server leaves after Google sign-in completes with three tools
-    // previously failed: all four installing, no status error.
-    const rearmed = GOOGLE_CONNECTOR_ORDER.map((id) => tool(id, 'installing'));
-    expect(googleEntryState(rearmed)).toBe('installing');
-    expect(googleEntryConnector(rearmed)?.errorMessage).toBeUndefined();
-  });
-
-  it('offers Connect for the group and each Google tool after any OAuth failure', () => {
+  it('targets whichever Google tool failed OAuth', () => {
     for (const failedId of ['google-gmail', 'google-calendar', 'google-drive', 'google-youtube']) {
       const failed = catalog.map((item) => item.id === failedId
         ? { ...item, status: 'error' as const, errorMessage: 'Google sign-in was cancelled' }
         : item);
-      expect(connectorInstrument(googleEntryConnector(failed)?.status, failedId).connect).toBe(true);
-      expect(connectorInstrument('error', failedId).connect).toBe(true);
       expect(resolveGoogleConnectTarget(failed)).toBe(failedId);
     }
   });

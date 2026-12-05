@@ -10,7 +10,7 @@
  * projection the screens render from, so member B's Workbench never paints
  * member A's connections even if a rogue payload arrives.
  */
-import { connectorAdapter, isConnectorKind } from '@beeline/api-contract/workbench';
+import { connectorAdapter } from '@beeline/api-contract/workbench';
 
 export type WorkbenchConnectorId =
   | 'trusty-squire'
@@ -25,12 +25,6 @@ export type WorkbenchConnectorId =
  * Registry MCP row is keyed by its own connector uuid instead.
  */
 export type WorkbenchRowId = WorkbenchConnectorId | (string & {});
-
-export function isGoogleToolConnectorId(
-  id: string,
-): id is 'google-gmail' | 'google-calendar' | 'google-drive' | 'google-youtube' {
-  return id.startsWith('google-');
-}
 
 export type WorkbenchConnectorStatus = 'disconnected' | 'installing' | 'connected' | 'error';
 
@@ -157,160 +151,15 @@ export const CONNECTOR_DESCRIPTIONS: Record<WorkbenchConnectorId, string> = {
   'google-youtube': 'Covers Gmail, Google Calendar, YouTube, and other Google services.',
 };
 
-/** How a tool row's trailing instrument reads (board revision 2): a state
- *  word beside its state dot, or the ONE compact Connect button when the
- *  tool is not connected and not `soon`. The dot is never the only signal —
- *  the word carries the state. Adapted kinds (Squire, YouTube) take Connect
- *  / Reconnect / Disconnect / revoke-grants from `workbenchActions()`. */
-export type ConnectorInstrument = {
-  /** The trailing state word; absent when the row carries its Connect button. */
-  value?: 'connected' | 'installing' | 'error' | 'soon';
-  /** The state dot beside the word, when the state has one. */
-  glyph?: 'live' | 'pulse' | 'failed';
-  valueTone?: 'danger' | 'accent';
-  /** The row carries its one Connect action. */
-  connect: boolean;
-  reconnect: boolean;
-  disconnect: boolean;
-  revokeGrants: boolean;
-};
-
-const NO_ADAPTER_ACTIONS = {
-  reconnect: false,
-  disconnect: false,
-  revokeGrants: false,
-} as const;
-
-/** Project a connector's lifecycle into its row instrument. `undefined`
- *  status reads as not connected; an unavailable tool reads `soon`. Pass
- *  the connector id so adapted kinds read controls from the typed adapter. */
-export function connectorInstrument(
-  status: WorkbenchConnectorStatus | 'soon' | undefined,
-  connectorId?: string,
-): ConnectorInstrument {
-  if (status === 'soon') {
-    return { value: 'soon', connect: false, ...NO_ADAPTER_ACTIONS };
-  }
-  const adapter = connectorId ? connectorAdapter(connectorId) : undefined;
-  // A dynamic row (a Registry server, keyed by its own connector uuid) is not
-  // a catalog connector type, so the connect screen has no flow to hand it to
-  // and its Connect would dead-end on "<uuid> is not connectable yet". Such a
-  // row carries its status word and its helper's own error text instead.
-  const unconnectable = connectorId !== undefined && !isConnectorKind(connectorId);
-  const NO_CONNECT = { connect: false, ...NO_ADAPTER_ACTIONS };
-  const unadapted = unconnectable ? NO_CONNECT : { connect: true, ...NO_ADAPTER_ACTIONS };
-  const actions = adapter?.workbenchActions(
-    !status || status === 'disconnected' ? undefined : status,
-  );
-  const adapted = {
-    connect: actions?.includes('connect') ?? false,
-    reconnect: actions?.includes('reconnect') ?? false,
-    disconnect: actions?.includes('disconnect') ?? false,
-    revokeGrants: actions?.includes('revoke-grants') ?? false,
-  };
-  switch (status) {
-    case 'connected':
-      return { value: 'connected', glyph: 'live', ...(adapter ? adapted : NO_CONNECT) };
-    case 'installing':
-      return {
-        value: 'installing',
-        glyph: 'pulse',
-        valueTone: 'accent',
-        ...(adapter ? adapted : NO_CONNECT),
-      };
-    case 'error':
-      return adapter ? adapted : unadapted;
-    default:
-      return adapter ? adapted : unadapted;
-  }
-}
-
-export type ConnectorExpandedAction = {
-  action: 'reconnect' | 'disconnect';
-  label: string;
-};
-
-/** Adapter actions that do not take the trailing Connect slot: they live in
- *  the expanded tool details so a connected/installing row keeps its state
- *  word. */
-export function connectorExpandedActions(
-  instrument: ConnectorInstrument,
-): readonly ConnectorExpandedAction[] {
-  return [
-    ...(instrument.reconnect ? [{ action: 'reconnect' as const, label: 'Reconnect' }] : []),
-    ...(instrument.disconnect ? [{ action: 'disconnect' as const, label: 'Disconnect' }] : []),
-  ];
-}
-
-/**
- * The ONE Google connect entry: the four Google tool connectors fold into a
- * single logical "Google Workspace" row on the Workbench and connect
- * screens, so one connect flow covers every tool with one Google grant.
- * Tool identity is unchanged — the server keeps four connector kinds/rows,
- * installs and receipts stay per-tool; only consent and connect UX fold.
- */
+/** Connector ID accepted by the legacy Google connect flow. */
 export const GOOGLE_ENTRY_ID = 'google';
 
-/** Canonical order of the tool entries the single Google entry folds. */
+/** Canonical order for legacy Google connect targets. */
 export const GOOGLE_CONNECTOR_ORDER: readonly (
   'google-gmail' | 'google-calendar' | 'google-drive' | 'google-youtube'
 )[] = ['google-gmail', 'google-calendar', 'google-drive', 'google-youtube'];
 
 type GoogleToolId = (typeof GOOGLE_CONNECTOR_ORDER)[number];
-
-function googleEntryTools(
-  connectors: readonly WorkbenchConnector[],
-): readonly WorkbenchConnector[] {
-  return GOOGLE_CONNECTOR_ORDER.map((id) =>
-    connectors.find((connector) => connector.id === id),
-  ).filter((tool): tool is WorkbenchConnector => tool !== undefined);
-}
-
-/** The Google group state across its four tool connectors: fully
- * connected → `connected`; any tool error → `error`; any install in flight
- * → `installing`; SOME connected (a top-up is available) → `repair`; none
- * connected → `connect`. */
-export type GoogleEntryState = 'connected' | 'installing' | 'error' | 'repair' | 'connect';
-
-export function googleEntryState(connectors: readonly WorkbenchConnector[]): GoogleEntryState {
-  const tools = googleEntryTools(connectors);
-  if (tools.length && tools.every((tool) => tool.status === 'connected')) return 'connected';
-  if (tools.some((tool) => tool.status === 'error')) return 'error';
-  if (tools.some((tool) => tool.status === 'installing')) return 'installing';
-  if (tools.some((tool) => tool.status === 'connected')) return 'repair';
-  return 'connect';
-}
-
-/** Fold the four google tool connectors into the ONE logical Google entry.
- * `undefined` when the catalog lists none of them. Connected helpers and
- * sign-in surface come from the first connected tool. */
-export function googleEntryConnector(
-  connectors: readonly WorkbenchConnector[],
-): (Omit<WorkbenchConnector, 'id'> & { id: typeof GOOGLE_ENTRY_ID }) | undefined {
-  const tools = googleEntryTools(connectors);
-  if (!tools.length) return undefined;
-  const state = googleEntryState(connectors);
-  const connected = tools.find((tool) => tool.status === 'connected');
-  const failed = tools.find((tool) => tool.status === 'error');
-  return {
-    id: GOOGLE_ENTRY_ID,
-    name: 'Google Workspace',
-    description: CONNECTOR_DESCRIPTIONS['google-gmail'],
-    available: tools.some((tool) => tool.available),
-    status:
-      state === 'connected'
-        ? 'connected'
-        : state === 'installing'
-          ? 'installing'
-          : state === 'error'
-            ? 'error'
-            : 'disconnected',
-    helperName: connected?.helperName,
-    agentCount: connected?.agentCount,
-    signedInAs: connected?.signedInAs,
-    ...(failed?.errorMessage ? { errorMessage: failed.errorMessage } : {}),
-  };
-}
 
 /** The concrete Google tool type the single entry pairs first: a failed tool
  * before other not-yet-connected tools, then canonical order. When every tool is already
@@ -505,20 +354,6 @@ export function connectionsForViewer(
   // that case.
   if (!viewerId) return view.connections;
   return view.connections.filter((connection) => connection.ownerId === viewerId);
-}
-
-/** The quiet line under a connected connector: what it runs on. */
-export function connectorDescription(
-  connector: Omit<WorkbenchConnector, 'id'> & { id: string },
-): string {
-  if (connector.status !== 'connected') return connector.description;
-  return [
-    `on ${connector.helperName ?? 'a helper'}`,
-    connector.agentCount !== undefined ? `${connector.agentCount} agents` : undefined,
-    connector.signedInAs ? `signed in as ${connector.signedInAs}` : undefined,
-  ]
-    .filter(Boolean)
-    .join(' · ');
 }
 
 /** `api.vercel.com` joined, or `—` when a session kind has no host list. */
