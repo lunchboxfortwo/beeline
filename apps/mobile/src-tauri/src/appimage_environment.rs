@@ -1,6 +1,8 @@
 use std::{ffi::OsString, path::Path};
 
-/// Strip only AppImage-owned paths from the external application's environment.
+/// Strip only AppImage-owned paths from the external application's environment:
+/// entries under this image's `APPDIR`, and entries inside any AppImage runtime
+/// mount (a `.mount_*` directory), such as the image that launched this one.
 /// WebKit and Beeline keep their bundled libraries; host launchers and browsers
 /// must load their own. Preserve the person's remaining paths and session vars.
 pub fn browser_environment(
@@ -39,7 +41,7 @@ pub fn browser_environment(
             let paths: Vec<_> = std::env::split_paths(&value).collect();
             let retained: Vec<_> = paths
                 .iter()
-                .filter(|path| !path.starts_with(appdir))
+                .filter(|path| !path.starts_with(appdir) && !in_appimage_mount(path))
                 .collect();
             if retained.len() == paths.len() {
                 return None;
@@ -55,6 +57,16 @@ pub fn browser_environment(
             Some((key, value))
         })
         .collect()
+}
+
+/// AppImage type 2 runtimes mount the image at a directory named `.mount_<name>`.
+fn in_appimage_mount(path: &Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| name.starts_with(".mount_"))
+    })
 }
 
 #[cfg(test)]
@@ -86,6 +98,31 @@ mod tests {
                     "XDG_DATA_DIRS".into(),
                     Some("/usr/share:/home/person/share".into())
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn removes_paths_from_other_appimage_mounts() {
+        assert_eq!(
+            changes(&[
+                (
+                    "PATH",
+                    "/image/usr/bin:/tmp/.mount_BeelinB2/usr/bin:/usr/local/bin:/usr/bin"
+                ),
+                (
+                    "LD_LIBRARY_PATH",
+                    "/tmp/.mount_BeelinB2/usr/lib:/custom/lib:/image/usr/lib"
+                ),
+                (
+                    "GIO_EXTRA_MODULES",
+                    "/image/usr/lib/gio/modules:/tmp/.mount_BeelinB2/usr/lib/gio/modules"
+                ),
+            ]),
+            vec![
+                ("PATH".into(), Some("/usr/local/bin:/usr/bin".into())),
+                ("LD_LIBRARY_PATH".into(), Some("/custom/lib".into())),
+                ("GIO_EXTRA_MODULES".into(), None),
             ]
         );
     }
