@@ -123,19 +123,27 @@ describe('PhoneService Needs-you tray', () => {
     expect((await phone.readWorkspaces(VIEWER)).workspaces[0]?.attention).toBe(true);
   });
 
-  it('holds addressed reports, never plain human or agent mentions', async () => {
-    await post(ROOM, PEER, '@ada can you confirm the review note?', 30);
-    await post(ROOM, PEER, '@ada @hoots can you look at this?', 29);
+  it('holds addressed reports and person tags, never @channel or agent mentions', async () => {
+    const confirm = await post(ROOM, PEER, '@ada can you confirm the review note?', 30);
+    const look = await post(ROOM, PEER, '@ada @hoots can you look at this?', 29);
     await post(ROOM, PEER, '@channel what do you think?', 28);
     await post(CORNER, AGENT, 'The release check needs a grant — @ada please approve it.', 25);
-    await post(ROOM, PEER, 'blocked: an untargeted report @ada', 24);
+    const trailing = await post(ROOM, PEER, 'blocked: an untargeted report @ada', 24);
     const question = await report(ROOM, PEER, 'Can you confirm the review note?', 22);
     const blocked = await report(CORNER, AGENT, 'The release check needs a grant.', 20);
     await report(OTHER_ROOM, PEER, 'a Room the reader cannot see.', 5);
 
     const { items } = await read();
     // Oldest first.
-    expect(items.map((item) => item.messageId)).toEqual([question, blocked]);
+    expect(items.map((item) => item.messageId)).toEqual([confirm, look, trailing, question, blocked]);
+    expect(items.slice(0, 3).map((item) => [item.text, item.clearsOnOpen])).toEqual([
+      ['can you confirm the review note?', true],
+      ['@hoots can you look at this?', true],
+      ['blocked: an untargeted report', true],
+    ]);
+    expect(items[3]!.clearsOnOpen).toBeUndefined();
+    expect(await count()).toBe(5);
+    items.splice(0, 3);
     expect(items[1]).toMatchObject({
       roomId: CORNER,
       roomName: 'release-ios-signing',

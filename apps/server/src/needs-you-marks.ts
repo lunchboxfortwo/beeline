@@ -1,15 +1,22 @@
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { IMPLEMENTER_BLOCKS_SCHEMA } from './implementer-blocks.js';
-import { agentReportSql, askingMessageSql, needsYouAnsweredSql, questionForSql, questionRecipientSql, settledMarkReasonSql, supersedesSql, viewerMemberSql } from './needs-you.js';
+import { agentReportSql, askingMessageSql, needsYouAnsweredSql, personTagMessageSql, questionForSql, questionRecipientSql, settledMarkReasonSql, supersedesSql, viewerMemberSql } from './needs-you.js';
 import { humanReportCornerSql } from './corner-waiting-report.js';
+import { tagsKnownIdentitySql } from './message-mentions.js';
 
-/** Resolve an incoming request once, in the message's own transaction. */
-function requestedSql(message = 'm'): string {
+/**
+ * Resolve an incoming request once, in the message's own transaction. The
+ * one-time person-tag retirement passes `personTags=false` so it keeps the
+ * rule it shipped with.
+ */
+function requestedSql(message = 'm', personTags = true): string {
   return `${message}.deleted_at IS NULL AND ${message}.author_id<>recipient.id AND (
     (${askingMessageSql(message)} AND ${message}.card->>'reportToId'=recipient.id)
     OR (recipient.kind='human' AND ${questionRecipientSql(message, 'recipient.id')})
     OR (recipient.kind='human' AND ${message}.card_type='work-assignment' AND ${message}.card->>'assigneeId'=recipient.id)
+    ${personTags ? `OR (recipient.kind='human' AND ${personTagMessageSql(message)}
+      AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.handle', 'recipient.kind', false)})` : ''}
   )`;
 }
 
@@ -246,7 +253,7 @@ function retirePersonTagsOnceSql(): string {
       FROM messages m,identities recipient
       WHERE mark.message_id=m.id AND recipient.id=mark.identity_id AND mark.cleared_at IS NULL
         AND m.presentation='message'
-        AND (${requestedSql()}) IS NOT TRUE
+        AND (${requestedSql('m', false)}) IS NOT TRUE
         AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=m.id)
         AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=m.id AND choice.mode='question');
       INSERT INTO workflow_backfills(name) VALUES('needs-you-retire-person-tags-v1') ON CONFLICT DO NOTHING;

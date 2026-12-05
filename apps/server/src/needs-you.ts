@@ -26,15 +26,16 @@ import type { SqlDatabase } from './database.js';
  * (`work_questions` or `room_choices` with `mode='question'`), a blocked or
  * needs-decision report addressed to them as commander (`card.reportToId`),
  * and a pending approval card they can decide (`approvalBranches`), shown as
- * text (`NeedsYouApprovalView`). Ordinary chat messages — including
- * human-to-human `@mentions`, `@channel`, agent mentions, and untargeted
- * wording — never qualify.
+ * text (`NeedsYouApprovalView`). A person's message that tags the viewer by
+ * their exact handle (`personTagMessageSql`) qualifies too. Other chat
+ * messages — `@channel`, an agent's tags, and untagged questions — never do.
  *
  * Open report and question records are written with the message; reads join
  * only the viewer’s uncleared marks. A record leaves, keeping its
  * `cleared_reason`, only on an event, in that event's transaction: its source
  * thread closes, the same agent sends that person a newer report from that
- * thread, the person answers it (a quote reply or a card answer), the asking agent closes it (`closeAgentAsk`), the message is
+ * thread, the person answers it (a quote reply or a card answer; for a person
+ * tag, any later message of theirs in that chat, or opening its row), the asking agent closes it (`closeAgentAsk`), the message is
  * removed, or the person clears it. Nothing leaves on a timer. An approval
  * leaves when cleared, decided, expired or closed; opening it does not clear it.
  */
@@ -87,6 +88,36 @@ export function needsYouSentence(text: string): string {
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
+
+/**
+ * A person tag's row: the words after the reader's tag up to the end of that
+ * sentence. When the tag ends its sentence ("Can you look @ada?") the row is
+ * that sentence; when the tag stands alone ("@ada. Please look.") it is the
+ * next sentence. The reader's tag is removed and the row capped at 140.
+ */
+export function needsYouTagText(text: string, readerHandle: string | null): string {
+  const handle = readerHandle?.trim().replace(/^@/, '');
+  if (!handle) return needsYouRowText(text, readerHandle);
+  const tag = new RegExp(
+    `(?:^|[^\\p{L}\\p{N}_.-])@${escapeRegExp(handle)}(?=[.-]*(?:$|[^\\p{L}\\p{N}_.-]))`,
+    'iu',
+  );
+  const all = sentences(text);
+  const index = all.findIndex((sentence) => tag.test(sentence));
+  const sentence = all[index];
+  const match = sentence === undefined ? null : tag.exec(sentence);
+  if (sentence === undefined || !match) return needsYouRowText(text, readerHandle);
+  const after = sentence.slice(match.index + match[0].length);
+  const before = sentence.slice(0, match.index);
+  const chosen = hasWords(after.replace(/^[.-]+/, ''))
+    ? after
+    : hasWords(before)
+      ? sentence
+      : all.slice(index + 1).find(hasWords);
+  return chosen ? shortenAsk(withoutReaderTags(chosen, readerHandle)) : needsYouRowText(text, readerHandle);
 }
 
 /**
@@ -173,10 +204,12 @@ type Row = {
   author_handle: string | null;
   author_avatar: string | null;
   author_face: string | null;
+  person_tag: boolean;
 };
 
 const ROW_COLUMNS = `
   m.id message_id,m.room_id,m.text,m.card,m.attachments,m.created_at,mark.cleared_at,
+  ${personTagMessageSql('m')} person_tag,
   CASE WHEN room.direct_participants IS NOT NULL THEN COALESCE((
       SELECT peer.name FROM room_access peer_member
       JOIN identities peer ON peer.id=peer_member.identity_id
@@ -226,6 +259,18 @@ export function questionRecipientSql(message: string, viewerId: string): string 
         ELSE COALESCE(${message}.card->'mentionIds','[]'::jsonb) ? ${viewerId} END))`;
 }
 
+/**
+ * A person's own chat message, not a report, assignment or question. When it
+ * tags a member by handle it reaches that member's Needs you.
+ */
+export function personTagMessageSql(message: string): string {
+  return `(${message}.presentation='message' AND ${message}.system_event IS NULL
+    AND ${message}.card->>'reportToId' IS NULL AND ${message}.card_type IS DISTINCT FROM 'work-assignment'
+    AND EXISTS (SELECT 1 FROM identities sender WHERE sender.id=${message}.author_id AND sender.kind='human')
+    AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=${message}.id)
+    AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=${message}.id AND choice.mode='question'))`;
+}
+
 /** One answer rule for write-time clearing and the legacy backfill. */
 export function needsYouAnsweredSql(message: string, viewerId: string): string {
   const question = `(EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=${message}.id)
@@ -246,7 +291,12 @@ export function needsYouAnsweredSql(message: string, viewerId: string): string {
     OR EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=${message}.id
     AND choice.mode='question' AND choice.status='answered'
     AND (${message}.block_reasked_at IS NULL OR EXISTS (SELECT 1 FROM room_choice_votes vote
-      WHERE vote.choice_id=choice.id AND vote.updated_at>${message}.block_reasked_at))))`;
+      WHERE vote.choice_id=choice.id AND vote.updated_at>${message}.block_reasked_at)))
+    -- A person tag is answered by the reader's next message in that chat.
+    OR (${personTagMessageSql(message)} AND EXISTS (SELECT 1 FROM messages later
+      WHERE later.room_id=${message}.room_id AND later.author_id=${viewerId}
+        AND later.created_at>${message}.created_at AND later.presentation='message'
+        AND later.system_event IS NULL AND later.deleted_at IS NULL)))`;
 }
 
 /** The thread id `humanReportCornerSql` names, or NULL when it is not a uuid. */
@@ -622,7 +672,9 @@ export async function needsYouItems(database: SqlDatabase, workspaceId: string, 
             : row.card ?? {}) ?? approval.subject
       : typeof row.card?.workItemId === 'string'
         ? row.text
-        : [typeof row.card?.question === 'string' ? row.card.question : needsYouRowText(row.text, row.viewer_handle, typeof row.card?.ask === 'string' ? row.card.ask : undefined),
+        : row.person_tag
+          ? needsYouTagText(row.text, row.viewer_handle)
+          : [typeof row.card?.question === 'string' ? row.card.question : needsYouRowText(row.text, row.viewer_handle, typeof row.card?.ask === 'string' ? row.card.ask : undefined),
             ...(typeof row.card?.brief === 'string' ? [row.card.brief] : [])].join('\n\n'),
     createdAt: Math.floor(row.created_at.getTime() / 1000),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -639,6 +691,7 @@ export async function needsYouItems(database: SqlDatabase, workspaceId: string, 
         }
       : {}),
     ...(approval ? { approval } : {}),
+    ...(row.person_tag && !approval ? { clearsOnOpen: true as const } : {}),
   }));
   const nextExpiry=built.reduce((next,{row})=>Math.min(next,
     (row.approval_kind?row.approval_expires_at?.getTime():undefined)??Infinity),Infinity);

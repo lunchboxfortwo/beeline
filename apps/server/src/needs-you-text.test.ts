@@ -4,6 +4,7 @@ import {
   askSql,
   needsYouRowText,
   needsYouSentence,
+  needsYouTagText,
   withoutReaderTags,
 } from './needs-you.js';
 import { PgliteDatabase } from './test-support.js';
@@ -49,6 +50,23 @@ describe('the Needs-you ask rule', () => {
     expect(needsYouRowText('@ada approve commit ' + 'a'.repeat(40), 'ada')).toBe('approve commit aaaaaaa');
     expect(needsYouRowText('needs-decision: Details. **Feedback** off by default. @ada', 'ada', 'Turn Feedback Fixed notices on or off?'))
       .toBe('Turn Feedback Fixed notices on or off?');
+  });
+});
+
+describe('the person-tag row text', () => {
+  it('shows the first sentence after the reader tag, without a ? preference', () => {
+    expect(needsYouTagText('Build is green. @ada can you check the notes today. Thanks?', 'ada'))
+      .toBe('can you check the notes today.');
+    expect(needsYouTagText('@ada. Please look at the copy. Is it ok?', 'ada')).toBe('Please look at the copy.');
+    expect(needsYouTagText('Can you look at the launch copy @ada?', 'ada')).toBe('Can you look at the launch copy?');
+    expect(needsYouTagText('@adam look. @ada ship it.', 'ada')).toBe('ship it.');
+  });
+
+  it('falls back to the message text for a tag-only message and caps at 140', () => {
+    expect(needsYouTagText('@ada', 'ada')).toBe(needsYouRowText('@ada', 'ada'));
+    const row = needsYouTagText('@ada ' + 'please review the release '.repeat(10), 'ada');
+    expect(row).toMatch(/^please review/);
+    expect(Array.from(row).length).toBeLessThanOrEqual(140);
   });
 });
 

@@ -477,6 +477,8 @@ export type NeedsYouItemView = {
   readonly author?: RoomViewIdentity;
   /** Present when the cell is a pending approval card the viewer can decide. */
   readonly approval?: NeedsYouApprovalView;
+  /** A person tagged the viewer: opening the cell handles it (`clearNeedsYou`). */
+  readonly clearsOnOpen?: true;
 };
 
 
