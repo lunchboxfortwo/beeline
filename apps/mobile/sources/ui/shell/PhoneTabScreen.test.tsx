@@ -8,7 +8,7 @@ vi.mock('@/buzz/work-board-store', () => ({ useWorkBoardNeedsYouCount: () => 2 }
 vi.mock('@/buzz/use-active-community', () => ({ useActiveCommunityId: () => 'w1' }));
 vi.mock('./TabBar', () => ({ TabBar: (props: any) => React.createElement('TabBar', props) }));
 
-import { PhoneTabScreen, SharedTabBarHeight, SharedTabHeaderHeight } from './PhoneTabScreen';
+import { PhoneTabScreen, SharedTabBarHeight, SharedTabHeaderHeight, SharedTabHeaderStandIn } from './PhoneTabScreen';
 
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -59,5 +59,29 @@ it('reserves the shared header and bar only on tab roots', () => {
     expect(shared('beeline/chat/[channelId]').findAllByType('TabBar' as any)).toHaveLength(0);
     for (const name of ['beeline/members', 'beeline/chat/[channelId]']) {
         expect(shared(name).findAll((node: any) => node.type === 'YStack' && node.props.height !== undefined)).toHaveLength(0);
+    }
+});
+
+
+it('keeps a Room scene out of the workspace tab chrome subscriptions', () => {
+    let renders = 0;
+    const route = { get name() { renders += 1; return 'beeline/chat/[channelId]'; } };
+    const MemoScreen = React.memo(PhoneTabScreen);
+    const scene = <MemoScreen route={route}><Body /></MemoScreen>;
+    const shell = (height: number) => (
+        <SharedTabBarHeight.Provider value={height}>
+            <SharedTabHeaderHeight.Provider value={height}>
+                <SharedTabHeaderStandIn.Provider value={<Body />}>{scene}</SharedTabHeaderStandIn.Provider>
+            </SharedTabHeaderHeight.Provider>
+        </SharedTabBarHeight.Provider>
+    );
+    let tree: any;
+    try {
+        act(() => { tree = create(shell(42)); });
+        expect(renders).toBe(1);
+        act(() => tree.update(shell(80)));
+        expect(renders).toBe(1);
+    } finally {
+        if (tree) act(() => tree.unmount());
     }
 });

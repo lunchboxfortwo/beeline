@@ -164,7 +164,7 @@ it('starts a cold room on its first page when it arrives', () => {
   act(() => { renderer = create(<RoomSendList store={store} followThreshold={0} renderItem={() => null} />); });
   act(() => store.projectTranscriptRows(Array.from({ length: 50 }, (_, index) => message(String(index)))));
   expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 100, initialScrollIndex: undefined });
-  expect(renderer!.root.findByType('flash-list' as never).props.overrideProps).toBeUndefined();
+  expect(renderer!.root.findByType('flash-list' as never).props.overrideProps.initialDrawBatchSize).toBe(100);
   expect(renderer!.root.findByType('flash-list' as never).props.maintainVisibleContentPosition.startRenderingFromBottom).toBe(true);
 });
 

@@ -108,9 +108,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       latest.current.flash(id);
     };
     pendingFlash.current = flash ? flashIfVisible : null;
-    if (initial && list.getLayout?.(bodyIndex) &&
-        list.computeVisibleIndices().startIndex <= head && visible() &&
-        (latest.current.isRowViewable?.(id) ?? Platform.OS !== 'web')) {
+    const body = initial ? list.getLayout?.(bodyIndex) : undefined;
+    const measuredBody = body?.isHeightMeasured && body.isWidthMeasured;
+    if (initial && body && list.computeVisibleIndices().startIndex <= head && visible() &&
+        (measuredBody || latest.current.isRowViewable?.(id))) {
       // Near the tail, FlashList can clamp the offset and still show both parts of the target row.
       jumpingRef.current = false;
       flashIfVisible();
@@ -124,16 +125,19 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       await nextFrame();
       if (jump === jumpRef.current && !visible()) await attempt(left - 1);
     };
-    const land = async () => {
-      const measuredHead = initial && Platform.OS !== 'web' ? list.getLayout?.(head) : undefined;
-      if (!measuredHead?.isHeightMeasured || !list.getLayout(bodyIndex)?.isHeightMeasured) return attempt(2);
-      // The initial layout has measured both pieces already. Skip the
-      // index scroll's intermediate measurement passes.
+    const measuredHead = initial && Platform.OS !== 'web' ? list.getLayout?.(head) : undefined;
+    if (measuredHead?.isHeightMeasured && measuredBody) {
+      // Native scrolling is asynchronous. Let its viewport confirm this
+      // placement instead of starting an index scroll before it arrives.
       list.scrollToOffset({ offset: measuredHead.y, animated: false, skipFirstItemOffset: false });
-      await nextFrame();
-      if (jump === jumpRef.current && pendingFlash.current && !visible()) await attempt(1);
-    };
-    void land()
+      void nextFrame().then(() => {
+        if (jump !== jumpRef.current) return;
+        jumpingRef.current = false;
+        flashIfVisible();
+      });
+      return;
+    }
+    void attempt(2)
       .catch(() => undefined)
       .then(() => {
         if (jump !== jumpRef.current) return;
@@ -191,12 +195,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
-    if (jumpingRef.current) {
-      // FlashList keeps its promise pending while it restores offset correction.
-      // The native viewport can already show the target body during that wait.
-      if (Platform.OS !== 'web') pendingFlash.current?.(event);
-      return;
-    }
+    // A native viewport can confirm the measured jump after the JavaScript
+    // frame that issued it, or before FlashList resolves an index scroll.
+    if (Platform.OS !== 'web') pendingFlash.current?.(event);
+    if (jumpingRef.current) return;
     const pinned = tailDistance(event) <= latest.current.tailPinThreshold;
     if (pinned !== pinnedRef.current) setPinned(pinned, pinned && draggingRef.current);
   }, [setPinned]);
@@ -204,7 +206,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   /** A real drag or wheel: the reader owns the list, any jump in flight stops. */
   const readerScrolled = useCallback((dragging: boolean) => {
     draggingRef.current = dragging;
-    if (!dragging || !jumpingRef.current) return;
+    if (!dragging || (!jumpingRef.current && !pendingFlash.current)) return;
     jumpRef.current += 1;
     jumpingRef.current = false;
     pendingFlash.current = null;
@@ -235,7 +237,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [rows, toNewest]);
 
   const followTail = useCallback(() => {
-    if (pinnedRef.current && !jumpingRef.current) listRef.current?.scrollToEnd({ animated: false });
+    if (loadedRef.current && pinnedRef.current && !jumpingRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.

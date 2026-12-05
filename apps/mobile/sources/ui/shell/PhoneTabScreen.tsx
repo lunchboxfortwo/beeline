@@ -24,13 +24,16 @@ export const SharedTabHeaderStandIn = createContext<React.ReactNode>(null);
  * so a back gesture reveals the root with its header in place.
  */
 export function PhoneTabScreen({ route, children }: { route: { name: string }; children: React.ReactElement }) {
-    const shared = useContext(SharedTabBarHeight);
-    const sharedHeader = useContext(SharedTabHeaderHeight);
-    const standIn = useContext(SharedTabHeaderStandIn);
     const path = `/${route.name}`;
     const active = tabForPath(path);
     if (!active) return children;
-    const root = isTabRootPath(path);
+    return <PhoneTabFrame active={active} root={isTabRootPath(path)}>{children}</PhoneTabFrame>;
+}
+
+function PhoneTabFrame({ active, root, children }: { active: Tab; root: boolean; children: React.ReactElement }) {
+    const shared = useContext(SharedTabBarHeight);
+    const sharedHeader = useContext(SharedTabHeaderHeight);
+    const standIn = useContext(SharedTabHeaderStandIn);
     // Keep the scene inside the same wrapper across breakpoint changes.
     return (
         <YStack flex={1}>
