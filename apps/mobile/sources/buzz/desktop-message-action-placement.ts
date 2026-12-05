@@ -93,7 +93,7 @@ export function closeDesktopMessageActionPopover(toolbar: HTMLElement | null) {
 }
 
 function showDesktopMessageActionPopover(
-  toolbar: HTMLElement, row: HTMLElement, viewport: Bounds, size: Size, openMenu: (keyboard: boolean) => void,
+  toolbar: HTMLElement, row: HTMLElement, viewport: Bounds, size: Size, showCompact: (anchor: HTMLElement) => void,
 ) {
   const windowBounds = { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
   const bounds = row.getBoundingClientRect();
@@ -164,10 +164,9 @@ function showDesktopMessageActionPopover(
   }, { signal, capture: true });
   window.addEventListener('resize', () => {
     const focused = document.activeElement;
-    const keyboard = focused instanceof HTMLElement && focused.matches(':focus-visible');
     close();
     if (focused instanceof HTMLElement && toolbar.contains(focused)
-      && placeDesktopMessageActions(toolbar, openMenu, keyboard)) {
+      && placeDesktopMessageActions(toolbar, showCompact)) {
       focused.focus({ preventScroll: true });
     }
   }, { signal });
@@ -176,7 +175,7 @@ function showDesktopMessageActionPopover(
 
 /** Place the active toolbar without using any space in the message layout. */
 export function placeDesktopMessageActions(
-  toolbar: HTMLElement, openMenu: (keyboard: boolean) => void, keyboard: boolean,
+  toolbar: HTMLElement, showCompact: (anchor: HTMLElement) => void,
 ) {
   const row = toolbar?.parentElement;
   if (!row || openPopover?.toolbar === toolbar) return true;
@@ -184,7 +183,6 @@ export function placeDesktopMessageActions(
   toolbar.style.removeProperty('--transcript-actions-right');
   toolbar.style.removeProperty('--transcript-actions-width');
   delete toolbar.dataset.transcriptActionsDismissed;
-  delete toolbar.dataset.transcriptActionsCompact;
   if (!row.querySelector('.transcript-code-fence')) return true;
 
   const bounds = row.getBoundingClientRect();
@@ -212,10 +210,15 @@ export function placeDesktopMessageActions(
     }
   }
   if (!position) {
-    if (showDesktopMessageActionPopover(toolbar, row, viewport, natural, openMenu)) return true;
-    toolbar.dataset.transcriptActionsCompact = '';
-    openMenu(keyboard);
-    return false;
+    if (showDesktopMessageActionPopover(toolbar, row, viewport, natural, showCompact)) return true;
+    const anchors = Array.from(row.querySelectorAll<HTMLElement>('.transcript-code-actions'));
+    const anchor = anchors.find(node => intersects(node.getBoundingClientRect(), viewport)) ?? anchors[0];
+    if (anchor) {
+      toolbar.dataset.transcriptActionsCompact = '';
+      showCompact(anchor);
+      return false;
+    }
+    return true;
   }
   toolbar.style.setProperty('--transcript-actions-top', `${position.top - bounds.top}px`);
   toolbar.style.setProperty('--transcript-actions-right', `${bounds.right - position.left - width}px`);

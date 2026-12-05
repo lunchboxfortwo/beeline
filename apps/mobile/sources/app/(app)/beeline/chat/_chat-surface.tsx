@@ -1,6 +1,5 @@
 import { useCallback, type MutableRefObject, type Ref } from 'react';
-import { Platform } from 'react-native';
-import { XStack, YStack } from 'tamagui';
+import { YStack } from 'tamagui';
 import { KeyboardChatFooter } from '@/ui/grammar';
 import { router, type Href } from 'expo-router';
 import { CORNER_TITLE, ROOM_TITLE } from '@/buzz/vocabulary';
@@ -30,8 +29,6 @@ import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
 import { ChatLinkProvider } from '@/components/buzz/ChatLinkProvider';
 import { sharedChatLinkStore } from '@/buzz/chat-link-store';
 import { openChatMessageLink } from '@/buzz/message-link';
-import { DesktopMessageMenuContext } from '@/buzz/desktop-message-menu-context';
-import { useDesktopMessageMenu } from '@/ui/screens/transcript/desktop-message-action-menu';
 
 export function BuzzChatSurface({
   anchor,
@@ -46,7 +43,6 @@ export function BuzzChatSurface({
   const room = useChatRoomOwner({ anchor, session });
   const win = useChatWindowOwner({ room, bindingsRef });
   const composer = useChatComposerOwner({ room, window: win });
-  const messageMenu = useDesktopMessageMenu();
 
   const openActivity = useCallback((selection: ActivitySelection) => room.desktopExperience &&
     room.commitDesktopWorkPane({ type: 'open-activity', selection }).placement === 'pane',
@@ -88,31 +84,6 @@ export function BuzzChatSurface({
     );
   }
 
-  const header = (
-    <ChatSurfaceHeader
-      isCorner={room.isCorner}
-      isDirectMessage={room.isDirectMessage}
-      desktop={room.isDesktop}
-      showBack={!room.isDesktop || room.isCorner}
-      handleBack={room.handleBack}
-      title={win.displayHeaderTitle ?? (room.isCorner ? CORNER_TITLE : ROOM_TITLE)}
-      memberCount={win.roomParticipantTotal}
-      repositoryHomepageIcon={room.roomSurface?.room.homepageIcon}
-      openChatInfo={openChatInfo}
-      openMembers={openMembers}
-      dmPeer={win.dmPeerMark}
-      dmHeaderPresence={win.dmHeaderPresence}
-      openDmActions={!room.viewerIsAgent && !room.isArchived ? openDmActions : undefined}
-      thread={win.threadHeader.thread}
-      threadCollapsed={win.threadHeader.collapsed}
-      threadExpanded={win.threadHeader.expandedBlock}
-      expandThread={win.threadHeader.expand}
-      openCornerActions={!room.viewerIsAgent && !room.isArchived ? openCornerActions : undefined}
-      threadBarRef={win.threadHeader.barRef}
-      onThreadBarLayout={win.threadHeader.onBarLayout}
-    />
-  );
-
   const footer = room.isArchived ? (
     <ReadOnlyFooter inset={room.readOnlyFooterInset} testID="room-read-only"
       variant={room.isCorner ? 'code' : 'meta'}>
@@ -143,12 +114,30 @@ export function BuzzChatSurface({
           ref={room.conversationFrameRef as unknown as Ref<never>}
         >
           <YStack testID={`room-frame-${room.decodedId}`} flex={1} backgroundColor="canvas" overflow="visible">
-            {Platform.OS === 'web' && room.desktopExperience ? (
-              <XStack alignItems="flex-start">
-                <YStack flex={1} minWidth={0}>{header}</YStack>
-                {messageMenu.trigger}
-              </XStack>
-            ) : header}
+            {/* Header. No surface of its own — the chrome sits on the same
+              obsidian as the transcript, parted only by a hairline. */}
+            <ChatSurfaceHeader
+              isCorner={room.isCorner}
+              isDirectMessage={room.isDirectMessage}
+              desktop={room.isDesktop}
+              showBack={!room.isDesktop || room.isCorner}
+              handleBack={room.handleBack}
+              title={win.displayHeaderTitle ?? (room.isCorner ? CORNER_TITLE : ROOM_TITLE)}
+              memberCount={win.roomParticipantTotal}
+              repositoryHomepageIcon={room.roomSurface?.room.homepageIcon}
+              openChatInfo={openChatInfo}
+              openMembers={openMembers}
+              dmPeer={win.dmPeerMark}
+              dmHeaderPresence={win.dmHeaderPresence}
+              openDmActions={!room.viewerIsAgent && !room.isArchived ? openDmActions : undefined}
+              thread={win.threadHeader.thread}
+              threadCollapsed={win.threadHeader.collapsed}
+              threadExpanded={win.threadHeader.expandedBlock}
+              expandThread={win.threadHeader.expand}
+              openCornerActions={!room.viewerIsAgent && !room.isArchived ? openCornerActions : undefined}
+              threadBarRef={win.threadHeader.barRef}
+              onThreadBarLayout={win.threadHeader.onBarLayout}
+            />
 
             {!room.isCorner && !room.isDirectMessage && (
               <YStack paddingTop={room.isDesktop ? '2' : '0'}>
@@ -163,7 +152,6 @@ export function BuzzChatSurface({
               </YStack>
             )}
 
-              <DesktopMessageMenuContext.Provider value={messageMenu.context}>
                 <ChatSurfaceTranscript
                   keyboardOffset={composer.keyboardOffset}
                   navigation={win.navigation}
@@ -187,12 +175,10 @@ export function BuzzChatSurface({
                   landAtNewestMessage={win.landAtNewestMessage}
                   leadBlock={win.threadHeader.titleBlock}
                 />
-              </DesktopMessageMenuContext.Provider>
                 <KeyboardChatFooter native={composer.native} keyboardOffset={composer.keyboardOffset}>
                   {footer}
                 </KeyboardChatFooter>
             {composer.reportToast}
-            {messageMenu.sheet}
           </YStack>
           {room.inspectorRoomId && room.displayedDesktopWorkPaneContent ? (
             <DesktopRoomInspector

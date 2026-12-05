@@ -7,7 +7,7 @@ import { XStack, YStack, type TamaguiElement } from 'tamagui';
 import TranscriptSwipeable, { type TranscriptSwipeableMethods as SwipeableMethods } from '@/components/buzz/TranscriptSwipeable';
 import { DesktopMessageAction } from '@/components/buzz/DesktopMessageAction';
 import { ButtonRowFrame } from '@/components/buzz/ButtonRow';
-import { DesktopMessageMenuContext, type DesktopMessageMenuItem } from '@/buzz/desktop-message-menu-context';
+import { DesktopMessageActionMenu, type DesktopMessageMenuItem } from '@/ui/screens/transcript/desktop-message-action-menu';
 import { DesktopWorkspacePortal } from '@/components/buzz/DesktopWorkspacePortal';
 import { ContentTarget } from '@/components/buzz/IndexRow';
 import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
@@ -133,7 +133,7 @@ function SwipeToReplyLine({
   const [desktopRowHovered, setDesktopRowHovered] = useTranscriptRowState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useTranscriptRowState(false);
   const actionsRef = useRef<View>(null);
-  const desktopMenu = useContext(DesktopMessageMenuContext);
+  const [compactMenu, setCompactMenu] = useTranscriptRowState<{ anchor: HTMLElement; focus: boolean } | null>(null);
   const pickerRef = useRef<View>(null);
   const [pickerPosition, setPickerPosition] = useTranscriptRowState<{ top: number; left: number } | null>(null);
   useEffect(() => {
@@ -142,11 +142,11 @@ function SwipeToReplyLine({
     return () => {
       closeDesktopMessageActionPopover(toolbar);
       if (toolbar) {
-        desktopMenu?.hide(toolbar);
+        toolbar.inert = false;
         delete toolbar.dataset.transcriptActionsCompact;
       }
     };
-  }, [desktopMenu, isDesktop, messageId, web]);
+  }, [isDesktop, messageId, web]);
   useEffect(() => setReactionPickerVisible(false), [messageId, isDesktop]);
   useLayoutEffect(() => {
     // Only the web picker uses portal coordinates. A layout update from every
@@ -235,15 +235,16 @@ function SwipeToReplyLine({
       onActions ? { action: 'more', label: 'More message actions', tooltip: 'More', onPress: onActions } : null,
     ];
     const buttons = items.filter(item => item !== null);
-    const placeActions = (keyboard: boolean) => {
+    const placeActions = () => {
       const toolbar = actionsRef.current as unknown as HTMLElement | null;
-      if (!toolbar) return;
-      const placed = placeDesktopMessageActions(toolbar, focusMenu => {
-        desktopMenu?.show({ toolbar, items: buttons, onReact, keyboard: focusMenu });
-      }, keyboard);
-      if (placed) desktopMenu?.hide(toolbar);
+      if (!toolbar || compactMenu) return;
+      placeDesktopMessageActions(toolbar, anchor => {
+        const focus = toolbar.contains(document.activeElement);
+        toolbar.inert = true;
+        setCompactMenu({ anchor, focus });
+      });
     };
-    const focus = web ? () => placeActions(true) : () => setDesktopActionsVisible(true);
+    const focus = web ? placeActions : () => setDesktopActionsVisible(true);
     const blur = web ? undefined : () => setDesktopActionsVisible(false);
     const actions = (
           <ButtonRowFrame
@@ -272,7 +273,11 @@ function SwipeToReplyLine({
         className={web ? 'transcript-pointer-row' : undefined}
         alignItems="flex-start"
         position="relative"
-        onPointerEnter={web ? () => placeActions(false) : undefined}
+        onPointerEnter={web ? placeActions : undefined}
+        onFocus={web ? event => {
+          const target = event.target as unknown as HTMLElement;
+          if (target.matches(':focus-visible') && target.closest('.transcript-code-actions')) placeActions();
+        } : undefined}
         {...(!web && {
           onMouseEnter: () => setDesktopRowHovered(true),
           onMouseLeave: () => setDesktopRowHovered(false),
@@ -280,6 +285,10 @@ function SwipeToReplyLine({
       >
         {message}
         {actions}
+        {web && compactMenu ? (
+          <DesktopMessageActionMenu key={messageId} {...compactMenu} items={buttons} onReact={onReact}
+            testID={`desktop-message-menu-trigger-${messageId}`} />
+        ) : null}
         {!replyOnly && reactionPickerVisible ? (
           <DesktopWorkspacePortal>
             <ButtonRowFrame
