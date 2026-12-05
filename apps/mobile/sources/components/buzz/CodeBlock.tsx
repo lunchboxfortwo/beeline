@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Href } from 'expo-router';
+import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
 import { Inked, T } from '@/ui/grammar';
 import { CodeHighlighter } from '@/components/buzz/CodeHighlighter';
@@ -112,7 +113,7 @@ export function CodeBlock({
   );
 
   return (
-    <YStack maxWidth="100%" minWidth={0} paddingLeft="2" paddingRight="2" paddingVertical="1" borderLeftWidth={2} borderLeftColor="secondary">
+    <YStack className="transcript-code-fence" maxWidth="100%" minWidth={0} paddingLeft="2" paddingRight="2" paddingVertical="1" borderLeftWidth={2} borderLeftColor="secondary">
       {long && routed ? (
         <XStack alignItems="center" justifyContent="space-between" gap="2" marginBottom="2">
           <T v="code" color="secondary" numberOfLines={1} flexShrink={1} testID="code-inscription">
@@ -134,7 +135,7 @@ export function CodeBlock({
           testID="code-open"
         >
           {body}
-          <XStack alignItems="center" gap="2" marginTop="1" paddingVertical="0.5">
+          <XStack className="transcript-code-open-label" alignItems="center" gap="2" marginTop="1" paddingVertical="0.5">
             <Inked color="needsYou" glyph={ChevronGlyph} direction="down" size={CHEVRON_ROW_SIZE} />
             <T v="metaStrong" color="needsYou" textTransform="uppercase">open</T>
             <T v="code" color="secondary">{hidden}</T>
@@ -163,6 +164,7 @@ function CopyVerb({ accessibilityLabel, label, onPress }: { accessibilityLabel: 
       accessibilityLabel={accessibilityLabel}
       accessible
       accessibilityRole="button"
+      tabIndex={Platform.OS === 'web' ? 0 : undefined}
       hitSlop={8}
       onPress={onPress}
       onPressIn={() => setPressed(true)}

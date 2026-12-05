@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { YStack, useTheme } from 'tamagui';
 import { T } from '@/ui/grammar';
 
 type Action = 'copy' | 'reply' | 'react' | 'report' | 'forward' | 'thread' | 'more';
+const webButton = { render: 'button', type: 'button' } as const;
 
 /** The desktop ledger's actions share one outline scale and named tooltip. */
 export function DesktopMessageAction({
@@ -25,10 +27,12 @@ export function DesktopMessageAction({
 }) {
   const [named, setNamed] = useState(false);
   const [pressed, setPressed] = useState(false);
+  const web = Platform.OS === 'web';
   const theme = useTheme();
   const ink = theme.secondary?.val as string;
   return (
     <YStack
+      {...(web && webButton)}
       accessibilityLabel={label}
       accessibilityRole="button"
       onPress={onPress}

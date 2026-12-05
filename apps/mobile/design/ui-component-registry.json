@@ -616,7 +616,8 @@
       "KeyboardBody",
       "NativeListScroll",
       "NativeTypeInput",
-      "PaneResizer"
+      "PaneResizer",
+      "WebTranscriptCell"
     ],
     "ui/grammar.tsx": [
       "AtMark",
@@ -974,6 +975,9 @@
     "ui/screens/transcript/cards/WorkflowRunCard.tsx": [
       "WorkflowRunCard",
       "WorkflowRunCardView"
+    ],
+    "ui/screens/transcript/desktop-message-action-menu.tsx": [
+      "DesktopMessageActionMenu"
     ],
     "ui/screens/transcript/FileRow.tsx": [
       "FileRow"

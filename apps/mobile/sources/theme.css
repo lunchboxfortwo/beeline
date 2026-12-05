@@ -55,19 +55,57 @@ body {
     width: 100%;
 }
 
-/* Keep the toolbar in its own layout space. Browser hover and keyboard focus
-   are the source of visibility, including when the pointer leaves the window. */
+/* The toolbar floats over the row. Browser hover and keyboard focus control
+   visibility, including when the pointer leaves the window. */
+[data-transcript-cell]:has(.transcript-pointer-row:hover, .transcript-pointer-actions :focus-visible, .transcript-compact-actions:focus-visible) {
+    /* A row's buttons can extend into a neighboring list cell. */
+    z-index: 1;
+}
+
 .transcript-pointer-row > .transcript-pointer-actions {
-    flex-shrink: 0;
+    position: absolute;
+    top: var(--transcript-actions-top, 0px);
+    right: var(--transcript-actions-right, 0px);
+    width: var(--transcript-actions-width, auto);
     max-width: 100%;
     flex-wrap: wrap;
-    margin-inline-start: auto;
     opacity: 0;
     pointer-events: none;
 }
 
-.transcript-pointer-row:hover > .transcript-pointer-actions,
-.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible) {
+.transcript-pointer-row:hover > .transcript-pointer-actions:not([data-transcript-actions-dismissed], [data-transcript-actions-compact]),
+.transcript-pointer-row > .transcript-pointer-actions:has(:focus-visible):not([data-transcript-actions-compact]) {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* The compact-pane fallback keeps the existing buttons outside the scroll clip. */
+.transcript-pointer-row > .transcript-pointer-actions[data-transcript-actions-popover] {
+    position: fixed;
+    left: auto;
+    bottom: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.transcript-pointer-actions::backdrop {
+    background: transparent;
+    pointer-events: none;
+}
+
+.transcript-pointer-row .transcript-compact-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.transcript-pointer-row:hover .transcript-compact-actions[data-transcript-compact-placed],
+.transcript-compact-actions[data-transcript-compact-placed]:is(:focus-visible, [aria-expanded="true"]) {
     opacity: 1;
     pointer-events: auto;
 }

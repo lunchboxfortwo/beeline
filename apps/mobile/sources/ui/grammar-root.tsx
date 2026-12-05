@@ -30,6 +30,13 @@ export function NativeListScroll(props: React.ComponentPropsWithRef<typeof Scrol
     return <ScrollView {...props} />;
 }
 
+const webTranscriptCellAttributes = { dataSet: { transcriptCell: '' } };
+
+/** Mark the recycled web cell for toolbar stacking while forwarding FlashList's layout and ref. */
+export function WebTranscriptCell({ ref, style, onLayout, children }: ViewProps & { ref?: React.Ref<View> }) {
+    return <View ref={ref} style={style} onLayout={onLayout} {...webTranscriptCellAttributes}>{children}</View>;
+}
+
 export { KeyboardBody } from './grammar';
 
 /**

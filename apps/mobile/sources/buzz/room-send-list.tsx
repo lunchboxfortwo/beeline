@@ -4,6 +4,7 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import { useStore } from 'zustand';
 import { AndroidChatScrollView, ChatKeyboardScrollView } from '@/ui/grammar-chat-keyboard';
 import { ContainedList, STEP } from '@/ui/grammar';
+import { WebTranscriptCell } from '@/ui/grammar-root';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { TranscriptRowIdentity } from './transcript-row-identity';
@@ -122,6 +123,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     // Rows arriving into an empty list remount it, so it opens on them.
     key={isEmpty ? 'empty' : 'transcript'}
     list={FlashList<string>}
+    {...(Platform.OS === 'web' && { CellRendererComponent: WebTranscriptCell })}
     ref={setList}
     container={container}
     data={ids}

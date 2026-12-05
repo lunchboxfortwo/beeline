@@ -172,7 +172,7 @@ it('DESKTOP-MESSAGE-ACTIONS-1: the desktop toolbar adds New thread and More, whi
   act(() => renderer.unmount());
 });
 
-it('keeps each web toolbar beside the transcript and delegates leave and keyboard focus to the browser', () => {
+it('floats whole-row web toolbars and delegates leave and keyboard focus to the browser', () => {
   platform.OS = 'web';
   const renderRow = (id: string) => (
     <SwipeToReply key={id} messageId={id} isDesktop onLongPress={vi.fn()} onReact={vi.fn()} onForward={vi.fn()}>
@@ -185,10 +185,12 @@ it('keeps each web toolbar beside the transcript and delegates leave and keyboar
     for (const id of ['first', 'second']) {
       const row = renderer.root.findAllByType('XStack').find((node: any) =>
         node.props.className === 'transcript-pointer-row' && node.findAllByProps({ testID: `message-actions-${id}` }).length);
-      expect(row.props).toMatchObject({ flexWrap: 'wrap' });
+      expect(row.props.position).toBe('relative');
       expect(row.props.onMouseEnter).toBeUndefined();
       expect(row.props.onMouseLeave).toBeUndefined();
-      expect(row.findByType('ButtonRowFrame').props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, opacity: undefined });
+      expect(row.findByType('ButtonRowFrame').props).toMatchObject({
+        className: 'transcript-pointer-actions', position: undefined, top: undefined, right: undefined, opacity: undefined,
+      });
       expect(row.findByType('span').props.children).toBe(id);
     }
   } finally {
@@ -216,8 +218,8 @@ it('overlays the actions on a split desktop web body row and keeps them off its 
     const row = renderer.root.findByProps({ className: 'transcript-pointer-row' });
     expect(row.findByType('span').props.children).toBe('body');
     // The actions sit at the top of the visible text without setting the row's height.
-    const overlay = row.findAllByType('YStack').find((node: any) => node.props.className === 'transcript-pointer-actions');
-    expect(overlay.props.height).toBe(0);
+    const overlay = row.findByType('ButtonRowFrame');
+    expect(overlay.props).toMatchObject({ className: 'transcript-pointer-actions', position: undefined, top: undefined, right: undefined });
     act(() => overlay.findByProps({ testID: 'reply-button-m' }).props.onPress());
     act(() => overlay.findByProps({ testID: 'more-button-m' }).props.onPress());
     expect(onReply).toHaveBeenCalledOnce();

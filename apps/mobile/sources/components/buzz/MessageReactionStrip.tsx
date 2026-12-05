@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
 import { MESSAGE_REACTION_EMOJIS, type MessageReactionEmoji } from '@beeline/api-contract/phone';
 import { EmojiGlyph, HEIGHT } from '@/ui/grammar';
@@ -6,6 +7,7 @@ import { EmojiGlyph, HEIGHT } from '@/ui/grammar';
 /** The strip's cap. It scrolls, so the vocabulary may grow — it never grows
  *  past twelve choices. */
 export const MAX_MESSAGE_REACTIONS = 12;
+const webButton = { render: 'button', type: 'button', tabIndex: 0 } as const;
 
 /**
  * The message actions sheet's reaction entry point: a plain horizontal
@@ -19,6 +21,7 @@ export function MessageReactionStrip({ onReact }: { onReact(emoji: MessageReacti
       <XStack alignItems="center" gap="2" paddingHorizontal="6" paddingVertical="2">
         {MESSAGE_REACTION_EMOJIS.slice(0, MAX_MESSAGE_REACTIONS).map((emoji) => (
           <YStack
+            {...(Platform.OS === 'web' && webButton)}
             accessibilityLabel={`React with ${emoji}`}
             accessibilityRole="button"
             key={emoji}

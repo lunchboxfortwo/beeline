@@ -5,7 +5,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
+vi.mock('react-native', () => ({ Platform: platform }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('@/components/buzz/CodeHighlighter', () => ({ CodeHighlighter: 'CodeHighlighter' }));
 const copy = vi.hoisted(() => vi.fn(async (_code: string) => true));
@@ -49,16 +50,18 @@ it('reads an unclosed empty code fence as its typed text, not an empty code fram
     expect(markdownFences('```ts\nconst a = 1;\n```')).toEqual([{ language: 'ts', content: 'const a = 1;' }]);
 });
 
-it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)', async forwarded => {
+it.each([[false, 'web'], [true, 'ios']] as const)('exposes Copy on a short TypeScript fence (forwarded=%s, platform=%s)', async (forwarded, os) => {
     const code = 'function greet() {\n  return "review workspace only";  \n}';
     const source = ['Source message', '', '```ts', code, '```', '', 'More context'].join('\n');
     const draft = formatForwardedMessage(source, 'review', { name: 'Play Review', handle: 'play-review' });
     const body = forwarded ? forwardedMessageParts(draft).body : source;
     let tree: any;
-    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={body} codeSource={{ roomId: 'thread', messageId: 'forward' }} />); });
+    platform.OS = os;
     try {
+        act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={body} codeSource={{ roomId: 'thread', messageId: 'forward' }} />); });
         expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code, language: 'ts', blockIndex: 0, roomId: 'thread', messageId: 'forward' });
         const fence = tree.root.findByType(CodeBlock);
+        expect(fence.findByProps({ className: 'transcript-code-fence' })).toBeDefined();
         // Copy sits beside the body in its own column, never drawn over the first line.
         const row = fence.find((node: any) => node.type === 'XStack' && node.props.testID === 'code-short-row');
         const bodyColumn = row.find((node: any) => node.type === 'YStack' && node.props.testID === 'code-short-body');
@@ -70,10 +73,12 @@ it.each([false, true])('exposes Copy on a short TypeScript fence (forwarded=%s)'
         const action = frame.find((node: any) =>
             node.type === 'YStack' && node.props.accessibilityLabel === 'Copy all code');
         expect(action.props).toMatchObject({ accessible: true, accessibilityRole: 'button' });
+        expect(action.props.tabIndex).toBe(os === 'web' ? 0 : undefined);
         await act(async () => action.props.onPress());
         expect(copy).toHaveBeenLastCalledWith(code);
     } finally {
-        act(() => tree.unmount());
+        act(() => tree?.unmount());
+        platform.OS = 'ios';
     }
 });
 
