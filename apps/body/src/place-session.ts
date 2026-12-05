@@ -632,7 +632,7 @@ export class PlaceSession {
             }
           : {}),
     };
-    this.sessionRules = new SessionRules(rulesContext, corner && repositoryBacked, brief);
+    this.sessionRules = new SessionRules(rulesContext, brief);
     const session = this.sessionRules.initial;
     this.turnPrefix = session.turnPrefix;
     this.promptSectionIds = session.report.map(section => section.id);

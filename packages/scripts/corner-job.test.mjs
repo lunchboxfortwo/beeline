@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -19,6 +20,55 @@ test('host job survives its launching command and exposes output and failing sta
     assert.match(output, /build failed visibly/);
     assert.match(output, /Job finished: exit 7/);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
+});
+
+test('a concurrent reader only sees complete job results', async t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'beeline-job-result-'));
+  const resultPath = resolve(directory, 'result.json');
+  const writePaused = resolve(directory, 'write-paused');
+  const resumeWrite = resolve(directory, 'resume-write');
+  // Hold the worker after writing part of the result so the reader cannot miss the race.
+  const preload = `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { writeFileSync } = fs;
+    fs.writeFileSync = (file, data, options) => {
+      if (typeof data !== 'string' || !data.includes('"finishedAt":')) {
+        return writeFileSync(file, data, options);
+      }
+      const midpoint = Math.floor(data.length / 2);
+      writeFileSync(file, data.slice(0, midpoint), options);
+      writeFileSync(${JSON.stringify(writePaused)}, '');
+      const deadline = Date.now() + 10000;
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      while (!fs.existsSync(${JSON.stringify(resumeWrite)})) {
+        if (Date.now() >= deadline) throw new Error('Reader did not release the result write');
+        Atomics.wait(wait, 0, 0, 5);
+      }
+      writeFileSync(file, data.slice(midpoint), { ...options, flag: 'a' });
+    };
+    syncBuiltinESMExports();
+  `;
+  const worker = spawn(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
+    'packages/scripts/corner-job.mjs', 'worker', directory, 'true'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const completed = once(worker, 'exit');
+  t.after(async () => {
+    writeFileSync(resumeWrite, '');
+    await completed.catch(() => {});
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  for (let attempt = 0; ; attempt++) {
+    const writing = existsSync(writePaused);
+    try { assert.equal(JSON.parse(readFileSync(resultPath, 'utf8')).exitCode, 0); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (writing) break;
+    assert.ok(attempt < 500, 'worker did not reach the result write');
+    await pause(10);
+  }
+  writeFileSync(resumeWrite, '');
+  assert.deepEqual(await completed, [0, null]);
+  assert.equal(JSON.parse(readFileSync(resultPath, 'utf8')).exitCode, 0);
 });
 
 // Linux host jobs must finish their whole process group before publishing a result.
