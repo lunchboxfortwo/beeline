@@ -20,10 +20,11 @@ export async function attachQueuedContext(
   db: SqlDatabase,
   command: CommandRow,
   members: readonly { id: string; kind: string; name: string; handle: string | null }[],
+  omitFromConversation?: string,
 ): Promise<CommandRow> {
   if (command.reason === 'mcp_call') return command;
   const contextual = await attachQueuedConversation(
-    db, await attachQueuedInstitutionalContext(db, command), members,
+    db, await attachQueuedInstitutionalContext(db, command), members, omitFromConversation,
   );
   // Persist one snapshot for both native queue reads and external deliveries.
   const text = queuedContextText(contextual.message);
@@ -149,6 +150,7 @@ async function attachQueuedConversation(
   db: SqlDatabase,
   command: CommandRow,
   members: readonly { id: string; kind: string; name: string; handle: string | null }[],
+  omitFromConversation?: string,
 ): Promise<CommandRow> {
   if (command.reason === 'mcp_call' || !command.message || command.message.contextSeen)
     return command;
@@ -211,17 +213,20 @@ async function attachQueuedConversation(
   const line = (row: ConversationRow) => `[message id: ${row.id}] ${row.name}: ${row.text}`;
   const quotedLine = (row: ConversationRow) =>
     `> ${row.name}: ${row.text.replace(/\n/g, '\n> ')}`;
-  const render = (rows: readonly ConversationRow[], heading: string, withBrief: boolean, withMembers: boolean) =>
-    [
+  const render = (rows: readonly ConversationRow[], heading: string, withBrief: boolean, withMembers: boolean) => {
+    // Keep the verdict in the watermark calculation, but render it only in the wake body.
+    const visible = omitFromConversation ? rows.filter(row => row.id !== omitFromConversation) : rows;
+    return [
       ...naming,
       ...(withBrief && briefText ? [briefText] : []),
       ...(withMembers ? [memberText] : []),
-      ...(rows.length
+      ...(visible.length
         ? isPersonTag
-          ? [['<recent_chat_context>', heading, ...rows.map(quotedLine), '</recent_chat_context>'].join('\n')]
-          : [heading, ...rows.map(line)]
+          ? [['<recent_chat_context>', heading, ...visible.map(quotedLine), '</recent_chat_context>'].join('\n')]
+          : [heading, ...visible.map(line)]
         : []),
     ].join('\n\n');
+  };
   const withMembers = !previous || memberVersion !== previous.memberVersion;
   const full = render(
     window,
