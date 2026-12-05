@@ -64,6 +64,13 @@ export default function TrayScreen() {
         // A Needs you card opens the message asking for the decision. Its
         // recorded source is the earlier request/thread the question is about.
         const target = item.ask ?? item.source ?? item;
+        // A person's tag is handled once its reader opens it.
+        if (item.ask?.clearsOnOpen) {
+          const messageId = item.ask.messageId;
+          void execute(async () => {
+            await monolithPhoneOperation('clearNeedsYou', { workspaceId, messageId });
+          });
+        }
         if (target.messageId) {
           const responseId = `work:${target.messageId}`;
           prefetchPushRoom(responseId, target.roomId, target.messageId);

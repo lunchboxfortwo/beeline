@@ -5,11 +5,11 @@ import { CommandRefusalError } from './command-refusal.js';
 import type { SqlDatabase } from './database.js';
 import {
   AGENT_ASK_CLOSE_REASONS,
-  needsYouSentence,
   questionRecipientSql,
   settledMarkReasonSql,
   type AgentAskCloseReason,
 } from './needs-you.js';
+import { needsYouSentence } from './needs-you-text.js';
 
 /** Lines an agent sees before the rest is counted. */
 const OPEN_ASK_LINES = 5;
