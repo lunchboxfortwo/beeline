@@ -6,7 +6,7 @@ import {
   type SessionPromptContext,
 } from './prompt-assembly.js';
 
-export type BriefFreeContext = Omit<SessionPromptContext, 'brief' | 'cornerPrepareScript'>;
+export type BriefFreeContext = Omit<SessionPromptContext, 'brief'>;
 
 interface RulesForTurn {
   /** Changed sections for a harness that holds the rules as its system prompt. */
@@ -28,10 +28,9 @@ export class SessionRules {
 
   constructor(
     private readonly context: BriefFreeContext,
-    cornerPrepareScript: boolean,
     brief: CornerBrief | undefined,
   ) {
-    this.initial = assembleSessionPrompt(this.withBrief(brief, cornerPrepareScript));
+    this.initial = assembleSessionPrompt(this.withBrief(brief));
     this.delivered = hashes(this.initial);
   }
 
@@ -40,8 +39,8 @@ export class SessionRules {
    * holds them as its system prompt gets each changed section once, labeled as
    * replacing the earlier one.
    */
-  forTurn(brief: CornerBrief | undefined, prefixCarriesRules: boolean, cornerPrepareScript: boolean): RulesForTurn {
-    const context = this.withBrief(brief, cornerPrepareScript);
+  forTurn(brief: CornerBrief | undefined, prefixCarriesRules: boolean): RulesForTurn {
+    const context = this.withBrief(brief);
     const assembled = assembleSessionPrompt(context);
     const current = hashes(assembled);
     const commit = () => {
@@ -56,11 +55,10 @@ export class SessionRules {
     return { text: blocks.join('\n\n'), turnPrefix: assembled.turnPrefix, commit };
   }
 
-  private withBrief(brief: CornerBrief | undefined, cornerPrepareScript: boolean): SessionPromptContext {
+  private withBrief(brief: CornerBrief | undefined): SessionPromptContext {
     return {
       ...this.context,
       ...(brief ? { brief } : {}),
-      cornerPrepareScript,
     };
   }
 }

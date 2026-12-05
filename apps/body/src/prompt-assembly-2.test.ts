@@ -118,9 +118,11 @@ const scope13 = fixtureScope13();
   });
 
 
-  it('stays silent when the checkout was never read', () => {
+  it('asks the implementer to check the manifest when the checkout was never read', () => {
     const prompt = assembleSessionPrompt({ ...scope13.reviewed, cornerPrepareScript: undefined }).systemPrompt;
-    expect(prompt).not.toContain('corner:prepare');
+    expect(prompt.split('\n').filter(line => line.includes('npm run corner:prepare'))).toEqual([
+      "If the checkout's root package.json defines the corner:prepare script, run npm run corner:prepare first.",
+    ]);
   });
 
 

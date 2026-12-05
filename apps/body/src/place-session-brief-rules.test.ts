@@ -77,7 +77,7 @@ it('sends a late brief’s pull request rules once without restarting the sessio
   }
 });
 
-it.each([false, true])('follows the checkout’s prepare script (present at startup: %s)', async (hasScript) => {
+it.each([false, true])('delivers a conditional prepare instruction (script present: %s)', async (hasScript) => {
   const f = await fixture(true);
   f.config.agentBinary = 'claude-agent-acp';
   const context = f.session.resources.context as Record<string, unknown>;
@@ -88,13 +88,11 @@ it.each([false, true])('follows the checkout’s prepare script (present at star
     brief: { revision: 1, spec: '## Intent\n\nFix it.', repositoryWork: true, attachments: [] },
   };
   const folder = f.session.folder();
-  const prepareCommand = 'npm run corner:prepare';
-  const writeManifest = (present: boolean) => writeFile(join(folder, 'package.json'), JSON.stringify({
-    scripts: present ? { 'corner:prepare': 'echo prepared' } : { build: 'echo built' },
-  }));
   try {
     await mkdir(folder, { recursive: true });
-    await writeManifest(hasScript);
+    await writeFile(join(folder, 'package.json'), JSON.stringify({
+      scripts: hasScript ? { 'corner:prepare': 'echo prepared' } : { build: 'echo built' },
+    }));
     for (let index = 0; index < 2; index++) {
       await f.session.start(f.item);
       await f.session.deliver(f.item, []);
@@ -102,14 +100,9 @@ it.each([false, true])('follows the checkout’s prepare script (present at star
     }
     const systemPrompt = vi.mocked(f.client.sessionNew).mock.calls[0]![0].systemPrompt!;
     expect(systemPrompt).toContain(CORNER_AUTHOR_CONTRACT);
-    expect(systemPrompt.includes(prepareCommand)).toBe(hasScript);
-
-    await writeManifest(!hasScript);
-    await f.session.deliver(f.item, []);
-    const updatedRules = f.prompt.mock.calls.at(-1)![1] as unknown as string;
-    expect(updatedRules).toContain('replace the earlier thread rules for code threads');
-    expect(updatedRules.includes(prepareCommand)).toBe(!hasScript);
-    expect(f.client.sessionNew).toHaveBeenCalledTimes(1);
+    expect(systemPrompt.split('\n').filter(line => line.includes('npm run corner:prepare'))).toEqual([
+      "If the checkout's root package.json defines the corner:prepare script, run npm run corner:prepare first.",
+    ]);
   } finally {
     await f.session.dispose();
   }
