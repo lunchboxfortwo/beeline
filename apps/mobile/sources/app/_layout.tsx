@@ -34,13 +34,13 @@ import { NOTIFICATION_LIGHT, canvasColor } from '@beeline/design-tokens';
 import { useLocalSetting } from '@/sync/storage';
 import { SafeSides } from '@/ui/grammar';
 import { AppRoot } from '@/ui/grammar-root';
-import { loadLaunchFonts } from '@/navigation/launch-fonts';
+import { launchFonts } from '@/navigation/launch-fonts-bootstrap';
 import {
-  createConsumedNotificationResponseStore,
   routeBuzzNotificationResponse,
   startNotificationResponseEntries,
   type TappedNotificationResponse,
 } from '@/push/notification-response';
+import { consumedNotificationResponses } from '@/push/consumed-notification-responses';
 import { resolveBuzzNotificationDestination } from '@/push/notification-destination';
 import { routeVoiceResumeNotification } from '@/buzz/voice-transport';
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
@@ -94,7 +94,6 @@ import { startIdentityLive } from '@/buzz/identity-live';
 import { sharedLiveConnection } from '@/sync/transport/live-connection';
 import { latencyFrameTraceEnabled, markLatencyRouteNavigation, markLatencyTouch } from '@/buzz/latency-frame-trace';
 
-const consumedNotificationResponses = createConsumedNotificationResponseStore(AsyncStorage);
 
 // Foreground OS-banner policy: while the app is active, pushes for other
 // conversations are shown and listed silently. Native background display and
@@ -186,14 +185,16 @@ SplashScreen.preventAutoHideAsync();
 // Remote logging to local log server (configured via Dev > Log Server setting)
 initConsoleLogging();
 
-// Older native binaries can start loading fonts while the first tree mounts.
-const fontInitialization = loadLaunchFonts();
-
 function NavigationRouteEffects({ onContentLayout }: { onContentLayout: () => void }) {
   const routeSegments = useSegments();
   React.useLayoutEffect(() => { setMobileErrorRoute(routeSegments); }, [routeSegments]);
   const pathname = usePathname();
   React.useEffect(() => {
+    if (pathname.startsWith('/beeline/chat/')) {
+      // The reveal callback already waits for the first frame.
+      onContentLayout();
+      return;
+    }
     if (pathname !== '/' && pathname !== '/beeline/channels') return afterFirstFrame(onContentLayout);
   }, [pathname, onContentLayout]);
   React.useEffect(() => {
@@ -217,7 +218,7 @@ export default function RootLayout() {
     firstLayout.current = afterContentReady(() => {
       void SplashScreen.hideAsync();
       setDrawn(true);
-    }, fontInitialization);
+    }, launchFonts);
   }, []);
   React.useEffect(() => () => { firstLayout.current?.(); firstLayout.current = null; }, []);
   useTauriZoom();

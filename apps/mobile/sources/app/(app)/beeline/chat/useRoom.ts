@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import { AppState } from 'react-native';
 import { router } from 'expo-router';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
-import { getEffectiveRelayUrl, loadBuzzIdentity, loadBuzzViewerPubkey, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
+import { getEffectiveRelayUrl, loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { saveActiveCommunityId, saveLastViewedChannel } from '@/buzz/community-storage';
 import { IdentitySelection, identityScope, useIdentityRecords } from '@/buzz/identity-records';
@@ -13,7 +13,7 @@ import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
 import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
-  compareRoomRows, findRoomMessage, olderRows, restorePersistedRooms, roomQueryClient, roomQueryKey, roomWrites, tailView,
+  compareRoomRows, findRoomMessage, olderRows, restorePersistedRoom, roomQueryClient, roomQueryKey, roomWrites, tailView,
   type RoomPages,
 } from '@/buzz/room-query';
 import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
@@ -97,14 +97,14 @@ export function useRoom({
   // Focus starts a session once; a covered route keeps it.
   const sessionStartedRef = useRef(false);
   const sessionActivated = isFocused || sessionStartedRef.current;
-  // Pages read after this stamp were read for this visit (the query's own
-  // first fetch on mount included).
+  // Pages read after this stamp were read for this visit, including prefetches.
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const visitStamp = useMemo(() => nextSurfaceStamp(), [channelId, hydrationAttempt]);
   const query = useInfiniteQuery({
     ...roomQueryOptions(scope ?? '', channelId),
-    enabled: Boolean(scope) && !denied && sessionActivated,
-    meta: { opening: true },
+    // The visit admits reads after checking the cached tail and the target.
+    // Mounting the observer must not start a competing newest-page read.
+    enabled: false,
   }, roomQueryClient);
   const data = scope && !denied ? query.data : undefined;
   const identityVersion = useIdentityRecords();
@@ -277,15 +277,14 @@ export function useRoom({
 
     void (async () => {
       try {
-        const viewerPubkey = await loadBuzzViewerPubkey();
-        if (!viewerPubkey) {
+        const [identity, relayUrl] = await Promise.all([loadBuzzIdentity(), getEffectiveRelayUrl()]);
+        if (!isCurrentVisit()) return;
+        if (!identity) {
           router.replace('/beeline/onboarding');
           return;
         }
-        if (!isCurrentVisit()) return;
+        const viewerPubkey = identity.publicKey;
         setUserPubkey(viewerPubkey);
-        const relayUrl = await getEffectiveRelayUrl();
-        if (!isCurrentVisit()) return;
         boundViewer = { relayUrl, viewerPubkey };
         setViewer((current) => current?.relayUrl === relayUrl && current.viewerPubkey === viewerPubkey ? current : boundViewer);
         const visitScope = identityScope(relayUrl, viewerPubkey);
@@ -296,19 +295,11 @@ export function useRoom({
           denyVisit();
           failHydration('Room access ended.');
         });
-        if (!roomQueryClient.getQueryData(key))
-          await restorePersistedRooms(key, true).catch(() => undefined);
-        if (!isCurrentVisit()) return;
+        restorePersistedRoom(visitScope, channelId);
         const heldView = tailView(roomQueryClient.getQueryData<RoomPages>(key));
         if (heldView?.coverageWatermark && !readRoomCoverageWatermark(visitScope, channelId))
           recordRoomCoverageWatermark(visitScope, channelId, heldView.coverageWatermark);
 
-        const identity = await loadBuzzIdentity();
-        if (!identity) {
-          router.replace('/beeline/onboarding');
-          return;
-        }
-        if (!isCurrentVisit()) return;
         const visitClients: Clients = {
           transport: new MonolithRigTransport(identity),
           roomClient: new RoomViewClient({ baseUrl: relayUrl, identity }),

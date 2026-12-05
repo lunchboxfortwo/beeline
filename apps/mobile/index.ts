@@ -2,6 +2,7 @@
 // (react-native-get-random-values provides crypto.getRandomValues which
 // @noble/hashes, @noble/curves, and nostr-tools require at import time).
 import 'react-native-get-random-values';
+import './sources/navigation/launch-fonts-bootstrap';
 import './sources/polyfills/arrayFindLast';
 import './sources/polyfills/usePressability';
 import './sources/buzz/sentry-entry';
