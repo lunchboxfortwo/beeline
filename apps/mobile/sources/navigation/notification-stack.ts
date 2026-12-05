@@ -20,7 +20,7 @@ export type NotificationResetAction = {
 };
 
 export type NotificationNavigationAction = NotificationResetAction | {
-  type: 'PUSH' | 'REPLACE';
+  type: 'PUSH';
   payload: { name: string; params?: object };
   target: string;
 };
@@ -114,28 +114,24 @@ export function createNotificationNavigator(
 ): NotificationNavigator {
   return {
     openStack(routes) {
-      const deck = routes[0]!;
-      const stack = findStackFor(ref.getRootState(), deck.name);
+      const stack = findStackFor(ref.getRootState(), routes[0]!.name);
       if (stack) {
         const retained = keepMountedInPlace(routes, stack.routes, activeWorkspaceId());
-        const destinationIndex = routes.length - 1;
-        const destination = routes[destinationIndex]!;
-        const mountedAncestors = retained.slice(0, destinationIndex).every((route, index) => route === stack.routes[index]);
-        if (mountedAncestors) {
-          if (stack.routes.length === destinationIndex && stack.index === destinationIndex - 1) {
-            ref.dispatch({ type: 'PUSH', payload: destination, target: stack.key });
-            return;
-          }
-          if (stack.routes.length === routes.length && stack.index === destinationIndex) {
-            if (retained[destinationIndex] === stack.routes[destinationIndex]) return;
-            // The Back screens are already correct. Change only the route at
-            // the top when the target does not reuse that screen's key.
-            if (destinationIndex > 0 && retained[destinationIndex] === destination) {
-              ref.dispatch({ type: 'REPLACE', payload: destination, target: stack.key });
-              return;
-            }
-          }
+        if (stack.index === routes.length - 1 && stack.routes.length === routes.length &&
+          stack.routes.every((route, index) => retained[index] === route)) return;
+        // The exact ancestry is already on screen. Use the same native push
+        // as a Room-list tap instead of replacing the mounted stack.
+        if (
+          stack.routes.length === routes.length - 1 &&
+          stack.index === stack.routes.length - 1 &&
+          stack.routes.every((route, index) => retained[index] === route)
+        ) {
+          const destination = routes.at(-1)!;
+          ref.dispatch({ type: 'PUSH', payload: destination, target: stack.key });
+          return;
         }
+        // Removing a duplicate Chats scene through REPLACE can leave the
+        // native content blank on a subsequent deep link to Chats.
         ref.dispatch({
           type: 'RESET',
           payload: {

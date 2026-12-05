@@ -92,7 +92,7 @@ it('leaves a correct cold stack in place when the index ancestor inherits the Ro
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
 });
 
-it('replaces only a redundant focused deck when the same Workspace deck is already underneath', () => {
+it('resets a stack with two mounted decks without dropping the original Back screen', () => {
   let state = stackRouter.getInitialState(options);
   const original = state.routes[0];
   state = stackRouter.getStateForAction(state, { type: 'PUSH', payload: { name: 'beeline/channels' } }, options)!;
@@ -104,7 +104,10 @@ it('replaces only a redundant focused deck when the same Workspace deck is alrea
 
   navigator.openStack([{ name: 'beeline/channels', params: { communityId: 'workspace' } }, destination]);
 
-  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'REPLACE', target: state.key, payload: destination });
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'RESET', target: state.key,
+    payload: expect.objectContaining({ index: 1, routes: [original, destination] }),
+  }));
   expect(state.routes[0]).toBe(original);
   expect(state.routes[1]).toMatchObject(destination);
 });
