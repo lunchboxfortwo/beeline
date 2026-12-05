@@ -167,6 +167,32 @@ describe('APNs provider token and request', () => {
     expect((request.payload.aps as { alert: unknown }).alert).toEqual({ body: text });
   });
 
+  it('puts the conversation title over a permission ask and keeps the ask whole', () => {
+    const text = `Jellybean wants @ruby to use ${'openaiDeveloperDocs '.repeat(12).trim()}`;
+    expect(text.length).toBeGreaterThan(200);
+    const request = apnsPushRequest(
+      'device-token',
+      {
+        messageId: 'message-1',
+        unreadCount: 7,
+        workspaceId: 'workspace-1',
+        roomId: 'room-1',
+        channelId: 'room-1',
+        target: 'message',
+        type: 'message',
+        title: '#grunt ↳ self-signup-five',
+        text,
+        permission: true,
+      },
+      'app.usebeeline.mobile',
+      'provider-token',
+    );
+    expect((request.payload.aps as { alert: unknown }).alert).toEqual({
+      title: '#grunt ↳ self-signup-five',
+      body: text,
+    });
+  });
+
   it('names the inline-action category so iOS offers Reply or the grant choices', () => {
     const request = apnsPushRequest(
       'device-token',
