@@ -257,6 +257,18 @@ describe('Firebase push inline actions', () => {
     expect(chat.data).toMatchObject({ title: 'Beeline', message: `Maya: ${text}`.slice(0, 200) });
   });
 
+  it('puts the conversation title over a permission ask and keeps the ask whole', () => {
+    const text = `Jellybean wants @ruby to use ${'openaiDeveloperDocs '.repeat(12).trim()}`;
+    expect(text.length).toBeGreaterThan(200);
+    const payload = firebasePushMessage('device-token', {
+      ...base,
+      text,
+      title: '#grunt ↳ self-signup-five',
+      permission: true,
+    });
+    expect(payload.data).toMatchObject({ title: '#grunt ↳ self-signup-five', message: text });
+  });
+
   it('adds no category to a push without an action', () => {
     expect(firebasePushMessage('device-token', { ...base, text: 'hello' }).data).not.toHaveProperty(
       'categoryId',

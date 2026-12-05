@@ -100,11 +100,15 @@ export function pushMessageData(message: PushDeliveryMessage): Record<string, st
 
 /**
  * The words a notification shows. A chat line is cut to a preview under its
- * conversation's in-app title, or the app's name when it has none. A permission ask is sent whole and without the "Beeline" title,
- * so the ask itself takes the first line; the phone already names the app.
+ * conversation's in-app title, or the app's name when it has none. A permission ask is sent whole
+ * under its conversation's title so people can see where it came from. With no conversation title it
+ * has no title at all; it never spends its first line on "Beeline", since the phone already names the app.
  */
 export function pushAlert(message: PushDeliveryMessage): { title?: string; body: string } {
-  if (message.permission) return { body: message.text };
+  if (message.permission) {
+    const title = message.type === 'message' ? message.title : undefined;
+    return title ? { title, body: message.text } : { body: message.text };
+  }
   const title = (message.type === 'message' && message.title) || 'Beeline';
   return { title, body: message.text.slice(0, 200) };
 }
