@@ -14,6 +14,11 @@ function lastChannelKey(pubkey: string, communityId: string | null): string {
   return `${LAST_CHANNEL_PREFIX}${pubkey}/${communityId ?? STANDALONE_SCOPE}`;
 }
 
+/** The mounted deck's default Workspace, once the selection has been observed. */
+export function peekActiveCommunityId(pubkey: string): string | null | undefined {
+  return activeCommunityValues.get(pubkey);
+}
+
 export async function loadActiveCommunityId(pubkey: string): Promise<string | null> {
   if (activeCommunityValues.has(pubkey)) return activeCommunityValues.get(pubkey) ?? null;
   const stored = await AsyncStorage.getItem(activeCommunityKey(pubkey));
@@ -59,9 +64,13 @@ export function watchActiveCommunityId(
   });
   if (!heard) {
     void loadActiveCommunityId(pubkey)
-      .catch(() => null)
       .then((communityId) => {
-        if (!heard && !stopped) listener(communityId);
+        if (!heard && !stopped) {
+          activeCommunityValues.set(pubkey, communityId);
+          listener(communityId);
+        }
+      }, () => {
+        if (!heard && !stopped) listener(null);
       });
   }
   return () => {

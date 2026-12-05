@@ -51,9 +51,12 @@ export function TabHeaderHost({workspaceName,children,tab,restingHeight,searchHe
     const [heights,setHeights]=useState<Partial<Record<string,number>>>({});
     // Hidden, the header measures zero; a tab root under a pushed page keeps its spacing.
     const measure=(height:number)=>{if(height>0)setHeights(current=>current[mode]===height?current:{...current,[mode]:height});};
+    const standIn = useMemo(() => host && !visible ? (
+        <MountedTabHeader {...header} workspaceName={workspaceName} scrolled={header?.scrolled ?? false} />
+    ) : null, [header, host, visible, workspaceName]);
     return <HeaderHost.Provider value={host?register:null}>
         <SharedTabHeaderHeight.Provider value={host?(heights[mode]??(searching?searchHeight:restingHeight)):null}>
-            <SharedTabHeaderStandIn.Provider value={host&&!visible?<MountedTabHeader {...header} workspaceName={workspaceName} scrolled={header?.scrolled ?? false} />:null}>
+            <SharedTabHeaderStandIn.Provider value={standIn}>
                 {children}
             </SharedTabHeaderStandIn.Provider>
         </SharedTabHeaderHeight.Provider>

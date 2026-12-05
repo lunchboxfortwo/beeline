@@ -1,8 +1,71 @@
 import { readRoomChatLinks } from './chat-links.js';
 import { ROOM_VIEW_MESSAGE_LIMIT } from './phone-types.js';
-import type { RoomViewMessage, MessageSearchView, MessageSearchResult, MessageSearchSnippetPart, RoomHistoryOutline, RoomHistoryOutlineDay } from './phone-types.js';
+import type { RoomViewMessage } from './phone-types.js';
 import { record, integer, readList, nonempty, field, hex64, uuid, readNewestList } from './phone-guards.js';
 import { readScopedMessage } from './phone-guards-read-choice-card.js';
+
+/**
+ * One page of the Room list's message search: messages in the viewer's Rooms
+ * and direct messages in one Workspace (never corners), newest first.
+ */
+export type MessageSearchView = {
+  readonly workspaceId: string;
+  readonly results: readonly MessageSearchResult[];
+  /** The last result's message id; pass it back as `before` for the next older page. */
+  readonly nextBefore?: string;
+};
+
+
+export type MessageSearchResult = {
+  readonly messageId: string;
+  readonly roomId: string;
+  /** The Room's name, or the other person's handle in a direct message. */
+  readonly roomName: string;
+  readonly directMessage: boolean;
+  readonly authorName: string;
+  readonly createdAt: number;
+  /** The message around the match, in order; `match` parts are the matched words. */
+  readonly snippet: readonly MessageSearchSnippetPart[];
+};
+
+
+export type MessageSearchSnippetPart = {
+  readonly text: string;
+  readonly match: boolean;
+};
+
+
+/**
+ * The whole Room history, one entry per local calendar day in the reader's
+ * time zone, so the transcript scrubber can place its handle and a marker for
+ * every day against every message, not only the pages loaded so far. Counts
+ * use the same rows `RoomHistoryView` pages through.
+ */
+export type RoomHistoryOutline = {
+  readonly roomId: string;
+  /** The IANA time zone the days were cut in, as the reader asked. */
+  readonly timeZone: string;
+  readonly total: number;
+  /** The newest message counted, so later arrivals can extend `total`. */
+  readonly newest?: { readonly id: string; readonly createdAt: number };
+  /** Every day with a message, oldest first. */
+  readonly days: readonly RoomHistoryOutlineDay[];
+};
+
+
+export type RoomHistoryOutlineDay = {
+  /** `YYYY-MM-DD` in `timeZone`. */
+  readonly day: string;
+  readonly count: number;
+  /** The day's oldest message. */
+  readonly first: {
+    readonly id: string;
+    readonly createdAt: number;
+    readonly authorName: string;
+    readonly authorHandle?: string;
+  };
+};
+
 
 export type RoomHistoryView = {
   readonly chatLinks?: import('./chat-links.js').RoomChatLinks;

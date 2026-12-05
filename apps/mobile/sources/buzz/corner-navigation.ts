@@ -93,15 +93,15 @@ export function cornerHref(
   channelId: string,
   parentChannelId: string,
   title?: string,
-): Href {
+) {
   return {
-    pathname: '/beeline/chat/[channelId]',
+    pathname: '/beeline/chat/[channelId]' as const,
     params: {
       channelId,
       parent: parentChannelId,
       ...(title ? { title } : {}),
     },
-  } as unknown as Href;
+  };
 }
 
 /**

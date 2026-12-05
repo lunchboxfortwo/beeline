@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import {
+  createHandledActionStore,
   formatNotificationReplyText,
   handleNotificationAction,
   readNotificationAction,
@@ -41,9 +42,10 @@ it('answers a raw Android task response with dataString once and waits for its o
     newMessageId: () => 'unused',
     present,
     handled: {
-      has: async (key: string) => keys.has(key),
-      add: async (key: string) => {
+      claim: async (key: string) => {
+        if (keys.has(key)) return false;
         keys.add(key);
+        return true;
       },
     },
     inFlight: new Map(),
@@ -130,9 +132,10 @@ it('tags the replied-to agent on inline notification replies unless the user alr
       newMessageId: () => 'reply-msg-1',
       present,
       handled: {
-        has: async (key: string) => keys.has(key),
-        add: async (key: string) => {
+        claim: async (key: string) => {
+          if (keys.has(key)) return false;
           keys.add(key);
+          return true;
         },
       },
       inFlight: new Map(),
@@ -150,4 +153,71 @@ it('tags the replied-to agent on inline notification replies unless the user alr
       subtitle: 'Replied',
     }),
   );
+});
+
+it('claims simultaneous actions with one storage read each and preserves both across runtimes', async () => {
+  let saved: string | null = null;
+  const storage = {
+    getItem: vi.fn(async () => saved),
+    setItem: vi.fn(async (_key: string, value: string) => { saved = value; }),
+  };
+  const store = createHandledActionStore(storage);
+
+  await expect(Promise.all([store.claim('first'), store.claim('second')])).resolves.toEqual([true, true]);
+  expect(storage.getItem).toHaveBeenCalledTimes(2);
+  expect(storage.setItem).toHaveBeenCalledTimes(2);
+  const reopened = createHandledActionStore(storage);
+  await expect(Promise.all([reopened.claim('first'), reopened.claim('second')])).resolves.toEqual([false, false]);
+});
+
+it('replaces the sending notification if the action cannot be saved on device', async () => {
+  const sendReply = vi.fn();
+  const present = vi.fn(async () => {});
+  const handled = createHandledActionStore({
+    getItem: async () => null,
+    setItem: async () => { throw new Error('Storage unavailable'); },
+  });
+  const payload = {
+    actionIdentifier: 'reply',
+    userText: 'keep this draft',
+    notification: { request: {
+      identifier: 'notification',
+      content: { data: { categoryId: 'beeline-reply', channelId: 'room', messageId: 'message' } },
+    } },
+  };
+
+  await expect(handleNotificationAction(payload, {
+    platform: 'android', decideGrant: vi.fn(), sendReply, newMessageId: () => 'unused',
+    present, handled, inFlight: new Map(),
+  })).resolves.toBe('failed');
+  expect(sendReply).not.toHaveBeenCalled();
+  expect(present).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    identifier: 'notification', data: expect.objectContaining({ replyDraft: 'keep this draft' }),
+  }));
+});
+
+it('answers separate deliveries for the same source message through the same Android notification slot', async () => {
+  let saved: string | null = null;
+  const sendReply = vi.fn(async () => {});
+  const present = vi.fn(async () => {});
+  const deps = {
+    platform: 'android' as const, decideGrant: vi.fn(), sendReply, newMessageId: () => 'reply',
+    present, inFlight: new Map(), handled: createHandledActionStore({
+      getItem: async () => saved,
+      setItem: async (_key, value) => { saved = value; },
+    }),
+  };
+  const reply = (deliveryId: string, userText: string) => handleNotificationAction({
+    actionIdentifier: 'reply', userText,
+    notification: { request: {
+      identifier: 'room-slot',
+      content: { data: { deliveryId, categoryId: 'beeline-reply', channelId: 'room', messageId: 'message' } },
+    } },
+  }, deps);
+
+  await expect(reply('first-delivery', 'first reply')).resolves.toBe('done');
+  await expect(reply('second-delivery', 'second reply')).resolves.toBe('done');
+  await expect(reply('second-delivery', 'second reply')).resolves.toBeNull();
+  expect(sendReply.mock.calls).toHaveLength(2);
+  expect(present).toHaveBeenCalledTimes(2);
 });

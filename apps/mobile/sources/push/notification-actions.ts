@@ -213,7 +213,8 @@ export function readNotificationAction(payload: unknown): NotificationActionRequ
       : (data.message ?? '');
   // `attempt` is bumped each time a failure re-offers the action, so a retry
   // on the same notification is a new response to the at-most-once memory.
-  const key = `${data.messageId ?? notificationId}:${actionId}:${data.attempt ?? '0'}`;
+  const delivery = data.deliveryId || data.messageId || notificationId;
+  const key = `${delivery}:${actionId}:${data.attempt ?? '0'}`;
   const decision = grantDecisionForPushAction(actionId);
   if (decision) {
     if (data.categoryId !== PUSH_ACTION_CATEGORIES.grant || !data.grantId) return null;
@@ -390,8 +391,7 @@ function platformOutcomeNotification(
 
 /** Durable at-most-once memory for tapped actions (a response can reach JS twice). */
 export interface HandledActionStore {
-  has(key: string): Promise<boolean>;
-  add(key: string): Promise<void>;
+  claim(key: string): Promise<boolean>;
 }
 
 const HANDLED_ACTIONS_KEY = '@beeline/push/handled-notification-actions';
@@ -401,23 +401,28 @@ export function createHandledActionStore(storage: {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
 }): HandledActionStore {
-  const read = async (): Promise<string[]> => {
+  function parse(raw: string | null): string[] {
     try {
-      const parsed: unknown = JSON.parse((await storage.getItem(HANDLED_ACTIONS_KEY)) ?? '[]');
+      const parsed: unknown = JSON.parse(raw ?? '[]');
       return Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : [];
     } catch {
       return [];
     }
-  };
+  }
+  let writes = Promise.resolve();
   return {
-    has: async (key) => (await read()).includes(key),
-    add: async (key) => {
-      const keys = (await read()).filter((existing) => existing !== key);
-      keys.push(key);
-      await storage.setItem(
-        HANDLED_ACTIONS_KEY,
-        JSON.stringify(keys.slice(-HANDLED_ACTIONS_LIMIT)),
-      );
+    claim(key) {
+      const claim = writes.then(async () => {
+        const keys = parse(await storage.getItem(HANDLED_ACTIONS_KEY));
+        if (keys.includes(key)) return false;
+        await storage.setItem(
+          HANDLED_ACTIONS_KEY,
+          JSON.stringify([...keys, key].slice(-HANDLED_ACTIONS_LIMIT)),
+        );
+        return true;
+      });
+      writes = claim.then(() => undefined, () => undefined);
+      return claim;
     },
   };
 }
@@ -488,12 +493,10 @@ async function answerNotificationAction(
   request: NotificationActionRequest,
   deps: NotificationActionDeps,
 ): Promise<NotificationActionOutcome | null> {
-  if (await deps.handled.has(request.key)) return null;
-  // Spent before the call: a response is answered once, never replayed on a
-  // later app start. A retry is a new response on the failure notification.
-  await deps.handled.add(request.key);
   let outcome: NotificationActionOutcome;
   try {
+    // Spend the action before the call so a process restart cannot replay it.
+    if (!(await deps.handled.claim(request.key))) return null;
     if (request.kind === 'grant') await deps.decideGrant(request.grantId, request.decision);
     else
       await deps.sendReply({

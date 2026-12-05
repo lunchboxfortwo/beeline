@@ -20,6 +20,8 @@ export type TranscriptNavigationOptions = {
   finishTargetJump: () => void;
   /** Flash the row a jump landed on. */
   flash: (rowId: string) => void;
+  /** The list has reported this message body as viewable. */
+  isRowViewable?: (rowId: string) => boolean;
   tailPinThreshold: number;
   /** The reader reached or left the newest row; `caughtUp` when they scrolled back to it. */
   observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
@@ -56,6 +58,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const pendingJump = useRef<string | null>(null);
   const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
+  const lastViewport = useRef<ScrollShape | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
 
@@ -66,6 +69,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingJump.current = null;
     pendingFlash.current = null;
     loadedRef.current = false;
+    lastViewport.current = null;
     jumpRef.current += 1;
   }, [opts.decodedId]);
 
@@ -81,7 +85,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     if (!list || !id) return;
     const jump = ++jumpRef.current;
     jumpingRef.current = true;
-    setPinned(false);
     // A jump shows the message's head row, so the day caption and byline
     // come into view with the text.
     const head = transcriptListIndex(index);
@@ -106,40 +109,37 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       latest.current.flash(id);
     };
     pendingFlash.current = flash ? flashIfVisible : null;
-    if (initial && Platform.OS !== 'web' && list.getLayout?.(bodyIndex) &&
-        list.computeVisibleIndices().startIndex <= head && visible()) {
+    const body = initial ? list.getLayout?.(bodyIndex) : undefined;
+    const measuredBody = body?.isHeightMeasured && body.isWidthMeasured;
+    if (Platform.OS === 'android' && measuredBody && index === latest.current.rowsRef.current.length - 1 &&
+        body.height < list.getWindowSize().height) {
+      // The recycler's projected offset can already include the newest body
+      // while Android is still showing its predecessor. Verify the native
+      // viewport or let the list place its end, including cells it has yet to engage.
+      jumpingRef.current = false;
+      setPinned(true);
+      const viewport = lastViewport.current;
+      if (viewport && tailDistance(viewport) <= latest.current.tailPinThreshold && visible(viewport)) flashIfVisible(viewport);
+      else void list.scrollToEnd({ animated: false });
+      return;
+    }
+    setPinned(false);
+    if (initial && body && list.computeVisibleIndices().startIndex <= head && visible() &&
+        (measuredBody || latest.current.isRowViewable?.(id))) {
       // Near the tail, FlashList can clamp the offset and still show both parts of the target row.
       jumpingRef.current = false;
       flashIfVisible();
       return;
     }
-    // Rows above can still be estimated: scroll again once they measure, up
-    // to twice more.
+    // Measuring the target does not measure the rows before it. Resolve its
+    // index directly so FlashList can correct the offset as those rows lay out.
     const attempt = async (left: number): Promise<void> => {
       await list.scrollToIndex({ index: head, viewPosition, animated: false });
       if (jump !== jumpRef.current || left === 0) return;
       await nextFrame();
       if (jump === jumpRef.current && !visible()) await attempt(left - 1);
     };
-    const land = async () => {
-      const measuredHead = initial && Platform.OS !== 'web' ? list.getLayout?.(head) : undefined;
-      if (!measuredHead?.isHeightMeasured || !list.getLayout(bodyIndex)?.isHeightMeasured) return attempt(2);
-      // The initial layout has measured both pieces already. Skip the
-      // index scroll's intermediate measurement passes.
-      list.scrollToOffset({ offset: measuredHead.y, animated: false, skipFirstItemOffset: false });
-      await nextFrame();
-      if (jump === jumpRef.current && pendingFlash.current && !visible()) await attempt(1);
-    };
-    // Web measures rows only once they draw: settle on the target once more
-    // after the rows around it have measured.
-    const settle = async () => {
-      if (Platform.OS !== 'web' || jump !== jumpRef.current) return;
-      await nextFrame();
-      await nextFrame();
-      if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
-    };
-    void land()
-      .then(settle)
+    void attempt(2)
       .catch(() => undefined)
       .then(() => {
         if (jump !== jumpRef.current) return;
@@ -164,7 +164,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [opts.messageAnchorId, opts.hostIdsRef, rows]);
   const initialRowIdRef = useRef(initialRowId);
   initialRowIdRef.current = initialRowId;
-  if (rows.length === 0) loadedRef.current = false;
+  if (rows.length === 0) {
+    loadedRef.current = false;
+    lastViewport.current = null;
+  }
 
   useLayoutEffect(() => {
     const messageId = notificationMessageId?.trim();
@@ -197,12 +200,11 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
-    if (jumpingRef.current) {
-      // FlashList keeps its promise pending while it restores offset correction.
-      // The native viewport can already show the target body during that wait.
-      if (Platform.OS !== 'web') pendingFlash.current?.(event);
-      return;
-    }
+    lastViewport.current = event;
+    // A native viewport can confirm the measured jump after the JavaScript
+    // frame that issued it, or before FlashList resolves an index scroll.
+    if (Platform.OS !== 'web') pendingFlash.current?.(event);
+    if (jumpingRef.current) return;
     const pinned = tailDistance(event) <= latest.current.tailPinThreshold;
     if (pinned !== pinnedRef.current) setPinned(pinned, pinned && draggingRef.current);
   }, [setPinned]);
@@ -210,7 +212,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   /** A real drag or wheel: the reader owns the list, any jump in flight stops. */
   const readerScrolled = useCallback((dragging: boolean) => {
     draggingRef.current = dragging;
-    if (!dragging || !jumpingRef.current) return;
+    if (!dragging || (!jumpingRef.current && !pendingFlash.current)) return;
     jumpRef.current += 1;
     jumpingRef.current = false;
     pendingFlash.current = null;
@@ -241,7 +243,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [rows, toNewest]);
 
   const followTail = useCallback(() => {
-    if (pinnedRef.current && !jumpingRef.current) listRef.current?.scrollToEnd({ animated: false });
+    if (loadedRef.current && pinnedRef.current && !jumpingRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.

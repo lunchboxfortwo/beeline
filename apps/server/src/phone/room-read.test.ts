@@ -259,6 +259,7 @@ describe('phoneReadRoom single-pass projection', () => {
     const view = await phoneReadRoom(ctx, 'corner-1', VIEWER_ID);
 
     expect(view).not.toBeNull();
+    expect(view?.historyComplete).toBe(true);
     // Transcript projected exactly ONCE (not twice!) for corner reads.
     expect(mocks.projectCalls).toBe(1);
     expect(mocks.phoneCornerRoomEnrichment).toHaveBeenCalledTimes(1);

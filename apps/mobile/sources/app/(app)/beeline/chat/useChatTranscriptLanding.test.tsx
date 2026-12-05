@@ -159,6 +159,35 @@ it('does not follow the tail while a list opens on a jump target', async () => {
   }
 });
 
+it.each([[true, false], [false, true], [false, false]])('skips the extra initial scroll with observed placement (%s) or measured bounds (%s)', async (viewable, measured) => {
+  const target: ChatDisplayMessage = { id: 'target', text: 'target', timestamp: 1, isUser: false };
+  const flash = vi.fn();
+  const list = {
+    ...fakeList(),
+    getLayout: vi.fn(() => ({ y: 60, isHeightMeasured: measured, isWidthMeasured: measured })),
+    scrollToOffset: vi.fn(),
+    getFirstItemOffset: () => 0,
+    getAbsoluteLastScrollOffset: () => 50,
+    getWindowSize: () => ({ height: 300 }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows: [target], hostIdsRef: { current: new Map() },
+    surfaceReady: true, openingReady: true, messageAnchorId: 'target',
+    notificationMessageId: 'target', finishTargetJump: vi.fn(), flash, isRowViewable: () => viewable,
+    tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    expect(flash).toHaveBeenCalledExactlyOnceWith('target');
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(viewable || measured ? 0 : 1);
+    expect(list.scrollToOffset).not.toHaveBeenCalled();
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
 it('keeps the notification target when the transcript changes before the list loads', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const older = row('older');
@@ -188,7 +217,7 @@ it('flashes on the first paint when a clamped initial scroll already shows the t
   const flash = vi.fn();
   const list = {
     ...fakeList({ startIndex: 0, endIndex: 5 }),
-    getLayout: () => ({ x: 0, y: 525, width: 390, height: 80 }),
+    getLayout: () => ({ x: 0, y: 525, width: 390, height: 80, isHeightMeasured: true, isWidthMeasured: true }),
     getFirstItemOffset: () => 0,
     getAbsoluteLastScrollOffset: () => 500,
     getWindowSize: () => ({ width: 390, height: 600 }),
@@ -209,21 +238,26 @@ it('flashes on the first paint when a clamped initial scroll already shows the t
   }
 });
 
-it('uses the measured offset for an initial target still outside the viewport', async () => {
+it('uses one index scroll when earlier unmeasured rows can move the initial target', async () => {
   const rows = ['m1', 'm2', 'm3'].map(id => ({ id, text: id, timestamp: 1, isUser: false }));
   const flash = vi.fn();
   let offset = 0;
+  let targetTop = 700;
   const list = {
     ...fakeList({ startIndex: 2, endIndex: 5 }),
     getLayout: (index: number) => ({
-      x: 0, y: index === 2 ? 700 : 724, width: 390, height: 24,
-      isHeightMeasured: true, isWidthMeasured: true,
+      x: 0, y: index === 2 ? targetTop : targetTop + 24, width: 390, height: 24,
+      isHeightMeasured: index >= 2, isWidthMeasured: true,
     }),
     getFirstItemOffset: () => 16,
     getAbsoluteLastScrollOffset: () => offset,
     getWindowSize: () => ({ width: 390, height: 600 }),
     scrollToOffset: vi.fn(({ offset: y }) => { offset = y + 16; }),
   };
+  list.scrollToIndex.mockImplementation(async () => {
+    targetTop = 2_100;
+    offset = targetTop + 16;
+  });
   const { Transcript, nav } = mount(list, {
     decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
     messageAnchorId: 'm2', notificationMessageId: 'm2', finishTargetJump: vi.fn(), flash,
@@ -233,11 +267,54 @@ it('uses the measured offset for an initial target still outside the viewport', 
   try {
     await act(async () => { renderer = create(<Transcript />); });
     await act(async () => nav().onLoad());
-    expect(list.scrollToOffset).toHaveBeenCalledExactlyOnceWith({ offset: 700, animated: false, skipFirstItemOffset: false });
-    expect(list.scrollToIndex).not.toHaveBeenCalled();
+    expect(list.scrollToOffset).not.toHaveBeenCalled();
+    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 2, viewPosition: 0, animated: false });
     expect(flash).toHaveBeenCalledExactlyOnceWith('m2');
   } finally {
     if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it.each([35, 900])('places an initial latest target of height %i with the matching scroll owner', async (height) => {
+  const rows = ['older', 'target'].map(id => ({ id, text: id, timestamp: 1, isUser: false }));
+  const flash = vi.fn();
+  const viewport = { startIndex: 2, endIndex: 3 };
+  const nativeScrollToEnd = vi.fn();
+  const list = {
+    ...fakeList(viewport),
+    getLayout: () => ({ x: 0, y: 2_100, width: 390, height,
+      isHeightMeasured: true, isWidthMeasured: true }),
+    getFirstItemOffset: () => 16,
+    // FlashList can report a fully visible projected viewport before the
+    // native ScrollView has reached that offset.
+    getAbsoluteLastScrollOffset: () => height < 600 ? 1_800 : 700,
+    getWindowSize: () => ({ width: 390, height: 600 }),
+    getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows, hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true,
+    messageAnchorId: 'target', notificationMessageId: 'target', finishTargetJump: vi.fn(), flash,
+    tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  const renderer = await act(async () => create(<Transcript />));
+  try {
+    await act(async () => nav().onLoad());
+    if (height > 600) {
+      expect(list.scrollToIndex).toHaveBeenCalledWith({ index: 2, viewPosition: 0, animated: false });
+      expect(nativeScrollToEnd).not.toHaveBeenCalled();
+      return;
+    }
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
+    expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(flash).not.toHaveBeenCalled();
+
+    act(() => nav().observeScroll({ contentOffset: { x: 0, y: 1_580 },
+      contentSize: { width: 390, height: 2_180 }, layoutMeasurement: { width: 390, height: 600 } }));
+    expect(flash).toHaveBeenCalledExactlyOnceWith('target');
+    expect(nav().isPinnedToTail()).toBe(true);
+  } finally {
+    await act(async () => renderer.unmount());
   }
 });
 
@@ -326,6 +403,28 @@ it('does not flash when the list counts the target visible but its measured row 
     expect(list.getLayout).toHaveBeenCalledWith(7);
     expect(list.scrollToIndex).toHaveBeenCalledTimes(3);
     expect(flash).not.toHaveBeenCalled();
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('leaves the first tail placement to the list and follows later content changes', async () => {
+  const nativeScrollToEnd = vi.fn();
+  const list = { ...fakeList(), getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }) };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows: [{ id: 'first', text: 'first', timestamp: 1, isUser: false }],
+    hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true, messageAnchorId: '',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    act(() => nav().followTail());
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
+    act(() => nav().onLoad());
+    act(() => nav().followTail());
+    expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(nativeScrollToEnd).not.toHaveBeenCalled();
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

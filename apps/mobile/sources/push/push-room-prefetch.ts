@@ -3,8 +3,7 @@ import { getEffectiveRelayUrl, loadBuzzViewerPubkey, peekBuzzViewerContext } fro
 import { monolithSession } from '@/auth/monolith-session';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { identityScope } from '@/buzz/identity-records';
-import { fetchAround, prefetchRoom } from '@/buzz/room-read';
-import { findRoomMessage, restorePersistedRoom, roomQueryClient, roomQueryKey } from '@/buzz/room-query';
+import { prefetchRoom } from '@/buzz/room-read';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { clientResetGeneration } from '@/sync/client-reset';
 
@@ -18,11 +17,7 @@ export function prefetchPushRoom(_responseId: string, roomId: string, messageId?
   const read = (relayUrl: string, viewerPubkey: string) => {
     if (generation !== clientResetGeneration()) return;
     const scope = identityScope(relayUrl, viewerPubkey);
-    if (messageId) {
-      restorePersistedRoom(scope, roomId);
-      if (findRoomMessage(roomQueryClient.getQueryData(roomQueryKey(scope, roomId)), messageId)) return;
-    }
-    const flight = messageId ? fetchAround(scope, roomId, messageId, { opening: true }) : prefetchRoom(scope, roomId);
+    const flight = prefetchRoom(scope, roomId, messageId);
     // The route may never mount; its read must not reject unhandled.
     void flight.catch(() => undefined);
   };

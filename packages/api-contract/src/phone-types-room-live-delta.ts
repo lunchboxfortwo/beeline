@@ -40,6 +40,8 @@ export type RoomView = {
   /** Leaving as the last Workspace manager in this Room deletes it for everyone. */
   readonly leaveDeletesRoom?: boolean;
   readonly messages: readonly RoomViewMessage[];
+  /** The server exhausted the transcript window. Older servers omit this field. */
+  readonly historyComplete?: true;
   readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
   /** Settled corner tool activity, outside the bounded conversation window. */
   readonly toolRows?: readonly RoomViewMessage[];
@@ -89,73 +91,10 @@ export type RoomView = {
 };
 
 
-export type { RoomHistoryView } from './phone-guards-history.js';
+export type { RoomHistoryView, MessageSearchView, MessageSearchResult, MessageSearchSnippetPart, RoomHistoryOutline, RoomHistoryOutlineDay } from './phone-guards-history.js';
 
 /** Longest Room list message search query the server accepts, in UTF-8 bytes. */
 export const MESSAGE_SEARCH_QUERY_MAX_BYTES = 200;
-
-
-/**
- * One page of the Room list's message search: messages in the viewer's Rooms
- * and direct messages in one Workspace (never corners), newest first.
- */
-export type MessageSearchView = {
-  readonly workspaceId: string;
-  readonly results: readonly MessageSearchResult[];
-  /** The last result's message id; pass it back as `before` for the next older page. */
-  readonly nextBefore?: string;
-};
-
-
-export type MessageSearchResult = {
-  readonly messageId: string;
-  readonly roomId: string;
-  /** The Room's name, or the other person's handle in a direct message. */
-  readonly roomName: string;
-  readonly directMessage: boolean;
-  readonly authorName: string;
-  readonly createdAt: number;
-  /** The message around the match, in order; `match` parts are the matched words. */
-  readonly snippet: readonly MessageSearchSnippetPart[];
-};
-
-
-export type MessageSearchSnippetPart = {
-  readonly text: string;
-  readonly match: boolean;
-};
-
-
-/**
- * The whole Room history, one entry per local calendar day in the reader's
- * time zone, so the transcript scrubber can place its handle and a marker for
- * every day against every message, not only the pages loaded so far. Counts
- * use the same rows `RoomHistoryView` pages through.
- */
-export type RoomHistoryOutline = {
-  readonly roomId: string;
-  /** The IANA time zone the days were cut in, as the reader asked. */
-  readonly timeZone: string;
-  readonly total: number;
-  /** The newest message counted, so later arrivals can extend `total`. */
-  readonly newest?: { readonly id: string; readonly createdAt: number };
-  /** Every day with a message, oldest first. */
-  readonly days: readonly RoomHistoryOutlineDay[];
-};
-
-
-export type RoomHistoryOutlineDay = {
-  /** `YYYY-MM-DD` in `timeZone`. */
-  readonly day: string;
-  readonly count: number;
-  /** The day's oldest message. */
-  readonly first: {
-    readonly id: string;
-    readonly createdAt: number;
-    readonly authorName: string;
-    readonly authorHandle?: string;
-  };
-};
 
 
 /** A thread's one state is its corner machine output (`state`, `reason`); see `threadWorkState`. */

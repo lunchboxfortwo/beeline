@@ -2,7 +2,7 @@ import { readWorkThread } from '../work-board.js';
 import { readMemberDeliveries } from '../rooms-mcp-delivery.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { projectCornerBrief } from '../corner-brief.js';
-import { ROOM_VIEW_MEMBER_LIMIT } from '@beeline/api-contract/phone';
+import { ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT } from '@beeline/api-contract/phone';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
@@ -135,6 +135,10 @@ import { sealRoomWatermark } from '../room-watermark.js';
           ? { ...paintedRoom, about: facts.objective }
           : paintedRoom,
       messages: decorateAttachments(appMessages, attachmentFacts),
+      // The history query reads the same transcript or a subset. The live
+      // activity projection can also use slots in the bounded newest page.
+      ...(rows.transcript.length + rows.activity.length < ROOM_VIEW_MESSAGE_LIMIT
+        ? { historyComplete: true as const } : {}),
       ...(chatLinks ? { chatLinks } : {}),
       ...(!room.parent_id ? { leaveDeletesRoom: room.leave_deletes_room === true } : {}),
       ...(toolRows.length ? { toolRows: decorateAttachments(toolRows, attachmentFacts) } : {}),

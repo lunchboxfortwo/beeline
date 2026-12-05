@@ -1,4 +1,4 @@
-import { parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { abortRequestError, isOpen, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -90,7 +90,6 @@ const roomIdsFromFilters = (filters: SurfaceFilters) =>
       ])
       .filter(Boolean),
   );
-const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readyState: 1 } => socket?.readyState === 1;
 /** Pause between socket admissions while the outage banner shows in the foreground. */
 const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
@@ -136,6 +135,7 @@ export class LiveConnection {
   private viewEpoch = 0;
   private disposed = false;
   private foreground = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+  private notificationWakeRoomId?: string;
   private readonly stopAppState: () => void;
   private readonly stopIdentity: () => void;
   private readonly stopNetwork: () => void;
@@ -149,7 +149,16 @@ export class LiveConnection {
         this.foreground = foreground;
         resetConnectionFailure();
       }
-      if (returning) this.refreshConnection();
+      if (returning) {
+        const openedRoom = this.notificationWakeRoomId;
+        this.notificationWakeRoomId = undefined;
+        if (openedRoom) {
+          // The tap already retired the suspended socket. The destination's
+          // opening read and subscription own its coverage on this wake.
+          this.reconnectNow();
+          this.refreshRoom(undefined, openedRoom);
+        } else this.refreshConnection();
+      }
       else if (foreground) this.refreshRoom();
       this.deps.telemetry?.flush();
     });
@@ -165,6 +174,7 @@ export class LiveConnection {
       resetConnectionFailure();
       this.viewEpoch++;
       this.viewing.clear();
+      this.notificationWakeRoomId = undefined;
       this.roomWatermarks.clear();
       this.dropConnection();
       this.refreshRoom();
@@ -333,11 +343,21 @@ export class LiveConnection {
       // OPEN may describe TCP from before suspension. Replace it before the
       // first write, just as foreground resume does. Overlapping actions share
       // that replacement, including a handshake already opening on a cold wake.
-      if (first && !this.foreground && isOpen(this.socket)) this.dropConnection();
+      if (first && !this.foreground && !this.notificationWakeRoomId && isOpen(this.socket)) this.dropConnection();
       return await answer();
     } finally {
       this.notificationActions--;
     }
+  }
+
+  /** A notification body tap can arrive before its Activity reaches foreground. */
+  prepareNotificationRoomOpen(roomId: string): void {
+    if (this.foreground) return;
+    const alreadyWaking = this.notificationWakeRoomId !== undefined;
+    this.notificationWakeRoomId = roomId;
+    if (alreadyWaking) return;
+    if (isOpen(this.socket)) this.dropConnection();
+    this.reconnectNow();
   }
 
   private reconnectAfterFailure(generation: number): Promise<void> {
@@ -390,7 +410,7 @@ export class LiveConnection {
     diagnostic?: ReturnType<NonNullable<Dependencies['telemetry']>['origin']>,
     onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void,
   ): Promise<unknown> {
-    if (options.signal?.aborted) return Promise.reject(this.abortError());
+    if (options.signal?.aborted) return Promise.reject(abortRequestError());
     // Native close callbacks can arrive late. Settle the old socket's requests
     // before admitting a replacement, so their deadlines cannot undo recovery.
     if (this.socket && this.socket.readyState > 1) this.dropConnection(true);
@@ -434,7 +454,7 @@ export class LiveConnection {
           reject(error);
         },
       };
-      const abort = () => request.reject(this.abortError());
+      const abort = () => request.reject(abortRequestError());
       const deadline = setTimeout(() => {
         request.reject(
           Object.assign(new MonolithRequestTimeoutError(), { socketRequest: true }),
@@ -473,11 +493,6 @@ export class LiveConnection {
     }, 0);
   }
 
-  private abortError(): Error {
-    const error = new Error('The request was aborted.');
-    error.name = 'AbortError';
-    return error;
-  }
   private sendPending(socket: WebSocket): void {
     const requests = [...this.requests.values()].filter(request => !request.socket);
     // Move a visit ahead of queued reads, preserving every write boundary.
@@ -554,7 +569,11 @@ export class LiveConnection {
             const pending = this.requests.get(reply.id);
             if (pending && pending.socket === socket) {
               pending.onReceived?.(receivedAt, wireFirstByte(event, receivedAt));
-              this.settle(pending, reply, token);
+              settlePhoneRequest(pending, reply,
+                (roomId, watermark) => this.recordWatermark(roomId, watermark),
+                (roomId) => this.clearWatermark(roomId),
+                () => this.deps.invalidateAuthorization?.(token),
+              );
             }
             return;
           }
@@ -583,30 +602,6 @@ export class LiveConnection {
         reject(error);
       });
     return promise;
-  }
-
-  private settle(pending: PendingRequest, reply: Record<string, unknown>, token: string): void {
-    if (reply.ok === true) {
-      if (!pending.opening && pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
-        const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
-        if (typeof watermark === 'string' && watermark && watermark.length <= 512) {
-          this.recordWatermark(pending.roomId, watermark);
-        }
-      }
-      pending.resolve(reply.result);
-    } else {
-      const error = reply.error as { code: string; message: string; retryable: boolean };
-      if (error.code === 'unauthorized') this.deps.invalidateAuthorization?.(token);
-      const socketError = new PhoneSocketError(error.code, error.message, error.retryable);
-      if (
-        pending.operation === 'readRoom' &&
-        pending.roomId &&
-        (socketError.status === 401 || socketError.status === 403 || socketError.status === 404)
-      ) {
-        this.clearWatermark(pending.roomId);
-      }
-      pending.reject(socketError);
-    }
   }
 
   private endLaunch(): void {

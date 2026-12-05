@@ -11,12 +11,12 @@ import { liveDraftDrainKey } from '@/buzz/live-draft-drain';
 import { createRoomOutbox } from '@/buzz/message-outbox-storage';
 import { reopenIfDismissed } from '@/buzz/reopen-dismissed-room';
 import { seedOpeningPresences } from '@/buzz/room-live-state';
-import { StaleRoomReadError, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
+import { StaleRoomReadError, coveredRoomTail, fetchAround, refreshRoomTail, roomQueryOptions } from '@/buzz/room-read';
 import {
   compareRoomRows, findRoomMessage, olderRows, restorePersistedRoom, roomQueryClient, roomQueryKey, roomWrites, tailView,
   type RoomPages,
 } from '@/buzz/room-query';
-import { readRoomCoverageWatermark, recordRoomCoverageWatermark, roomDeckLatest } from '@/buzz/room-store';
+import { readRoomCoverageWatermark, recordRoomCoverageWatermark } from '@/buzz/room-store';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { mobileSurfaceCache, surfaceAddress } from '@/buzz/surface-storage';
 import { sameElementRefs, useStable } from '@/buzz/use-stable';
@@ -200,10 +200,10 @@ export function useRoom({
     sessionStartedRef.current = true;
     isCornerRef.current = false;
     liveDraftStore.setActive(true);
-    setSettled((current) => ({ ...current, room: null, authoritative: false }));
-    setHydration({ failed: false, error: null });
-    setDenied(false);
     if (!firstSession) {
+      setSettled((current) => ({ ...current, room: null, authoritative: false }));
+      setHydration({ failed: false, error: null });
+      setDenied(false);
       lanes.reset();
       outboxControl.reset();
       bindingsRef.current.resetTranscript();
@@ -321,12 +321,7 @@ export function useRoom({
             void Promise.resolve().then(restore).catch(() => undefined);
             const current = roomQueryClient.getQueryData<RoomPages>(key);
             const currentView = tailView(current);
-            const deckLatest = roomDeckLatest(visitScope, channelId);
-            // A held page the socket can replay from opens without a read.
-            const clean = opening && currentView && readRoomCoverageWatermark(visitScope, channelId) &&
-              !roomQueryClient.getQueryState(key)?.isInvalidated &&
-              (!deckLatest || currentView.messages.some((row) => row.id === deckLatest.id)) &&
-              (!target || findRoomMessage(current, target.target));
+            const clean = opening && coveredRoomTail(visitScope, channelId, target?.target);
             openedFromWatermark = Boolean(clean);
             const tail = current?.pages[0];
             const readThisVisit = opening && tail?.kind === 'tail' && tail.stamp > visitStamp;

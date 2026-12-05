@@ -4,10 +4,11 @@ import { clientResetGeneration } from '@/sync/client-reset';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { RoomViewHttpError } from '@/sync/transport/phone-socket-error';
 import { sharedChatLinkStore } from './chat-link-store';
-import { purgeCutoff, readmitRoom, recordRoomCoverageWatermark, roomStoreKey } from './room-fence';
+import { purgeCutoff, readmitRoom, readRoomCoverageWatermark, recordRoomCoverageWatermark, roomStoreKey } from './room-fence';
+import { roomDeckLatest } from './room-store';
 import type { RoomHistoryCursor } from './room-history-pagination';
 import {
-  fetchedPage, findRoomMessage, liveDuringReads, mergeRoomFetch, nextRoomCursor, olderRoomCursor, roomAccessEnded,
+  fetchedPage, findRoomMessage, liveDuringReads, mergeRoomFetch, nextRoomCursor, olderRoomCursor, restorePersistedRoom, roomAccessEnded,
   roomQueryClient, roomQueryKey, tailView,
   type FetchedTailPage, type LiveFrame, type RoomOlderPage, type RoomPage, type RoomPages,
 } from './room-query';
@@ -138,9 +139,23 @@ export async function refreshRoomTail(scope: string, roomId: string, options: { 
   return view;
 }
 
-/** Start the Room's newest-page read before its screen mounts. */
-export function prefetchRoom(scope: string, roomId: string): Promise<void> {
-  return roomQueryClient.prefetchInfiniteQuery({ ...roomQueryOptions(scope, roomId), pages: 1, staleTime: 0, meta: { opening: true } });
+/** A held tail whose newer changes can be covered by live subscription replay. */
+export function coveredRoomTail(scope: string, roomId: string, messageId?: string): RoomView | undefined {
+  const state = roomQueryClient.getQueryState<RoomPages>(roomQueryKey(scope, roomId));
+  const view = tailView(state?.data);
+  if (!view || state?.isInvalidated || !readRoomCoverageWatermark(scope, roomId)) return undefined;
+  const latest = roomDeckLatest(scope, roomId);
+  if (latest && !view.messages.some((row) => row.id === latest.id)) return undefined;
+  if (messageId && !findRoomMessage(state?.data, messageId)) return undefined;
+  return view;
+}
+
+/** Begin only the opening read the destination will need. */
+export async function prefetchRoom(scope: string, roomId: string, messageId?: string): Promise<void> {
+  restorePersistedRoom(scope, roomId);
+  if (coveredRoomTail(scope, roomId, messageId)) return;
+  if (messageId) await fetchAround(scope, roomId, messageId, { opening: true });
+  else await refreshRoomTail(scope, roomId, { opening: true });
 }
 
 const aroundFlights = new Map<string, Promise<RoomView>>();

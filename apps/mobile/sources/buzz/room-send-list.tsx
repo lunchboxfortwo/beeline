@@ -12,7 +12,11 @@ import { hasCardBody, isPillMessage } from './transcript-pills';
 import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex } from './transcript-row-part';
 
 /** Coarse immutable recycling buckets for FlashList cell reuse. */
-export type TranscriptItemType = 'prose' | 'pill' | 'activity' | 'card';
+export type TranscriptItemType = 'prose' | 'long-prose' | 'pill' | 'activity' | 'card';
+
+// A body of this length can fill a phone viewport on its own. FlashList
+// estimates unmeasured heights by item type, so keep it apart from short prose.
+const LONG_PROSE_LENGTH = 1_024;
 
 /** Classify a transcript row into one of four stable recycling buckets. */
 export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType {
@@ -21,6 +25,7 @@ export function transcriptItemType(item: ChatDisplayMessage): TranscriptItemType
   if (hasCardBody(item) && (!item.choice || item.choice.mode === 'poll' || item.choice.runId)) {
     return 'card';
   }
+  if (Platform.OS === 'android' && item.text.length >= LONG_PROSE_LENGTH) return 'long-prose';
   return 'prose';
 }
 
@@ -115,11 +120,14 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     autoscrollToBottomThreshold: followThreshold,
     animateAutoScrollToBottom: false,
   }), [followThreshold]);
-  // A jump opens on the target's head, so its caption and byline show too.
-  const initialIndex = initialRowId ? transcriptListIndex(rowIds.indexOf(store.key(initialRowId))) : -1;
-  // FlashList limits this batch to its estimated viewport. Request the whole
-  // viewport on the first pass to avoid measuring a few cells per layout.
-  const overrideProps = Platform.OS === 'android' && initialIndex >= 0
+  // A jump into history opens on the target's head. A jump to the newest
+  // message shares the list's normal tail placement and visibility check.
+  const targetIndex = initialRowId ? rowIds.indexOf(store.key(initialRowId)) : -1;
+  const initialIndex = targetIndex >= 0 && targetIndex < rowIds.length - 1
+    ? transcriptListIndex(targetIndex) : undefined;
+  // FlashList caps the first batch to the viewport. Let it measure that
+  // viewport together on Android for both tail opens and anchored opens.
+  const overrideProps = Platform.OS === 'android' && !isEmpty
     ? { ...props.overrideProps, initialDrawBatchSize: ids.length }
     : props.overrideProps;
 
@@ -139,7 +147,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       return row ? transcriptItemType(row) : 'prose';
     }}
     renderItem={render}
-    initialScrollIndex={initialIndex >= 0 ? initialIndex : undefined}
+    initialScrollIndex={initialIndex}
     overrideProps={overrideProps}
     maintainVisibleContentPosition={maintainVisibleContentPosition}
     onLoad={isEmpty ? undefined : props.onLoad}

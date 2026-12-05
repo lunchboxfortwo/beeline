@@ -53,7 +53,7 @@ import { createNotificationNavigator } from '@/navigation/notification-stack';
 import { useTauriZoom } from '@/hooks/useTauriZoom';
 import { useTauriDrag } from '@/hooks/useTauriDrag';
 import { BrowserNavigationShortcuts } from '@/hooks/useBrowserNavigationShortcuts';
-import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
+import { loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
 import {
   registerBuzzPushNotifications,
   retryBuzzPushRegistration,
@@ -83,7 +83,7 @@ import {
 } from '@/push/push-level-storage';
 import type { PushLevel } from '@beeline/api-contract/phone';
 import { readIdentitySettings } from '@/buzz/managed-identity-surface';
-import { loadActiveCommunityId } from '@/buzz/community-storage';
+import { loadActiveCommunityId, peekActiveCommunityId } from '@/buzz/community-storage';
 import { UpdateProvider } from '@/hooks/update-provider';
 import { UpdateReadyPrompt } from '@/components/UpdateReadyPrompt';
 import { DesktopDeepLinkBridge } from '@/components/DesktopDeepLinkBridge';
@@ -237,7 +237,10 @@ export default function RootLayout() {
   //
   const navigationRef = useNavigationContainerRef();
   const notificationNavigator = React.useMemo(
-    () => createNotificationNavigator(navigationRef),
+    () => createNotificationNavigator(navigationRef, () => {
+      const viewer = peekBuzzViewerContext();
+      return viewer ? peekActiveCommunityId(viewer.viewerPubkey) : undefined;
+    }),
     [navigationRef],
   );
   const rootReady = React.useRef<{ promise: Promise<void>; resolve: () => void } | null>(null);
@@ -258,7 +261,7 @@ export default function RootLayout() {
   const handleNotificationResponse = React.useCallback(
     async (response: TappedNotificationResponse | null) => {
       const resumeUrl = (response?.notification?.request?.content?.data as { resumeUrl?: unknown } | undefined)?.resumeUrl;
-      if (response?.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER &&
+      if (resumeUrl && response?.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER &&
           await routeVoiceResumeNotification(resumeUrl, async () => {
             await rootReady.current!.promise;
             await whenInitialLandingResolved();
@@ -271,16 +274,17 @@ export default function RootLayout() {
         navigator: notificationNavigator,
         handled: handledNotificationIds.current,
         defaultActionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
-        waitForRootReady: () => rootReady.current!.promise,
+        waitForRootReady: () => navigationRef.isReady() ? undefined : rootReady.current!.promise,
         suppressPendingInitialLanding: suppressInitialLandingNavigation,
         clearLastResponse: Notifications.clearLastNotificationResponseAsync,
         resolveTarget: resolveBuzzNotificationDestination,
+        prepareRoomOpen: (roomId) => sharedLiveConnection().prepareNotificationRoomOpen(roomId),
         prefetchRoom: prefetchPushRoom,
         consumedResponses: consumedNotificationResponses,
         log: (message) => console.warn(message),
       });
     },
-    [notificationNavigator],
+    [navigationRef, notificationNavigator],
   );
 
   React.useEffect(() => {

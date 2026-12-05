@@ -11,7 +11,7 @@ vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: 
 vi.mock('@/buzz/use-observed-resource', () => ({ useObservedResource: () => ({ data: null }), observeRoomResource: () => undefined }));
 vi.mock('@/buzz/use-room-workflow-run', () => ({ useRoomWorkflowRun: () => ({ workflow: undefined }) }));
 
-import { WorkflowRunCard, WorkflowRunCardView } from './WorkflowRunCard';
+import { useWorkflowRunCardDetail, WorkflowRunCardView } from './WorkflowRunCard';
 import { Spinner } from '@/ui/grammar';
 
 const JIMMY = { id: 'j', kind: 'agent', name: 'Jimmy', handle: 'jimmy' } as const;
@@ -82,8 +82,12 @@ describe('workflow run card', () => {
     });
 
     it('renders nothing without a live run', () => {
+        function Thread() {
+            const detail = useWorkflowRunCardDetail('corner');
+            return detail ? <WorkflowRunCardView detail={detail} /> : null;
+        }
         let tree: any;
-        act(() => { tree = create(<WorkflowRunCard roomId="corner" />); });
+        act(() => { tree = create(<Thread />); });
         expect(tree.toJSON()).toBeNull();
     });
 });

@@ -43,7 +43,7 @@ import {
 } from '@/buzz/use-stable';
 import { useTranscriptNavigation } from '@/buzz/use-transcript-navigation';
 import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
-import { WorkflowRunCard } from '@/ui/screens/transcript/cards/WorkflowRunCard';
+import { WorkflowRunCardView, useWorkflowRunCardDetail } from '@/ui/screens/transcript/cards/WorkflowRunCard';
 import { LedgerHistoryPill } from '@/components/buzz/Ledger';
 import { ThreadTitleBlock } from '@/ui/screens/thread/ThreadHeader';
 import { useTitleBlockVisibility } from '@/ui/screens/thread/useTitleBlockVisibility';
@@ -359,7 +359,10 @@ export function useChatWindowOwner({
 
   // History paging & status chrome.
   const loadOlderTranscriptMessages = store.loadOlder;
-  const transcriptForwardLine = isCorner ? <TranscriptLine><WorkflowRunCard roomId={decodedId} /></TranscriptLine> : null;
+  const workflowRun = useWorkflowRunCardDetail(isCorner ? decodedId : undefined);
+  const transcriptForwardLine = isCorner
+    ? <TranscriptLine>{workflowRun ? <WorkflowRunCardView detail={workflowRun} /> : null}</TranscriptLine>
+    : null;
   const transcriptHistoryLine = store.status === 'loading' ? <LedgerHistoryPill text="Loading earlier messages…" /> : null;
 
   // Jumps to a message flash the row they land on.
@@ -400,9 +403,11 @@ export function useChatWindowOwner({
 
   const messageAnchorIdRef = useRef(messageAnchorId);
   messageAnchorIdRef.current = messageAnchorId;
+  const visibleRowsRef = useRef<{ roomId: string; rows: readonly ChatDisplayMessage[] } | null>(null);
   const observeVisibleTranscriptMessages = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<ChatDisplayMessage>[] }) => {
       const visibleRows = viewableItems.filter((t) => t.isViewable).map((t) => t.item);
+      visibleRowsRef.current = { roomId: decodedId, rows: visibleRows };
       const sourceId = messageAnchorIdRef.current;
       if (sourceId && visibleRows.some((r) => messageBoundaryIds(r).includes(sourceId))) {
         console.info(`[TRANSCRIPT TARGET VISIBLE] ${sourceId}`);
@@ -435,6 +440,8 @@ export function useChatWindowOwner({
     notificationResponseId,
     finishTargetJump,
     flash: raiseSourceLandingFlash,
+    isRowViewable: (id) => visibleRowsRef.current?.roomId === decodedId &&
+      visibleRowsRef.current.rows.some((row) => row.id === id),
     tailPinThreshold: TAIL_PIN_THRESHOLD,
     observeTailPinned: observeReaderTail,
   });

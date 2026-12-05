@@ -24,6 +24,7 @@ for (const corner of [false, true]) {
       const selection = new Promise<void>((resolve) => { finishSelection = resolve; });
       const openStack = vi.fn();
       const suppress = vi.fn(suppressInitialLandingNavigation);
+      const prepareRoomOpen = vi.fn();
       const route = routeBuzzNotificationResponse({
         actionIdentifier: defaultAction,
         notification: { request: { identifier: push.data!.tag,
@@ -33,6 +34,7 @@ for (const corner of [false, true]) {
         waitForRootReady: async () => {},
         suppressPendingInitialLanding: suppress,
         clearLastResponse: async () => {},
+        prepareRoomOpen,
         resolveTarget: async (target: BuzzNotificationTarget) => { await selection; return target; },
         log: () => {},
       });
@@ -45,6 +47,8 @@ for (const corner of [false, true]) {
           ...(corner ? { parent: 'room' } : {}),
         } });
         expect(suppress).toHaveBeenCalledOnce();
+        expect(prepareRoomOpen).toHaveBeenCalledExactlyOnceWith(corner ? 'corner' : 'room');
+        expect(prepareRoomOpen.mock.invocationCallOrder[0]).toBeLessThan(openStack.mock.invocationCallOrder[0]!);
         expect(isInitialLandingNavigationSuppressed()).toBe(true);
         expect(suppress.mock.invocationCallOrder[0]).toBeLessThan(openStack.mock.invocationCallOrder[0]!);
       } finally {
@@ -63,7 +67,8 @@ for (const corner of [false, true]) {
     });
     const response = { actionIdentifier: defaultAction,
       notification: { request: { identifier: 'android-slot', content: { data: push.data } } } };
-    const entries = { getLastResponse: async () => response, defaultActionIdentifier: defaultAction,
+    const prefetchRoom = vi.fn();
+    const entries = { getLastResponse: async () => response, defaultActionIdentifier: defaultAction, prefetchRoom,
       consumedResponses: { has: vi.fn(async () => false), add: vi.fn(async () => {}) } };
     const path = await initialNotificationPath('beeline:///', entries);
     const url = new URL(path, 'https://web.usebeeline.app');
@@ -72,9 +77,11 @@ for (const corner of [false, true]) {
     expect(url.searchParams.get('notificationResponseId')).toBe('push-tap');
     expect(url.searchParams.get('communityId')).toBe('workspace');
     if (corner) expect(url.searchParams.get('parent')).toBe('room');
+    expect(prefetchRoom).toHaveBeenCalledExactlyOnceWith('push-tap', corner ? 'corner' : 'room', messageId);
     expect(entries.consumedResponses.add).not.toHaveBeenCalled();
     entries.consumedResponses.has.mockResolvedValue(true);
     expect(await initialNotificationPath('/', entries)).toBe('/');
+    expect(prefetchRoom).toHaveBeenCalledOnce();
   });
 }
 

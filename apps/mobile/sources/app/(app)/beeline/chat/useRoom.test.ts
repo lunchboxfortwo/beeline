@@ -10,6 +10,7 @@ const ROOM = '11111111-1111-4111-8111-111111111111';
 const server = vi.hoisted(() => ({
   room: vi.fn<(roomId: string) => Promise<RoomView>>(),
   history: vi.fn<(roomId: string, before?: { createdAt: number; id: string }) => Promise<RoomHistoryView>>(),
+  identity: vi.fn<() => Promise<{ publicKey: string; secretKey: Uint8Array }>>(),
   emit: [] as Array<(live: unknown) => void>,
   removed: [] as string[],
 }));
@@ -24,7 +25,7 @@ vi.mock('@/auth/buzz-identity-storage', () => ({
   peekBuzzViewerContext: () => ({ relayUrl: 'https://relay.test', viewerPubkey: 'b'.repeat(64) }),
   loadBuzzViewerPubkey: async () => 'b'.repeat(64),
   getEffectiveRelayUrl: async () => 'https://relay.test',
-  loadBuzzIdentity: async () => ({ publicKey: 'b'.repeat(64), secretKey: new Uint8Array(32) }),
+  loadBuzzIdentity: server.identity,
 }));
 vi.mock('@/buzz/community-storage', () => ({ saveActiveCommunityId: async () => undefined, saveLastViewedChannel: async () => undefined }));
 vi.mock('@/buzz/reopen-dismissed-room', () => ({ reopenIfDismissed: async () => undefined }));
@@ -140,6 +141,7 @@ beforeEach(() => {
   resetClientState();
   server.room.mockReset();
   server.history.mockReset();
+  server.identity.mockReset().mockResolvedValue({ publicKey: VIEWER, secretKey: new Uint8Array(32) });
   server.emit.length = 0;
   server.removed.length = 0;
 });
@@ -149,6 +151,17 @@ afterEach(async () => {
 });
 
 describe('useRoom', () => {
+  it('does not redraw the first Room visit just to clear its initial state', async () => {
+    server.identity.mockImplementationOnce(() => new Promise(() => undefined));
+    const commits = vi.fn();
+    await act(async () => {
+      renderer = create(React.createElement(React.Profiler, { id: 'Room', onRender: commits },
+        React.createElement(Harness)));
+    });
+    expect(server.identity).toHaveBeenCalledOnce();
+    expect(commits).toHaveBeenCalledOnce();
+  });
+
   it('opens a saved Room offline: cached messages show and a failed read leaves them in place', async () => {
     roomQueryClient.setQueryData(roomQueryKey(scope, ROOM), replaceRoomTail(undefined, roomView([message(1)]), 1));
     await flushPersistedRooms();
