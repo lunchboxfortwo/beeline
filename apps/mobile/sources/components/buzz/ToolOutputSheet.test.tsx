@@ -808,11 +808,39 @@ it('shows granted command prose once when Raw output is expanded', () => {
   expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
 });
 
-it('renders the receipt above prose and opens its citation externally', () => {
+it.each([false, true])('discloses only distinct saved output for an ordered granted command (distinct: %s)', (distinct) => {
+  const blocks = [
+    { kind: 'text', text: 'ran under grant abcd: exit 0\nBuild finished.' },
+    { kind: 'text', text: 'Published build report.' },
+  ] as const;
+  const storedSummary = 'Additional saved execution metadata.';
+  const rawOutput = distinct ? storedSummary : blocks.map(block => block.text).join('\n');
+  const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="granted command"
+    command={{ grantedCommand: 'npm run build' }} input='{"argv":["npm","run","build"],"cwd":"src"}'
+    detail={undefined} rawOutput={rawOutput} blocks={blocks} />);
+
+  const body = treeText(renderer);
+  expect(body).toContain('Build finished.');
+  expect(body).toContain('Published build report.');
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'tool-output-input' })).toBeTruthy();
+  if (distinct) {
+    const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' });
+    expect(raw.findAllByType('Text').map((node: any) => node.props.children)).toContain(storedSummary);
+  } else {
+    expect(renderer.root.findAllByProps({ testID: 'tool-output-raw-output' })).toHaveLength(0);
+  }
+});
+
+it.each([false, true])('renders prose receipts and citations and discloses saved web output (ordered: %s)', (ordered) => {
   const url = 'https://example.com/source';
+  const summary = 'This search result has a complete summary with a source readers can open.';
+  const saved = ordered
+    ? `${summary}\n\nSources:\n- [Source article](${url})`
+    : JSON.stringify({ summary, citations: [{ title: 'Source article', url }] });
   const renderer = render(<ToolOutputSheet visible onClose={vi.fn()} title="Searched web" searchScope="web"
-    receipt="Search receipt"
-    detail={JSON.stringify({ summary: 'This search result has a complete summary with a source readers can open.', citations: [{ title: 'Source article', url }] })} />);
+    receipt="Search receipt" detail={saved}
+    blocks={ordered ? [{ kind: 'text', text: saved }] : undefined} />);
   const prose = renderer.root.findByProps({ testID: 'tool-output-prose' });
   const receipt = prose.findByProps({ testID: 'tool-output-receipt' });
   expect(receipt.props.children).toBe('Search receipt');
@@ -821,4 +849,7 @@ it('renders the receipt above prose and opens its citation externally', () => {
   expect(link.props).toMatchObject({ destination: 'external', label: 'Source article' });
   act(() => link.props.onPress());
   expect(openProseUrl).toHaveBeenCalledWith(url);
+  act(() => renderer.root.findByProps({ testID: 'tool-output-raw-toggle' }).props.onPress());
+  const raw = renderer.root.findByProps({ testID: 'tool-output-raw-output' });
+  expect(raw.findAllByType('Text').map((node: any) => node.props.children)).toContain(saved);
 });

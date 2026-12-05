@@ -196,13 +196,15 @@ function buildCopyLabel(opts: {
 function undisplayedBlockOutput(rawSource: string, savedBlocks: readonly string[], shown: ReadonlySet<string>): string | undefined {
   const normalizedBlocks = savedBlocks.map(text => cleanToolOutputText(text).trim());
   const normalizedRaw = cleanToolOutputText(rawSource).trim();
+  const joinedBlocks = cleanToolOutputText(savedBlocks.join('\n')).trim();
   const output = new Map<string, string>();
-  if (normalizedRaw && !shown.has(normalizedRaw) && normalizedRaw !== normalizedBlocks.join('\n\n')) {
+  if (normalizedRaw && !shown.has(normalizedRaw) &&
+    normalizedRaw !== joinedBlocks && normalizedRaw !== normalizedBlocks.join('\n\n')) {
     output.set(normalizedRaw, rawSource.trim());
   }
   for (const [index, text] of savedBlocks.entries()) {
     const normalized = normalizedBlocks[index]!;
-    if (normalized && !shown.has(normalized) && !output.has(normalized)) output.set(normalized, text);
+    if (normalized && !shown.has(normalized) && !output.has(normalized)) output.set(normalized, text.trim());
   }
   return [...output.values()].join('\n\n') || undefined;
 }
@@ -323,10 +325,11 @@ export function buildToolSheetPresentation(params: {
   }
 
   const savedBlockText = (params.blocks ?? []).flatMap(block =>
-    (block.kind === 'text' || block.kind === 'json') && block.text.trim() ? [block.text.trim()] : [],
+    (block.kind === 'text' || block.kind === 'json') && block.text.trim() ? [block.text] : [],
   );
-  const savedOutput = rawSource.trim() || savedBlockText.join('\n\n') || undefined;
-  const rawText = cleanedRaw.trim() || savedBlockText.join('\n\n') || undefined;
+  const blockOutput = savedBlockText.map(text => text.trim()).join('\n\n');
+  const savedOutput = rawSource.trim() || blockOutput || undefined;
+  const rawText = cleanedRaw.trim() || blockOutput || undefined;
 
   const finalize = (opts: {
     blocks: ToolSheetBody[];
@@ -449,7 +452,7 @@ export function buildToolSheetPresentation(params: {
         if (!body) continue;
         if (body.kind === 'diff' && body.truncated) anyDiffTruncated = true;
         rendered.push(body);
-        shownBlockText.add(cleanToolOutputText(block.text).trim());
+        if (body.kind !== 'prose' || isGrantedCommand) shownBlockText.add(cleanToolOutputText(block.text).trim());
       } else if (block.kind === 'json') {
         anyJson = true;
         if (block.truncated) anyTruncated = true;
