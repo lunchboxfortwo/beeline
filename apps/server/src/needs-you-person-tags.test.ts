@@ -51,6 +51,8 @@ describe('Needs you person tags', () => {
   beforeEach(async () => {
     sequence = 0;
     database = await migratedDatabase();
+    // Fixture messages are backdated; date the person-tag rollout before them.
+    await database.query(`UPDATE workflow_backfills SET completed_at='-infinity' WHERE name='needs-you-person-tags-v2'`);
     await database.query(`INSERT INTO identities(id,kind,name,handle) VALUES
       ($1,'human','Ada','ada'),($2,'human','Juniper','juniper'),($3,'agent','Hoots','hoots'),
       ($4,'human','June','ju.ne')`, [VIEWER, PEER, AGENT, DOTTED]);
@@ -112,6 +114,23 @@ describe('Needs you person tags', () => {
     await database.query('UPDATE messages SET text=$2 WHERE id=$1', [id, 'the build is green']);
     expect(await count()).toBe(0);
     expect(await mark(id)).toEqual({ cleared: true, cleared_reason: 'removed' });
+    // Writing the tag back reopens it; a row the reader opened stays handled.
+    await database.query('UPDATE messages SET text=$2 WHERE id=$1', [id, 'the build is green @ada']);
+    expect(await count()).toBe(1);
+    await phone.execute('clearNeedsYou', { workspaceId: WORKSPACE, messageId: id }, VIEWER);
+    await database.query('UPDATE messages SET text=$2 WHERE id=$1', [id, 'the build is green, @ada']);
+    expect(await count()).toBe(0);
+  });
+
+  it('never raises a row for a tag written before the rollout, even on a later update', async () => {
+    await database.query(`UPDATE workflow_backfills SET completed_at=now() WHERE name='needs-you-person-tags-v2'`);
+    const old = await post(ROOM, PEER, '@ada can you check the old notes?', 60);
+    await database.query(`UPDATE messages SET card='{"pinned":true}'::jsonb WHERE id=$1`, [old]);
+    await database.query('UPDATE messages SET text=$2 WHERE id=$1', [old, '@ada can you check the old notes today?']);
+    expect(await openMarks()).toEqual([]);
+    const fresh = 'f'.repeat(64);
+    await phone.execute('sendRoomMessage', { roomId: ROOM, messageId: fresh, text: '@ada check the new notes.' }, PEER);
+    expect((await read()).items.map((item) => [item.messageId, item.text])).toEqual([[fresh, 'check the new notes.']]);
   });
 
   it('Reproduction 1: lists only exact person tags while preserving reports, questions, and approvals', async () => {

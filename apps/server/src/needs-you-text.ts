@@ -1,6 +1,8 @@
 import { plainAsk, shortenAsk } from '@beeline/api-contract/phone';
+import { mentionTokens } from './message-mentions.js';
 
-/** The Needs you row text: which sentence of a message the reader sees. */
+// The Needs you row text: which sentence of a message the reader sees.
+
 function sentences(text: string): string[] {
   return text
     .split(/\n+/)
@@ -26,31 +28,20 @@ function escapeRegExp(text: string): string {
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /**
- * A person tag's row: the words after the reader's tag up to the end of that
- * sentence. When the tag ends its sentence ("Can you look @ada?") the row is
- * that sentence; when the tag stands alone ("@ada. Please look.") it is the
- * next sentence. The reader's tag is removed and the row capped at 140.
+ * A person tag's row: the first sentence that follows the reader's first live
+ * tag (`mentionTokens`: exact handle, outside code, quotes and forward
+ * captions, the same tag that raised the mark). "Thanks @ada. Check the notes."
+ * reads "Check the notes."; when nothing follows, the tag's own sentence
+ * ("Can you look @ada?"). The reader's tag is removed and the row capped at 140.
  */
 export function needsYouTagText(text: string, readerHandle: string | null): string {
   const handle = readerHandle?.trim().replace(/^@/, '');
-  if (!handle) return needsYouRowText(text, readerHandle);
-  const tag = new RegExp(
-    `(?:^|[^\\p{L}\\p{N}_.-])@${escapeRegExp(handle)}(?=[.-]*(?:$|[^\\p{L}\\p{N}_.-]))`,
-    'iu',
-  );
-  const all = sentences(text);
-  const index = all.findIndex((sentence) => tag.test(sentence));
-  const sentence = all[index];
-  const match = sentence === undefined ? null : tag.exec(sentence);
-  if (sentence === undefined || !match) return needsYouRowText(text, readerHandle);
-  const after = sentence.slice(match.index + match[0].length);
-  const before = sentence.slice(0, match.index);
-  const chosen = hasWords(after.replace(/^[.-]+/, ''))
-    ? after
-    : hasWords(before)
-      ? sentence
-      : all.slice(index + 1).find(hasWords);
-  return chosen ? shortenAsk(withoutReaderTags(chosen, readerHandle)) : needsYouRowText(text, readerHandle);
+  const tag = [...mentionTokens(text)].find((token) => token.handle === handle);
+  if (!tag) return needsYouRowText(text, readerHandle);
+  const following = sentences(text.slice(tag.end)).find(hasWords);
+  const own = text.slice(0, tag.start).split(/(?<=[.!?])\s+|\n/).at(-1)!
+    + text.slice(tag.start, tag.end) + /^[^\n]*?(?:[.!?](?=\s|$)|$)/m.exec(text.slice(tag.end))![0];
+  return shortenAsk(withoutReaderTags(following ?? sentences(own).join(' '), readerHandle));
 }
 
 /**

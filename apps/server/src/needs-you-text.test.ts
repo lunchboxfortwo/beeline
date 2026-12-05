@@ -55,6 +55,13 @@ describe('the person-tag row text', () => {
     expect(needsYouTagText('@ada. Please look at the copy. Is it ok?', 'ada')).toBe('Please look at the copy.');
     expect(needsYouTagText('Can you look at the launch copy @ada?', 'ada')).toBe('Can you look at the launch copy?');
     expect(needsYouTagText('@adam look. @ada ship it.', 'ada')).toBe('ship it.');
+    expect(needsYouTagText('Thanks @ada. Check the notes.', 'ada')).toBe('Check the notes.');
+  });
+
+  it('starts at the live exact-case tag, past quoted, coded and other-case ones', () => {
+    expect(needsYouTagText('"@ada said no." Then @ada please ship it.', 'ada')).toBe('please ship it.');
+    expect(needsYouTagText('> @ada old ask\n`@ada` in code. @ada review the copy.', 'ada')).toBe('review the copy.');
+    expect(needsYouTagText('@Ada wrong case. @ada right one.', 'ada')).toBe('right one.');
   });
 
   it('falls back to the message text for a tag-only message and caps at 140', () => {

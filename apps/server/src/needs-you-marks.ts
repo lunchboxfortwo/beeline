@@ -10,12 +10,19 @@ import { tagsKnownIdentitySql } from './message-mentions.js';
  * one-time person-tag retirement passes `personTags=false` so it keeps the
  * rule it shipped with.
  */
+/** Person tags count only on messages written after this rollout. */
+const PERSON_TAG_ROLLOUT = 'needs-you-person-tags-v2';
+function personTagRolloutSql(message: string): string {
+  return `COALESCE(${message}.created_at>=(SELECT completed_at FROM workflow_backfills
+    WHERE name='${PERSON_TAG_ROLLOUT}'),false)`;
+}
+
 function requestedSql(message = 'm', personTags = true): string {
   return `${message}.deleted_at IS NULL AND ${message}.author_id<>recipient.id AND (
     (${askingMessageSql(message)} AND ${message}.card->>'reportToId'=recipient.id)
     OR (recipient.kind='human' AND ${questionRecipientSql(message, 'recipient.id')})
     OR (recipient.kind='human' AND ${message}.card_type='work-assignment' AND ${message}.card->>'assigneeId'=recipient.id)
-    ${personTags ? `OR (recipient.kind='human' AND ${personTagMessageSql(message)}
+    ${personTags ? `OR (recipient.kind='human' AND ${personTagMessageSql(message)} AND ${personTagRolloutSql(message)}
       AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.handle', 'recipient.kind', false)})` : ''}
   )`;
 }
@@ -55,6 +62,13 @@ BEGIN
         AND NOT EXISTS (SELECT 1 FROM work_questions question WHERE question.message_id=m.id)
         AND NOT EXISTS (SELECT 1 FROM room_choices choice WHERE choice.message_id=m.id AND choice.mode='question'))
       OR (${settledMarkReasonSql('m', 'recipient.id')}) IS NOT NULL);
+  -- A tag written back after an edit removed it reopens; handled marks stay.
+  UPDATE needs_you_marks mark SET cleared_at=NULL,cleared_reason=NULL
+  FROM messages m,identities recipient
+  WHERE mark.message_id=asking_id AND mark.cleared_reason='removed' AND m.id=mark.message_id
+    AND recipient.id=mark.identity_id AND ${personTagMessageSql('m')}
+    AND ${viewerMemberSql('mark.workspace_id', 'recipient.id')} AND ${requestedSql()}
+    AND (${settledMarkReasonSql('m', 'recipient.id')}) IS NULL;
   INSERT INTO needs_you_marks(identity_id,message_id,workspace_id,cleared_at,cleared_reason)
     SELECT recipient.id,m.id,room.workspace_id,
       CASE WHEN (${settledMarkReasonSql('m', 'recipient.id')}) IS NOT NULL THEN now() END,
@@ -242,6 +256,7 @@ DO $question_marks$ BEGIN
   END IF;
 END $question_marks$;
 ${retirePersonTagsOnceSql()}
+INSERT INTO workflow_backfills(name) VALUES('${PERSON_TAG_ROLLOUT}') ON CONFLICT DO NOTHING;
 `;
 }
 

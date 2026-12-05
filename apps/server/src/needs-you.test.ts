@@ -50,6 +50,8 @@ describe('PhoneService Needs-you tray', () => {
   beforeEach(async () => {
     sequence = 0;
     database = await migratedDatabase();
+    // Fixture messages are backdated; date the person-tag rollout before them.
+    await database.query(`UPDATE workflow_backfills SET completed_at='-infinity' WHERE name='needs-you-person-tags-v2'`);
     await database.query(
       `INSERT INTO identities(id,kind,name,handle) VALUES
          ($1,'human','Ada','ada'),($2,'human','Juniper','juniper'),($3,'agent','Hoots','hoots')`,
