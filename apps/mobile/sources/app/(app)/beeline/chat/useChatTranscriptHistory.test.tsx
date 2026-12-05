@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   visits: null as { count: number } | null,
   storeOverrides: {} as Record<string, unknown>,
   cornerRecord: null as unknown,
+  workflowMount: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' }, Keyboard: { dismiss: fixture.noop } }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: fixture.noop }));
@@ -81,9 +82,16 @@ vi.mock('@/components/buzz/Ledger', async () => {
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({
   TranscriptLine: (props: any) => React.createElement('TranscriptLine', props, props.children),
 }));
-vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({
-  WorkflowRunCard: (props: any) => React.createElement('WorkflowRunCard', props),
-}));
+vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => {
+  function useWorkflow(roomId: string | undefined) {
+    React.useEffect(() => { if (roomId) fixture.workflowMount(roomId); }, [roomId]);
+    return undefined;
+  }
+  return {
+    useWorkflowRunCardDetail: useWorkflow,
+    WorkflowRunCard: ({ roomId }: { roomId: string }) => useWorkflow(roomId) ?? null,
+  };
+});
 vi.mock('./send-confirmation', () => ({
   useSendConfirmationState: () => ({ pendingAck: null, setPendingAck: fixture.noop, receivedSteer: null, setReceivedSteer: fixture.noop }),
   useSendConfirmationReceipts: fixture.noop,
@@ -320,6 +328,21 @@ it('shows only older history loading inside the live transcript', async () => {
   expect((await renderHistory('idle', 'idle')).lines).toEqual([]);
   expect((await renderHistory('complete', 'loading')).lines.map((line: any) => line.text)).toEqual([]);
   expect((await renderHistory('idle', 'idle', 'missing')).lines.map((line: any) => line.text)).toEqual([]);
+});
+
+it('keeps the thread workflow subscription when its transcript footer remounts', async () => {
+  const room = { ...makeRoom('thread'), isCorner: true, parentChannelId: 'chat' };
+  fixture.workflowMount.mockClear();
+  function Transcript({ listKey }: { listKey: string }) {
+    const bindingsRef = React.useRef({} as any);
+    const win = useChatWindowOwner({ room, bindingsRef });
+    return <React.Fragment key={listKey}>{win.transcriptForwardLine}</React.Fragment>;
+  }
+  let tree: ReturnType<typeof create>;
+  await act(async () => { tree = create(<Transcript listKey="empty" />); });
+  await act(async () => tree.update(<Transcript listKey="messages" />));
+  expect(fixture.workflowMount).toHaveBeenCalledExactlyOnceWith('thread');
+  await act(async () => tree.unmount());
 });
 
 it.each(['drag', 'wheel', 'chevron'] as const)('reports the durable tail on intentional catch-up by %s', async input => {

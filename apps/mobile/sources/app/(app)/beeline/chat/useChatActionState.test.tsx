@@ -99,6 +99,19 @@ vi.mock('@/utils/isDesktopShell', () => ({ isDesktopShell: () => false }));
 import { createChatRoomActions, type ChatRoomActionContext } from './chat-room-actions';
 import { useChatRoomOwner } from './useChatRoomOwner';
 
+it.each([false, true])('starts the selected thread read before opening its screen (desktop=%s)', (desktopExperience) => {
+  const order: string[] = [];
+  const startRead = vi.mocked(prefetchRoomOpen).mockImplementationOnce((id) => { order.push(`read ${id}`); });
+  const push = vi.mocked(router.push).mockImplementationOnce(() => { order.push('navigate'); });
+  const actions = createChatRoomActions({ current: {
+    decodedId: 'parent', desktopExperience, openDesktopCorner: () => { order.push('navigate'); },
+  } as unknown as ChatRoomActionContext });
+  actions.openCorner('thread');
+  expect(order).toEqual(['read thread', 'navigate']);
+  startRead.mockReset();
+  push.mockReset();
+});
+
 it('guards corner creation without redrawing the departing conversation', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.mocked(prefetchRoomOpen).mockClear();

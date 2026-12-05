@@ -334,6 +334,7 @@ export function createChatRoomActions(ref: { current: ChatRoomActionContext }) {
         Modal.alert('Thread unavailable', action.message);
         return;
       }
+      prefetchRoomOpen(action.cornerId);
       if (s.desktopExperience) s.openDesktopCorner(s.decodedId, action.cornerId);
       else router.push(cornerHref(action.cornerId, s.decodedId));
     },

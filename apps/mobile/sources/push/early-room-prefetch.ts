@@ -9,8 +9,8 @@ export function prefetchLastPushedRoom(consumed: Pick<ConsumedNotificationRespon
   try {
     const response = Notifications.getLastNotificationResponse();
     if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
-    const responseId = getNotificationResponseId(response);
     const target = getTappedNotificationTarget(response);
+    const responseId = getNotificationResponseId(response, target);
     if (
       responseId && target?.target === 'message' && target.workspaceId &&
       target.roomId === target.channelId && !target.cornerId

@@ -40,6 +40,8 @@ export type RoomView = {
   /** Leaving as the last Workspace manager in this Room deletes it for everyone. */
   readonly leaveDeletesRoom?: boolean;
   readonly messages: readonly RoomViewMessage[];
+  /** The server exhausted the transcript window. Older servers omit this field. */
+  readonly historyComplete?: true;
   readonly chatLinks?: import('./chat-links.js').RoomChatLinks;
   /** Settled corner tool activity, outside the bounded conversation window. */
   readonly toolRows?: readonly RoomViewMessage[];

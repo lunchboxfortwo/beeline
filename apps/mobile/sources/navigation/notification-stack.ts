@@ -68,13 +68,20 @@ function screenIdentity(name: string, params: object | undefined): string {
 function keepMountedInPlace(
   routes: NotificationStackRoute[],
   existing: readonly StackRoute[],
+  activeWorkspaceId: string | null | undefined,
 ): Array<StackRoute | NotificationStackRoute> {
   return routes.map((route, index) => {
     const current = existing[index];
+    const previousParams = (current?.params ?? {}) as Record<string, unknown>;
+    // Both deck URLs render the same list. An omitted Workspace means the
+    // selected one. Keep that deck's key and scroll position on a same-Workspace push.
+    if (current && (current.name === 'index' || current.name === 'beeline/channels') &&
+      route.name === 'beeline/channels' && Object.keys(route.params).length === 1 &&
+      route.params.communityId === (previousParams.communityId ?? activeWorkspaceId) &&
+      Object.keys(previousParams).every(key => key === 'communityId')) return current;
     if (!current || screenIdentity(current.name, current.params) !== screenIdentity(route.name, route.params)) {
       return route;
     }
-    const previousParams = (current.params ?? {}) as Record<string, unknown>;
     const nextParams = (route.params ?? {}) as Record<string, unknown>;
     // A push keeps its unchanged Room-list ancestor just as a normal push
     // would. Replacing its route object makes the mounted list render again.
@@ -88,12 +95,17 @@ function keepMountedInPlace(
   });
 }
 
-export function createNotificationNavigator(ref: NotificationNavigationRef): NotificationNavigator {
+export function createNotificationNavigator(
+  ref: NotificationNavigationRef,
+  activeWorkspaceId: () => string | null | undefined = () => undefined,
+): NotificationNavigator {
   return {
     openStack(routes) {
       const stack = findStackFor(ref.getRootState(), routes[0]!.name);
       if (stack) {
-        const retained = keepMountedInPlace(routes, stack.routes);
+        const retained = keepMountedInPlace(routes, stack.routes, activeWorkspaceId());
+        if (stack.index === routes.length - 1 && stack.routes.length === routes.length &&
+          stack.routes.every((route, index) => retained[index] === route)) return;
         // The exact ancestry is already on screen. Use the same native push
         // as a Room-list tap instead of replacing the mounted stack.
         if (

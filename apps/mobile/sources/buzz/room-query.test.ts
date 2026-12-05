@@ -21,10 +21,10 @@ import {
   appendOlderPage, applyRoomTurn, configureRoomQueryStorage, storedRoomRemoved, flushPersistedRooms, olderRows, readPersistedRoom, replaceRoomTail, restorePersistedRoom,
   roomQueryClient, roomQueryKey, tailView, upsertRoomMessage, type RoomPages,
 } from './room-query';
-import { fetchAround, fetchOlderRoomPage, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
+import { fetchAround, fetchOlderRoomPage, olderRoomCursor, prefetchRoom, readOlderRoomPage, refreshRoomTail, roomQueryOptions } from './room-read';
 import { InfiniteQueryObserver } from '@tanstack/react-query';
 import { purgeRoom } from './room-store';
-import { readmitRoom } from './room-fence';
+import { readmitRoom, recordRoomCoverageWatermark } from './room-fence';
 import { nextSurfaceStamp } from './surface-clock';
 import { identityScope } from './identity-records';
 
@@ -34,12 +34,13 @@ const viewer = { relayUrl: 'https://relay.test', viewerPubkey: 'viewer' };
 const scope = identityScope(viewer.relayUrl, viewer.viewerPubkey);
 const key = roomQueryKey(scope, ROOM);
 const stored = new Map<string, string>();
-const storageKeys = vi.fn(() => [...stored.keys()]);
+const readSaved = vi.fn((name: string) => stored.get(name));
+const scanSaved = vi.fn(() => [...stored.keys()]);
 configureRoomQueryStorage({
-  getString: (name) => stored.get(name),
+  getString: readSaved,
   set: (name, value) => { stored.set(name, value); },
   delete: (name) => { stored.delete(name); },
-  getAllKeys: storageKeys,
+  getAllKeys: scanSaved,
 });
 const stopLive = observeRoomLiveState(() => viewer);
 afterAll(stopLive);
@@ -353,17 +354,42 @@ describe('Room reads', () => {
     expect(cached()).toBeUndefined();
   });
 
-  it('restores an opening Room without scanning the other saved Rooms', async () => {
-    const saved = message('a'.repeat(64), 1);
-    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [saved] }));
+  it('restores only the selected Room and drops it on sign-out', async () => {
+    const privateId = 'c'.repeat(64);
+    roomQueryClient.setQueryData(key, loaded({ ...emptyRoom(), messages: [message(privateId, 1)] }));
+    const otherRoomId = '22222222-2222-4222-8222-222222222222';
+    const otherKey = roomQueryKey(scope, otherRoomId);
+    const other = emptyRoom();
+    roomQueryClient.setQueryData(otherKey, loaded({ ...other, room: { ...other.room, id: otherRoomId } }));
     await flushPersistedRooms();
     roomQueryClient.clear();
-    storageKeys.mockClear();
-
+    readSaved.mockClear();
+    scanSaved.mockClear();
     restorePersistedRoom(scope, ROOM);
+    expect(ids(tailView(cached()))).toEqual([privateId]);
+    expect(roomQueryClient.getQueryData(otherKey)).toBeUndefined();
+    expect(scanSaved).not.toHaveBeenCalled();
+    expect(readSaved).toHaveBeenCalledExactlyOnceWith(`room-${hashKey(key)}`);
+  });
 
-    expect(ids(tailView(cached()))).toEqual([saved.id]);
-    expect(storageKeys).not.toHaveBeenCalled();
+  it('prefetches only when the known Room has a gap or is missing the target', async () => {
+    const target = 'a'.repeat(64);
+    const view = { ...emptyRoom(), messages: [message(target, 1)], coverageWatermark: 'caught-up' };
+    roomQueryClient.setQueryData(key, loaded(view));
+    recordRoomCoverageWatermark(scope, ROOM, view.coverageWatermark);
+    const read = vi.fn(async () => view);
+    server.room = read;
+    await prefetchRoom(scope, ROOM, target);
+    expect(read).not.toHaveBeenCalled();
+    await roomQueryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
+    await prefetchRoom(scope, ROOM, target);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('offers history only when the server has not exhausted the transcript', () => {
+    const view = { ...emptyRoom(), messages: [message('oldest', 1)] };
+    expect(olderRoomCursor(loaded(view))).toEqual({ id: 'oldest', createdAt: 1 });
+    expect(olderRoomCursor(loaded({ ...view, historyComplete: true }))).toBeUndefined();
   });
 
   it('drops a tail read queued behind history when the account changes while it waits', async () => {

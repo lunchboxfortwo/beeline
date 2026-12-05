@@ -520,6 +520,29 @@ describe('the one phone socket', () => {
     expect(Socket.instances).toHaveLength(2);
     expect((await open()).requests()).toHaveLength(0);
   });
+  it.each([true, false])('foreground joins the notification wake even before its Room request replies (socket open=%s)', async (socketAlreadyOpen) => {
+    const { connection } = setup();
+    const destination = vi.fn();
+    const otherRoom = vi.fn();
+    await connection.register([{ '#h': ['room'] }], destination);
+    await connection.register([{ '#h': ['other'] }], otherRoom);
+    const oldSocket = await open();
+    appState('background');
+    connection.prepareNotificationRoomOpen('room');
+    connection.prepareNotificationRoomOpen('room');
+    const read = connection.request('readRoom', { roomId: 'room', opening: true });
+    const replacement = socketAlreadyOpen ? await open() : undefined;
+    appState('active');
+    const socket = replacement ?? await open();
+    expect(socket).not.toBe(oldSocket);
+    expect(oldSocket.requests()).toHaveLength(0);
+    expect(socket.requests()).toHaveLength(1);
+    socket.reply({});
+    await read;
+    expect(Socket.instances).toHaveLength(2);
+    expect(destination).not.toHaveBeenCalled();
+    expect(otherRoom).toHaveBeenCalledOnce();
+  });
   it('idle socket failure asks the screen to read, but does not itself show a banner', async () => {
     const { connection } = setup(); const listener = vi.fn(); await connection.register([{ '#h': ['a'] }], listener);
     (await open()).drop(); expect(listener).toHaveBeenCalledOnce(); expect(useConnectionFailure()).toBe(false);
@@ -715,7 +738,7 @@ describe('inline notification actions resume the background connection', () => {
     const decideGrant = vi.fn((grantId: string, decision: 'once' | 'always' | 'deny') =>
       connection.runNotificationAction(() => connection.request('decideAgentGrant', { grantId, decision })));
     const deps = { platform, decideGrant, present, sendReply: vi.fn(), newMessageId: () => 'unused',
-      handled: { has: async () => false, add: async () => {} }, inFlight: new Map() };
+      handled: { claim: async () => true }, inFlight: new Map() };
     const first = handleNotificationAction(response('grant-a'), deps);
     const duplicate = handleNotificationAction(response('grant-a'), deps);
     const second = handleNotificationAction(response('grant-b'), deps);

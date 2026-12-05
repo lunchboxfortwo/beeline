@@ -310,6 +310,8 @@ export function readRoomView(value: unknown): RoomView | null {
     ) } : {}),
     ...field('workItem',readWorkItem(item.workItem)),
     messages,
+    ...(item.historyComplete === true && messages.length < ROOM_VIEW_MESSAGE_LIMIT
+      ? { historyComplete: true as const } : {}),
     ...field('chatLinks', readRoomChatLinks(item.chatLinks)),
     ...field(
       'leaveDeletesRoom',

@@ -159,6 +159,33 @@ it('does not follow the tail while a list opens on a jump target', async () => {
   }
 });
 
+it.each([true, false])('skips the extra initial scroll only if the measured target is viewable (%s)', async (viewable) => {
+  const target: ChatDisplayMessage = { id: 'target', text: 'target', timestamp: 1, isUser: false };
+  const flash = vi.fn();
+  const list = {
+    ...fakeList(),
+    getLayout: vi.fn(() => ({ y: 60 })),
+    getFirstItemOffset: () => 0,
+    getAbsoluteLastScrollOffset: () => 50,
+    getWindowSize: () => ({ height: 300 }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room', rows: [target], hostIdsRef: { current: new Map() },
+    surfaceReady: true, openingReady: true, messageAnchorId: 'target',
+    notificationMessageId: 'target', finishTargetJump: vi.fn(), flash, isRowViewable: () => viewable,
+    tailPinThreshold: 32, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    await act(async () => nav().onLoad());
+    expect(flash).toHaveBeenCalledExactlyOnceWith('target');
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(viewable ? 0 : 1);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
 it('keeps the notification target when the transcript changes before the list loads', async () => {
   const row = (id: string): ChatDisplayMessage => ({ id, text: id, timestamp: 1, isUser: false });
   const older = row('older');

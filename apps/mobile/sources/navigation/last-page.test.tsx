@@ -25,6 +25,9 @@ vi.mock('expo-notifications', () => ({
   DEFAULT_ACTION_IDENTIFIER: 'default', getLastNotificationResponseAsync: async () => state.response,
 }));
 vi.mock('@/push/push-room-prefetch', () => ({ prefetchPushRoom: vi.fn() }));
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({ prepareNotificationRoomOpen: vi.fn() }),
+}));
 
 import { durablePage, restoreLastPage } from './last-page';
 import { finishRestoredRoom, observeRestoredPage } from './restored-page';

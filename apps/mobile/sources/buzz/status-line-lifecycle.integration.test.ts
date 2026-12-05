@@ -60,7 +60,7 @@ vi.mock('@/ui/screens/thread/useTitleBlockVisibility', () => ({
 }));
 vi.mock('@/components/buzz/Ledger', () => ({ LedgerHistoryPill: () => null }));
 vi.mock('@/ui/screens/transcript/TranscriptLine', () => ({ TranscriptLine: () => null }));
-vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ WorkflowRunCard: () => null }));
+vi.mock('@/ui/screens/transcript/cards/WorkflowRunCard', () => ({ useWorkflowRunCardDetail: () => undefined }));
 vi.mock('../app/(app)/beeline/chat/chat-surface-values', () => ({
   INITIAL_CORNER_MESSAGE_WINDOW: 30,
   INITIAL_MESSAGE_WINDOW: 30,

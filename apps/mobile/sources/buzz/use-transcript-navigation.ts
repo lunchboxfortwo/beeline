@@ -20,6 +20,8 @@ export type TranscriptNavigationOptions = {
   finishTargetJump: () => void;
   /** Flash the row a jump landed on. */
   flash: (rowId: string) => void;
+  /** The list has reported this message body as viewable. */
+  isRowViewable?: (rowId: string) => boolean;
   tailPinThreshold: number;
   /** The reader reached or left the newest row; `caughtUp` when they scrolled back to it. */
   observeTailPinned: (pinned: boolean, caughtUp: boolean) => void;
@@ -106,8 +108,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       latest.current.flash(id);
     };
     pendingFlash.current = flash ? flashIfVisible : null;
-    if (initial && Platform.OS !== 'web' && list.getLayout?.(bodyIndex) &&
-        list.computeVisibleIndices().startIndex <= head && visible()) {
+    if (initial && list.getLayout?.(bodyIndex) &&
+        list.computeVisibleIndices().startIndex <= head && visible() &&
+        (latest.current.isRowViewable?.(id) ?? Platform.OS !== 'web')) {
       // Near the tail, FlashList can clamp the offset and still show both parts of the target row.
       jumpingRef.current = false;
       flashIfVisible();
@@ -130,16 +133,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       await nextFrame();
       if (jump === jumpRef.current && pendingFlash.current && !visible()) await attempt(1);
     };
-    // Web measures rows only once they draw: settle on the target once more
-    // after the rows around it have measured.
-    const settle = async () => {
-      if (Platform.OS !== 'web' || jump !== jumpRef.current) return;
-      await nextFrame();
-      await nextFrame();
-      if (jump === jumpRef.current) await list.scrollToIndex({ index: head, viewPosition, animated: false });
-    };
     void land()
-      .then(settle)
       .catch(() => undefined)
       .then(() => {
         if (jump !== jumpRef.current) return;

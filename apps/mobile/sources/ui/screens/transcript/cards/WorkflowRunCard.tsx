@@ -12,12 +12,10 @@ import { workflowDisplayName, workflowRunLine, workflowStateLabel, type Workflow
 import { workflowRunHeadline, workflowStarterLine, workflowStepAssignee, workflowStepMeta } from '@/buzz/workflow-run-copy';
 
 /**
- * A live saved-workflow run in a thread (build spec decision 20): one card on
- * one rail. The run is today's `readWorkflowRun` read of the thread's live
- * run, refreshed by the Room's live events; it renders nothing when no run is
- * live.
+ * Read the thread's live run outside the list. Its cell can remount while the
+ * transcript is populated, without reattaching the Room subscription.
  */
-export function WorkflowRunCard({ roomId }: { roomId: string | undefined }) {
+export function useWorkflowRunCardDetail(roomId: string | undefined): WorkflowRunDetailView | undefined {
     const { workflow } = useRoomWorkflowRun(roomId);
     const { data: detail } = useObservedResource<WorkflowRunDetailView>(
         workflow ? `workflow-run:${workflow.roomId}:${workflow.runId}` : undefined,
@@ -26,8 +24,7 @@ export function WorkflowRunCard({ roomId }: { roomId: string | undefined }) {
             subscribe: workflow ? observeRoomResource(workflow.roomId) : undefined,
         },
     );
-    if (!workflow || !detail || detail.run.runId !== workflow.runId) return null;
-    return <WorkflowRunCardView detail={detail} />;
+    return workflow && detail?.run.runId === workflow.runId ? detail : undefined;
 }
 
 type RailStep = { key: string; name: string; who?: string; note?: string; status: WorkflowLineStatus; kind: WorkflowLineKind };

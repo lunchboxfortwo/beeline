@@ -145,6 +145,7 @@ export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, st
 
 export function nextRoomCursor(page: RoomPage, cursor: RoomHistoryCursor | null): RoomHistoryCursor | undefined {
   if (page.kind === 'tail') {
+    if (page.view.historyComplete) return undefined;
     const oldest = page.view.messages[0];
     return oldest ? { createdAt: oldest.createdAt, id: oldest.id } : undefined;
   }
@@ -367,9 +368,9 @@ function persistedKey(scope: string, roomId: string) {
 
 /** The newest page only, capped to the Room read's own size. */
 function persistableRoomView(view: RoomView): RoomView {
-  return view.messages.length > ROOM_VIEW_MESSAGE_LIMIT
-    ? { ...view, messages: view.messages.slice(-ROOM_VIEW_MESSAGE_LIMIT) }
-    : view;
+  if (view.messages.length <= ROOM_VIEW_MESSAGE_LIMIT) return view;
+  const { historyComplete: _complete, ...tail } = view;
+  return { ...tail, messages: view.messages.slice(-ROOM_VIEW_MESSAGE_LIMIT) };
 }
 
 type PersistedRoom = { queryKey: QueryKey; queryHash: string; buster: string; state: { data: RoomPages; dataUpdatedAt: number; errorUpdatedAt: number } };
@@ -393,7 +394,7 @@ function readPersistedValue(raw: string): PersistedRoom {
 }
 
 /** TanStack's per-query persister over the device store. Saves the newest page. */
-export const roomPersister = experimental_createQueryPersister<string>({
+const roomPersister = experimental_createQueryPersister<string>({
   storage: {
     getItem: (key) => storage.getString(key) ?? null,
     setItem: (key, value) => {
@@ -416,7 +417,6 @@ export const roomPersister = experimental_createQueryPersister<string>({
     if (!parts || !view) return JSON.stringify({});
     return JSON.stringify(persistedRoom(parts.scope, parts.roomId, view, persisted.state.dataUpdatedAt));
   },
-  deserialize: (raw) => readPersistedValue(raw) as never,
 });
 
 function loadPersistedRoom(scope: string, roomId: string): PersistedRoom | undefined {

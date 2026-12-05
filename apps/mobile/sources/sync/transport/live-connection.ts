@@ -136,6 +136,7 @@ export class LiveConnection {
   private viewEpoch = 0;
   private disposed = false;
   private foreground = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+  private notificationWakeRoomId?: string;
   private readonly stopAppState: () => void;
   private readonly stopIdentity: () => void;
   private readonly stopNetwork: () => void;
@@ -149,7 +150,16 @@ export class LiveConnection {
         this.foreground = foreground;
         resetConnectionFailure();
       }
-      if (returning) this.refreshConnection();
+      if (returning) {
+        const openedRoom = this.notificationWakeRoomId;
+        this.notificationWakeRoomId = undefined;
+        if (openedRoom) {
+          // The tap already retired the suspended socket. The destination's
+          // opening read and subscription own its coverage on this wake.
+          this.reconnectNow();
+          this.refreshRoom(undefined, openedRoom);
+        } else this.refreshConnection();
+      }
       else if (foreground) this.refreshRoom();
       this.deps.telemetry?.flush();
     });
@@ -165,6 +175,7 @@ export class LiveConnection {
       resetConnectionFailure();
       this.viewEpoch++;
       this.viewing.clear();
+      this.notificationWakeRoomId = undefined;
       this.roomWatermarks.clear();
       this.dropConnection();
       this.refreshRoom();
@@ -333,11 +344,21 @@ export class LiveConnection {
       // OPEN may describe TCP from before suspension. Replace it before the
       // first write, just as foreground resume does. Overlapping actions share
       // that replacement, including a handshake already opening on a cold wake.
-      if (first && !this.foreground && isOpen(this.socket)) this.dropConnection();
+      if (first && !this.foreground && !this.notificationWakeRoomId && isOpen(this.socket)) this.dropConnection();
       return await answer();
     } finally {
       this.notificationActions--;
     }
+  }
+
+  /** A notification body tap can arrive before its Activity reaches foreground. */
+  prepareNotificationRoomOpen(roomId: string): void {
+    if (this.foreground) return;
+    const alreadyWaking = this.notificationWakeRoomId !== undefined;
+    this.notificationWakeRoomId = roomId;
+    if (alreadyWaking) return;
+    if (isOpen(this.socket)) this.dropConnection();
+    this.reconnectNow();
   }
 
   private reconnectAfterFailure(generation: number): Promise<void> {

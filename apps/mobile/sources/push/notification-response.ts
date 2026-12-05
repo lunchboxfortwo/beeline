@@ -79,12 +79,29 @@ export function getTappedNotificationTarget(response: TappedNotificationResponse
  * Use the same decoded payload for deduplication, prefetch and navigation.
  * Expo's request identifier may be a reused Android notification slot.
  */
-export function getNotificationResponseId(response: TappedNotificationResponse): string | undefined {
-  const target = getTappedNotificationTarget(response);
+export function getNotificationResponseId(
+  response: TappedNotificationResponse,
+  target = getTappedNotificationTarget(response),
+): string | undefined {
   if (target?.deliveryId) return target.deliveryId;
   const identifier = response.notification?.request?.identifier;
   if (identifier && target?.messageId) return JSON.stringify([identifier, target.messageId]);
   return identifier || target?.messageId;
+}
+
+function prefetchNotificationRoom(
+  prefetch: NotificationResponseRouting['prefetchRoom'],
+  responseId: string,
+  target: BuzzNotificationTarget,
+  log?: (message: string) => void,
+): void {
+  if (target.target !== 'workspace' && target.workspaceId) {
+    try {
+      prefetch?.(responseId, target.channelId, target.messageId ?? target.eventId);
+    } catch (error) {
+      log?.(`Could not prefetch pushed Room: ${String(error)}`);
+    }
+  }
 }
 
 /** Persist routed Expo response ids so a later process cannot replay the same leftover extras. */
@@ -179,43 +196,20 @@ export type NotificationResponseRouting = {
   /** expo-notifications' identifier for a tap on the notification body. */
   defaultActionIdentifier: string;
   /** Route only after the root navigator has rendered; prefetch may run sooner. */
-  waitForRootReady?: () => Promise<void>;
+  waitForRootReady?: () => Promise<void> | undefined;
   /** Claims the destination for this push: the app root's pending landing replace must not run. */
   suppressPendingInitialLanding: () => void;
   /** Clears the retained native "last response" once it has been routed. */
   clearLastResponse: () => Promise<void>;
   resolveTarget: (target: BuzzNotificationTarget) => Promise<BuzzNotificationTarget>;
+  /** Begin the foreground socket wake before the destination's opening read. */
+  prepareRoomOpen?: (roomId: string) => void;
   /** Optional read started before landing; it never gates navigation. */
   prefetchRoom?: (responseId: string, roomId: string, messageId?: string) => void;
-  /** Same durable ids the entry adapter consults; a leftover replay is not a new tap. */
-  consumedResponses?: ConsumedNotificationResponseStore;
+  /** Record the response after navigation. The entry adapter checks previous deliveries. */
+  consumedResponses?: Pick<ConsumedNotificationResponseStore, 'add'>;
   log?: (message: string) => void;
 };
-
-function prefetchNotificationRoom(
-  target: BuzzNotificationTarget,
-  responseId: string | undefined,
-  prefetch: NotificationResponseRouting['prefetchRoom'],
-  log?: (message: string) => void,
-): void {
-  if (!responseId || !prefetch || target.target === 'workspace' || !target.workspaceId) return;
-  try {
-    const messageId = target.messageId ?? target.eventId;
-    if (messageId) prefetch(responseId, target.channelId, messageId);
-    else prefetch(responseId, target.channelId);
-  } catch (error) {
-    log?.(`Could not prefetch pushed Room: ${String(error)}`);
-  }
-}
-
-function stringifyNotificationPayload(value: unknown): string {
-  try {
-    const serialized = JSON.stringify(value, null, 2);
-    return serialized ?? String(value);
-  } catch (error) {
-    return `[unserializable notification payload: ${error instanceof Error ? error.message : 'Unknown error'}]`;
-  }
-}
 
 /**
  * Route one notification response. Returns the target it opened, or null when
@@ -231,8 +225,6 @@ export async function routeBuzzNotificationResponse(
     return null;
   }
 
-  log('[PUSH ROUTING] Full notification response:\n' + stringifyNotificationPayload(response));
-
   // Inline actions belong to the action runtime. They must neither claim the
   // body's message id nor clear the native response it may still be reading.
   if (response.actionIdentifier !== routing.defaultActionIdentifier) {
@@ -240,38 +232,35 @@ export async function routeBuzzNotificationResponse(
     return null;
   }
 
-  const responseId = getNotificationResponseId(response);
+  const buzzTarget = getTappedNotificationTarget(response);
+  const responseId = getNotificationResponseId(response, buzzTarget);
   if (responseId) {
     if (routing.handled.has(responseId)) {
       log(`[PUSH ROUTING] Duplicate notification response ignored: ${responseId}`);
       return null;
     }
     routing.handled.add(responseId);
-    if (routing.consumedResponses && (await routing.consumedResponses.has(responseId))) {
-      log(`[PUSH ROUTING] Skipping leftover notification response: ${responseId}`);
-      try {
-        await routing.clearLastResponse();
-      } catch (error) {
-        log(`Failed to clear last notification response: ${String(error)}`);
-      }
-      return null;
-    }
   }
 
   try {
-    log(
-      '[PUSH ROUTING] notification.request.content.data:\n' +
-        stringifyNotificationPayload(response.notification?.request?.content?.data),
-    );
-
-    const buzzTarget = getTappedNotificationTarget(response);
     if (buzzTarget) {
       // Claim the destination before any startup wait. The deck's local
       // restoration must not send an onboarding/invite replace over this tap.
       routing.suppressPendingInitialLanding();
-      prefetchNotificationRoom(buzzTarget, responseId, routing.prefetchRoom, log);
-      await routing.waitForRootReady?.();
-      navigateToBuzzTargetFromNotification(routing.navigator, buzzTarget, responseId!);
+      if (buzzTarget.target !== 'workspace') {
+        try {
+          routing.prepareRoomOpen?.(buzzTarget.channelId);
+        } catch (error) {
+          log(`Could not prepare pushed Room connection: ${String(error)}`);
+        }
+      }
+      const readiness = routing.waitForRootReady?.();
+      if (!readiness) navigateToBuzzTargetFromNotification(routing.navigator, buzzTarget, responseId!);
+      if (responseId) prefetchNotificationRoom(routing.prefetchRoom, responseId, buzzTarget, log);
+      if (readiness) {
+        await readiness;
+        navigateToBuzzTargetFromNotification(routing.navigator, buzzTarget, responseId!);
+      }
       // The payload names the destination. Workspace persistence and legacy
       // Workspace discovery must not keep the reader on the Room list.
       void routing.resolveTarget(buzzTarget).catch((error) =>
@@ -300,10 +289,8 @@ export async function routeBuzzNotificationResponse(
  */
 export async function initialNotificationPath(
   path: string,
-  entries: Pick<NotificationResponseEntries, 'getLastResponse' | 'consumedResponses'> & {
-    defaultActionIdentifier: string;
-    prefetchRoom?: NotificationResponseRouting['prefetchRoom'];
-  },
+  entries: Pick<NotificationResponseEntries, 'getLastResponse' | 'consumedResponses'> &
+    Pick<NotificationResponseRouting, 'defaultActionIdentifier' | 'prefetchRoom'>,
 ): Promise<string> {
   if (path !== '' && path !== '/') {
     try {
@@ -318,9 +305,9 @@ export async function initialNotificationPath(
     const response = await entries.getLastResponse();
     if (!response || response.actionIdentifier !== entries.defaultActionIdentifier) return path;
     const target = getTappedNotificationTarget(response);
-    const id = getNotificationResponseId(response);
+    const id = getNotificationResponseId(response, target);
     if (!target || !id || await entries.consumedResponses?.has(id)) return path;
-    prefetchNotificationRoom(target, id, entries.prefetchRoom);
+    prefetchNotificationRoom(entries.prefetchRoom, id, target);
     const route = notificationStackRoutes(target, id).at(-1)!;
     const { channelId, ...params } = route.params;
     const destination = route.name === 'beeline/channels'

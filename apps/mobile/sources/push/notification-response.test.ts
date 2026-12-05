@@ -55,6 +55,26 @@ it('prefetches an iOS cold tap from the APNs trigger before the root mounts', as
   } } };
   prefetchLastPushedRoom({ has: async () => false });
   await vi.waitFor(() => expect(early.prefetch).toHaveBeenCalledExactlyOnceWith('delivery-' + messageId, 'room', messageId));
+  });
+
+it.each(['index', 'beeline/channels'])('opens on the mounted %s deck when its Workspace matches and leaves an already opened destination in place', (name) => {
+  const deck = { key: 'held-deck', name };
+  const destination = { name: 'beeline/chat/[channelId]' as const, params: { channelId: 'room' } };
+  const routes = [{ name: 'beeline/channels' as const, params: { communityId: 'workspace' } }, destination];
+  const dispatch = vi.fn();
+  const state = { key: 'stack', index: 0, routeNames: options.routeNames, routes: [deck] };
+  const navigator = createNotificationNavigator({ getRootState: () => state, dispatch }, () => 'workspace');
+  navigator.openStack(routes);
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'PUSH', target: 'stack', payload: destination });
+
+  dispatch.mockClear();
+  state.routes.push({ ...destination, key: 'held-chat' });
+  state.index = 1;
+  navigator.openStack(routes);
+  expect(dispatch).not.toHaveBeenCalled();
+
+  navigator.openStack([{ ...routes[0]!, name: 'beeline/channels', params: { communityId: 'other-workspace' } }, destination]);
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET' }));
 });
 
 for (const [wrapper, wrap] of Object.entries(wrappers)) {
