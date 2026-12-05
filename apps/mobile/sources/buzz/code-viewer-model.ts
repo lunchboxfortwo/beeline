@@ -1,6 +1,5 @@
 import { fenceByteLength } from './code-fence';
 import { stripRecognizedDisplayPrefix } from './tool-display-paths';
-import { humanizeFieldKey } from './tool-output-parsers';
 
 /** Match CodeHighlighter's upper bound so large files/diffs stay fast on mobile. */
 export const MAX_HIGHLIGHTED_CODE_CHARS = 20_000;
@@ -67,12 +66,6 @@ export type SheetDiffFile = {
   lines: SheetDiffLine[];
 };
 
-export type CodeArgumentRow = {
-  key: string;
-  value: string;
-  stacked?: boolean;
-};
-
 const EXTENSION_LANGUAGE_MAP: Readonly<Record<string, { language: string | null; extLabel: string }>> = {
   ts: { language: 'typescript', extLabel: 'ts' },
   mts: { language: 'typescript', extLabel: 'ts' },
@@ -123,7 +116,8 @@ const NUMBERED_LINE = /^ *([1-9]\d{0,6})(?:→|\t|: ?)(.*)$/;
 const TIMESTAMP_PREFIX = /^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s|$)/;
 const READ_TITLE_PATTERN =
   /^(?:Read|Viewed|View|Opened|Open|Inspect(?:ed)?)\s+([^\s]+?)(?::(\d+)(?:[-–](\d+))?)?$/i;
-const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
+export const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
+export const DIFF_OMISSION_LINE = /^\[… omitted …\]$/m;
 
 export function inferCodeLanguage(pathOrFilename: string | undefined): {
   language: string | null;
@@ -314,10 +308,17 @@ function parseTitleFileHint(title: string): {
   };
 }
 
+export type ToolFileOperation = 'read' | 'change' | 'other';
+
+export function isExplicitFileRead(title: string, toolKind?: string): boolean {
+  return /^(?:read|open|inspected)$/i.test(toolKind ?? '') ||
+    /^read(?:_?file)?$/i.test(title.trim()) || parseTitleFileHint(title).isReadTitle;
+}
+
 export function parseCodeReadBlock(params: {
   title: string;
   command?: string | null;
-  fileChange?: boolean;
+  fileOperation?: ToolFileOperation;
   inputObj?: Record<string, unknown>;
   files?: readonly {
     path: string;
@@ -330,7 +331,7 @@ export function parseCodeReadBlock(params: {
   truncated?: boolean;
 }): SheetCodeBlock | undefined {
   if (params.command?.trim()) return undefined;
-  if (params.fileChange) return undefined;
+  if (params.fileOperation === 'change') return undefined;
   if (!params.cleanedSource.trim()) return undefined;
 
   const titleHint = parseTitleFileHint(params.title);
@@ -395,11 +396,7 @@ export function parseCodeReadBlock(params: {
   const sourceLines = numberedSources ?? rawLineEntries;
   const copyText = sourceLines.map((l) => l.raw).join('\n');
   const byteSize = fenceByteLength(copyText);
-  const reportedCount =
-    rangeStart && rangeEnd && rangeEnd >= rangeStart && rangeEnd - rangeStart + 1 >= sourceLines.length
-      ? rangeEnd - rangeStart + 1
-      : sourceLines.length;
-  const inscription = `${extLabel} · ${reportedCount} ${reportedCount === 1 ? 'line' : 'lines'} · ${formatCodeByteSize(byteSize)}`;
+  const inscription = `${extLabel} · ${sourceLines.length} ${sourceLines.length === 1 ? 'line' : 'lines'} · ${formatCodeByteSize(byteSize)}`;
 
   return {
     kind: 'code',
@@ -530,7 +527,7 @@ export function parseUnifiedDiffFile(params: {
   let addedCount = 0;
   let removedCount = 0;
   let hunkCount = 0;
-  let truncated = Boolean(params.truncated || params.diff.includes('[… omitted …]'));
+  let truncated = Boolean(params.truncated || DIFF_OMISSION_LINE.test(params.diff));
 
   const entries: SheetDiffLine[] = [];
 
@@ -538,8 +535,9 @@ export function parseUnifiedDiffFile(params: {
     if (
       line.startsWith('diff --git ') ||
       line.startsWith('index ') ||
-      line.startsWith('--- ') ||
-      line.startsWith('+++ ') ||
+      (hunkCount === 0 && (line.startsWith('--- ') || line.startsWith('+++ '))) ||
+      /^\*\*\* (?:Begin Patch|End Patch|End of File|(?:Add|Delete|Update) File:|Move to:)/.test(line) ||
+      /^(?:new file mode|deleted file mode|old mode|new mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to) /.test(line) ||
       line === '\\ No newline at end of file'
     ) {
       continue;
@@ -562,7 +560,13 @@ export function parseUnifiedDiffFile(params: {
       continue;
     }
 
-    if (line.trim() === '[… omitted …]') {
+    if (line.startsWith('@@')) {
+      hunkCount += 1;
+      entries.push({ kind: 'hunk', text: line, hunkRange: line });
+      continue;
+    }
+
+    if (DIFF_OMISSION_LINE.test(line)) {
       truncated = true;
       entries.push({ kind: 'hunk', text: line, hunkRange: '[… omitted …]' });
       continue;
@@ -681,29 +685,6 @@ export function diffActionVerb(status: string | undefined): string {
   if (s === 'd' || s === 'deleted' || s === 'removed') return 'Deleted';
   if (s === 'r' || s === 'renamed') return 'Renamed';
   return 'Edited';
-}
-
-export function buildCodeArgumentsRows(inputObj?: Record<string, unknown>): CodeArgumentRow[] {
-  const rows: CodeArgumentRow[] = [];
-  const skipKeys = new Set([
-    'Path', 'path', 'file_path', 'filePath', 'file', 'target_file', 'TargetFile',
-    'StartLine', 'startLine', 'start_line', 'EndLine', 'endLine', 'end_line',
-    'offset', 'limit',
-  ]);
-  if (inputObj) {
-    for (const [key, val] of Object.entries(inputObj)) {
-      if (skipKeys.has(key) || val === undefined || val === null || val === '') continue;
-      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-        const text = stripRecognizedDisplayPrefix(String(val));
-        rows.push({
-          key: humanizeFieldKey(key),
-          value: text,
-          stacked: text.length > 28,
-        });
-      }
-    }
-  }
-  return rows;
 }
 
 export type StyledCodeSpan<TMeta> = {

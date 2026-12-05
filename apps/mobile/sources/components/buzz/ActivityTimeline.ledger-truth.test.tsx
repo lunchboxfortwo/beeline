@@ -392,7 +392,7 @@ describe('Reproduction tool-ledger-32233', () => {
     if (receiptInOutput) {
       expect(renderer.root.findByProps({ testID: 'activity-inspector-title' }).props.children).toBe('Sent message to @crayon');
     }
-    const status = receipt ?? (queued ? 'Sent' : undefined);
+    const status = receipt ?? (queued ? 'Queued' : undefined);
     expect(card.findAllByType('Text').map((node: any) => node.props.children))
       .toContain(status ? `Ruby to Crayon · ${status}` : 'Ruby to Crayon');
     expect(renderedText(renderer)).not.toContain(threadUuid);

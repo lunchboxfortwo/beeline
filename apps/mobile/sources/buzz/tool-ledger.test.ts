@@ -198,10 +198,10 @@ describe('toolLedgerLines', () => {
     expect(line!.detail).toBeUndefined();
   });
 
-  it('the live turn’s last step reads as running; everything else settles', () => {
+  it('the live turn’s last tool with no result reads as running', () => {
     const steps = [
       step({ id: 'a', toolKind: 'read', title: 'Read' }),
-      step({ id: 'b', toolKind: 'execute', command: 'npm test', status: 'exit 0' }),
+      step({ id: 'b', toolKind: 'execute', command: 'npm test' }),
     ];
     const [first, last] = toolLedgerLines(steps, true);
     expect(first!.outcome).toBe('success');

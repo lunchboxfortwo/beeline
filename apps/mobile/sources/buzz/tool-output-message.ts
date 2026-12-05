@@ -10,11 +10,14 @@ export function extractSavedMessageReceipt(sources: readonly string[], lookup?: 
   return undefined;
 }
 
-export function hasSavedMessageDelivery(sources: readonly string[]): boolean {
-  return sources.some(source => {
+export function savedMessageDelivery(sources: readonly string[]): 'Sent' | 'Queued' | undefined {
+  for (const source of sources) {
     const result = unwrapMcpOutputObject(source);
-    return result?.queued === true || result?.stored === true || result?.delivered === true;
-  });
+    if (result?.delivered === true || result?.published === true) return 'Sent';
+    if (result?.queued === true) return 'Queued';
+    if (result?.stored === true) return 'Sent';
+  }
+  return undefined;
 }
 
 export function formatSentMessage(

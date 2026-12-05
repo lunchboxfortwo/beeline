@@ -27,9 +27,7 @@ import { MonoMarkdown } from './MonoMarkdown';
 import { StreamingProse } from './StreamingProse';
 import { LedgerDisclosure, LedgerLogGroup } from './LedgerDisclosure';
 import { TranscriptNavigationRow } from './IndexRow';
-import { displayFilePath } from '@/buzz/tool-display-paths';
-import { formatProseLinkLabel, parseInputObject } from '@/buzz/tool-output-parsers';
-import { formatSentMessage } from '@/buzz/tool-output-message';
+import { inspectorStepTitle } from '@/buzz/tool-inspector-title';
 
 type ActivityTimelineProps = {
   active?: boolean;
@@ -259,26 +257,6 @@ function InspectorGroupRow({ verb, detail, machine, divider, onPress, testID }: 
   </TranscriptNavigationRow>;
 }
 
-function inspectorStepTitle(line: ToolLedgerLine, lookup?: ToolIdentityLookup): string {
-  const { files } = line;
-  const path = files?.[0]?.path;
-  if (path && (line.verb === 'read' || line.fileChange)) {
-    const filename = path.split(/[\\/]/).at(-1) || displayFilePath(path);
-    const extra = (files?.length ?? 1) - 1;
-    return filename + (extra ? ` (+${extra})` : '');
-  }
-  const label = (!line.outputHidden ? line.sheet?.grantedCommand : undefined) ?? line.sheet?.title ?? line.command ?? line.label;
-  if (line.receipt && label.toLowerCase().includes(line.receipt.toLowerCase())) {
-    const message = !line.outputHidden ? formatSentMessage(parseInputObject(line.input), label, lookup) : undefined;
-    return message?.title ?? line.receipt;
-  }
-  if (line.plan) return line.label.replace(/^plan\b/, 'Plan');
-  if (line.verb === 'fetched') {
-    return label.replace(/^Fetched\s+/i, '').replace(/https?:\/\/\S+/i, url => formatProseLinkLabel(url));
-  }
-  return label;
-}
-
 function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdentityLookup }) {
   const onClose = React.useContext(CloseActivityInspector);
   const [saved, setSaved] = React.useState<ToolLedgerLine | null>(null);
@@ -321,8 +299,10 @@ function StepOutput({ step, lookup }: { step: ToolLedgerLine; lookup?: ToolIdent
             title: full.sheet.title,
             grantedCommand: full.sheet.grantedCommand ?? next.sheet?.grantedCommand,
           } : next.sheet,
+          fileOperation: full.fileOperation ?? next.fileOperation,
           verb: full.verb ?? next.verb,
           subjectMono: full.subjectMono ?? next.subjectMono,
+          outcome: full.outcome,
           stat: full.stat ?? next.stat,
           searchScope: full.searchScope ?? next.searchScope,
           summary: full.summary ?? next.summary,
@@ -370,7 +350,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
   const [remoteIndex, setRemoteIndex] = useTranscriptRowState(0);
   const [cursor, setCursor] = useTranscriptRowState<string | undefined>(undefined);
   const [loading, setLoading] = useTranscriptRowState(false);
-  const [loadError, setLoadError] = useTranscriptRowState<string | null>(null);
+  const [loadError, setLoadError] = useTranscriptRowState<string | undefined>(undefined);
   const pending = useMemo(() => ({ current: false }), [run.id]);
   const remote = useMemo(() => run.lines.flatMap(line => line.toolGroup ? [line.toolGroup] : []), [run.lines]);
   const hasRemote = remoteIndex < remote.length;
@@ -378,13 +358,16 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
     () => (remote.length ? [...run.lines.filter((line) => !line.toolGroup), ...loaded] : run.lines),
     [loaded, remote.length, run.lines],
   );
-  const remoteUnloaded = remote.length > 0 && loaded.length === 0;
+  const remoteUnloaded = hasRemote && loaded.length === 0;
+  const remaining = Math.max(0,
+    remote.reduce((count, group) => count + group.count, 0) -
+    loaded.filter((line) => line.kind === 'tool' || line.startupWarning).length,
+  );
   const load = React.useCallback(() => {
     const group = remote[remoteIndex];
     if (!group || pending.current) return;
     pending.current = true;
     setLoading(true);
-    setLoadError(null);
     const request = monolithPhoneOperation('readRoomTools', {
       roomId: group.roomId,
       anchor: group.anchor,
@@ -394,10 +377,11 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       .then((page) => {
         const fetched = toolPageLines(page, lookup);
         setLoaded((previous) => [...previous, ...fetched]);
+        setLoadError(undefined);
         setCursor(page.next);
         if (!page.next) setRemoteIndex((index) => index + 1);
       })
-      .catch(cause => setLoadError(appReadErrorCopy(cause) || null))
+      .catch((cause) => setLoadError(appReadErrorCopy(cause)))
       .finally(() => {
         pending.current = false;
         setLoading(false);
@@ -462,12 +446,10 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       i = end;
     }
     for (const agent of agents.values()) agent.item.label = toolGroupSummary(agent.lines);
-    const remaining = Math.max(0, remote.reduce((count, group) => count + group.count, 0)
-      - loaded.filter(line => line.kind !== 'note').length);
     const footer = hasRemote ? <XStack minHeight={HEIGHT.control} alignItems="center" gap="2"
       borderTopWidth={items.length > 0 ? 1 : 0} borderColor="stroke">
-      {loading || loadError !== null ? <>
-        <T v="meta" color="secondary" flex={1}>{loading ? 'Loading…' : loadError || `${remaining} more`}</T>
+      {loading || loadError !== undefined ? <>
+        <T v="meta" color="secondary" flex={1}>{loadError !== undefined ? loadError || `${remaining} more` : 'Loading…'}</T>
         {!loading ? <Btn kind="quiet" label="Retry loading steps" onPress={load} testID={`tool-run-more-${run.id}`}>
           <T v="meta" color="needsYou">Retry</T>
         </Btn> : null}
@@ -477,7 +459,7 @@ function ToolRunGroupRow({ run, lookup, activeLine }: {
       </LedgerDisclosure>}
     </XStack> : null;
     return { title: summary, items, footer };
-  }, [lines, lookup, hasRemote, loading, loadError, run.id, remote, loaded, load, summary]);
+  }, [lines, lookup, hasRemote, loading, loadError, run.id, remaining, load, summary]);
   const inspectorRevision = React.useCallback((path: readonly string[]) => {
     const step = lines.find(line => line.id === path.at(-1));
     if (step && path.length === 1) return { step, lookup };
@@ -550,9 +532,10 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     () => buildTurnActivity(items, { settled: !active, lookup }),
     [items, active, lookup],
   );
+  const inferRunning = active && !activeTool;
   const savedLines = useMemo(
-    () => toolLedgerLines(turn.steps, active, lookup),
-    [turn, active, lookup],
+    () => toolLedgerLines(turn.steps, inferRunning, lookup),
+    [turn, inferRunning, lookup],
   );
   const liveLine = useMemo(() => activeTool ? liveToolLedgerLine(activeTool) : undefined, [activeTool]);
   const pendingLine = savedLines.some((line) => line.id === liveLine?.id) ? undefined : liveLine;

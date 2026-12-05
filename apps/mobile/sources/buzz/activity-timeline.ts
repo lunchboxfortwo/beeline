@@ -9,6 +9,7 @@ import {
 } from './tool-call-classify';
 import type { ToolIdentityLookup } from './tool-identity-lookup';
 import { cleanToolOutputText } from './tool-output-format';
+import { grantedCommandFailureReason, isFailure, toolOutcome, withGrantedCommandVerdict } from './tool-step-state';
 
 /**
  * How a single tool call reaches the reader.
@@ -157,44 +158,6 @@ function searchTerms(value: string): string | undefined {
   return named ? clamp(redactPaths(named).replace(/\s+\S+\.[\w-]+$/i, ''), 44) : undefined;
 }
 
-function outputIndicatesError(raw: string | undefined): boolean {
-  if (!raw?.trim()) return false;
-  const cleaned = cleanToolOutputText(raw).trim();
-  if (!cleaned.startsWith('{')) return false;
-  try {
-    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return false;
-    if (parsed.isError === true || parsed.is_error === true) return true;
-    const nested = parsed.output;
-    if (
-      nested &&
-      typeof nested === 'object' &&
-      !Array.isArray(nested) &&
-      typeof (nested as Record<string, unknown>).Error === 'string' &&
-      String((nested as Record<string, unknown>).Error).trim().length > 0
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function isFailure(item: AgentActivityItem): boolean {
-  if (item.signal) return true;
-  if (typeof item.exitCode === 'number' && item.exitCode !== 0) return true;
-  const status = item.status ?? '';
-  if (/\b(?:failed|error|unavailable|denied|rejected|timed[_ -]?out|cancell?ed|signall?ed)\b/i.test(status)) {
-    return true;
-  }
-  if (outputIndicatesError(item.output)) return true;
-  // A settled status is the event's authority. Successful output frequently
-  // contains phrases such as "0 errors" and must not be reclassified by copy.
-  if (/\b(?:completed|complete|success|succeeded|passed|done)\b/i.test(status)) return false;
-  return /\b(?:failed|error|unavailable|not available|cannot|can't)\b/i.test(item.text ?? '');
-}
-
 /** True when a failed row is non-fatal harness boot/startup telemetry rather than a tool failure. */
 export function isHarnessStartupWarning(item: AgentActivityItem): boolean {
   if (!isFailure(item)) return false;
@@ -217,6 +180,8 @@ export function isHarnessStartupWarning(item: AgentActivityItem): boolean {
  * readable clause each and falls back to the first error-looking line.
  */
 export function failureReason(item: AgentActivityItem): string | undefined {
+  const grantFailure = grantedCommandFailureReason(item);
+  if (grantFailure) return grantFailure;
   const raw = item.output ?? item.text;
   const statusCode =
     typeof item.exitCode === 'number' && item.exitCode !== 0
@@ -287,14 +252,6 @@ export function failureReason(item: AgentActivityItem): string | undefined {
   if (!detail) return code !== undefined ? `exit ${code}` : undefined;
   const clean = oneLine(detail).replace(/^(?:npm|pnpm)\s+(?:ERR!|error)\s*/i, '');
   return clamp(code !== undefined ? `exit ${code}: ${clean}` : clean, 110);
-}
-
-function activityOutcome(item: AgentActivityItem): TurnActivityAction['outcome'] {
-  if (isFailure(item)) return 'failure';
-  if (/(?:in[_ -]?progress|running|pending|started|working)/i.test(item.status ?? '')) {
-    return 'running';
-  }
-  return 'success';
 }
 
 function commandLabel(command: string): string | undefined {
@@ -678,7 +635,7 @@ export function buildTurnActivity(
     tools.set(id, mergeToolActivity(tools.get(id), item));
   }
 
-  const toolEntries = [...tools.entries()];
+  const toolEntries = [...tools.entries()].map(([id, tool]) => [id, withGrantedCommandVerdict(tool)] as const);
   const toolSteps = new Map<string, TurnActivityAction>();
   const actions: TurnActivityAction[] = [];
   const observations: TurnActivityAction[] = [];
@@ -720,7 +677,7 @@ export function buildTurnActivity(
       weight,
       title,
       label: ledgerStepLabel(tool, options?.lookup),
-      outcome: activityOutcome(tool),
+      outcome: toolOutcome(tool, weight === 'failure'),
       ...(reason ? { reason } : {}),
       ...(tool.toolKind ? { toolKind: tool.toolKind } : {}),
       ...(tool.status ? { status: tool.status } : {}),
