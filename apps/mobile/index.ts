@@ -5,7 +5,7 @@ import 'react-native-get-random-values';
 import './sources/navigation/launch-fonts-bootstrap';
 import './sources/polyfills/arrayFindLast';
 import './sources/polyfills/usePressability';
-import './sources/push/notification-action-bootstrap';
+import './sources/push/notification-action-runtime';
 import './sources/buzz/sentry-entry';
 
 import './sources/polyfills/screenOrientation';

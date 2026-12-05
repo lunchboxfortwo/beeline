@@ -1,3 +1,7 @@
+import { PhoneSocketError } from './phone-socket-error';
+
+export const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readyState: 1 } => socket?.readyState === 1;
+
 export type SocketReceipt = (receivedAt: number, firstByteAt?: number) => void;
 
 /** An instrumented native socket may attach its own performance-clock timestamp.
@@ -44,4 +48,29 @@ export function parseLiveFrame(event: MessageEvent): unknown {
   } catch {
     return undefined;
   }
+}
+
+export function settlePhoneRequest(
+  pending: PendingRequest,
+  reply: Record<string, unknown>,
+  recordCoverage: (roomId: string, watermark: string) => void,
+  clearCoverage: (roomId: string) => void,
+  invalidateAuthorization: () => void,
+): void {
+  if (reply.ok === true) {
+    if (!pending.opening && pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
+      const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
+      if (typeof watermark === 'string' && watermark && watermark.length <= 512) recordCoverage(pending.roomId, watermark);
+    }
+    pending.resolve(reply.result);
+    return;
+  }
+  const error = reply.error as { code: string; message: string; retryable: boolean };
+  if (error.code === 'unauthorized') invalidateAuthorization();
+  const socketError = new PhoneSocketError(error.code, error.message, error.retryable);
+  if (pending.operation === 'readRoom' && pending.roomId &&
+      (socketError.status === 401 || socketError.status === 403 || socketError.status === 404)) {
+    clearCoverage(pending.roomId);
+  }
+  pending.reject(socketError);
 }

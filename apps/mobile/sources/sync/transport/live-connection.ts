@@ -1,4 +1,4 @@
-import { parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { isOpen, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -90,7 +90,6 @@ const roomIdsFromFilters = (filters: SurfaceFilters) =>
       ])
       .filter(Boolean),
   );
-const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readyState: 1 } => socket?.readyState === 1;
 /** Pause between socket admissions while the outage banner shows in the foreground. */
 const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
@@ -575,7 +574,11 @@ export class LiveConnection {
             const pending = this.requests.get(reply.id);
             if (pending && pending.socket === socket) {
               pending.onReceived?.(receivedAt, wireFirstByte(event, receivedAt));
-              this.settle(pending, reply, token);
+              settlePhoneRequest(pending, reply,
+                (roomId, watermark) => this.recordWatermark(roomId, watermark),
+                (roomId) => this.clearWatermark(roomId),
+                () => this.deps.invalidateAuthorization?.(token),
+              );
             }
             return;
           }
@@ -604,30 +607,6 @@ export class LiveConnection {
         reject(error);
       });
     return promise;
-  }
-
-  private settle(pending: PendingRequest, reply: Record<string, unknown>, token: string): void {
-    if (reply.ok === true) {
-      if (!pending.opening && pending.operation === 'readRoom' && pending.roomId && reply.result && typeof reply.result === 'object') {
-        const watermark = (reply.result as { coverageWatermark?: unknown }).coverageWatermark;
-        if (typeof watermark === 'string' && watermark && watermark.length <= 512) {
-          this.recordWatermark(pending.roomId, watermark);
-        }
-      }
-      pending.resolve(reply.result);
-    } else {
-      const error = reply.error as { code: string; message: string; retryable: boolean };
-      if (error.code === 'unauthorized') this.deps.invalidateAuthorization?.(token);
-      const socketError = new PhoneSocketError(error.code, error.message, error.retryable);
-      if (
-        pending.operation === 'readRoom' &&
-        pending.roomId &&
-        (socketError.status === 401 || socketError.status === 403 || socketError.status === 404)
-      ) {
-        this.clearWatermark(pending.roomId);
-      }
-      pending.reject(socketError);
-    }
   }
 
   private endLaunch(): void {

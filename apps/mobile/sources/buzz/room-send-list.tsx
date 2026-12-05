@@ -115,8 +115,11 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
     autoscrollToBottomThreshold: followThreshold,
     animateAutoScrollToBottom: false,
   }), [followThreshold]);
-  // A jump opens on the target's head, so its caption and byline show too.
-  const initialIndex = initialRowId ? transcriptListIndex(rowIds.indexOf(store.key(initialRowId))) : -1;
+  // A jump into history opens on the target's head. A jump to the newest
+  // message shares the list's normal tail placement and visibility check.
+  const targetIndex = initialRowId ? rowIds.indexOf(store.key(initialRowId)) : -1;
+  const initialIndex = targetIndex >= 0 && targetIndex < rowIds.length - 1
+    ? transcriptListIndex(targetIndex) : undefined;
   // FlashList caps the first batch to the viewport. Let it measure that
   // viewport together on Android for both tail opens and anchored opens.
   const overrideProps = Platform.OS === 'android' && !isEmpty
@@ -139,7 +142,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
       return row ? transcriptItemType(row) : 'prose';
     }}
     renderItem={render}
-    initialScrollIndex={initialIndex >= 0 ? initialIndex : undefined}
+    initialScrollIndex={initialIndex}
     overrideProps={overrideProps}
     maintainVisibleContentPosition={maintainVisibleContentPosition}
     onLoad={isEmpty ? undefined : props.onLoad}

@@ -119,11 +119,8 @@ function loadTaskManager(): typeof import('expo-task-manager') | null {
   }
 }
 
-let installed = false;
-
-export function installNotificationActions(): void {
-  if (installed || (Platform.OS !== 'android' && Platform.OS !== 'ios')) return;
-  installed = true;
+function installNotificationActions(): void {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
 
   if (Platform.OS === 'android') {
     // Without the task an action tapped while the app is closed would wait for
@@ -164,3 +161,5 @@ export function installNotificationActions(): void {
     })
     .catch(() => undefined);
 }
+
+installNotificationActions();

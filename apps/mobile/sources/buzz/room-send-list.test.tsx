@@ -159,6 +159,13 @@ it('opens a message jump on its row', () => {
   expect(renderer!.root.findByType('flash-list' as never).props.overrideProps.initialDrawBatchSize).toBe(6);
 });
 
+it('uses the normal tail placement when the opening target is the latest message', () => {
+  const store = createRoomTranscriptStore();
+  store.projectTranscriptRows([message('a'), message('b')]);
+  act(() => { renderer = create(<RoomSendList store={store} initialRowId="b" followThreshold={0} renderItem={() => null} />); });
+  expect(flashMock.mounts.at(-1)).toMatchObject({ dataLength: 4, initialScrollIndex: undefined });
+});
+
 it('starts a cold room on its first page when it arrives', () => {
   const store = createRoomTranscriptStore();
   act(() => { renderer = create(<RoomSendList store={store} followThreshold={0} renderItem={() => null} />); });

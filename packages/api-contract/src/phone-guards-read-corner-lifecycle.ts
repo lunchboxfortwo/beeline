@@ -11,6 +11,10 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 function readCornerLifecycle(value: unknown): CornerLifecycleView | null {
   const item = record(value);
   if (!item) return null;
@@ -128,7 +132,7 @@ function readRepository(value: unknown): RoomRepositoryView | null {
     ),
     ...field(
       'allowAutoMerge',
-      typeof item.allowAutoMerge === 'boolean' ? item.allowAutoMerge : undefined,
+      optionalBoolean(item.allowAutoMerge),
     ),
   };
 }
@@ -203,7 +207,7 @@ export function readAgentYolo(value: unknown): AgentYoloView | null {
   return {
     enabled: item.enabled,
     canChange: item.canChange,
-    ...field('forcedOff', typeof item.forcedOff === 'boolean' ? item.forcedOff : undefined),
+    ...field('forcedOff', optionalBoolean(item.forcedOff)),
     ...field('setBy', setBy && typeof setBy.name === 'string' ? { name: setBy.name } : undefined),
     ...field('setAt', integer(item.setAt) ? item.setAt : undefined),
   };
@@ -315,7 +319,7 @@ export function readRoomView(value: unknown): RoomView | null {
     ...field('chatLinks', readRoomChatLinks(item.chatLinks)),
     ...field(
       'leaveDeletesRoom',
-      typeof item.leaveDeletesRoom === 'boolean' ? item.leaveDeletesRoom : undefined,
+      optionalBoolean(item.leaveDeletesRoom),
     ),
     members: readList(item.members, readMember, ROOM_VIEW_MEMBER_LIMIT) ?? [],
     latestAgentTurns: readList(item.latestAgentTurns, readAgentTurn, ROOM_VIEW_AGENT_LIMIT) ?? [],
@@ -341,8 +345,8 @@ export function readRoomView(value: unknown): RoomView | null {
     ...field('cornerBrief', readCornerBrief(item.cornerBrief)),
     ...field('repository', readRepository(item.repository)),
     ...field('cornerLifecycle', readCornerLifecycle(item.cornerLifecycle)),
-    ...field('cornerLocked', typeof item.cornerLocked === 'boolean' ? item.cornerLocked : undefined),
-    ...field('cornerOwed', typeof item.cornerOwed === 'boolean' ? item.cornerOwed : undefined),
+    ...field('cornerLocked', optionalBoolean(item.cornerLocked)),
+    ...field('cornerOwed', optionalBoolean(item.cornerOwed)),
     ...field('coverageWatermark', readCoverageWatermark(item.coverageWatermark)),
   };
 }
@@ -361,7 +365,7 @@ export function readWorkspaceListView(value: unknown): WorkspaceListView | null 
   return {
     workspaces,
     viewer,
-    truncated: typeof item.truncated === 'boolean' ? item.truncated : false,
+    truncated: optionalBoolean(item.truncated) ?? false,
     watchFilters: readWatchFilters(item.watchFilters),
     ...field(
       'deletedNotices',
@@ -393,7 +397,7 @@ export function readWorkspaceView(value: unknown): WorkspaceView | null {
     (managerSettings.visibility === 'public' || managerSettings.visibility === 'invite-only')
       ? {
           visibility: managerSettings.visibility as 'public' | 'invite-only',
-          ...field('allowFixSweep', typeof managerSettings.allowFixSweep === 'boolean' ? managerSettings.allowFixSweep : undefined),
+          ...field('allowFixSweep', optionalBoolean(managerSettings.allowFixSweep)),
           ...field('rooms', readList(managerSettings.rooms, readManagedRoom, ROOM_VIEW_CHAT_LIMIT)),
           ...field(
             'roomsTruncated',
@@ -411,8 +415,8 @@ export function readWorkspaceView(value: unknown): WorkspaceView | null {
     },
     members: readList(item.members, readMember, WORKSPACE_MEMBER_PAGE_SIZE) ?? [],
     agents: readList(item.agents, readWorkspaceAgent, WORKSPACE_MEMBER_PAGE_SIZE) ?? [],
-    membersTruncated: typeof item.membersTruncated === 'boolean' ? item.membersTruncated : false,
-    agentsTruncated: typeof item.agentsTruncated === 'boolean' ? item.agentsTruncated : false,
+    membersTruncated: optionalBoolean(item.membersTruncated) ?? false,
+    agentsTruncated: optionalBoolean(item.agentsTruncated) ?? false,
     viewer: readViewer(item.viewer),
     watchFilters: readWatchFilters(item.watchFilters),
     ...field('managerSettings', projectedManager),
@@ -436,8 +440,8 @@ export function readWorkspaceMemberListView(value: unknown): WorkspaceMemberList
   return {
     members,
     agents,
-    membersTruncated: typeof item.membersTruncated === 'boolean' ? item.membersTruncated : false,
-    agentsTruncated: typeof item.agentsTruncated === 'boolean' ? item.agentsTruncated : false,
+    membersTruncated: optionalBoolean(item.membersTruncated) ?? false,
+    agentsTruncated: optionalBoolean(item.agentsTruncated) ?? false,
     ...field('viewer', item.viewer ? readViewer(item.viewer) : undefined),
     ...field('grants', readList(item.grants, readWorkspaceMemberGrantView)),
     ...field('peopleTotal', integer(item.peopleTotal) ? item.peopleTotal : undefined),
@@ -462,7 +466,7 @@ export function readChatListView(value: unknown): ChatListView | null {
     workspace,
     chats,
     viewer,
-    truncated: typeof item.truncated === 'boolean' ? item.truncated : false,
+    truncated: optionalBoolean(item.truncated) ?? false,
     ...field(
       'unavailable',
       Array.isArray(item.unavailable)

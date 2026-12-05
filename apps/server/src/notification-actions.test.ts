@@ -20,7 +20,7 @@ it.each((['android', 'ios'] as const).flatMap(platform =>
     sendReply: async () => { throw new Error('Unexpected reply'); },
     newMessageId: () => 'unused',
     present: async notification => { notifications.push(notification); },
-    handled: { has: async () => false, add: async () => {} },
+    handled: { claim: async () => true },
     inFlight: new Map(),
   });
   expect(result).toBe('done');
