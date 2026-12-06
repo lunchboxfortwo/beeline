@@ -73,10 +73,12 @@ vi.mock('expo-file-system/legacy', () => ({
 
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import {
+  ArtifactPreviewUnavailable,
   artifactBase64,
   artifactLocalUri,
   artifactMediaUrl,
   fetchArtifactBytes,
+  fetchArtifactText,
   runnableArtifactUrl,
 } from './artifact-link';
 
@@ -196,6 +198,35 @@ describe('artifact local URI and byte fetches', () => {
       /not a monolith media URL/,
     );
     expect(mocks.authorization).not.toHaveBeenCalled();
+  });
+
+  it('refuses WebP and binary bytes in fetchArtifactText and ignores legacy thumbnailUrl', async () => {
+    const thumbId = '22222222-2222-4222-8222-222222222222';
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const textBytes = new TextEncoder().encode('# Clean Markdown');
+    mocks.fetch.mockImplementation(async (url: string) =>
+      bytesResponse(url.endsWith(thumbId) ? webp : textBytes),
+    );
+    const mdFile = {
+      url: `/v1/media/${ID}`,
+      name: 'notes.md',
+      mimeType: 'text/markdown',
+      size: textBytes.byteLength,
+      thumbnailUrl: `/v1/media/${thumbId}`,
+      kind: 'artifact' as const,
+    };
+    await expect(fetchArtifactText(mdFile, { preview: true })).resolves.toBe('# Clean Markdown');
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      `${mocks.monolithUrl}/v1/media/${ID}`,
+      { signal: expect.any(AbortSignal) },
+      { timeoutMs: 20_000 },
+    );
+
+    const binaryId = '33333333-3333-4333-8333-333333333333';
+    mocks.fetch.mockResolvedValueOnce(bytesResponse(webp));
+    await expect(
+      fetchArtifactText({ ...mdFile, url: `/v1/media/${binaryId}`, size: webp.byteLength }),
+    ).rejects.toBeInstanceOf(ArtifactPreviewUnavailable);
   });
 });
 

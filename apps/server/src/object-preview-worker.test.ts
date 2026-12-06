@@ -243,17 +243,17 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     expect(storage.blobs.size).toBe(0);
   }, 15_000);
 
-  it('generates deterministic static previews for SVG, Markdown, HTML, and PDF artifacts and handles finalizeUpload', async () => {
-    const docs = [
-      {
-        mime: 'image/svg+xml',
-        title: 'Diagram',
-        bytes: Buffer.from(
-          '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120">' +
-            '<script>evil()</script><image href="https://evil.example/x.png"/>' +
-            '<rect width="200" height="120" fill="#2563eb"/></svg>',
-        ),
-      },
+  it('generates previews for SVG and finalized rasters, and skips server WebP cards for Markdown, HTML, interactive, and PDF', async () => {
+    const svgDoc = {
+      mime: 'image/svg+xml',
+      title: 'Diagram',
+      bytes: Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120">' +
+          '<script>evil()</script><image href="https://evil.example/x.png"/>' +
+          '<rect width="200" height="120" fill="#2563eb"/></svg>',
+      ),
+    };
+    const skippedDocs = [
       {
         mime: 'text/markdown',
         title: 'Notes',
@@ -265,16 +265,24 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
         bytes: Buffer.from('<!doctype html><html><head><title>Metrics</title></head><body><script>alert(1)</script><h1>Hello</h1></body></html>'),
       },
       {
+        mime: 'application/vnd.beeline.game+html',
+        title: 'Game Mock',
+        bytes: Buffer.from('<!doctype html><html><body><canvas></canvas></body></html>'),
+      },
+      {
         mime: 'application/pdf',
         title: 'Spec.pdf',
         bytes: Buffer.from('%PDF-1.7\n1 0 obj\n<< /Title (Architecture Spec) /Type /Page >>\nendobj\n%%EOF'),
       },
     ];
 
-    const uploadedIds: string[] = [];
-    for (const doc of docs) {
+    const previewedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const uploadedSvg = await objects.uploadArtifact(AGENT, svgDoc.bytes, svgDoc.mime, svgDoc.title);
+    previewedIds.push(uploadedSvg.objectId);
+    for (const doc of skippedDocs) {
       const uploaded = await objects.uploadArtifact(AGENT, doc.bytes, doc.mime, doc.title);
-      uploadedIds.push(uploaded.objectId);
+      skippedIds.push(uploaded.objectId);
     }
 
     // Also test finalizeUpload path with a large raster uploaded directly to storage.
@@ -293,11 +301,11 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     });
     await storage.asStorage().putObject(`media/${AGENT}/${finalizeSha}`, finalizePng, 'image/png');
     expect(await objects.finalizeUpload(AGENT, { objectId: created.objectId })).toEqual({ state: 'ready' });
-    uploadedIds.push(created.objectId);
+    previewedIds.push(created.objectId);
 
     await scheduler.drain();
 
-    for (const id of uploadedIds) {
+    for (const id of previewedIds) {
       const row = (
         await database.query<{
           width: number | null;
@@ -315,6 +323,21 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       expect(resp.status).toBe(200);
       const meta = await sharp(Buffer.from(await resp.arrayBuffer())).metadata();
       expect(meta.format).toBe('webp');
+    }
+
+    for (const id of skippedIds) {
+      const row = (
+        await database.query<{
+          width: number | null;
+          height: number | null;
+          thumbhash: string | null;
+          preview_object_id: string | null;
+        }>(`SELECT width,height,thumbhash,preview_object_id::text preview_object_id FROM objects WHERE id=$1`, [id])
+      ).rows[0]!;
+      expect(row.width).toBeNull();
+      expect(row.height).toBeNull();
+      expect(row.thumbhash).toBeNull();
+      expect(row.preview_object_id).toBeNull();
     }
   }, 20_000);
 
@@ -538,14 +561,17 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
         expect(raster).toMatchObject({ width: 16, height: 16 });
         expect(readThumbhash(raster?.thumbhash)).toBe(raster?.thumbhash);
 
-        const doc = await coverageWorker.generate({
-          bytes: Buffer.from('# Isolated Preview\n\nDecoded with empty env.'),
-          mimeType: 'text/markdown',
-          title: 'notes.md',
+        const svg = await coverageWorker.generate({
+          bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#2563eb"/></svg>'),
+          mimeType: 'image/svg+xml',
+          title: 'diagram.svg',
         });
-        expect(doc).toMatchObject({ width: 640, height: 400 });
-        expect(readThumbhash(doc?.thumbhash)).toBe(doc?.thumbhash);
-        expect(doc?.preview?.mimeType).toBe('image/webp');
+        expect(svg).toMatchObject({ width: 640, height: 320 });
+        expect(readThumbhash(svg?.thumbhash)).toBe(svg?.thumbhash);
+        expect(svg?.preview?.mimeType).toBe('image/webp');
+        for (const mimeType of ['text/markdown', 'text/html', 'application/vnd.beeline.game+html', 'application/pdf']) {
+          expect(await coverageWorker.generate({ bytes: Buffer.from('sample'), mimeType, title: 'doc' })).toBeNull();
+        }
         expect(readdirSync(coverageDir)).toEqual([]);
       } finally {
         await coverageWorker.close();

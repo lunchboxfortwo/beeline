@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
+import { ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { TypedView } from '@/ui/grammar';
@@ -30,7 +31,9 @@ export function ArtifactMarkdown({ attachment, testIDPrefix }: {
         if (live && !controller.signal.aborted) setMarkdown(text);
       })
       .catch((cause) => {
-        if (live && !controller.signal.aborted) setFailed(Boolean(appReadErrorCopy(cause)));
+        if (live && !controller.signal.aborted) {
+          setFailed(cause instanceof ArtifactPreviewUnavailable || Boolean(appReadErrorCopy(cause)));
+        }
       });
     return () => {
       live = false;

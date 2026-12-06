@@ -34,6 +34,7 @@
     "components/buzz/artifact-webview.ts": [],
     "components/buzz/ArtifactCard.tsx": [
       "ArtifactCard",
+      "ArtifactCompactGroup",
       "ArtifactMarkdownPreview",
       "ArtifactPreviewBody",
       "ArtifactSandboxPreview",
@@ -959,6 +960,7 @@
     ],
     "ui/screens/transcript/cards/ArtifactCardFrame.tsx": [
       "ArtifactCardFrame",
+      "ArtifactFileGroup",
       "ArtifactFileRow"
     ],
     "ui/screens/transcript/cards/ChoiceOption.tsx": [

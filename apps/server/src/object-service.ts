@@ -39,6 +39,12 @@ import {
 import type { ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+/** Rendered artifact MIME types that inert brief re-attachments (`text/plain`) must not downgrade. */
+const ACTIVE_ARTIFACT_MIMES = new Set([
+  'text/html',
+  RUNNABLE_MIME,
+  'image/svg+xml',
+]);
 
 /** Upload shape (a) — the mime types an artifact may carry. */
 export function isArtifactMimeType(mime: string): mime is ArtifactMimeType {
@@ -349,17 +355,33 @@ export class ObjectService {
     ]);
     if (existing.rows[0]) {
       // Same bytes again is an upload: restart the TTL window and clear any
-      // tombstone so the read path's invariant holds.
+      // tombstone so the read path's invariant holds. Keep active HTML/game/SVG
+      // artifacts from being downgraded by inert brief text/plain re-uploads,
+      // and clear stale preview metadata whenever MIME changes.
+      const preserveActiveMime =
+        existing.rows[0].kind === 'artifact' &&
+        ACTIVE_ARTIFACT_MIMES.has(existing.rows[0].mime) &&
+        mimeType === 'text/plain';
+      const nextMime = preserveActiveMime ? existing.rows[0].mime : mimeType;
+      const nextKind = preserveActiveMime ? existing.rows[0].kind : kind;
       await database.query(
         `UPDATE objects
-         SET expires_at=now()+($2 || ' hours')::interval,title=$3,mime=$4,kind=$5
+         SET expires_at=now()+($2 || ' hours')::interval,
+             title=$3,
+             mime=$4,
+             kind=$5,
+             preview_object_id=CASE WHEN mime IS DISTINCT FROM $4 THEN NULL ELSE preview_object_id END,
+             thumbhash=CASE WHEN mime IS DISTINCT FROM $4 THEN NULL ELSE thumbhash END,
+             width=CASE WHEN mime IS DISTINCT FROM $4 THEN NULL ELSE width END,
+             height=CASE WHEN mime IS DISTINCT FROM $4 THEN NULL ELSE height END,
+             preview_failed_at=CASE WHEN mime IS DISTINCT FROM $4 THEN NULL ELSE preview_failed_at END
          WHERE id=$1`,
-        [existing.rows[0].id, String(retentionHours), title, mimeType, kind],
+        [existing.rows[0].id, String(retentionHours), title, nextMime, nextKind],
       );
       await database.query(`DELETE FROM object_expirations WHERE id=$1`, [
         existing.rows[0].id,
       ]);
-      return this.#result({ ...existing.rows[0], title, mime: mimeType }, ownerId, digest);
+      return this.#result({ ...existing.rows[0], title, mime: nextMime, kind: nextKind }, ownerId, digest);
     }
     const storage = this.#requireStorage();
     const key = `${kind}/${ownerId}/${digest}`;
@@ -375,7 +397,72 @@ export class ObjectService {
       `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready',now()+($9 || ' hours')::interval)
        ON CONFLICT(owner_id,sha256) DO UPDATE SET
-         expires_at=EXCLUDED.expires_at,title=EXCLUDED.title,mime=EXCLUDED.mime,kind=EXCLUDED.kind
+         expires_at=EXCLUDED.expires_at,
+         title=EXCLUDED.title,
+         mime=CASE
+           WHEN objects.kind='artifact'
+             AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+             AND EXCLUDED.mime='text/plain'
+           THEN objects.mime
+           ELSE EXCLUDED.mime
+         END,
+         kind=CASE
+           WHEN objects.kind='artifact'
+             AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+             AND EXCLUDED.mime='text/plain'
+           THEN objects.kind
+           ELSE EXCLUDED.kind
+         END,
+         preview_object_id=CASE
+           WHEN objects.mime IS DISTINCT FROM (
+             CASE
+               WHEN objects.kind='artifact'
+                 AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+                 AND EXCLUDED.mime='text/plain'
+               THEN objects.mime
+               ELSE EXCLUDED.mime
+             END
+           ) THEN NULL ELSE objects.preview_object_id END,
+         thumbhash=CASE
+           WHEN objects.mime IS DISTINCT FROM (
+             CASE
+               WHEN objects.kind='artifact'
+                 AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+                 AND EXCLUDED.mime='text/plain'
+               THEN objects.mime
+               ELSE EXCLUDED.mime
+             END
+           ) THEN NULL ELSE objects.thumbhash END,
+         width=CASE
+           WHEN objects.mime IS DISTINCT FROM (
+             CASE
+               WHEN objects.kind='artifact'
+                 AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+                 AND EXCLUDED.mime='text/plain'
+               THEN objects.mime
+               ELSE EXCLUDED.mime
+             END
+           ) THEN NULL ELSE objects.width END,
+         height=CASE
+           WHEN objects.mime IS DISTINCT FROM (
+             CASE
+               WHEN objects.kind='artifact'
+                 AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+                 AND EXCLUDED.mime='text/plain'
+               THEN objects.mime
+               ELSE EXCLUDED.mime
+             END
+           ) THEN NULL ELSE objects.height END,
+         preview_failed_at=CASE
+           WHEN objects.mime IS DISTINCT FROM (
+             CASE
+               WHEN objects.kind='artifact'
+                 AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml')
+                 AND EXCLUDED.mime='text/plain'
+               THEN objects.mime
+               ELSE EXCLUDED.mime
+             END
+           ) THEN NULL ELSE objects.preview_failed_at END
        RETURNING id,kind,mime,title,size`,
       [id, ownerId, kind, key, mimeType, title, bytes.length, digest, String(retentionHours)],
     );
@@ -451,7 +538,12 @@ export class ObjectService {
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',now()+($9 || ' hours')::interval)
            ON CONFLICT(owner_id,sha256) DO UPDATE SET
              kind=EXCLUDED.kind,key=EXCLUDED.key,mime=EXCLUDED.mime,title=EXCLUDED.title,
-             expires_at=EXCLUDED.expires_at
+             expires_at=EXCLUDED.expires_at,
+             preview_object_id=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime THEN NULL ELSE objects.preview_object_id END,
+             thumbhash=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime THEN NULL ELSE objects.thumbhash END,
+             width=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime THEN NULL ELSE objects.width END,
+             height=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime THEN NULL ELSE objects.height END,
+             preview_failed_at=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime THEN NULL ELSE objects.preview_failed_at END
            RETURNING id`,
           [
             randomUUID(),

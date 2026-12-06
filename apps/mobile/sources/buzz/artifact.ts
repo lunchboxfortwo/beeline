@@ -7,10 +7,11 @@
 export type ArtifactFormat = 'html' | 'game' | 'svg' | 'image' | 'pdf' | 'markdown' | 'text' | 'document';
 export type ArtifactSurface = 'ios' | 'android' | 'desktop';
 export type ArtifactTreatment = 'inline' | 'external';
+export type ArtifactPreviewTreatment = 'inline' | 'compact' | 'external';
 
 export interface ArtifactCapabilities {
   format: ArtifactFormat;
-  preview: ArtifactTreatment;
+  preview: ArtifactPreviewTreatment;
   viewer: ArtifactTreatment;
 }
 
@@ -31,11 +32,12 @@ export function artifactFormat(mimeType: string): ArtifactFormat {
  * its signed browser link; `external` means there is no renderer on that
  * surface and the app deliberately hands it off.
  *
- * Every format the app can paint now paints on every surface: markup and
- * Markdown through their renderers, rasters through the platform image view,
- * plain text through the mono reader, and PDF through the vendored pdf.js
- * document. `document` — ZIP, octet-stream, anything unrecognized — is what
- * remains external, and the signed browser link stays on every card besides.
+ * In the transcript, only pictures, SVGs, plain text, and Markdown render
+ * inline preview cards (`preview: 'inline'`). HTML, interactive pages, and
+ * PDFs render as compact tappable rows (`preview: 'compact'`) while still
+ * opening inside the app's own viewer (`viewer: 'inline'`). `document` — ZIP,
+ * video, audio, octet-stream, anything unrecognized — stays compact in the
+ * transcript and external in the viewer.
  */
 export function artifactCapabilities(
   mimeType: string,
@@ -43,6 +45,9 @@ export function artifactCapabilities(
 ): ArtifactCapabilities {
   const format = artifactFormat(mimeType);
   if (format === 'document') return { format, preview: 'external', viewer: 'external' };
+  if (format === 'html' || format === 'game' || format === 'pdf') {
+    return { format, preview: 'compact', viewer: 'inline' };
+  }
   return { format, preview: 'inline', viewer: 'inline' };
 }
 

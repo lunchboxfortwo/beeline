@@ -28,9 +28,10 @@ import {
  * ZIP, the octet-stream, the unrecognized — is the only external row left.
  */
 const acceptedMimeMatrix = [
-  ['text/html', 'html', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
+  ['text/html', 'html', 'compact', 'inline', 'compact', 'inline', 'compact', 'inline'],
+  ['application/vnd.beeline.game+html', 'game', 'compact', 'inline', 'compact', 'inline', 'compact', 'inline'],
   ['image/svg+xml', 'svg', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
-  ['application/pdf', 'pdf', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
+  ['application/pdf', 'pdf', 'compact', 'inline', 'compact', 'inline', 'compact', 'inline'],
   ['text/markdown', 'markdown', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
   ['image/png', 'image', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
   ['image/jpeg', 'image', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline'],
@@ -110,19 +111,23 @@ describe('artifact format selection (one artifact kind keyed by mime)', () => {
   // The audit's four gaps, named one at a time so a regression says which one
   // came back rather than only that the table moved.
   it.each([
-    ['a raster previews on the card', 'image/png', 'ios', 'preview'],
-    ['a raster previews on Android', 'image/png', 'android', 'preview'],
-    ['a raster previews on desktop', 'image/png', 'desktop', 'preview'],
-    ['a raster opens in the desktop pane', 'image/png', 'desktop', 'viewer'],
-    ['a PDF previews on Android', 'application/pdf', 'android', 'preview'],
-    ['a PDF opens on Android', 'application/pdf', 'android', 'viewer'],
-    ['a PDF previews on desktop', 'application/pdf', 'desktop', 'preview'],
-    ['a PDF opens in the desktop pane', 'application/pdf', 'desktop', 'viewer'],
-    ['plain text reads inline', 'text/plain', 'android', 'viewer'],
-    ['JSON reads inline', 'application/json', 'desktop', 'viewer'],
-    ['CSV reads inline', 'text/csv', 'ios', 'viewer'],
-  ] as const)('%s', (_name, mime, surface, slot) => {
-    expect(artifactCapabilities(mime, surface)[slot]).toBe('inline');
+    ['a raster previews on the card', 'image/png', 'ios', 'preview', 'inline'],
+    ['a raster previews on Android', 'image/png', 'android', 'preview', 'inline'],
+    ['a raster previews on desktop', 'image/png', 'desktop', 'preview', 'inline'],
+    ['a raster opens in the desktop pane', 'image/png', 'desktop', 'viewer', 'inline'],
+    ['a PDF uses compact row on Android', 'application/pdf', 'android', 'preview', 'compact'],
+    ['a PDF opens on Android', 'application/pdf', 'android', 'viewer', 'inline'],
+    ['a PDF uses compact row on desktop', 'application/pdf', 'desktop', 'preview', 'compact'],
+    ['a PDF opens in the desktop pane', 'application/pdf', 'desktop', 'viewer', 'inline'],
+    ['HTML uses compact row but opens inline', 'text/html', 'ios', 'preview', 'compact'],
+    ['HTML opens inline in the viewer', 'text/html', 'desktop', 'viewer', 'inline'],
+    ['interactive pages use compact row', 'application/vnd.beeline.game+html', 'ios', 'preview', 'compact'],
+    ['interactive pages open inline', 'application/vnd.beeline.game+html', 'desktop', 'viewer', 'inline'],
+    ['plain text reads inline', 'text/plain', 'android', 'viewer', 'inline'],
+    ['JSON reads inline', 'application/json', 'desktop', 'viewer', 'inline'],
+    ['CSV reads inline', 'text/csv', 'ios', 'viewer', 'inline'],
+  ] as const)('%s', (_name, mime, surface, slot, expected) => {
+    expect(artifactCapabilities(mime, surface)[slot]).toBe(expected);
   });
 
   it('keeps the formats nothing on the device can paint on the browser path', () => {

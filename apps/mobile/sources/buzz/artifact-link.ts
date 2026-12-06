@@ -1,4 +1,11 @@
-import { readArtifactObject, artifactObjectLocalUri, subscribeArtifactBytesPurge, type ArtifactByteOptions } from './artifact-byte-owner';
+import {
+  ArtifactPreviewUnavailable,
+  artifactObjectLocalUri,
+  isBinaryArtifactBytes,
+  readArtifactObject,
+  subscribeArtifactBytesPurge,
+  type ArtifactByteOptions,
+} from './artifact-byte-owner';
 import { bytesToBase64 } from './byte-base64';
 import { requestMediaLink, requestMediaPlayback } from './media-cache-connection';
 
@@ -66,7 +73,9 @@ export async function fetchArtifactBytes(attachment: AttachmentReference, option
   return (await readObject(attachment, options)).bytes;
 }
 export async function fetchArtifactText(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
-  return new TextDecoder().decode(await fetchArtifactBytes(attachment, options));
+  const bytes = await fetchArtifactBytes(attachment, { ...options, thumbnail: false });
+  if (isBinaryArtifactBytes(bytes)) throw new ArtifactPreviewUnavailable();
+  return new TextDecoder().decode(bytes);
 }
 export async function artifactLocalUri(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
   const value = await readObject(attachment, options);

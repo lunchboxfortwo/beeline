@@ -1,8 +1,9 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
+import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { IndexRow } from './IndexRow';
-import { ArtifactCardFrame, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
+import { ArtifactCardFrame, ArtifactFileGroup, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
@@ -93,9 +94,23 @@ export const ArtifactCard = React.memo(function ArtifactCard({
   groupAttachments?: readonly AttachmentReference[];
 }) {
   if (groupAttachments && groupAttachments.length > 1) {
+    const surface = previewSurface(isDesktop);
+    const firstPreviewable = groupAttachments.findIndex(
+      (file) => artifactCapabilities(file.mimeType, surface).preview === 'inline',
+    );
+    if (firstPreviewable === -1) {
+      return (
+        <ArtifactCompactGroup
+          files={groupAttachments}
+          authorHandle={authorHandle}
+          isDesktop={isDesktop}
+        />
+      );
+    }
     return (
       <ArtifactStackCard
         files={groupAttachments}
+        initialIndex={firstPreviewable}
         authorHandle={authorHandle}
         isDesktop={isDesktop}
         visible={visible}
@@ -124,15 +139,15 @@ function ArtifactSingleCard({ attachment, authorHandle, isDesktop, visible }: {
     openArtifactViewer(attachment, isDesktop, currentViewerConversation()?.roomId, activeAuthorHandle);
   }, [attachment, activeAuthorHandle, isDesktop]);
 
-  // What nothing on the device can paint (a ZIP, an octet-stream) is one row;
-  // the viewer says “Preview unavailable” and offers Open in browser.
-  if (capabilities.preview === 'external') {
+  // HTML, interactive pages, PDFs, and generic documents render as one compact
+  // row in the transcript; tapping opens the in-app viewer or browser handoff.
+  if (capabilities.preview !== 'inline') {
     return (
       <ArtifactFileRow
         title={title}
         kindLine={kindLine}
         onOpen={openFull}
-        testID={`artifact-document-${attachment.name}`}
+        testID={`artifact-${format}-${attachment.name}`}
       />
     );
   }
@@ -195,15 +210,46 @@ function ArtifactPreviewBody({
 }
 
 /**
+ * Two or more non-previewable files of one message in one bordered grouped card
+ * (Option A): hairline dividers, 3-row fold, and direct tap-to-open with paging.
+ */
+function ArtifactCompactGroup({ files, authorHandle, isDesktop }: {
+  files: readonly AttachmentReference[]; authorHandle?: string; isDesktop: boolean;
+}) {
+  const [expanded, setExpanded] = useTranscriptRowState(false);
+  const shownFiles = expanded ? files : files.slice(0, ARTIFACT_GROUP_VISIBLE_ROWS);
+  const hiddenCount = files.length - shownFiles.length;
+  return (
+    <ArtifactFileGroup
+      testID="artifact-file-group"
+      items={shownFiles.map((file, rowIndex) => {
+        const fileTitle = file.title ?? file.name;
+        const activeAuthorHandle = file.author ?? authorHandle;
+        return {
+          key: `${file.url}-${rowIndex}`,
+          title: fileTitle,
+          kindLine: fileKindLine(file),
+          onOpen: () => {
+            openArtifactViewer(file, isDesktop, currentViewerConversation()?.roomId, activeAuthorHandle, files);
+          },
+        };
+      })}
+      hiddenCount={hiddenCount}
+      onShowMore={() => setExpanded(true)}
+    />
+  );
+}
+
+/**
  * Two or more live files of one message in one card (approved stacked mock):
  * the selected file's preview with arrows and “1 of N”, its title and kind
  * line, one row per file, and one Open. The preview box and every row have a
  * fixed height, so stepping through the files never moves the transcript.
  */
-function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
-  files: readonly AttachmentReference[]; authorHandle?: string; isDesktop: boolean; visible: boolean;
+function ArtifactStackCard({ files, initialIndex = 0, authorHandle, isDesktop, visible }: {
+  files: readonly AttachmentReference[]; initialIndex?: number; authorHandle?: string; isDesktop: boolean; visible: boolean;
 }) {
-  const [index, setIndex] = useTranscriptRowState(0);
+  const [index, setIndex] = useTranscriptRowState(initialIndex);
   const [expanded, setExpanded] = useTranscriptRowState(false);
   useEffect(() => {
     setIndex((current) => Math.min(current, files.length - 1));
@@ -211,7 +257,7 @@ function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
   const active = files[Math.min(index, files.length - 1)]!;
   const activeAuthorHandle = active.author ?? authorHandle;
   const title = active.title ?? active.name;
-  const external = artifactCapabilities(active.mimeType, previewSurface(isDesktop)).preview === 'external';
+  const nonPreviewable = artifactCapabilities(active.mimeType, previewSurface(isDesktop)).preview !== 'inline';
   const openFull = useCallback(() => {
     openArtifactViewer(active, isDesktop, currentViewerConversation()?.roomId, activeAuthorHandle, files);
   }, [active, activeAuthorHandle, files, isDesktop]);
@@ -237,7 +283,7 @@ function ArtifactStackCard({ files, authorHandle, isDesktop, visible }: {
           onPress={openFull}
           testID={`artifact-preview-${active.name}`}
         >
-          {external ? (
+          {nonPreviewable ? (
             <YStack flex={1} alignItems="center" justifyContent="center" gap="1" padding="4" testID="artifact-preview-unavailable">
               <Copy>Preview unavailable</Copy>
               <Copy small quiet>Open the file to view it.</Copy>
@@ -414,8 +460,9 @@ export function ArtifactMarkdownPreview({ attachment }: { attachment: Attachment
         })
         .catch((cause) => {
           if (!live || controller.signal.aborted) return;
-          setFailed(Boolean(appReadErrorCopy(cause)));
-          if (!afterRecovery) reread.current = () => read(true);
+          const unavailable = cause instanceof ArtifactPreviewUnavailable;
+          setFailed(unavailable || cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)));
+          if (!unavailable && !afterRecovery) reread.current = () => read(true);
         });
     };
     read();

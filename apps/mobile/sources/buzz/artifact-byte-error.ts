@@ -6,3 +6,11 @@ export class ArtifactByteError extends Error {
     this.name = 'ArtifactByteError';
   }
 }
+
+/** A file's inline transcript preview is unavailable (oversized or non-text bytes). */
+export class ArtifactPreviewUnavailable extends Error {
+  constructor() {
+    super('A bounded preview is unavailable.');
+    this.name = 'ArtifactPreviewUnavailable';
+  }
+}
