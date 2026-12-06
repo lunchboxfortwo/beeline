@@ -40,20 +40,24 @@ vi.mock('react-native-mmkv', () => ({ MMKV: class {
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios', select: (choices: any) => choices.ios ?? choices.default },
   AppState: { currentState: 'active' },
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
+vi.mock('expo-router', () => ({ usePathname: () => '/beeline/channels', router: { replace: vi.fn(), push: vi.fn() } }));
+vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
-vi.mock('@/ui/shell/TabHeader', () => ({ TabHeader: () => null, useScrolledUnder: () => ({ scrolled: false, scrollProps: {} }) }));
+vi.mock('@/ui/shell/TabHeader', () => ({ TabHeader: () => null, TabHeaderHost: ({ children }: any) => children, TAB_HEADER_EDGE_HEIGHT: 1, useScrolledUnder: () => ({ scrolled: false, scrollProps: {} }) }));
 vi.mock('@/ui/screens/tags/WorkItemDetail', () => ({ WorkSheet: () => null }));
 vi.mock('@/components/buzz/CodeBlock', () => ({ CodeBlock: () => null }));
 vi.mock('@/buzz/message-link', () => ({ messageLinkId: () => undefined, openMessageLink: vi.fn() }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
-vi.mock('@/ui/shell/TabBar', () => ({ TabBar: (props: any) => React.createElement('TabBar', props) }));
+vi.mock('@/ui/shell/TabBar', async (original) => ({ ...(await original<any>()), TabBar: (props: any) => React.createElement('TabBar', props) }));
 
 import { useWorkBoard, loadWorkBoard } from './work-board-store';
 import { PhoneTabBar } from '@/ui/shell/PhoneTabScreen';
+import { WorkspaceTabShell } from '@/ui/shell/WorkspaceTabShell';
 import { WorkBoard } from '@/ui/screens/tags/WorkBoard';
 import { mobileSurfaceCache, surfaceAddress } from './surface-storage';
 import { surfaceCacheKey } from '@/buzz/surface-registry';
@@ -77,6 +81,8 @@ function Tasks() {
 }
 let tree: any;
 const app = (tasks = true) => <><PhoneTabBar active="tags" />{tasks && <Tasks />}</>;
+// The real workspace shell on Chats; Tasks mounts only when asked.
+const shell = (tasks = false) => <WorkspaceTabShell routePath="/beeline/channels">{tasks ? <Tasks /> : <span>Chats</span>}</WorkspaceTabShell>;
 const count = () => tree.root.findByType('TabBar').props.tagsCount;
 const asks = () => tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'work-ask-task');
 const reset = () => { mock.generation++; for (const listener of mock.resets) listener(); };
@@ -119,25 +125,66 @@ it('ignores the old needs-you disk cache and matches the board through zero, one
   expect(mock.read.mock.calls.every(([operation]) => operation === 'readWorkBoard')).toBe(true);
 });
 
-it('starts no read or connection when only the badge is mounted, and scopes held boards by Workspace and account', async () => {
-  await act(async () => { tree = create(app(false)); });
-  expect(count()).toBe(0);
-  expect(mock.read).not.toHaveBeenCalled();
-  expect(mock.register).not.toHaveBeenCalled();
-  expect(mock.connected).not.toHaveBeenCalled();
-  mock.read.mockResolvedValueOnce(board([{ ...item, ask }]));
-  await act(async () => { tree.update(app()); });
+it('shows the badge from the workspace shell before Tasks is opened, keeps it live, and scopes it by Workspace and account', async () => {
+  mock.read.mockImplementation(async (_operation, { workspaceId }) => board(workspaceId === 'ws' ? [{ ...item, ask }] : [], workspaceId));
+  await act(async () => { tree = create(shell()); });
   expect(count()).toBe(1);
-  await act(async () => { tree.update(app(false)); });
+  expect(mock.read).toHaveBeenCalledExactlyOnceWith('readWorkBoard', { workspaceId: 'ws' });
+  expect(mock.register).toHaveBeenCalledOnce();
+
+  // A new ask arrives while the person stays on Chats.
+  mock.read.mockResolvedValueOnce(board([{ ...item, ask }, { ...item, id: 'second', ask: { ...ask, messageId: 'ask-2' } }]));
+  await act(async () => { for (const listener of mock.frames) listener({ monolithLive: { type: 'needs-you-delta' } }); });
+  expect(count()).toBe(2);
+
   mock.workspace = 'other';
-  await act(async () => { tree.update(app(false)); });
+  await act(async () => { tree.update(shell()); });
   expect(count()).toBe(0);
+  expect(mock.read).toHaveBeenLastCalledWith('readWorkBoard', { workspaceId: 'other' });
   mock.workspace = 'ws';
-  await act(async () => { tree.update(app(false)); });
+  await act(async () => { tree.update(shell()); });
   expect(count()).toBe(1);
+
+  // A client reset drops the old account's count before the next read.
+  let finish!: (value: WorkBoardView) => void;
+  mock.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await act(async () => reset());
   expect(count()).toBe(0);
-  expect(mock.read).toHaveBeenCalledTimes(1);
+  await act(async () => finish(board([])));
+  expect(count()).toBe(0);
+});
+
+it('shares the shell reader when Tasks opens after the badge has loaded', async () => {
+  mock.read.mockResolvedValue(board([{ ...item, ask }]));
+  await act(async () => { tree = create(shell()); });
+  expect(count()).toBe(1);
+  await act(async () => { tree.update(shell(true)); });
+  expect(asks()).toHaveLength(1);
+  await act(async () => { tree.update(shell()); });
+  expect(count()).toBe(1);
+  expect(mock.read).toHaveBeenCalledOnce();
+  expect(mock.register).toHaveBeenCalledOnce();
+  expect(mock.frames.size).toBe(1);
+});
+
+it('retries a failed shell load through the shared reader when Tasks opens', async () => {
+  mock.read.mockRejectedValueOnce({ status: 503 }).mockResolvedValue(board([{ ...item, ask }]));
+  await act(async () => { tree = create(shell()); });
+  expect(count()).toBe(0);
+  await act(async () => { tree.update(shell(true)); });
+  expect(asks()).toHaveLength(1);
+  expect(count()).toBe(1);
+  expect(mock.read).toHaveBeenCalledTimes(2);
+  expect(mock.register).toHaveBeenCalledOnce();
+  expect(mock.frames.size).toBe(1);
+});
+
+it('shows no badge and reads once when the Workspace is unavailable', async () => {
+  mock.read.mockRejectedValue({ status: 403 });
+  await act(async () => { tree = create(shell()); });
+  await act(async () => { tree.update(shell()); });
+  expect(count()).toBe(0);
+  expect(mock.read).toHaveBeenCalledOnce();
 });
 
 it('does not let a remaining badge cause a follow-up read when Tasks unmounts during an invalidated read', async () => {

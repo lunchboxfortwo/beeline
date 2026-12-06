@@ -1,15 +1,17 @@
 import { approvalSentence } from '@beeline/api-contract/phone';
 import React from 'react';
-import { YStack } from 'tamagui';
-import { T } from '@/ui/grammar';
+import { ListItem, XStack, YStack } from 'tamagui';
+import { Check, ChevronDown, ChevronRight, X } from 'lucide-react-native';
+import { Copy, Glyph, HEIGHT, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
-import { THREAD_GRANT_SETTLED_LABEL, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
+import { threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
-import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';
-import { approvalDecisionTone } from './approval-decision-copy';
-import { type TranscriptCardAction } from './TranscriptCard';
+import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
+import { AgentApprovalCard, approvalAudience } from './AgentApprovalCard';
+import { approvalDecisionTone, grantOutcomeLine } from './approval-decision-copy';
+import { TranscriptCard, type TranscriptCardAction } from './TranscriptCard';
 
 export type GrantDecision = 'always' | 'once' | 'deny' | 'thread';
 
@@ -63,9 +65,10 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
     <YStack testID={`grant-request-${anyPending ? 'pending' : 'settled'}`}>
       {request.grants.map((grant) => {
         const script = grant.script?.contents ?? (grant.kind === 'command' ? grant.target : undefined);
-        const { purpose, facts } = grantPresentation(grant);
-        const threadApproved = grant.status === 'approved' && grant.scope === 'thread';
-        const scope = grant.status === 'once' ? 'Once' : grant.status === 'approved' && !threadApproved ? 'Always' : undefined;
+        const presentation = grantPresentation(grant);
+        const { purpose } = presentation;
+        // The machine sits in Details, not in the card head.
+        const facts = grant.machine ? [...presentation.facts, { label: 'Machine', value: grant.machine }] : presentation.facts;
         const busy = actionId === grant.grantId;
         const pendingGrant = grant.status === 'pending';
         const verb = grant.kind === 'command' ? `Run a ${grant.script ? 'script' : 'command'}` : `${grant.kind === 'mcp' && grant.target.startsWith('connection-install:') ? 'Connect' : AGENT_GRANT_VERBS[grant.kind]} ${grant.appName ?? grant.target}`;
@@ -74,10 +77,43 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
         // What the grant can do stays in view while the ask is open; the full Can fact stays in Details.
         const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
+        const openSource = request.sourceRoomId && request.sourceMessageId && onOpenSource
+          ? () => onOpenSource(request.sourceRoomId!, request.sourceMessageId!) : undefined;
+        if (!pendingGrant) {
+          return (
+            <SettledGrantLine
+              key={grant.grantId}
+              grantId={grant.grantId}
+              line={grantOutcomeLine(grant.status, title, grant.decidedBy, viewerPubkey, grant.scope)}
+              // Without the request's source there is nothing to open: the line is plain text.
+              opens={Boolean(openSource)}
+              failed={approvalDecisionTone(grant.status) === 'failed'}
+              details={
+                <TranscriptCard
+                  tier="record"
+                  testID={`grant-${grant.grantId}`}
+                  wrapTitle
+                  title={title}
+                  stamp={ledgerStamp(grant.decidedAt ?? message.timestamp)}
+                  body={details}
+                  quietBody
+                  facts={facts}
+                  foldCode
+                  code={script}
+                  codeLabel={!grant.purpose && !grant.script && grant.kind === 'command' ? 'command' : undefined}
+                  codeTestID={script !== undefined ? `grant-${grant.grantId}-script` : undefined}
+                  codePath={grant.script?.path}
+                  actions={openSource ? [{ label: 'View request', accessibilityRole: 'link', onPress: openSource,
+                    testID: `grant-${grant.grantId}-source` }] : []}
+                />
+              }
+            />
+          );
+        }
         // A command asked from an open thread offers "This thread"; workspace-wide Always moves into Details.
         // Without the machine's name the card cannot say where, so the choice is withheld.
         const machine = grant.machine?.trim();
-        const thread = pendingGrant && canDecide && grant.kind === 'command' && machine ? grant.thread : undefined;
+        const thread = canDecide && grant.kind === 'command' && machine ? grant.thread : undefined;
         const threadLine = thread && machine
           ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine, thread })
           : undefined;
@@ -92,7 +128,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
           inDetails: Boolean(thread),
         };
         const actions: TranscriptCardAction[] =
-          pendingGrant && canDecide
+          canDecide
             ? [
                 thread
                   ? {
@@ -121,18 +157,14 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
                 },
               ]
             : [];
-        if (request.sourceRoomId && request.sourceMessageId && onOpenSource) {
-          actions.push({
-            label: 'View request',
-            accessibilityRole: 'link',
-            onPress: () => onOpenSource(request.sourceRoomId!, request.sourceMessageId!),
-            testID: `grant-${grant.grantId}-source`,
-          });
+        if (openSource) {
+          actions.push({ label: 'View request', accessibilityRole: 'link', inDetails: true, onPress: openSource,
+            testID: `grant-${grant.grantId}-source` });
         }
         return (
           <AgentApprovalCard
             key={grant.grantId}
-            tier={pendingGrant ? 'ask' : 'record'}
+            tier="ask"
             testID={`grant-${grant.grantId}`}
             askingAgent={request.agent}
             agent={agent}
@@ -148,11 +180,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
               </>
             ) : undefined}
             stamp={ledgerStamp(message.timestamp)}
-            subline={`${grant.machine ? `${grant.machine} · ` : ''}${approvalAudience(request.owner, viewerPubkey)}`}
+            // The person who decides needs no "for you"; anyone else sees whose ask it is.
+            subline={canDecide && request.owner.pubkey === viewerPubkey ? undefined : approvalAudience(request.owner, viewerPubkey)}
             cardBody={details}
             quietBody
             foldDetails
-            media={pendingGrant ? <RequestMedia message={message} /> : undefined}
+            media={<RequestMedia message={message} />}
             facts={facts}
             foldCode
             code={script}
@@ -160,26 +193,16 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             codeTestID={script !== undefined ? `grant-${grant.grantId}-script` : undefined}
             codePath={grant.script?.path}
             footerNote={
-              pendingGrant
-                ? busy
-                  ? 'Sending decision…'
-                  : canDecide
+              busy
+                ? 'Sending decision…'
+                : canDecide
                   ? undefined
                   : repositoryRequest
                     ? 'waiting for a Workspace admin'
                     : sharedAssetRequest
                       ? 'waiting for a Workspace manager or the agent owner'
-                    : `waiting for @${request.owner.name.replace(/^@/, '')}`
-                : threadApproved
-                  // "Allowed for this thread by you · 09:04"
-                  ? approvalDecisionNote(grant.status, grant.decidedBy, grant.decidedAt ?? message.timestamp, viewerPubkey)
-                      .replace(/^Allowed/, THREAD_GRANT_SETTLED_LABEL)
-                  : approvalDecisionNote(grant.status, grant.decidedBy, grant.decidedAt ?? message.timestamp, viewerPubkey)
+                      : `waiting for @${request.owner.name.replace(/^@/, '')}`
             }
-            decisionNote={!pendingGrant}
-            decisionScope={scope}
-            footerNoteTone={approvalDecisionTone(grant.status)}
-            footerNoteTestID={!pendingGrant ? `grant-${grant.grantId}-outcome` : undefined}
             actions={actions}
           />
         );
@@ -187,3 +210,61 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
     </YStack>
   );
 });
+
+/**
+ * A settled grant: one line with its outcome and what was asked. When the
+ * request's source is known, tapping it (or Enter / Space) opens the details
+ * under it: machine, time, purpose, facts, script and the source link.
+ */
+function SettledGrantLine({ grantId, line, failed, opens, details }: {
+  grantId: string;
+  line: string;
+  failed: boolean;
+  opens: boolean;
+  details: React.ReactNode;
+}) {
+  const [open, setOpen] = useTranscriptRowState(false);
+  const metaLine = typeStyle('meta', useTextSize()).lineHeight;
+  const toggle = () => setOpen((value) => !value);
+  const content = (
+    <XStack gap="2" alignItems="flex-start" flex={1} minWidth={0}>
+      <YStack height={metaLine} justifyContent="center">
+        {failed ? <Glyph icon={X} size={16} color="removed" /> : <Glyph icon={Check} size={16} />}
+      </YStack>
+      <YStack flex={1} minWidth={0}>
+        {failed
+          ? <T v="meta" color="removed" numberOfLines={opens ? 1 : undefined} testID={`grant-${grantId}-outcome`}>{line}</T>
+          : <Copy small quiet numberOfLines={opens ? 1 : undefined} testID={`grant-${grantId}-outcome`}>{line}</Copy>}
+      </YStack>
+      {opens ? (
+        <YStack height={metaLine} justifyContent="center">
+          <Glyph icon={open ? ChevronDown : ChevronRight} size={16} />
+        </YStack>
+      ) : null}
+    </XStack>
+  );
+  // With nothing to open, the line wraps so the whole action stays readable.
+  if (!opens) {
+    return (
+      <XStack minHeight={HEIGHT.control} alignItems="center" testID={`grant-${grantId}-settled`}>{content}</XStack>
+    );
+  }
+  return (
+    <YStack gap="2" testID={`grant-${grantId}-settled`}>
+      {/* ListItem renders a list item and drops accessibilityRole on web; the role,
+          tab stop and Enter/Space make the line a button keyboard users can reach and press. */}
+      <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="transparent"
+        role="button" tabIndex={0} aria-expanded={open} aria-label={line}
+        onPress={toggle}
+        onKeyDown={(event: { key: string; preventDefault: () => void }) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          toggle();
+        }}
+        testID={`grant-${grantId}-details-toggle`}>
+        {content}
+      </ListItem>
+      {open ? details : null}
+    </YStack>
+  );
+}

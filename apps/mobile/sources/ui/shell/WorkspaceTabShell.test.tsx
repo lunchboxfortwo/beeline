@@ -3,7 +3,7 @@ import React,{useEffect} from 'react';
 import {act,create} from 'react-test-renderer';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 
-const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,bottom:0,fontScale:1,tasks:0,identity:vi.fn(),read:vi.fn(),replace:vi.fn(),usePathname:vi.fn()}));
+const f=vi.hoisted(()=>({path:'/beeline/people',desktop:false,titleRenders:0,bottom:0,fontScale:1,tasks:0,board:vi.fn(),identity:vi.fn(),read:vi.fn(),replace:vi.fn(),usePathname:vi.fn()}));
 vi.mock('react-native',()=>({Platform:{OS:'ios',select:(choices:any)=>choices.ios??choices.default},useWindowDimensions:()=>({width:390,height:844,scale:3,fontScale:f.fontScale})}));
 vi.mock('tamagui',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('lucide-react-native',async()=> (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
@@ -11,7 +11,7 @@ vi.mock('react-native-safe-area-context',()=>({useSafeAreaInsets:()=>({top:24,ri
 vi.mock('expo-router',()=>({usePathname:f.usePathname,router:{replace:f.replace,push:vi.fn()}}));
 vi.mock('@/utils/responsive',()=>({useIsDesktop:()=>f.desktop}));
 vi.mock('@/buzz/use-active-community',()=>({useActiveCommunityId:()=> 'ws'}));
-vi.mock('@/buzz/work-board-store',()=>({useWorkBoardNeedsYouCount:()=>f.tasks}));
+vi.mock('@/buzz/work-board-store',()=>({useWorkBoard:f.board,useWorkBoardNeedsYouCount:()=>f.tasks}));
 vi.mock('@/auth/buzz-identity-storage',()=>({loadBuzzIdentity:f.identity,getEffectiveRelayUrl:async()=> 'https://test.invalid'}));
 vi.mock('@/buzz/surface-storage',()=>({mobileSurfaceCache:{read:f.read},surfaceAddress:()=> 'workspaces'}));
 vi.mock('@/buzz/use-shared-surface',()=>({useSurfaceSnapshot:()=>({workspaces:[{id:'ws',name:'Tubing Crew'}]})}));
