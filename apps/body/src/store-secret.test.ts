@@ -199,6 +199,115 @@ it('fails cleanly when a --with secret is genuinely absent from the daemon key s
   }
 });
 
+it('redacts short secrets from streamed output, final output, and the activity ledger across the full flow', async () => {
+  const root = await mkdtemp(join(process.cwd(), '.store-secret-short-'));
+  const daemonConfig = join(root, 'operator-config');
+  const sandboxConfig = join(root, 'agent-home', 'user', '.config');
+  await mkdir(daemonConfig, { recursive: true });
+  await mkdir(sandboxConfig, { recursive: true });
+  const shortSecret = 'x7';
+  const grants: Array<Record<string, unknown>> = [];
+  const activityPayloads: unknown[] = [];
+  const execute = vi.fn(async (operation: string, input: unknown) => {
+    if (operation === 'listTurnAgentGrants' || operation === 'listAgentGrantRequests') return { grants };
+    if (operation === 'postAgentActivity') activityPayloads.push(input);
+    return {};
+  }) as DaemonApiClient['execute'];
+  const runner = new GrantCommandRunner({
+    api: { execute }, agentId: 'agent',
+    env: { XDG_CONFIG_HOME: daemonConfig, HOME: root, PATH: process.env.PATH },
+  });
+  runner.register('room', {
+    workspaceId: 'workspace', cwd: root, writePolicy: () => ({ surface: 'corner' }),
+    turn: () => ({ requestId: 'request' }),
+  });
+  const server = new GrantRunnerServer(
+    runner,
+    undefined,
+    async (_placeId, input) => {
+      if (input.action === 'command') return { roomId: 'room', requestId: 'request', itemId: 'cmd-1' };
+      if (input.action === 'operation' && input.operation === 'requestAgentGrant') {
+        const payload = input.input as Record<string, unknown>;
+        const grantId = `grant-${grants.length + 1}`;
+        grants.push({
+          grantId, workspaceId: 'workspace', roomId: 'room',
+          kind: payload.kind, target: payload.target, status: 'approved', requestedBy: 'owner',
+        });
+        return { grantId, status: 'approved', auto: true };
+      }
+      throw new Error(`unexpected session action ${String(input.action)}`);
+    },
+  );
+  const streamed: string[] = [];
+  const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+    streamed.push(String(chunk));
+    return true;
+  });
+  try {
+    const endpoint = await server.start();
+    vi.stubEnv('XDG_CONFIG_HOME', sandboxConfig);
+    vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
+    vi.stubEnv('BEELINE_DAEMON_CORNER_ID', '');
+    vi.stubEnv('BEELINE_DAEMON_TOKEN', '');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
+    vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
+
+    const stored = await callAgentTool('store_secret', { name: 'SHORT_KEY', value: shortSecret }, 'store-short');
+    const granted = await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'command',
+        target: '/usr/bin/printenv SHORT_KEY --with SHORT_KEY',
+        action: 'Print short secret', purpose: 'verify short secret redaction', reason: 'test',
+      },
+      'ask-short',
+    );
+    const ran = await callAgentTool('run_granted_command', { argv: ['/usr/bin/printenv', 'SHORT_KEY'] }, 'run-short');
+    expect(ran).toContain('exit 0');
+    expect(ran).toContain('[SHORT_KEY]');
+    expect(streamed.join('')).toContain('[SHORT_KEY]');
+    expect(activityPayloads).toHaveLength(1);
+    const ledgerText = JSON.stringify(activityPayloads);
+    expect(ledgerText).toContain('[SHORT_KEY]');
+    for (const surface of [stored, granted, ran, streamed.join(''), ledgerText]) {
+      expect(surface).not.toContain(shortSecret);
+    }
+  } finally {
+    stderrSpy.mockRestore();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('returns a fixed parse error without echoing malformed /secrets request bodies', async () => {
+  const runner = new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent' });
+  const server = new GrantRunnerServer(runner);
+  const marker = 'SYNTHETIC_SECRET_MARKER_991';
+  try {
+    const endpoint = await server.start();
+    for (const body of [`{"roomId":"room","action":"store","name":"TOKEN","value":${marker}}`, `"${marker}"`]) {
+      const response = await fetch(`${endpoint.url}/secrets`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${endpoint.token}`,
+          'content-type': 'application/json',
+        },
+        body,
+      });
+      const text = await response.text();
+      expect(JSON.parse(text.trim())).toEqual({
+        type: 'result',
+        status: 400,
+        value: { error: 'invalid JSON request body' },
+      });
+      expect(text).not.toContain(marker);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 it.each(['lower_case', '9TOKEN', 'A'.repeat(65), '../TOKEN'])('rejects the invalid secret name %s without echoing its value', async name => {
   await expect(callAgentTool('store_secret', { name, value: secret }, 'invalid'))
     .rejects.toThrow('store_secret: invalid arguments');

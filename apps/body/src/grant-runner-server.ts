@@ -168,7 +168,15 @@ export class GrantRunnerServer {
     try {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        throw new Error('invalid JSON request body');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw new Error('invalid JSON request body');
+      const body = parsed as Record<string, any>;
       const requestedPlaceId = url === '/run' || url === '/secrets' ? body.roomId : body.placeId;
       if (capability) {
         // Capability-bound endpoint: never trust a caller-supplied place, invocation,

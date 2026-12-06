@@ -1,5 +1,5 @@
 import { runOwned } from './wait.js';
-import { grantOutputLines, type GrantOutputLine } from './grant-runner-output.js';
+import { grantOutputLines, scrubSecrets, type GrantOutputLine } from './grant-runner-output.js';
 import {
   installedGrantExecutable,
   isNativeGrantExecutable,
@@ -255,14 +255,6 @@ function closestCommandGrant(
   return nearest
     ? ` Closest grant ${nearest.id}: ${nearest.fields.join(', ') || 'not live'} does not match.`
     : ' No live command grants are available on this host; check expiry or revocation with request_grant mode=list.';
-}
-
-function scrubSecrets(value: string, secrets: ReadonlyMap<string, string>): string {
-  let scrubbed = value;
-  for (const [name, secret] of secrets) {
-    if (secret.length >= 4) scrubbed = scrubbed.split(secret).join(`[${name}]`);
-  }
-  return scrubbed;
 }
 
 export interface GrantCommandRunnerOptions {

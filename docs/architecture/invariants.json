@@ -636,7 +636,7 @@
         },
         "apps/body": {
           "maxFiles": 235,
-          "maxTokens": 388419
+          "maxTokens": 388525
         },
         "packages/api-contract": {
           "maxFiles": 98,

@@ -35,7 +35,7 @@ it('lets only the current reset generation read the live command for a place', a
   }
 });
 
-it.each(['single-line-secret', 'ABCD\nxy'])(
+it.each(['single-line-secret', 'ABCD\nxy', 'x7'])(
   'streams redacted command output before exit and preserves the result (%s)',
   async (secret) => {
     const root = await mkdtemp(join(tmpdir(), 'beeline-command-stream-'));
