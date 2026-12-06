@@ -148,10 +148,21 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
       const wake = replyableWake(parent);
-      if (!wake || parent?.state !== 'pending' || (input.quoteMsgId !== undefined && input.quoteMsgId !== wake.id))
+      // Besides the wake, a reply may quote the request that started this chain;
+      // it then goes to that request's author in that request's place.
+      const root = wake && parent?.state === 'pending' && input.quoteMsgId !== undefined && input.quoteMsgId !== wake.id
+        && input.quoteMsgId === parent.root_source_message_id
+        ? (await db.query<MessageAddress>(
+          `SELECT source.author_id agent,source.room_id place FROM messages source
+           JOIN rooms source_room ON source_room.id=source.room_id
+           JOIN rooms here ON here.id=$2 AND here.workspace_id=source_room.workspace_id
+           WHERE source.id=$1 AND source.system_event IS NULL AND source.deleted_at IS NULL`,
+          [input.quoteMsgId, input.roomId])).rows[0]
+        : undefined;
+      if (!wake || parent?.state !== 'pending' || (input.quoteMsgId !== undefined && input.quoteMsgId !== wake.id && !root))
         throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
-      to = (await recordedMessageRoute(db, parent)).from;
-      quote = wake.id;
+      to = root ?? (await recordedMessageRoute(db, parent)).from;
+      quote = root ? input.quoteMsgId! : wake.id;
       // Files uploaded this turn go with a reply to a person in this place.
       // Elsewhere they stay with the closing text, so this place still gets them.
       // A retry of a saved reply to this request and destination sends the
