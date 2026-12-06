@@ -57,7 +57,7 @@ export class GrantRunnerServer {
   private endpoint?: GrantRunnerEndpoint;
   private readonly capabilities = new Map<string, HostMcpCapability>();
   private readonly activePlaceToken = new Map<string, string>();
-  private readonly keyStarts = new Map<string, number | undefined>();
+  private readonly keySessions = new Map<string, object | undefined>();
 
   constructor(
     private readonly runner: GrantCommandRunner,
@@ -73,16 +73,16 @@ export class GrantRunnerServer {
   ) {}
 
   /** Bind the place's session key to a new turn. The key lasts as long as the
-   *  harness session (`sessionStart` names that session), so a session that keeps
+   *  harness session (`session` is that session's harness client), so a session that keeps
    *  running between turns keeps working; only the invocation it acts for changes.
    *  A new harness session, or a place whose key was revoked, gets a new key. */
   bindCapability(
     scope: Omit<HostMcpCapability, 'token'>,
-    sessionStart?: number,
+    session?: object,
   ): GrantRunnerEndpoint & { capability: HostMcpCapability } {
     if (!this.endpoint) throw new Error('Grant runner server is not listening');
-    if (this.keyStarts.get(scope.placeId) !== sessionStart) this.revokeCapability(scope.placeId);
-    this.keyStarts.set(scope.placeId, sessionStart);
+    if (this.keySessions.get(scope.placeId) !== session) this.revokeCapability(scope.placeId);
+    this.keySessions.set(scope.placeId, session);
     const token = this.activePlaceToken.get(scope.placeId) ?? randomBytes(32).toString('base64url');
     const capability: HostMcpCapability = { ...scope, token };
     this.capabilities.set(token, capability);
@@ -107,6 +107,7 @@ export class GrantRunnerServer {
   revokeCapability(placeId: string): void {
     this.unbindCapability(placeId);
     this.activePlaceToken.delete(placeId);
+    this.keySessions.delete(placeId);
   }
 
   /** Verifies that a capability token has not been revoked or replaced. */
@@ -139,7 +140,7 @@ export class GrantRunnerServer {
     this.endpoint = undefined;
     this.capabilities.clear();
     this.activePlaceToken.clear();
-    this.keyStarts.clear();
+    this.keySessions.clear();
     await server?.close();
   }
 

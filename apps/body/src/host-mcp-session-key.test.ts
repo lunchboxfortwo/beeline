@@ -17,13 +17,13 @@ const mockPlaceState = vi.hoisted(() => ({
 vi.mock('./place-session.js', () => ({
   PlaceSession: class {
     alive = false;
-    starts = 0;
+    client?: object;
     current?: AgentCommand;
     currentInvocation?: { id: string; requestId: string };
     resources = { context: { configuration: { isReviewer: false } }, refresh: vi.fn(), refreshConfiguration: vi.fn(), receiveCommand() {} };
     constructor() { mockPlaceState.sessions.push(this); }
     async start() {
-      if (!this.alive) this.starts += 1;
+      if (!this.alive) this.client = {};
       this.alive = true;
     }
     command(requestId?: string) {
@@ -48,7 +48,7 @@ const tempDirs: string[] = [];
 afterEach(async () => {
   mockPlaceState.deliver.mockReset();
   mockPlaceState.sessions.length = 0;
-  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 describe('host MCP session key', () => {
@@ -148,6 +148,8 @@ describe('host MCP session key', () => {
     await expect(post(sessionKey)).rejects.toThrow('capability expired or revoked');
     await expect(post(turn3.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
     turn3.release();
+    // The answer is stored before the turn lets go of the key.
+    await vi.waitFor(() => expect(post(turn3.saved)).rejects.toThrow('capability expired or revoked'));
 
     abort.abort();
     await runPromise;

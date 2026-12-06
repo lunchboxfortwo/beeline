@@ -495,7 +495,6 @@ export class AgentRunner {
           : item.threadRole?.role === 'reviewer'
             ? 'reviewer'
             : 'corner';
-        // One key per harness session, rebound to each turn it serves.
         const cap = this.grantRunnerServer.bindCapability({
           agentId: this.agent.publicKey,
           placeId,
@@ -505,7 +504,7 @@ export class AgentRunner {
           requestId: item.turnRequestId,
           ...(place.resetId ? { resetId: place.resetId } : {}),
           ...(item.operatorAgent === true ? { operatorAgent: true } : {}),
-        }, place.session.starts);
+        }, place.session.client);
         await writePrivateFileAtomically(
           place.capabilityFile,
           JSON.stringify({ url: cap.url, token: cap.token, invocationId: invocation.id }),
