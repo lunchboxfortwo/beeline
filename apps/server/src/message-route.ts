@@ -4,6 +4,32 @@ import type { MessageAddress, MessageRoute } from '@beeline/api-contract/daemon'
 import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import { legacyMessageRoute } from './messaging-cutover.js';
+import { hiddenWakeCardSql } from './hidden-wake-card.js';
+import { visibleMessageSql, visiblePageStatusSql } from './read-cursor.js';
+
+export async function queuedReplyTarget(
+  db: SqlDatabase, item: CommandRow & { source_hidden: boolean }, explicit?: string,
+): Promise<string | null> {
+  if (explicit !== undefined && !(await db.query(`SELECT 1 FROM messages quote
+    WHERE quote.id=$1 AND NOT (${hiddenWakeCardSql('quote')})`, [explicit])).rowCount) return explicit;
+  if (!item.source_hidden) return item.source_message_id ?? item.id;
+  if (!item.parent_command_id) return null;
+
+  // A decision resumes its parent, which can itself be a decision or an opening command.
+  const visible = await db.query<{ id: string }>(`WITH RECURSIVE ancestors AS (
+    SELECT id,parent_command_id,source_message_id,1 depth,ARRAY[$1,id] visited
+    FROM agent_commands WHERE id=$2 AND id<>$1
+    UNION ALL
+    SELECT parent.id,parent.parent_command_id,parent.source_message_id,child.depth+1,child.visited||parent.id
+    FROM ancestors child JOIN agent_commands parent ON parent.id=child.parent_command_id
+    WHERE NOT parent.id=ANY(child.visited)
+  )
+  SELECT source.id FROM ancestors JOIN messages source ON source.id=ancestors.source_message_id
+  WHERE source.room_id=$3 AND source.deleted_at IS NULL AND source.presentation<>'activity'
+    AND ${visibleMessageSql('source')} AND ${visiblePageStatusSql('source', true)}
+  ORDER BY ancestors.depth LIMIT 1`, [item.id, item.parent_command_id, item.room_id]);
+  return visible.rows[0]?.id ?? null;
+}
 
 /** A recorded message that can supply the quote and return route for a reply. */
 export function replyableWake(item: CommandRow | undefined) {

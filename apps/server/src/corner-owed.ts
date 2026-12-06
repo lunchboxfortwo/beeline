@@ -12,6 +12,7 @@ import {
 } from './agent-command.js';
 import { tagsKnownIdentitySql } from './message-mentions.js';
 import { grantDecidedBySql } from './needs-you.js';
+import { hiddenWakeCardSql } from './hidden-wake-card.js';
 
 /** A tag, a reply, or a deliverable stops keeping its corner waiting this long after it was posted. */
 const CORNER_OWED_EXPIRY_HOURS = 24;
@@ -59,6 +60,7 @@ export function addressedToPersonSql(
       SELECT 1 FROM messages addressed
       WHERE addressed.id = ${m}.reply_to_message_id
         AND addressed.author_id=${personIdExpr}
+        AND ${hiddenWakeCardSql('addressed')}
     )
     OR ${tagsKnownIdentitySql(m, personIdExpr, personHandleExpr, personKindExpr)}
     OR (${m}.card_type='vault-save' AND ${m}.card->>'ownerId'=${personIdExpr}
@@ -623,6 +625,14 @@ $permission_owed$;
 -- not keep a person waiting after release. History itself stays readable.
 DELETE FROM corner_owed owed USING messages item
 WHERE item.id=owed.message_id AND item.card_type IN (${retiredAutomaticAttentionSql()});
+
+-- Recompute existing owed rows affected by the old reply rule.
+SELECT corner_owed_recompute_message(affected.message_id) FROM (
+  SELECT DISTINCT owed.message_id FROM corner_owed owed
+  JOIN messages item ON item.id=owed.message_id
+  JOIN messages addressed ON addressed.id=item.reply_to_message_id AND addressed.author_id=owed.person_id
+  WHERE (owed.expires_at IS NULL OR owed.expires_at>now()) AND NOT (${hiddenWakeCardSql('addressed')})
+) affected;
 `;
 }
 

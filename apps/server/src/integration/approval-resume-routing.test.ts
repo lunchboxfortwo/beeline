@@ -56,10 +56,10 @@ describe('approval resume return address', () => {
       id: resumed.id, roomId: corner.id,
       text: 'I ran the approved setup. Finish the Nous sign-in or press Ctrl-C in your setup terminal.',
     });
-    const stored = (await fixture.database.query<{ room_id: string; card: unknown }>(
-      'SELECT room_id,card FROM messages WHERE id=$1', [reply.id],
+    const stored = (await fixture.database.query<{ room_id: string; card: unknown; reply_to_message_id: string | null }>(
+      'SELECT room_id,card,reply_to_message_id FROM messages WHERE id=$1', [reply.id],
     )).rows[0]!;
-    expect(stored).toMatchObject({ room_id: corner.id, card: {
+    expect(stored).toMatchObject({ room_id: corner.id, reply_to_message_id: null, card: {
       route: { from: { agent: AGENT, place: corner.id }, to: { agent: HUMAN, place: corner.id } },
     } });
     expect((await fixture.database.query(

@@ -64,7 +64,7 @@ export const notWokenReceipt = (reason: string) => `Message stored and visible. 
 /** Both publication paths commit their route alongside the message itself. */
 export async function sendMessage(db: SqlDatabase, input: {
   type?: 'normal' | 'blocked' | 'reply'; route: MessageRoute; text: string; ask?: MessageAsk; question?: string; brief?: string; options?: readonly string[]; id?: string;
-  parent?: CommandRow; replyTo?: string; attachments?: CommandRow['answer_attachments']; fromThread?: boolean;
+  parent?: CommandRow; replyTo?: string | null; attachments?: CommandRow['answer_attachments']; fromThread?: boolean;
 }) {
   assertMemberTranscript(input.route.from.agent);
   input = { ...input, ask: messageAsk(input) };
@@ -72,7 +72,9 @@ export async function sendMessage(db: SqlDatabase, input: {
     const reportStatus = input.type === 'blocked' ? 'blocked' : undefined;
     // Review blockers wake the implementer without creating a wait for the thread itself.
     const reportToId = input.parent?.reason === 'corner_review_dispatch' ? null : input.route.to.agent;
-    const to = input.replyTo || reportStatus ? input.route.to : await messageAddress(tx,input.route.to,input.route.from.agent,input.fromThread);
+    // A null quote keeps the recorded reply route and suppresses the source fallback.
+    const addressedReply = input.replyTo !== undefined;
+    const to = addressedReply || reportStatus ? input.route.to : await messageAddress(tx,input.route.to,input.route.from.agent,input.fromThread);
     // A recorded reply can cross a private call site the worker never joined.
     // Its recipient still belongs there; the responder belongs at its own origin.
     const route = { from: input.route.from, to };
@@ -143,7 +145,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         id, roomId: to.place, agentId: to.agent,sourceMessageId:null,
         audienceId:input.replyTo || reportStatus ? to.agent : undefined,
         reason:reportStatus ? 'message' : input.replyTo ? 'reply' : 'message',parent:input.parent,
-        privatePayload:{kind:input.replyTo ? 'reply' : 'message',route,reportStatus,messageAsk:input.ask,inReplyTo:input.replyTo,
+        privatePayload:{kind:input.replyTo ? 'reply' : 'message',route,reportStatus,messageAsk:input.ask,inReplyTo:input.replyTo ?? undefined,
           text:modelText(input.text),authorId:route.from.agent,fromRoomId:route.from.place,
           returnIdentityId:route.from.agent,attachments:input.attachments,...(selfWake ? {selfWake:true} : {})},
       });
@@ -176,7 +178,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         roomId: to.place, agentId: route.from.agent, requesterId: to.agent, mode: 'question',
         messageId: id, messageText: modelText(input.text), messageCard: { route, sourceRoomId: sourceRoomId ?? route.from.place, ...(reportStatus ? {reportStatus,reportToId:to.agent}: {}) },
         replyTo: input.replyTo ?? (reportStatus && input.parent?.private_payload?.reportStatus === 'blocked' ? input.parent.id : undefined),
-        parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:input.replyTo || reportStatus ? to.agent : undefined,
+        parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:addressedReply || reportStatus ? to.agent : undefined,
         prompt: input.ask.question, ask: input.ask.question, requestId: input.parent?.turn_request_id,
         options: input.ask.options.map(label => ({ label })),
       });
@@ -196,8 +198,8 @@ export async function sendMessage(db: SqlDatabase, input: {
         receipt: actionReceipt };
     }
     const saved = await queueMessage(tx,{kind:'post',id,roomId:to.place,authorId:route.from.agent,
-      origin:route.from,text:modelText(input.text),card:{route,sourceRoomId:sourceRoomId ?? route.from.place,...(reportStatus ? {reportStatus,reportToId:to.agent}: {})},agentIds:[],audienceId:input.replyTo || reportStatus ? to.agent : undefined,
-      attachments:input.attachments,parent:input.parent,replyTo:input.replyTo ?? input.parent?.source_message_id ?? (reportStatus ? input.parent?.id : undefined),
+      origin:route.from,text:modelText(input.text),card:{route,sourceRoomId:sourceRoomId ?? route.from.place,...(reportStatus ? {reportStatus,reportToId:to.agent}: {})},agentIds:[],audienceId:addressedReply || reportStatus ? to.agent : undefined,
+      attachments:input.attachments,parent:input.parent,replyTo:addressedReply ? input.replyTo ?? undefined : input.parent?.source_message_id ?? (reportStatus ? input.parent?.id : undefined),
       requestId:input.parent?.turn_request_id,commandRoomId:input.parent?.room_id});
     const messageId = saved.stored ? saved.id : undefined;
     const receipt = !saved.stored

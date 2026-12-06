@@ -177,6 +177,24 @@ describe('corner_owed', () => {
     `SELECT person_id FROM corner_owed WHERE message_id='permission-card' ORDER BY person_id`,
   )).rows.map(row => row.person_id);
 
+  it.each(['grant-decision', 'connector-offer-decision', 'squire-approval-decision'])(
+    'ignores a stored reply to a hidden %s when projecting owed messages', async (cardType) => {
+      await post('decision', OWNER, 'Approved', { presentation: 'system', cardType });
+      await post('reply', AGENT, 'Finished the work.', { replyTo: 'decision' });
+      const owed = () => database.query('SELECT person_id FROM corner_owed WHERE message_id=$1', ['reply']);
+      expect((await owed()).rows).toEqual([]);
+
+      // A reply indexed by the old rule can still be present during an upgrade.
+      await database.query(`INSERT INTO corner_owed(corner_id,person_id,message_id,created_at,answerable)
+        VALUES($1,$2,'reply',now(),true)`, [CORNER, OWNER]);
+      await post('tagged-reply', AGENT, '@owner please check.', { replyTo: 'decision' });
+      await database.query(cornerOwedSchemaSql());
+      expect((await owed()).rows).toEqual([]);
+      expect((await database.query('SELECT person_id FROM corner_owed WHERE message_id=$1', ['tagged-reply'])).rows)
+        .toEqual([{ person_id: OWNER }]);
+    },
+  );
+
   it('attributes spending blockers to the agent owner, and refreshes historical principal rows', async () => {
     await permission('squire-spending');
     await database.query(`UPDATE memberships SET role='admin' WHERE workspace_id=$1 AND identity_id=$2 AND room_id IS NULL`, [WORKSPACE, OTHER]);

@@ -6,7 +6,8 @@ import { parseAgentAccessPolicy,senderMayAddressAgent } from '@beeline/api-contr
 import { attachQueuedContext } from './agent-command-context.js';
 import { initializeThreadImplementer } from './corner-lifecycle.js';
 import { sendMessage } from './agent-messaging.js';
-import { deliveredMessageRoute, recordedMessageRoute, replyableWake } from './message-route.js';
+import { deliveredMessageRoute, queuedReplyTarget, recordedMessageRoute, replyableWake } from './message-route.js';
+import { hiddenWakeCardSql } from './hidden-wake-card.js';
 import { ensureSystemIdentity } from './system-line.js';
 import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,MessageAsk } from '@beeline/api-contract/daemon';
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
@@ -823,14 +824,16 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   const providerNotice = input.harnessEnded && input.invocationId ? providerFailureNotice(input.providerError) : undefined;
   const published = await database.transaction<AnswerReceipt>(async db => {
     const item = (await db.query<CommandRow & { public_reply_id: string | null;
-      name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean; invocation_replied: boolean }>(
+      name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean; invocation_replied: boolean; source_hidden: boolean }>(
       `SELECT item.*,identity.name,posted.id public_reply_id,posted.created_at public_reply_at,
          room.archived_at IS NOT NULL room_archived,
+         NOT (${hiddenWakeCardSql('source')}) source_hidden,
          ($5::text IS NOT NULL AND ${INVOCATION_REPLIED_SQL}) invocation_replied,
          EXISTS(SELECT 1 FROM agent_invocations inv WHERE inv.self_closed AND (inv.command_id=item.id OR item.id=ANY(inv.batched_command_ids))
            AND ($4::text IS NOT NULL AND inv.invocation_id=$4 OR $4::text IS NULL AND item.state='pending' AND NOT inv.ended)) self_closed
        FROM agent_commands item JOIN identities identity ON identity.id=item.agent_id
        JOIN rooms room ON room.id=item.room_id
+       LEFT JOIN messages source ON source.id=item.source_message_id
        LEFT JOIN messages posted ON posted.id=COALESCE(item.result_message_id,item.posted_reply_id) AND posted.deleted_at IS NULL
          AND posted.author_id=item.agent_id
        WHERE item.agent_id=$1 AND item.room_id::text=$2 AND item.id=$3 FOR UPDATE OF item`,
@@ -918,8 +921,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           kind:'post',roomId:item.room_id,authorId:agentId,text:modelText(messageText),agentIds:[],
           id:outputId,parent:item,requestId:item.turn_request_id,commandRoomId:item.room_id,attachments:files,
           allowArchivedPost: item.room_archived && item.self_closed, replyCard: peer.card,
-          // Native closing output quotes the recorded wake. An addressed post can choose its quote.
-          replyTo:(input.publicPost ? input.replyToMessageId : undefined) ?? item.source_message_id ?? item.id,
+          replyTo:(await queuedReplyTarget(db,item,input.publicPost ? input.replyToMessageId : undefined)) ?? undefined,
         });
         if (!saved.stored) {
           const {receipt: warning, woken, notWoken} = saved as QueuedPostReceipt;
@@ -948,7 +950,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           queued:false,stored:false,visible:false,destination:to};
       const from = {agent:agentId,place:item.room_id};
       const id = hash(`answer:${item.id}:${to.place}:${to.agent}:${messageText}:${JSON.stringify(input.messageAsk ?? null)}`);
-      const saved = await sendMessage(db,{route:{from,to},text:messageText,ask:input.messageAsk,id,parent:item,replyTo:scheduleReply?.id ?? item.source_message_id ?? item.id});
+      const saved = await sendMessage(db,{route:{from,to},text:messageText,ask:input.messageAsk,id,parent:item,
+        replyTo:scheduleReply?.id ?? await queuedReplyTarget(db,item)});
       if (!saved.stored || !saved.messageId)
         return {...saved, commandId:item.id, completed:false, published:false, answered:false};
       await db.query('UPDATE agent_commands SET reply_tool_message_id=$2 WHERE id=$1',[item.id,saved.messageId]);

@@ -26,39 +26,7 @@ import { identitySubject, systemLine } from './system-line.js';
 import { queueMessage,type CommandRow } from './agent-command.js';
 import type { AgentVoice } from './message-origin.js';
 
-/**
- * The corner lifecycle's own bookkeeping cards (`corner-lifecycle.ts`) — pure
- * SQL-queryable record-keeping over a corner's already-real conversation,
- * never something a human is meant to read as a chat line. Defined here
- * (not in `corner-lifecycle.ts`) so `hiddenWakeCardSql` can exclude it without
- * a circular import: `corner-lifecycle.ts` already imports from
- * `workflow-runs.ts`, which imports `postRoomChoice` from this file.
- */
-// Persisted card type retained for existing lifecycle history.
-export const CORNER_LIFECYCLE_CARD_TYPE = 'corner-workflow-handoff';
-
-/**
- * Decision and wake rows kept only for a daemon and never shown (C101): a
- * grant decision, an accepted connector offer and a Squire approval decision
- * settle their card in place, so the hidden line would read the same answer twice. The corner
- * lifecycle's bookkeeping card joins this list for a different reason: it
- * duplicates the corner's own real conversation rather than a settled card,
- * but a human must never see it either.
- *
- * A choice/poll settlement (`CHOICE_WAKE_CARD_TYPES`) is NOT hidden: a person
- * answering a card still needs to see `@person picked A · <label>` land in
- * the Room, even though the card they tapped already shows the same pick in
- * its own footer. Only `wakeChoice`'s explicit `wakes` targets the asking
- * agent, so this line stays visible to humans without waking anyone new.
- */
-export const HIDDEN_WAKE_CARD_TYPES = [
-  'grant-decision', 'connector-offer-decision', 'squire-approval-decision', CORNER_LIFECYCLE_CARD_TYPE, 'work-assignment',
-] as const;
-
-export function hiddenWakeCardSql(alias?: string): string {
-  const column = alias ? `${alias}.card_type` : 'card_type';
-  return HIDDEN_WAKE_CARD_TYPES.map(type => `${column} IS DISTINCT FROM '${type}'`).join(' AND ');
-}
+export { CORNER_LIFECYCLE_CARD_TYPE, HIDDEN_WAKE_CARD_TYPES, hiddenWakeCardSql } from './hidden-wake-card.js';
 
 type IdentityRow = {
   id: string;

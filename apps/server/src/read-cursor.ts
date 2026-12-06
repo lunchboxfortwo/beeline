@@ -1,4 +1,4 @@
-import { hiddenWakeCardSql } from './room-choice.js';
+import { hiddenWakeCardSql } from './hidden-wake-card.js';
 
 /**
  * Highest tally the cursor reports. Past it the exact number is not something
