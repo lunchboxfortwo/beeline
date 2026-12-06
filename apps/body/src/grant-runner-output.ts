@@ -6,45 +6,62 @@ export interface GrantOutputLine {
 }
 
 export function scrubSecrets(value: string, secrets: ReadonlyMap<string, string>): string {
-  const needles = new Map<string, string>();
+  if (!value || secrets.size === 0) return value;
+  const tags: string[] = [];
+  const needles = new Map<string, number>();
   for (const [name, secret] of secrets) {
     if (!secret) continue;
-    const tag = `[${name}]`;
-    if (!needles.has(secret)) needles.set(secret, tag);
+    const tagIdx = tags.push(`[${name}]`) - 1;
+    if (!needles.has(secret)) needles.set(secret, tagIdx);
     for (const part of secret.split(/\r\n|\r|\n/)) {
-      if (part && !needles.has(part)) needles.set(part, tag);
+      if (part && !needles.has(part)) needles.set(part, tagIdx);
     }
   }
-  if (needles.size === 0 || !value) return value;
-  const spans: Array<{ start: number; end: number; tag: string }> = [];
-  for (const [needle, tag] of needles) {
+  if (needles.size === 0) return value;
+  const n = value.length;
+  let reach: Int32Array | undefined;
+  let tagAt: Int32Array | undefined;
+  for (const [needle, tagIdx] of needles) {
+    const len = needle.length;
     for (let pos = 0; (pos = value.indexOf(needle, pos)) !== -1; pos += 1) {
-      spans.push({ start: pos, end: pos + needle.length, tag });
-    }
-  }
-  if (spans.length === 0) return value;
-  spans.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: Array<{ start: number; end: number; tag: string; maxLen: number }> = [];
-  for (const span of spans) {
-    const len = span.end - span.start;
-    const last = merged[merged.length - 1];
-    if (last && span.start < last.end) {
-      if (span.end > last.end) last.end = span.end;
-      if (len > last.maxLen) {
-        last.tag = span.tag;
-        last.maxLen = len;
+      if (!reach) {
+        reach = new Int32Array(n);
+        tagAt = new Int32Array(n);
       }
-    } else {
-      merged.push({ ...span, maxLen: len });
+      const end = pos + len;
+      if (end > reach[pos]!) {
+        reach[pos] = end;
+        tagAt![pos] = tagIdx;
+      }
     }
   }
-  let out = '';
+  if (!reach) return value;
+  const chunks: string[] = [];
   let cursor = 0;
-  for (const span of merged) {
-    out += value.slice(cursor, span.start) + span.tag;
-    cursor = span.end;
+  let i = 0;
+  while (i < n) {
+    let spanEnd = reach[i]!;
+    if (spanEnd === 0) {
+      i += 1;
+      continue;
+    }
+    let bestLen = spanEnd - i;
+    let bestTag = tagAt![i]!;
+    for (let j = i + 1; j < spanEnd; j += 1) {
+      const nextEnd = reach[j]!;
+      if (nextEnd > spanEnd) spanEnd = nextEnd;
+      if (nextEnd - j > bestLen) {
+        bestLen = nextEnd - j;
+        bestTag = tagAt![j]!;
+      }
+    }
+    if (i > cursor) chunks.push(value.slice(cursor, i));
+    chunks.push(tags[bestTag]!);
+    cursor = spanEnd;
+    i = spanEnd;
   }
-  return out + value.slice(cursor);
+  if (cursor < n) chunks.push(value.slice(cursor));
+  return chunks.join('');
 }
 
 export function grantOutputLines(
