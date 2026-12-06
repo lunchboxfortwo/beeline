@@ -436,7 +436,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
             repository(owner:$owner,name:$name){object(expression:$expression){... on Commit{
               oid statusCheckRollup{state contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{
                 __typename
-                ... on CheckRun{name status conclusion detailsUrl checkSuite{app{databaseId}}}
+                ... on CheckRun{name status conclusion completedAt detailsUrl checkSuite{app{databaseId}}}
                 ... on StatusContext{context state description targetUrl}
               }}}
             }}}
@@ -505,7 +505,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
       const checkName = isRun ? context.name : context.context;
       if (typeof checkName !== 'string' || !checkName) return [];
       const checkState = isRun
-        ? context.status !== 'COMPLETED' || !context.conclusion
+        ? !context.conclusion || (context.status !== 'COMPLETED' && !context.completedAt)
           ? 'pending'
           : ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(String(context.conclusion))
             ? 'passed'
