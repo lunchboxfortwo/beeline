@@ -68,6 +68,29 @@ async fn desktop_notify_message(
     }
 }
 
+/// A local sign-in check (`packages/scripts/desktop-google-signin-check.ts`)
+/// points the shell at a server on this machine. Only `http://127.0.0.1:<port>`
+/// is accepted, so no launch environment can send the app to another host.
+const LOOPBACK_SERVER_ENV: &str = "BEELINE_DESKTOP_LOOPBACK_SERVER";
+
+fn loopback_server(value: Option<std::ffi::OsString>) -> Option<String> {
+    let value = value?.into_string().ok()?;
+    let port = value.strip_prefix("http://127.0.0.1:")?;
+    let valid = !port.is_empty()
+        && port.len() <= 5
+        && !port.starts_with('0')
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok();
+    valid.then_some(value)
+}
+
+fn launch_loopback_server() -> Option<&'static str> {
+    static SERVER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SERVER
+        .get_or_init(|| loopback_server(std::env::var_os(LOOPBACK_SERVER_ENV)))
+        .as_deref()
+}
+
 const SESSION_KEYS: [&str; 3] = [
     "buzzy.monolith.refresh.v1",
     "buzzy.monolith.identity.v1",
@@ -78,7 +101,17 @@ fn credential(app: &tauri::AppHandle, key: &str) -> Result<keyring::Entry, Strin
     if !SESSION_KEYS.contains(&key) {
         return Err("unknown desktop credential key".to_string());
     }
-    keyring::Entry::new(&app.config().identifier, key).map_err(|error| error.to_string())
+    // A loopback check never reads or replaces the real signed-in session, and
+    // each check server (a fresh port) starts from no saved session.
+    let service = match launch_loopback_server() {
+        Some(server) => format!(
+            "{}.loopback-check.{}",
+            app.config().identifier,
+            server.trim_start_matches("http://127.0.0.1:")
+        ),
+        None => app.config().identifier.clone(),
+    };
+    keyring::Entry::new(&service, key).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -199,6 +232,15 @@ pub fn run() {
         }
     }));
 
+    let builder = match launch_loopback_server() {
+        Some(server) => builder.plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("loopback-server")
+                .js_init_script(format!("window.__BEELINE_LOOPBACK_SERVER__ = {server:?};"))
+                .build(),
+        ),
+        None => builder,
+    };
+
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
@@ -277,4 +319,31 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Beeline desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback_server;
+
+    #[test]
+    fn accepts_only_a_loopback_server() {
+        let parse = |value: &str| loopback_server(Some(value.into()));
+        assert_eq!(
+            parse("http://127.0.0.1:43123").as_deref(),
+            Some("http://127.0.0.1:43123")
+        );
+        for refused in [
+            "https://server.usebeeline.app",
+            "http://localhost:43123",
+            "http://127.0.0.1:43123/",
+            "http://127.0.0.1:43123@evil.example",
+            "http://127.0.0.1.evil.example:43123",
+            "http://127.0.0.1:",
+            "http://127.0.0.1:080",
+            "http://127.0.0.1:70000",
+        ] {
+            assert_eq!(parse(refused), None, "{refused}");
+        }
+        assert_eq!(loopback_server(None), None);
+    }
 }

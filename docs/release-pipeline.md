@@ -547,6 +547,75 @@ Unknown runtimes within the newest three distinct published runtimes stop OTA
 delivery with the platform
 and build number. There is no hand-maintained binary/runtime list.
 
+## Desktop AppImage checks
+
+No step in a desktop release check asks a person to sign in. Google refuses
+sign-in from remotely controlled browsers, so release checks never open a
+browser share for Google.
+
+1. **Google sign-in path.** On squire, run the stand-in Google check against
+   the candidate AppImage:
+
+   ```sh
+   node --import tsx packages/scripts/desktop-google-signin-check.ts \
+     --appimage <path>/Beeline-x86_64.AppImage --out "$TMPDIR/google-check"
+   ```
+
+   It starts a private PostgreSQL and this checkout's server with Google's
+   endpoints pointed at a local stand-in provider, launches the AppImage on a
+   private X display against that server, taps Continue with Google, and lets
+   a stand-in system browser follow the redirects and hand
+   `beeline://beeline/google-callback` back to the OS. It exits 0 once the
+   server has issued the app a session and the app shows its signed-in
+   profile step. On failure it exits 1 and names the last step reached; screenshots
+   and logs stay in `--out`. `--break callback` returns to the server's
+   Google callback with the wrong state and must fail. The AppImage must honour
+   `BEELINE_DESKTOP_LOOPBACK_SERVER`, which the desktop shell accepts only as
+   `http://127.0.0.1:<port>`; builds before this check was added ignore it and
+   fail at the sign-in step.
+2. **Checks that need a signed-in app.** Notifications, the tray, artifact
+   links, app sign-in links and any other check that needs an account sign in
+   first as `play-review` with the review link: `beeline://review/<secret>` on
+   desktop, `https://usebeeline.app/review/<secret>` on web and phone. The link
+   is in the owner's Trusty Squire vault (service `beeline-reviewer-bypass`,
+   label `play-review-login-link`). Never paste it into a Room, a file or a
+   log.
+3. **Real Google sign-ins after release.** Two days after a desktop release
+   reaches users, compare Google sign-in completion on desktop for the new
+   version with the previous version. Run this read-only query with the
+   production database credential (as in the feedback loop's production
+   database access), replacing the two version labels:
+
+   ```sql
+   WITH attempts AS (
+     SELECT e.version, e.attempt_id,
+            bool_or(e.event = 'provider_tapped') AS tapped,
+            bool_or(e.event = 'signed_in') AS signed_in
+     FROM signin_funnel_events e
+     JOIN signin_funnel_installs i USING (install_id)
+     WHERE e.platform IN ('macos', 'windows', 'linux')
+       AND e.provider = 'google'
+       AND e.event IN ('provider_tapped', 'signed_in')
+       AND e.version IN ('0.2.191', '0.2.190') -- new, previous
+       AND NOT i.internal
+     GROUP BY e.version, e.attempt_id
+   )
+   SELECT version,
+          count(*) FILTER (WHERE tapped) AS tapped,
+          count(*) FILTER (WHERE tapped AND signed_in) AS completed,
+          round(100.0 * count(*) FILTER (WHERE tapped AND signed_in)
+                / nullif(count(*) FILTER (WHERE tapped), 0), 1) AS completion_pct
+   FROM attempts
+   GROUP BY version
+   ORDER BY version;
+   ```
+
+   Flag a drop when both versions have at least 20 tapped attempts and the new
+   version's `completion_pct` is more than 15 points below the previous one.
+   With fewer attempts, report the counts and check again two days later.
+   Only production builds are recorded, so dev, preview and the local check
+   above never appear here.
+
 ## Routine release
 
 Desktop installer builds run during next delivery or explicit tester dispatch, while PRs retain the light desktop icon checks. Intel Mac helper storage, launchd and Room acceptance run in the release’s `helper_macos` leg before its archive can be promoted; the pairing acceptance uses an installation of that exact candidate archive.
