@@ -30,13 +30,18 @@ import type { SqlDatabase } from './database.js';
 import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
-import { artifactByteMetadata } from './artifact-byte-metadata.js';
+import {
+  artifactByteMetadata,
+  OBJECT_DEDUPE_CONFLICT_SQL,
+  OBJECT_DEDUPE_UPDATE_SQL,
+  type ReadyObjectRow,
+} from './artifact-byte-metadata.js';
 import {
   contentDisposition,
   signMediaLinkToken,
   verifyMediaLinkToken,
 } from './media-link.js';
-import type { ObjectPreviewTrigger } from './object-preview-worker.js';
+import type { ObjectPreviewJob, ObjectPreviewTrigger } from './object-preview-worker.js';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -241,16 +246,7 @@ export class ObjectService {
     return result;
   }
 
-  #schedulePreview(
-    job: {
-      objectId: string;
-      ownerId: string;
-      mimeType: string;
-      title: string;
-      kind: 'media' | 'artifact';
-    },
-    inTransaction: boolean,
-  ): void {
+  #schedulePreview(job: ObjectPreviewJob, inTransaction: boolean): void {
     if (inTransaction) return;
     this.#previewScheduler?.schedule(job);
   }
@@ -337,57 +333,42 @@ export class ObjectService {
   ): Promise<UploadArtifactResult> {
     const retentionHours = retentionHoursOverride ?? this.#retentionHours(kind);
     const digest = createHash('sha256').update(bytes).digest('hex');
-    const existing = await database.query<{
-      id: string;
-      kind: string;
-      mime: string;
-      title: string | null;
-      size: string;
-    }>(`SELECT id,kind,mime,title,size FROM objects WHERE owner_id=$1 AND sha256=$2`, [
-      ownerId,
-      digest,
-    ]);
-    if (existing.rows[0]) {
-      // Same bytes again is an upload: restart the TTL window and clear any
-      // tombstone so the read path's invariant holds.
-      await database.query(
-        `UPDATE objects
-         SET expires_at=now()+($2 || ' hours')::interval,title=$3,mime=$4,kind=$5
-         WHERE id=$1`,
-        [existing.rows[0].id, String(retentionHours), title, mimeType, kind],
-      );
-      await database.query(`DELETE FROM object_expirations WHERE id=$1`, [
-        existing.rows[0].id,
-      ]);
-      return this.#result({ ...existing.rows[0], title, mime: mimeType }, ownerId, digest);
-    }
-    const storage = this.#requireStorage();
-    const key = `${kind}/${ownerId}/${digest}`;
-    await storage.putObject(key, bytes, mimeType);
-    const id = randomUUID();
-    const stored = await database.query<{
-      id: string;
-      kind: string;
-      mime: string;
-      title: string | null;
-      size: string;
-    }>(
-      `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready',now()+($9 || ' hours')::interval)
-       ON CONFLICT(owner_id,sha256) DO UPDATE SET
-         expires_at=EXCLUDED.expires_at,title=EXCLUDED.title,mime=EXCLUDED.mime,kind=EXCLUDED.kind
-       RETURNING id,kind,mime,title,size`,
-      [id, ownerId, kind, key, mimeType, title, bytes.length, digest, String(retentionHours)],
+    const existing = await database.query<{ id: string }>(
+      `SELECT id FROM objects WHERE owner_id=$1 AND sha256=$2`,
+      [ownerId, digest],
     );
-    await database.query(`DELETE FROM object_expirations WHERE id=$1`, [stored.rows[0]!.id]);
-    return this.#result(stored.rows[0]!, ownerId, digest);
+    let row: ReadyObjectRow;
+    if (existing.rows[0]) {
+      // Same bytes again is an upload: restart the TTL window, clear any
+      // tombstone, preserve active artifact MIMEs, and drop stale previews on MIME change.
+      row = (
+        await database.query<ReadyObjectRow>(
+          `UPDATE objects
+           SET expires_at=now()+($2 || ' hours')::interval,title=$3,${OBJECT_DEDUPE_UPDATE_SQL}
+           WHERE id=$1
+           RETURNING id,kind,mime,title,size`,
+          [existing.rows[0].id, String(retentionHours), title, mimeType, kind],
+        )
+      ).rows[0]!;
+    } else {
+      const key = `${kind}/${ownerId}/${digest}`;
+      await this.#requireStorage().putObject(key, bytes, mimeType);
+      row = (
+        await database.query<ReadyObjectRow>(
+          `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready',now()+($9 || ' hours')::interval)
+           ON CONFLICT(owner_id,sha256) DO UPDATE SET
+             expires_at=EXCLUDED.expires_at,title=EXCLUDED.title,${OBJECT_DEDUPE_CONFLICT_SQL}
+           RETURNING id,kind,mime,title,size`,
+          [randomUUID(), ownerId, kind, key, mimeType, title, bytes.length, digest, String(retentionHours)],
+        )
+      ).rows[0]!;
+    }
+    await database.query(`DELETE FROM object_expirations WHERE id=$1`, [row.id]);
+    return this.#result(row, digest);
   }
 
-  #result(
-    row: { id: string; kind: string; mime: string; title: string | null; size: string },
-    _ownerId: string,
-    digest: string,
-  ): UploadArtifactResult {
+  #result(row: ReadyObjectRow, digest: string): UploadArtifactResult {
     return {
       objectId: row.id,
       url: `${this.publicOrigin}/v1/media/${row.id}`,
@@ -450,8 +431,7 @@ export class ObjectService {
           `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',now()+($9 || ' hours')::interval)
            ON CONFLICT(owner_id,sha256) DO UPDATE SET
-             kind=EXCLUDED.kind,key=EXCLUDED.key,mime=EXCLUDED.mime,title=EXCLUDED.title,
-             expires_at=EXCLUDED.expires_at
+             key=EXCLUDED.key,title=EXCLUDED.title,expires_at=EXCLUDED.expires_at,${OBJECT_DEDUPE_CONFLICT_SQL}
            RETURNING id`,
           [
             randomUUID(),

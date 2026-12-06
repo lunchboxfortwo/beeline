@@ -21,15 +21,64 @@ export const RASTER_PREVIEW_MIME_TYPES: ReadonlySet<string> = new Set([
 
 export const DOCUMENT_PREVIEW_MIME_TYPES: ReadonlySet<string> = new Set([
   'image/svg+xml',
-  'text/markdown',
-  'text/html',
-  'application/vnd.beeline.game+html',
-  'application/pdf',
 ]);
 
 export function isPreviewableMimeType(mimeType: string): boolean {
   const mime = mimeType.split(';')[0]!.trim().toLowerCase();
   return RASTER_PREVIEW_MIME_TYPES.has(mime) || DOCUMENT_PREVIEW_MIME_TYPES.has(mime);
+}
+
+// Node's child_process injects NODE_V8_COVERAGE even when `env: {}` is passed;
+// clear the environment explicitly inside the boundary before launching Node.
+export const CLEAR_ENV_PREFIX = ['/usr/bin/env', '-i'] as const;
+
+export interface PreviewExecutionBoundary {
+  readonly kind: 'unshare' | 'bwrap' | 'sandbox-exec';
+  readonly command: string;
+  readonly prefixArgs: readonly string[];
+}
+
+export function previewBoundaryCandidates(): readonly PreviewExecutionBoundary[] {
+  if (process.platform === 'linux') {
+    return [
+      { kind: 'unshare', command: 'unshare', prefixArgs: ['--user', '--net', '--'] },
+      {
+        kind: 'bwrap',
+        command: 'bwrap',
+        prefixArgs: ['--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent', '--'],
+      },
+    ];
+  }
+  if (process.platform === 'darwin') {
+    return [
+      {
+        kind: 'sandbox-exec',
+        command: 'sandbox-exec',
+        prefixArgs: ['-p', '(version 1)(allow default)(deny network*)', '--'],
+      },
+    ];
+  }
+  return [];
+}
+
+/** Build the exact command and argv used to run a script inside the network-denied boundary. */
+export function buildPreviewBoundaryCommand(
+  boundary: PreviewExecutionBoundary,
+  script: string,
+  extraArgs: readonly string[] = [],
+): { command: string; args: string[] } {
+  return {
+    command: boundary.command,
+    args: [
+      ...boundary.prefixArgs,
+      ...CLEAR_ENV_PREFIX,
+      process.execPath,
+      '--input-type=module',
+      '--eval',
+      script,
+      ...extraArgs,
+    ],
+  };
 }
 
 /**
@@ -170,107 +219,24 @@ function escapeXml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function wrapLines(text, maxChars, maxLines) {
-  const lines = [];
-  for (const rawLine of text.split(/\\r?\\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
-      continue;
-    }
-    let remaining = trimmed;
-    while (remaining.length > 0 && lines.length < maxLines) {
-      if (remaining.length <= maxChars) {
-        lines.push(remaining);
-        break;
-      }
-      let cut = remaining.lastIndexOf(' ', maxChars);
-      if (cut < Math.floor(maxChars / 2)) cut = maxChars;
-      lines.push(remaining.slice(0, cut).trimEnd());
-      remaining = remaining.slice(cut).trimStart();
-    }
-    if (lines.length >= maxLines) break;
-  }
-  return lines.slice(0, maxLines);
-}
-
-function renderDocumentPreviewCardSvg(mime, title, bytes) {
-  const sample = bytes.subarray(0, 65536).toString('utf8');
+function renderSvgFallbackCard(title, bytes) {
   const sizeLabel = bytes.byteLength < 1024
     ? bytes.byteLength + ' B'
     : bytes.byteLength < 1024 * 1024
       ? Math.ceil(bytes.byteLength / 1024) + ' KB'
       : (bytes.byteLength / (1024 * 1024)).toFixed(1) + ' MB';
-
-  let badge = 'SVG';
-  let heading = (title || 'Vector Graphic').slice(0, 64);
-  let subtitle = sizeLabel;
-  let lines = ['Static vector preview'];
-
-  if (mime === 'application/pdf') {
-    const header = bytes.subarray(0, 2048).toString('latin1');
-    const scan = bytes.subarray(0, 131072).toString('latin1');
-    const titleMatch = /\\/Title\\s*\\(([^()\\\\]{1,120})\\)/.exec(scan);
-    const pageMatches = scan.match(/\\/Type\\s*\\/Page\\b/g);
-    const pageCount = pageMatches ? pageMatches.length : 0;
-    const versionMatch = /^%PDF-([0-9.]+)/.exec(header);
-    badge = 'PDF';
-    heading = ((titleMatch && titleMatch[1] ? titleMatch[1].trim() : '') || title || 'PDF Document').slice(0, 64);
-    const meta = [];
-    if (pageCount > 0) meta.push(pageCount + (pageCount === 1 ? ' page' : ' pages'));
-    if (versionMatch && versionMatch[1]) meta.push('PDF ' + versionMatch[1]);
-    meta.push(sizeLabel);
-    subtitle = meta.join(' \\u00b7 ');
-    lines = ['Static document preview'];
-    if (title && title !== heading) lines.push('File: ' + title);
-    if (pageCount > 0) lines.push('Detected ' + pageCount + (pageCount === 1 ? ' page' : ' pages'));
-    lines.push('Size: ' + sizeLabel);
-  } else if (mime === 'text/html' || mime === 'application/vnd.beeline.game+html') {
-    const titleMatch = /<title[^>]*>([\\s\\S]*?)<\\/title>/i.exec(sample);
-    badge = mime === 'application/vnd.beeline.game+html' ? 'INTERACTIVE' : 'HTML';
-    heading = ((titleMatch && titleMatch[1] ? titleMatch[1].replace(/\\s+/g, ' ').trim() : '') || title || 'HTML Document').slice(0, 64);
-    const stripped = sample
-      .replace(/<script\\b[\\s\\S]*?<\\/script>/gi, ' ')
-      .replace(/<style\\b[\\s\\S]*?<\\/style>/gi, ' ')
-      .replace(/<noscript\\b[\\s\\S]*?<\\/noscript>/gi, ' ')
-      .replace(/<\\/(?:p|div|h[1-6]|li|tr|br|section|article|header|footer)>/gi, '\\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;/gi, "'")
-      .replace(/[ \\t]+/g, ' ');
-    lines = wrapLines(stripped, 64, 9);
-  } else if (mime === 'text/markdown') {
-    const firstHeading = /^#{1,3}\\s+(.+)$/m.exec(sample);
-    badge = 'MARKDOWN';
-    heading = ((firstHeading && firstHeading[1] ? firstHeading[1].trim() : '') || title || 'Markdown').slice(0, 64);
-    const plain = sample
-      .replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '[code block]')
-      .replace(/^#{1,6}\\s+/gm, '')
-      .replace(/!\\[[^\\]]*\\]\\([^)]*\\)/g, '')
-      .replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, '$1')
-      .replace(/[*_\`~]/g, '');
-    lines = wrapLines(plain, 64, 9);
-  }
-
-  const bodyLines = (lines.length ? lines : [title || 'Document']).slice(0, 9);
-  const textNodes = bodyLines
-    .map((line, index) => '<text x="40" y="' + (148 + index * 24) + '" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" fill="#44403c">' + escapeXml(line) + '</text>')
-    .join('');
+  const heading = (title || 'Vector Graphic').slice(0, 64);
 
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">',
     '<rect width="640" height="400" fill="#f5f3ef"/>',
     '<rect x="20" y="20" width="600" height="360" rx="16" fill="#ffffff" stroke="#e5e0d8" stroke-width="2"/>',
     '<rect x="40" y="42" width="116" height="26" rx="13" fill="#efe9df"/>',
-    '<text x="98" y="60" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#6b5e4c">' + escapeXml(badge) + '</text>',
-    '<text x="172" y="60" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" fill="#78716c">' + escapeXml(subtitle) + '</text>',
+    '<text x="98" y="60" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#6b5e4c">SVG</text>',
+    '<text x="172" y="60" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" fill="#78716c">' + escapeXml(sizeLabel) + '</text>',
     '<text x="40" y="104" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="22" font-weight="700" fill="#1c1917">' + escapeXml(heading) + '</text>',
     '<line x1="40" y1="120" x2="600" y2="120" stroke="#ece7df" stroke-width="1"/>',
-    textNodes,
+    '<text x="40" y="148" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" fill="#44403c">Static vector preview</text>',
     '</svg>',
   ].join('');
 }
@@ -318,33 +284,35 @@ async function processJob(header, bytes) {
     return { width, height, thumbhash, previewBytes };
   }
 
+  if (mime !== 'image/svg+xml') {
+    throw new Error('unsupported preview mime type: ' + mime);
+  }
+
   let previewBytes;
   let width = 640;
   let height = 400;
 
-  if (mime === 'image/svg+xml') {
-    const sanitized = sanitizeSvgForPreview(bytes.toString('utf8'));
-    try {
-      const rendered = await sharp(Buffer.from(sanitized, 'utf8'), {
-        limitInputPixels: LIMIT_INPUT_PIXELS,
-        sequentialRead: true,
-      })
-        .resize({ width: 640, height: 400, fit: 'inside', withoutEnlargement: false })
-        .flatten({ background: '#ffffff' })
-        .webp({ quality: 82 })
-        .toBuffer({ resolveWithObject: true });
-      if (rendered.info.width > 0 && rendered.info.height > 0) {
-        previewBytes = rendered.data;
-        width = rendered.info.width;
-        height = rendered.info.height;
-      }
-    } catch {
-      // Fall through to deterministic static SVG card below.
+  const sanitized = sanitizeSvgForPreview(bytes.toString('utf8'));
+  try {
+    const rendered = await sharp(Buffer.from(sanitized, 'utf8'), {
+      limitInputPixels: LIMIT_INPUT_PIXELS,
+      sequentialRead: true,
+    })
+      .resize({ width: 640, height: 400, fit: 'inside', withoutEnlargement: false })
+      .flatten({ background: '#ffffff' })
+      .webp({ quality: 82 })
+      .toBuffer({ resolveWithObject: true });
+    if (rendered.info.width > 0 && rendered.info.height > 0) {
+      previewBytes = rendered.data;
+      width = rendered.info.width;
+      height = rendered.info.height;
     }
+  } catch {
+    // Fall through to deterministic static SVG card below.
   }
 
   if (!previewBytes) {
-    const cardSvg = renderDocumentPreviewCardSvg(mime, title, bytes);
+    const cardSvg = renderSvgFallbackCard(title, bytes);
     const rendered = await sharp(Buffer.from(cardSvg, 'utf8'), {
       limitInputPixels: LIMIT_INPUT_PIXELS,
       sequentialRead: true,

@@ -171,6 +171,73 @@ describe('ObjectService', () => {
     expect(row).toEqual({ state: 'ready', fresh: true });
   });
 
+  it('clears stale preview metadata when dedupe changes mime and preserves active HTML/game artifact mimes on inert text/plain re-uploads', async () => {
+    const preview = await service.uploadSharedFile(AGENT, Buffer.from('fake-webp'), 'image/webp', 'thumb.webp');
+    const bytes = Buffer.from('same-bytes-cross-mime');
+    const first = await service.uploadSharedFile(AGENT, bytes, 'image/png', 'shot.png');
+    await database.query(
+      `UPDATE objects
+       SET preview_object_id=$2, thumbhash='IQgGFYIHd3h4d3d4eHeHeHg=', width=640, height=400, preview_failed_at=now()
+       WHERE id=$1`,
+      [first.objectId, preview.objectId],
+    );
+
+    // Same MIME preserves existing preview metadata.
+    await service.uploadSharedFile(AGENT, bytes, 'image/png', 'shot.png');
+    const kept = (
+      await database.query<{
+        mime: string;
+        preview_object_id: string | null;
+        thumbhash: string | null;
+        width: number | null;
+        height: number | null;
+        preview_failed_at: Date | null;
+      }>(`SELECT mime,preview_object_id::text preview_object_id,thumbhash,width,height,preview_failed_at FROM objects WHERE id=$1`, [
+        first.objectId,
+      ])
+    ).rows[0]!;
+    expect(kept.preview_object_id).toBe(preview.objectId);
+    expect(kept.thumbhash).toBe('IQgGFYIHd3h4d3d4eHeHeHg=');
+    expect(kept.width).toBe(640);
+    expect(kept.height).toBe(400);
+
+    // Different MIME clears stale preview metadata so mismatched thumbnails never attach.
+    await service.uploadSharedFile(AGENT, bytes, 'text/plain', 'notes.txt');
+    const cleared = (
+      await database.query<{
+        mime: string;
+        preview_object_id: string | null;
+        thumbhash: string | null;
+        width: number | null;
+        height: number | null;
+        preview_failed_at: Date | null;
+      }>(`SELECT mime,preview_object_id::text preview_object_id,thumbhash,width,height,preview_failed_at FROM objects WHERE id=$1`, [
+        first.objectId,
+      ])
+    ).rows[0]!;
+    expect(cleared).toEqual({
+      mime: 'text/plain',
+      preview_object_id: null,
+      thumbhash: null,
+      width: null,
+      height: null,
+      preview_failed_at: null,
+    });
+
+    // Inert brief text/plain re-upload must not downgrade an active HTML or game artifact's MIME.
+    const gameBytes = Buffer.from('<!doctype html><script>play()</script>');
+    const game = await service.uploadArtifact(AGENT, gameBytes, 'application/vnd.beeline.game+html', 'Game');
+    const reattached = await service.uploadArtifact(AGENT, gameBytes, 'text/plain', 'game.html');
+    expect(reattached.objectId).toBe(game.objectId);
+    expect(reattached.mimeType).toBe('application/vnd.beeline.game+html');
+    const gameRow = (
+      await database.query<{ kind: string; mime: string }>(`SELECT kind,mime FROM objects WHERE id=$1`, [
+        game.objectId,
+      ])
+    ).rows[0]!;
+    expect(gameRow).toEqual({ kind: 'artifact', mime: 'application/vnd.beeline.game+html' });
+  });
+
   it('streams a person file share: any mime, kind=media, same TTL restart', async () => {
     const bytes = Buffer.from('notes');
     const result = await service.uploadSharedFile(AGENT, bytes, 'text/plain', 'notes.txt');
