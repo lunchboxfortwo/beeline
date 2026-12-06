@@ -57,6 +57,7 @@ import {
   commandGrantMatches,
   grantScriptKey,
   interpreterScriptArgument,
+  commandGrantEscalations,
   parseCommandGrantTarget,
   type CommandGrantRule,
   hostGrantSshArgv,
@@ -213,6 +214,31 @@ function capOutput(value: string, cap: number): string {
     .toString('utf8')}`;
 }
 
+/**
+ * A "This thread" approval: any argv and any script in its own thread. The
+ * server lists the row only for a turn in that open thread, for the same
+ * requester and machine; the runner re-checks the room. It never names a
+ * secret, and a credential file still needs its own approval.
+ */
+export function matchThreadCommandGrant(
+  grants: readonly LiveGrant[],
+  workspaceId: string,
+  roomId: string,
+  argv: readonly string[],
+  stdin?: string,
+): { grant: LiveGrant; rule: CommandGrantRule } | undefined {
+  if (commandGrantEscalations(argv).includes('credential')) return undefined;
+  const grant = grants.find(
+    (candidate) =>
+      candidate.kind === 'command' &&
+      candidate.scope === 'thread' &&
+      candidate.status === 'approved' &&
+      candidate.workspaceId === workspaceId &&
+      candidate.roomId === roomId,
+  );
+  return grant ? { grant, rule: { argv, ...(stdin !== undefined ? { stdin } : {}), secrets: [] } } : undefined;
+}
+
 /** Name a rule and mismatch positions without echoing argument or secret values. */
 function closestCommandGrant(
   grants: readonly Pick<
@@ -346,6 +372,7 @@ export class GrantCommandRunner {
     let bindingFailure: Error | undefined;
     // A newer legacy or broad grant must not shadow an approval whose bytes match.
     for (const candidate of live.grants) {
+      if (candidate.scope === 'thread') continue;
       const possible = matchCommandGrant([candidate], room.workspaceId, argv);
       if (!possible) continue;
       try {
@@ -371,8 +398,17 @@ export class GrantCommandRunner {
       match = possible;
       break;
     }
-    // An exact command grant wins; otherwise `ssh user@host <command>` may run
-    // under an approved host grant for exactly that login.
+    // An exact grant wins. Otherwise a "This thread" approval covers this argv
+    // and its script bytes, with no binding to what a card showed.
+    const threadMatch = match
+      ? undefined
+      : matchThreadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin);
+    if (threadMatch) {
+      match = threadMatch;
+      bindingFailure = undefined;
+    }
+    // Otherwise `ssh user@host <command>` may run under an approved host grant
+    // for exactly that login.
     const hostMatch =
       match || bindingFailure ? undefined : matchHostGrant(live.grants, room.workspaceId, argv);
     if (!match && !hostMatch) {
@@ -394,7 +430,7 @@ export class GrantCommandRunner {
     }
     const grant = match?.grant ?? hostMatch!.grant;
     // Use the same surface policy for the entire run.
-    if (match) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
+    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
     const execArgv = hostMatch ? hostGrantSshArgv(hostMatch.login, argv.slice(2)) : argv;
     if (hostMatch && requestedSecrets.length)
       throw new Error(
@@ -463,7 +499,7 @@ export class GrantCommandRunner {
           grantedSandboxDevices(live),
         );
     // Re-check after secret resolution and Once consumption, immediately before exec.
-    if (match) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
+    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
     if (this.rooms.get(roomId) !== room) throw new Error('this daemon is not serving that chat');
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];

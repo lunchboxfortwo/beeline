@@ -556,6 +556,13 @@ export type AgentGrantView = {
   readonly touches?: string;
   readonly capabilities?: string;
   readonly machine?: string;
+  /**
+   * The thread's name when this command card offers "This thread": the
+   * request came from an open thread on a machine with a known ID.
+   */
+  readonly thread?: string;
+  /** 'thread' once the owner approved this row for its thread only. */
+  readonly scope?: 'thread';
   readonly reason: string;
   readonly status: AgentGrantStatus;
   readonly requestedBy: RoomViewIdentity;

@@ -116,6 +116,12 @@ export type AgentGrantListResult = {
     readonly requestedBy: string;
     readonly requestedByName?: string;
     readonly expiresAt?: number;
+    /**
+     * 'thread': an owner approved this command row for its thread only. It is
+     * listed only for a turn in that open thread, for the same requester and
+     * on the machine it was asked from, and it covers any argv and script.
+     */
+    readonly scope?: 'thread';
     /** The script bytes this approval was bound to, for the runner's re-check. */
     readonly script?: CommandGrantScript;
   }[];

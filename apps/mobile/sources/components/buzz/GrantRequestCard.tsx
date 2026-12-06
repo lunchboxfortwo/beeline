@@ -3,14 +3,14 @@ import React from 'react';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
-import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
+import { AGENT_GRANT_VERBS, THREAD_GRANT_SETTLED_LABEL, grantPresentation, threadGrantChoiceLine } from '@beeline/api-contract/agent-grants';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';
 import { approvalDecisionTone } from './approval-decision-copy';
 import { type TranscriptCardAction } from './TranscriptCard';
 
-export type GrantDecision = 'always' | 'once' | 'deny';
+export type GrantDecision = 'always' | 'once' | 'deny' | 'thread';
 
 export interface GrantRequestCardProps {
   message: ChatDisplayMessage;
@@ -63,7 +63,8 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
       {request.grants.map((grant) => {
         const script = grant.script?.contents ?? (grant.kind === 'command' ? grant.target : undefined);
         const { purpose, facts } = grantPresentation(grant);
-        const scope = grant.status === 'once' ? 'Once' : grant.status === 'approved' ? 'Always' : undefined;
+        const threadApproved = grant.status === 'approved' && grant.scope === 'thread';
+        const scope = grant.status === 'once' ? 'Once' : grant.status === 'approved' && !threadApproved ? 'Always' : undefined;
         const busy = actionId === grant.grantId;
         const pendingGrant = grant.status === 'pending';
         const verb = grant.kind === 'command' ? `Run a ${grant.script ? 'script' : 'command'}` : `${grant.kind === 'mcp' && grant.target.startsWith('connection-install:') ? 'Connect' : AGENT_GRANT_VERBS[grant.kind]} ${grant.appName ?? grant.target}`;
@@ -72,17 +73,33 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         const details = grant.action && purpose ? approvalSentence(grant.action, purpose) : purpose;
         // What the grant can do stays in view while the ask is open; the full Can fact stays in Details.
         const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
+        // A command asked from an open thread offers "This thread"; workspace-wide Always moves into Details.
+        const thread = pendingGrant && canDecide && grant.kind === 'command' ? grant.thread : undefined;
+        const threadLine = thread
+          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine, thread })
+          : undefined;
+        const always: TranscriptCardAction = {
+          label: grant.kind === 'command' ? 'Always' : 'Approve',
+          primary: !thread,
+          secondary: Boolean(thread),
+          disabled: actionId !== null,
+          loading: busy && !thread,
+          onPress: () => onDecision(grant.grantId, 'always'),
+          testID: `grant-${grant.grantId}-always`,
+        };
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
             ? [
-                {
-                  label: grant.kind === 'command' ? 'Always' : 'Approve',
-                  primary: true,
-                  disabled: actionId !== null,
-                  loading: busy,
-                  onPress: () => onDecision(grant.grantId, 'always'),
-                  testID: `grant-${grant.grantId}-always`,
-                },
+                thread
+                  ? {
+                      label: 'This thread',
+                      primary: true,
+                      disabled: actionId !== null,
+                      loading: busy,
+                      onPress: () => onDecision(grant.grantId, 'thread'),
+                      testID: `grant-${grant.grantId}-thread`,
+                    }
+                  : always,
                 ...(!sharedAssetRequest ? [{
                   label: 'Once',
                   secondary: true,
@@ -119,7 +136,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             title={
               <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
-            lead={risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
+            lead={risk || threadLine ? (
+              <>
+                {risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : null}
+                {threadLine ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-thread-line`}>{threadLine}</T> : null}
+              </>
+            ) : undefined}
             stamp={ledgerStamp(message.timestamp)}
             subline={`${grant.machine ? `${grant.machine} · ` : ''}${approvalAudience(request.owner, viewerPubkey)}`}
             cardBody={details}
@@ -143,13 +165,18 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
                     : sharedAssetRequest
                       ? 'waiting for a Workspace manager or the agent owner'
                     : `waiting for @${request.owner.name.replace(/^@/, '')}`
-                : approvalDecisionNote(grant.status, grant.decidedBy, grant.decidedAt ?? message.timestamp, viewerPubkey)
+                : threadApproved
+                  // "Allowed for this thread by you · 09:04"
+                  ? approvalDecisionNote(grant.status, grant.decidedBy, grant.decidedAt ?? message.timestamp, viewerPubkey)
+                      .replace(/^Allowed/, THREAD_GRANT_SETTLED_LABEL)
+                  : approvalDecisionNote(grant.status, grant.decidedBy, grant.decidedAt ?? message.timestamp, viewerPubkey)
             }
             decisionNote={!pendingGrant}
             decisionScope={scope}
             footerNoteTone={approvalDecisionTone(grant.status)}
             footerNoteTestID={!pendingGrant ? `grant-${grant.grantId}-outcome` : undefined}
             actions={actions}
+            detailActions={thread ? [always] : undefined}
           />
         );
       })}

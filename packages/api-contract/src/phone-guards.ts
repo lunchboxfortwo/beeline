@@ -588,6 +588,8 @@ export function readAgentGrantView(value: unknown): AgentGrantView | null {
     ...field('touches', nonempty(item.touches) && item.touches.length <= 240 ? item.touches : undefined),
     ...field('capabilities', nonempty(item.capabilities) && item.capabilities.length <= 240 ? item.capabilities : undefined),
     ...field('machine', nonempty(item.machine) ? item.machine : undefined),
+    ...field('thread', item.kind === 'command' && nonempty(item.thread) ? item.thread : undefined),
+    ...field('scope', item.kind === 'command' && item.scope === 'thread' ? 'thread' as const : undefined),
     reason: item.reason,
     status: item.status,
     requestedBy,

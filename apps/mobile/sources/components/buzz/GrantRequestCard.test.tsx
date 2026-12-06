@@ -184,3 +184,33 @@ describe('grant request card', () => {
         expect(tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-ask').props.children).toBe('Run a script to Run the tests');
     });
 });
+
+describe('"This thread" command card', () => {
+    const threadGrant = { ...grant, machine: 'squire', thread: 'appimage-smoke' };
+    const threadMessage = { ...(message as any), grantRequest: { ...(message as any).grantRequest, grants: [threadGrant] } };
+
+    it('leads with This thread and its one line, and keeps Always inside Details', () => {
+        const onDecision = vi.fn();
+        const tree = render({ message: threadMessage, onDecision });
+        const line = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-thread-line');
+        expect(line.props.children).toBe('Allow @alan to run other commands, including new scripts, on squire in appimage-smoke until it closes.');
+        const first = tree.root.findAll((node: any) => node.type === 'Button' && typeof node.props.testID === 'string')[0];
+        expect(first.props.testID).toBe('grant-grant-1-thread');
+        expect(tree.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-always')).toHaveLength(0);
+        act(() => { button(tree, 'grant-grant-1-thread').props.onPress(); });
+        expect(onDecision).toHaveBeenCalledWith('grant-1', 'thread');
+        const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
+        act(() => { toggle.props.onPress(); });
+        act(() => { button(tree, 'grant-grant-1-always').props.onPress(); });
+        expect(onDecision).toHaveBeenCalledWith('grant-1', 'always');
+    });
+
+    it('settles as Allowed for this thread', () => {
+        const settled = { ...threadMessage, grantRequest: { ...threadMessage.grantRequest, grants: [{ ...threadGrant,
+            status: 'approved', scope: 'thread', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
+        const tree = render({ message: settled });
+        expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
+        const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
+        expect(String(outcome.props.children)).toMatch(/^Allowed for this thread by you · /);
+    });
+});

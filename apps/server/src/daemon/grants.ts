@@ -79,6 +79,8 @@ import { daemonWriteResult } from './corner-messages.js';
         owner_id: string;
         yolo_mode: boolean;
         machine_name: string | null;
+        machine_id: string | null;
+        open_thread_name: string | null;
         agent_name: string;
         agent_handle: string | null;
         agent_avatar: string | null;
@@ -86,7 +88,10 @@ import { daemonWriteResult } from './corner-messages.js';
         owner_handle: string | null;
         owner_avatar: string | null;
       }>(
-        `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,
+        `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,a.machine_id,
+                CASE WHEN room.parent_id IS NOT NULL AND room.archived_at IS NULL
+                  AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)
+                  THEN room.name END open_thread_name,
                 CASE WHEN workspace.visibility='public' THEN false ELSE a.yolo_mode END yolo_mode,
                 agent.name agent_name,beeline_workspace_handle(agent.id,room.workspace_id) agent_handle,agent.avatar agent_avatar,
                 owner.name owner_name,beeline_workspace_handle(owner.id,room.workspace_id) owner_handle,owner.avatar owner_avatar
@@ -106,9 +111,19 @@ import { daemonWriteResult } from './corner-messages.js';
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
     if (rule && !requireOwnerApproval) {
-      const live = await daemonListAgentGrants(ctx, agentId, input.roomId);
+      // The same authenticated turn lookup as execution: a "This thread" row is
+      // listed only in its own open thread, for this requester and machine.
+      const live = await daemonListAgentGrants(ctx, agentId, input.roomId, {
+        turnScope: { roomId: input.roomId, requesterId: requesterRow.id },
+      });
+      // A thread approval covers any argv and script, but never a secret or a
+      // credential file: those still need their own approval.
+      const thread = rule.secrets.length === 0 && !escalations.includes('credential')
+        ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope === 'thread')
+        : undefined;
+      if (thread) return { grantId: thread.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       for (const grant of live.grants) {
-        if (grant.kind !== 'command' || grant.status !== 'approved') continue;
+        if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope === 'thread') continue;
         let approved: CommandGrantRule;
         try { approved = parseCommandGrantTarget(grant.target); } catch { continue; }
         if (!commandGrantMatches(approved, rule.argv) || approved.stdin !== rule.stdin ||
@@ -205,11 +220,11 @@ import { daemonWriteResult } from './corner-messages.js';
       const inserted = await database.query<{ created_at: Date; expires_at: Date | null }>(
         `INSERT INTO agent_grants(
            id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,
-           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities
+           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities,machine_id
          ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
            CASE WHEN $10::boolean THEN now() END,
            CASE WHEN $11::integer IS NULL THEN NULL ELSE now()+make_interval(secs=>$11::integer) END,
-           $10,$12::jsonb,$13::uuid,$14,$15,$16)
+           $10,$12::jsonb,$13::uuid,$14,$15,$16,$17)
          RETURNING created_at,expires_at`,
         [
           grantId,
@@ -228,6 +243,7 @@ import { daemonWriteResult } from './corner-messages.js';
           intent.purpose,
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
+          kind === 'command' ? context.machine_id : null,
         ],
       );
       const row = inserted.rows[0]!;
@@ -241,6 +257,9 @@ import { daemonWriteResult } from './corner-messages.js';
         ...(input.touches ? { touches: input.touches.trim() } : {}),
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
         ...(context.machine_name ? { machine: context.machine_name } : {}),
+        // "This thread" is offered only from an open thread on a known machine.
+        ...(kind === 'command' && context.open_thread_name && context.machine_id
+          ? { thread: context.open_thread_name } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
@@ -415,8 +434,10 @@ import { daemonWriteResult } from './corner-messages.js';
     status: 'approved' | 'once';
     auto: boolean;
     target: string;
+    scope: 'exact' | 'thread';
   }): boolean {
-    if (row.kind === 'command') return true;
+    // A thread row is never workspace-wide; the SQL already bound it to this turn.
+    if (row.kind === 'command') return row.scope === 'exact';
     if (row.status !== 'approved' || row.auto) return false;
     if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
     return row.kind === 'path';
@@ -438,11 +459,19 @@ import { daemonWriteResult } from './corner-messages.js';
       expires_at: Date | null;
       script: CommandGrantScript | null;
       capabilities: string | null;
+      scope: 'exact' | 'thread';
     }>(
       `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
-              requester.name requester_name,g.expires_at,g.script,g.capabilities
+              requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope
        FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
        WHERE g.agent_id=$1 AND g.status IN ('approved','once')
+         -- A thread row reaches only its own open thread, for its requester, on
+         -- the machine it was asked from. Every other list leaves it out.
+         AND (g.scope='exact' OR (g.kind='command' AND g.status='approved'
+           AND g.room_id=$4::uuid AND g.requested_by=$5
+           AND g.machine_id=(SELECT machine_id FROM agents WHERE agent_id=g.agent_id)
+           AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
+             AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
          AND (g.expires_at IS NULL OR g.expires_at>now())
          AND (NOT g.auto OR EXISTS (
            SELECT 1 FROM agents a JOIN workspaces w ON w.id=g.workspace_id
@@ -462,7 +491,8 @@ import { daemonWriteResult } from './corner-messages.js';
          AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
          AND NOT ($3::boolean AND g.auto)
        ORDER BY g.created_at DESC,g.id`,
-      [agentId, roomId ?? null, options.personDecidedOnly === true],
+      [agentId, roomId ?? null, options.personDecidedOnly === true,
+        options.turnScope?.roomId ?? null, options.turnScope?.requesterId ?? null],
     );
     const turnScope = options.turnScope;
     const matched = turnScope
@@ -484,6 +514,7 @@ import { daemonWriteResult } from './corner-messages.js';
         requestedBy: row.requested_by,
         ...(row.requester_name ? { requestedByName: row.requester_name } : {}),
         ...(row.expires_at ? { expiresAt: seconds(row.expires_at) } : {}),
+        ...(row.scope === 'thread' ? { scope: 'thread' as const } : {}),
         ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
       })),
     };

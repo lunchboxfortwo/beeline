@@ -233,6 +233,11 @@ export async function archiveCorner(
     // Match command output: command locks precede the Room archival write lock.
     const changed = await database.query(
       `UPDATE rooms SET archived_at=now(),updated_at=now() WHERE id=$1 AND archived_at IS NULL`, [cornerId]);
+    // A "This thread" approval ends with its thread. Recording one takes the
+    // lifecycle lock held above, so no late tap can outlive this write.
+    await database.query(
+      `UPDATE agent_grants SET status='revoked',decided_at=now()
+       WHERE room_id=$1 AND scope='thread' AND status='approved'`, [cornerId]);
     await abandonCornerWorkflowRuns(database, cornerId);
     await deleteCornerWakeSources(database, [cornerId]);
     await releaseArchivedCornerHolds(database, [cornerId]);

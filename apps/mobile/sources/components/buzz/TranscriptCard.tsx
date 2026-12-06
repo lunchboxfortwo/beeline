@@ -96,6 +96,8 @@ export type TranscriptCardProps = {
   decisionNote?: boolean;
   decisionScope?: 'Once' | 'Always';
   actions?: readonly TranscriptCardAction[];
+  /** Choices shown only inside an open Details (a broader choice kept out of first view). */
+  detailActions?: readonly TranscriptCardAction[];
   onHeaderPress?(): void;
   headerExpanded?: boolean;
   headerTestID?: string;
@@ -152,6 +154,7 @@ export function TranscriptCard({
   decisionNote = false,
   decisionScope,
   actions = [],
+  detailActions = [],
   onHeaderPress,
   headerExpanded,
   headerTestID,
@@ -163,7 +166,7 @@ export function TranscriptCard({
   const identity = useContext(transcriptCardInGutter) ? undefined : ownIdentity;
   const [codeOpen, setCodeOpen] = useTranscriptRowState(false);
   const [detailsOpen, setDetailsOpen] = useTranscriptRowState(false);
-  const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined;
+  const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined || detailActions.length > 0;
   const foldInHeader = foldDetails && tier === 'record' && hasDetails;
   const headerPress = foldInHeader ? () => setDetailsOpen((open) => !open) : onHeaderPress;
   const headerOpen = foldInHeader ? detailsOpen : headerExpanded;
@@ -294,6 +297,11 @@ export function TranscriptCard({
           {codePath ? <T v="code" color="secondary">{codePath}</T> : null}
           <T v="code" userSelect="text">{code}</T>
         </YStack>
+      ) : null}
+      {showDetails && detailActions.length ? (
+        <XStack gap="2" flexWrap="wrap" alignItems="center">
+          {detailActions.map((action) => <ActionButton key={action.testID ?? action.label} action={action} />)}
+        </XStack>
       ) : null}
       {rows.length ? (
         <YStack>
