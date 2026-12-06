@@ -1,7 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { type TurnTokenFigure } from './harness-turn-tokens.js';
 import { maskCredentialResult } from './mask-credential-result.js';
-import { normalizePlanItems } from './plan-items.js';
 
 
 
@@ -547,17 +546,36 @@ export type AgentTurnStep =
   | { kind: 'note'; text: string }
   | { kind: 'tool'; call: ToolCallEntry };
 
+type PlanItem = { step: string; status: 'pending' | 'in_progress' | 'completed' };
+
+export function normalizePlanItems(
+  entries: readonly unknown[],
+  label: (entry: Record<string, unknown>) => string,
+): PlanItem[] {
+  const items: PlanItem[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const step = label(record);
+    if (!step) continue;
+    const rawStatus = typeof record.status === 'string' ? record.status.toLowerCase() : '';
+    const status =
+      rawStatus === 'completed' || rawStatus === 'done'
+        ? 'completed'
+        : rawStatus === 'in_progress' || rawStatus === 'in-progress' || rawStatus === 'working'
+          ? 'in_progress'
+          : 'pending';
+    items.push({ step, status });
+  }
+  return items;
+}
 
 function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolCallEntry }[] {
   let latest: { at: number; call: ToolCallEntry } | undefined;
   for (const [index, { update }] of updates.entries()) {
     if (update.sessionUpdate !== 'plan') continue;
-    const entries = Array.isArray(update.entries)
-      ? update.entries
-      : Array.isArray(update.items)
-        ? update.items
-        : [];
-    const items = normalizePlanItems(entries, (entry) =>
+    const entries = Array.isArray(update.entries) ? update.entries : update.items;
+    const items = normalizePlanItems(Array.isArray(entries) ? entries : [], (entry) =>
       (typeof entry.content === 'string' && entry.content.trim()) ||
       (typeof entry.step === 'string' && entry.step.trim()) ||
       (typeof entry.title === 'string' && entry.title.trim()) ||
@@ -576,8 +594,7 @@ function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolC
       status: 'completed',
       rawInput: { ...(objective ? { objective } : {}), items },
     };
-    if (latest) latest.call = call;
-    else latest = { at: index, call };
+    latest = { at: latest?.at ?? index, call };
   }
   return latest ? [latest] : [];
 }

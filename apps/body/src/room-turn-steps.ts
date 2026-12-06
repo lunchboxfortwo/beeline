@@ -1,9 +1,9 @@
 import { maskCredentialResult } from './mask-credential-result.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import type { AgentTurnStep, ToolCallEntry } from './acp.js';
+import { normalizePlanItems } from './acp-stderr-tail-max-chars.js';
 import { redactToolDetail } from './turn-failure-reason.js';
 import { asRecord, extractStepFiles, oneLine, stripRecognizedDisplayPrefix } from './room-turn-steps-files.js';
-import { normalizePlanItems } from './plan-items.js';
 import {
   boundStepOutputHeadTail,
   enforceStepByteBudget,
