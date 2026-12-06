@@ -1,4 +1,5 @@
 import type { GrantOutputLine } from './grant-runner-output.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import type { GrantRunnerEndpoint } from './grant-runner.js';
 import { ask } from './wait.js';
@@ -16,6 +17,21 @@ export async function sessionToolConnection(env: NodeJS.ProcessEnv = process.env
   if (!url || !token) throw new Error('Session tools are not available yet');
   return { url, token };
 }
+
+const callingTurn = new AsyncLocalStorage<Promise<string | undefined>>();
+
+/** The turn current now, read when a call is received. A failed read stays a
+ *  failure: session requests made for that call are refused, never re-read later. */
+export function captureTurn(env = Promise.resolve(process.env)) {
+  const turn = env.then(sessionToolConnection).then(endpoint => endpoint.invocationId);
+  turn.catch(() => undefined);
+  return turn;
+}
+
+/** Run one harness tool call as the turn that was current when it arrived. Every
+ *  session request it makes names that turn, so a call still running after a
+ *  newer turn started is refused instead of acting as the newer turn. */
+export const asCallingTurn = <T>(run: () => Promise<T>, turn = captureTurn()) => callingTurn.run(turn, run);
 
 /** The transport's own reason a request ended without an answer, e.g. `UND_ERR_HEADERS_TIMEOUT`. */
 export function transportCause(error: unknown): string {
@@ -75,9 +91,11 @@ export async function sessionToolRequest(
   let status: number;
   let body: { error?: string };
   const resetId = env.BEELINE_PLACE_RESET_ID;
+  // A request that already names its turn keeps it; the key file only names the newest turn.
+  const invocationId = (await callingTurn.getStore()) ?? endpoint.invocationId;
   const payload =
-    endpoint.invocationId && input && typeof input === 'object' && !Array.isArray(input)
-      ? { ...(input as Record<string, unknown>), invocationId: endpoint.invocationId }
+    invocationId && typeof input === 'object' && !Array.isArray(input)
+      ? { invocationId, ...(input as Record<string, unknown>) }
       : input;
   try {
     const response = await ask(

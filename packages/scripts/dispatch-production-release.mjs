@@ -14,7 +14,7 @@ try {
     throw new Error('Production release requires an authenticated Beeline agent turn');
   const live = await fetch(new URL('/session', endpoint.url), {
     method: 'POST', headers: { authorization: `Bearer ${endpoint.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ placeId, action: 'command' }),
+    body: JSON.stringify({ placeId, action: 'command', invocationId: endpoint.invocationId }),
   });
   const frame = (await live.text()).trim().split('\n').map(line => JSON.parse(line)).at(-1);
   const context = frame?.status === 200 ? frame.value : undefined;
