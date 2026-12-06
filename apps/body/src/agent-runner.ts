@@ -35,6 +35,8 @@ import { prepareWorkspace } from './workspace-checkout.js';
 const SESSION_IDLE_MS = resolveSessionIdleMs();
 const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
+const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
+
 function isCancelledTurn(error: unknown): boolean {
   return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
 }
@@ -50,8 +52,8 @@ interface Place {
   /** The running item from its turn start request until its harness returns. */
   turnStarted?: AgentCommand;
   idleTimer?: NodeJS.Timeout;
-  /** The item a person stopped; it must not regain tools or start. */
-  stopped?: AgentCommand;
+  /** Aborted when a person stops the running turn; a stopped turn must not regain tools or start. */
+  stop?: AbortController;
 }
 
 /**
@@ -351,7 +353,7 @@ export class AgentRunner {
     // queue absence cannot carry the Stop. Its closing receipt still follows.
     for (const [placeId, place] of this.places)
       if (place.running && stopped.includes(place.running.id)) {
-        place.stopped = place.running;
+        place.stop?.abort(STOPPED);
         this.grantRunnerServer.unbindCapability(placeId);
         place.session.cancel();
       }
@@ -436,7 +438,7 @@ export class AgentRunner {
       if (this.places.get(item.roomId) === place && place.running === item &&
           !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
           !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
-        place.stopped = item;
+        place.stop?.abort(STOPPED);
         this.grantRunnerServer.unbindCapability(item.roomId);
         place.session.cancel();
       }
@@ -468,6 +470,7 @@ export class AgentRunner {
 
   private async deliver(placeId: string, place: Place, item: AgentCommand): Promise<void> {
     place.running = item;
+    const { signal: stop } = (place.stop = new AbortController());
     HostPlaces.enter(placeId);
     // Input arriving during a prompt belongs to the next prompt. Steering
     // acceptance does not prove the running answer covered that new request.
@@ -489,10 +492,10 @@ export class AgentRunner {
       });
       retirement.throwIfAborted();
       started = true;
-      const current = () => !this.archived.has(placeId) && !retirement.aborted && place.stopped !== item;
+      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted;
       if (await this.grantRunnerEndpoint())
         await this.grantRunnerServer.publishTurn(place, this.agent.publicKey, item, invocation.id, current);
-      if (place.stopped === item) throw new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
+      stop.throwIfAborted();
       retirement.throwIfAborted();
       const answer = await place.session.deliver(item, batch, invocation);
       retirement.throwIfAborted();

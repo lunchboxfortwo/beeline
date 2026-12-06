@@ -1,6 +1,5 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
-import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
@@ -96,7 +95,7 @@ export class GrantRunnerServer {
    * Bind the place's session key to one turn and hand it to the harness through
    * the place's capability file. `current` says whether the turn should still be
    * served (not stopped, reset or archived); it is checked before binding and after
-   * the write, and a turn that ended meanwhile releases only its own binding and file.
+   * the write, and a turn that ended meanwhile releases only its own binding.
    */
   async publishTurn(
     place: { capabilityFile: string; resetId?: string; session: { client?: object } },
@@ -118,9 +117,7 @@ export class GrantRunnerServer {
       ...(operatorAgent ? { operatorAgent } : {}),
     }, place.session.client);
     await writePrivateFileAtomically(place.capabilityFile, JSON.stringify(key));
-    if (current()) return;
-    this.unbindCapability(item.roomId, invocationId);
-    await rm(place.capabilityFile, { force: true }).catch(() => undefined);
+    if (!current()) this.unbindCapability(item.roomId, invocationId);
   }
 
   /** End or stop a turn: the place keeps its key, but the key acts for no
