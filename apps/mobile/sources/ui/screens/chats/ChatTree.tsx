@@ -14,7 +14,8 @@ import { useRoomOutboxFailure } from '@/buzz/message-outbox-observer';
 import { compactRelativeTime } from '@/buzz/relative-time';
 import { useRoomCornerSummary } from '@/buzz/room-corner-store';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { Btn, ChatName, Copy, Glyph, HEIGHT, MARK as STATE_MARK, StatusMark, T, typeStyle, useStep, useTextSize } from '@/ui/grammar';
+import { Btn, Copy, Glyph, HEIGHT, MARK as STATE_MARK, StatusMark, T, typeStyle, useStep, useTextSize } from '@/ui/grammar';
+import { ChatName } from '@/ui/screens/thread/WorkTitleRow';
 import {
   chatPreview,
   chatTagged,

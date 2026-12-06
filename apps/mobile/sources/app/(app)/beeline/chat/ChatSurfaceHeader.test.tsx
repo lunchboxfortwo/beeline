@@ -11,13 +11,16 @@ vi.mock('@/ui/grammar', async () => {
     useTextSize: () => 'medium',
     typeStyle: (variant: string) => ({ lineHeight: variant === 'title' ? 31 : 25 }),
     Btn: 'Btn', Glyph: 'Glyph', T: 'T', SafeTop: 'SafeTop', ChatMark: 'ChatMark',
-    ChatName: ({ name, v, numberOfLines, testID }: any) => createElement('ChatName', { v, numberOfLines, testID }, name),
     PlaceHeader: (p: any) => createElement('PlaceHeader', { testID: p.testID, desktop: p.desktop },
       p.back ? createElement('Btn', { testID: p.backTestID, onPress: p.back }) : null, p.mark, p.title, p.meta, p.right),
   };
 });
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: 'IdentityMark' }));
 vi.mock('@/ui/screens/thread/ThreadHeader', () => ({ ThreadBar: 'ThreadBar' }));
+vi.mock('@/ui/screens/thread/WorkTitleRow', async () => {
+  const { createElement } = await import('react');
+  return { ChatName: ({ name, v, numberOfLines, testID }: any) => createElement('ChatName', { v, numberOfLines, testID }, name) };
+});
 import { ChatSurfaceHeaderView, ChatSurfaceErrorHeader } from './ChatSurfaceHeader';
 
 const byTestID = (tree: any, testID: string) => tree.root.findAll((node: any) => node.props.testID === testID && typeof node.type === 'string');

@@ -13,7 +13,8 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 const insets = vi.hoisted(() => ({ top: 24, bottom: 48, left: 0, right: 0 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 import { CornerDownRight, Hash } from 'lucide-react-native';
-import { Btn, ChatName, CodeLineSlot, codeSlotColumns, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
+import { Btn, CodeLineSlot, codeSlotColumns, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
+import { ChatName } from '@/ui/screens/thread/WorkTitleRow';
 
 beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

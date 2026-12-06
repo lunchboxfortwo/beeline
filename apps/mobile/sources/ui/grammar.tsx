@@ -18,7 +18,6 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 import type { ColorValue, TextStyle, ViewProps, ViewStyle } from 'react-native';
 import { QR_INK, QR_PAPER, SCRIM } from '@beeline/design-tokens';
 import { bodyTypeface, monoTypeface, strongTypeface } from '@/utils/typefaces';
-import { hyphenRuns } from '@/utils/hyphen-runs';
 export { KeyboardBody, KeyboardChatControls, KeyboardChatFooter, OverlaySheet, SheetFrame, SheetRow, SheetScroll, type OverlaySheetProps } from './grammar-overlay';
 
 /**
@@ -364,33 +363,6 @@ export function ChatMark({ size = 36 }: { size?: 36 | 28 }) {
         <YStack width={size} height={size} borderRadius="sm" backgroundColor="highlight" alignItems="center" justifyContent="center" testID="chat-mark">
             <Glyph icon={Hash} size={size === 36 ? 20 : 16} />
         </YStack>
-    );
-}
-
-/**
- * A chat's name in a title style, its leading # in brass. It wraps only at
- * hyphens, like a thread name; with `numberOfLines` it stays one cut-off line.
- */
-export function ChatName({ name, v = 'title', numberOfLines, testID }: { name: string; v?: 'title' | 'listTitle'; numberOfLines?: number; testID?: string }) {
-    const hash = name.startsWith('#');
-    const rest = hash ? name.slice(1) : name;
-    if (numberOfLines) {
-        return (
-            <T v={v} numberOfLines={numberOfLines} testID={testID}>
-                {hash ? <T v={v} color="needsYou">#</T> : null}
-                {rest}
-            </T>
-        );
-    }
-    return (
-        <XStack flexShrink={1} minWidth={0} flexWrap="wrap" accessible accessibilityLabel={name} aria-label={name} testID={testID}>
-            {hyphenRuns(rest).map((run, index) => (
-                <T key={index} v={v} maxWidth="100%">
-                    {hash && index === 0 ? <T v={v} color="needsYou">#</T> : null}
-                    {run}
-                </T>
-            ))}
-        </XStack>
     );
 }
 

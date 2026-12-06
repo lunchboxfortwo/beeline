@@ -623,7 +623,6 @@
       "AtMark",
       "Btn",
       "ChatMark",
-      "ChatName",
       "CodeLineSlot",
       "ContainedList",
       "Copy",
@@ -949,6 +948,7 @@
     ],
     "ui/screens/thread/useTitleBlockVisibility.ts": [],
     "ui/screens/thread/WorkTitleRow.tsx": [
+      "ChatName",
       "ThreadName",
       "WorkTitleRow",
       "face",
