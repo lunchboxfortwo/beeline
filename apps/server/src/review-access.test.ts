@@ -276,3 +276,93 @@ describe('the review identity', () => {
     expect(memberships.rowCount).toBe(3);
   });
 });
+
+describe('single-use review codes', () => {
+  let database: PgliteDatabase;
+  let now: number;
+  const log = vi.fn();
+  const mint = vi.fn(async () => tokens());
+  beforeEach(async () => {
+    database = await migratedDatabase();
+    now = Date.parse('2026-12-06T12:00:00Z');
+    log.mockClear();
+    mint.mockClear();
+  });
+  afterEach(() => database.close());
+
+  const access = (overrides: Partial<ConstructorParameters<typeof ReviewAccess>[0]> = {}) =>
+    new ReviewAccess({
+      secret: SECRET,
+      mint,
+      log,
+      now: () => now,
+      database,
+      ...overrides,
+    });
+  const minted = async (review: ReviewAccess, secret: unknown = SECRET) => {
+    const result = await review.mintOnce(secret, '203.0.113.7');
+    if (result.status !== 'minted') throw new Error(`not minted: ${result.status}`);
+    return result;
+  };
+
+  it.each([
+    ['the bare secret', SECRET],
+    ['the full review link', `https://usebeeline.app/review/${SECRET}`],
+  ])('mints from %s a code that signs in once', async (_label, secret) => {
+    const review = access();
+    const { code, expiresAt } = await minted(review, secret);
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(expiresAt).toBe(now + 5 * 60_000);
+    expect(await review.redeemOnce(code, '198.51.100.1')).toEqual({ status: 'redeemed', tokens: tokens() });
+    expect(await review.redeemOnce(code, '198.51.100.1')).toEqual({ status: 'refused' });
+    expect(mint).toHaveBeenCalledTimes(1);
+    const stored = await database.query<{ code_hash: string }>('SELECT code_hash FROM review_once_codes');
+    expect(stored.rows).toEqual([{ code_hash: createHash('sha256').update(code).digest('hex') }]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(code);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(SECRET);
+  });
+
+  it('refuses a code after it expires', async () => {
+    const review = access();
+    const { code } = await minted(review);
+    now += 5 * 60_000;
+    expect(await review.redeemOnce(code, '198.51.100.1')).toEqual({ status: 'refused' });
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it('lets exactly one of two concurrent redemptions through', async () => {
+    const review = access();
+    const { code } = await minted(review);
+    const results = await Promise.all([
+      review.redeemOnce(code, '198.51.100.1'),
+      review.redeemOnce(code, '198.51.100.2'),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(['redeemed', 'refused']);
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to mint for a wrong secret, a foreign link, or without code storage', async () => {
+    for (const wrong of [`${SECRET}x`, `https://usebeeline.app/review/${SECRET}x`, `http://usebeeline.app/review/${SECRET}`, undefined, 42]) {
+      expect(await access().mintOnce(wrong, '203.0.113.7')).toEqual({ status: 'refused' });
+    }
+    expect(await new ReviewAccess({ secret: SECRET, mint, log }).mintOnce(SECRET, '203.0.113.7')).toEqual({ status: 'refused' });
+    expect(await access({ secret: undefined }).mintOnce(SECRET, '203.0.113.7')).toEqual({ status: 'refused' });
+    expect((await database.query('SELECT 1 FROM review_once_codes')).rowCount).toBe(0);
+  });
+
+  it('refuses unknown and malformed codes and rate limits both calls per client', async () => {
+    const review = access({ maxAttemptsPerWindow: 3 });
+    expect(await review.redeemOnce('A'.repeat(43), '203.0.113.9')).toEqual({ status: 'refused' });
+    expect(await review.redeemOnce(SECRET, '203.0.113.9')).toEqual({ status: 'refused' });
+    expect(await review.mintOnce(SECRET, '203.0.113.9')).toMatchObject({ status: 'minted' });
+    expect(await review.mintOnce(SECRET, '203.0.113.9')).toEqual({ status: 'rate_limited' });
+    expect(await review.redeemOnce('A'.repeat(43), '203.0.113.9')).toEqual({ status: 'rate_limited' });
+    expect(log.mock.calls.map((call) => call[0])).toEqual([
+      '[review-access] once refused',
+      '[review-access] once refused',
+      '[review-access] once minted',
+      '[review-access] once rate-limited',
+      '[review-access] once rate-limited',
+    ]);
+  });
+});

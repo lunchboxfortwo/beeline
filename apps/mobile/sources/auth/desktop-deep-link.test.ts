@@ -48,6 +48,16 @@ describe('desktop native deep-link delivery', () => {
     });
   });
 
+  it.each([
+    [`beeline://review/once/${'C'.repeat(43)}`, 'C'.repeat(43)],
+    ['beeline://review/once/short', 'short'],
+  ])('routes the single-use review link %s to its sign-in route', (url, code) => {
+    expect(desktopDeepLinkDestination(url)).toEqual({
+      kind: 'review',
+      href: { pathname: '/review/once/[code]', params: { code } },
+    });
+  });
+
   it('still opens malformed review links so the route can explain the error', () => {
     expect(desktopDeepLinkDestination('beeline://review/short')).toEqual({
       kind: 'review',

@@ -575,11 +575,33 @@ browser share for Google.
    fail at the sign-in step.
 2. **Checks that need a signed-in app.** Notifications, the tray, artifact
    links, app sign-in links and any other check that needs an account sign in
-   first as `play-review` with the review link: `beeline://review/<secret>` on
-   desktop, `https://usebeeline.app/review/<secret>` on web and phone. The link
-   is in the owner's Trusty Squire vault (service `beeline-reviewer-bypass`,
-   label `play-review-login-link`). Never paste it into a Room, a file or a
-   log.
+   first as `play-review`. The reusable review link stays in the owner's Trusty
+   Squire vault (service `beeline-reviewer-bypass`, label
+   `play-review-login-link`); never call `fetch_credential` for it. Trade it
+   for a single-use link with Squire `use_credential`, which injects the
+   secret server-side:
+
+   ```json
+   {
+     "reference": "vault://01KS0BKRYTVE9T9FAQQ31A4MK3/01M4XTW1X84Z7B4ECWMMCTT5Y2/01M4XTW1XP8D6B1EV65NTNVREQ",
+     "http": {
+       "method": "POST",
+       "url": "https://server.usebeeline.app/v1/auth/review/once",
+       "headers": { "content-type": "application/json" },
+       "body": "{\"secret\":\"${SECRET}\"}"
+     }
+   }
+   ```
+
+   The answer is `{"link":"beeline://review/once/<code>","webLink":"https://web.usebeeline.app/review/once/<code>","expiresAt":…}`.
+   Open `link` in the AppImage (run the AppImage with it as the argument, or
+   `xdg-open` it) or `webLink` in a browser within five minutes. The code
+   signs in once; a used or expired code shows "Review sign-in failed", so
+   mint a fresh one. The endpoint accepts the full review link or the bare
+   secret, and answers 404 for anything else and 429 after ten tries in ten
+   minutes. The credential's allowed hosts must include
+   `server.usebeeline.app`; `usebeeline.app` and `web.usebeeline.app` are
+   static sites and cannot answer this request.
 3. **Real Google sign-ins after release.** Two days after a desktop release
    reaches users, compare Google sign-in completion on desktop for the new
    version with the previous version. Run this read-only query with the

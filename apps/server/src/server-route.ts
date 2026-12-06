@@ -35,6 +35,7 @@ import { PhoneHttpOperation, daemonIdentity, refuseDaemon, phoneIdentity } from 
 import { routeAuthenticated } from './server-authenticated-routes.js';
 import { routePublicGet } from './server-public-routes.js';
 import { runClaimedGitHubWebhook } from './github-webhook-claim.js';
+import { reviewRoute } from './review-access.js';
 
 
 
@@ -632,16 +633,9 @@ a:focus-visible { outline: 3px solid #c8a8e8; outline-offset: 4px; }
     json(response,200,tokens);
     return;
   }
-  if (method === 'POST' && url.pathname === '/v1/auth/review/exchange') {
-    const input = await body(request);
-    const redemption = await (options.review?.redeem(input.secret, clientKey(request)) ??
-      Promise.resolve({ status: 'refused' as const }));
-    if (redemption.status === 'redeemed') json(response, 200, redemption.tokens);
-    // A rate limit is the only thing a client is told; an unknown secret and an
-    // unconfigured server are the same ordinary 404, so neither is a hint.
-    else if (redemption.status === 'rate_limited')
-      json(response, 429, { error: 'too_many_requests' });
-    else json(response, 404, { error: 'not_found' });
+  const review = method === 'POST' ? await reviewRoute(options.review, url.pathname, () => body(request), clientKey(request)) : null;
+  if (review) {
+    json(response, review.status, review.body);
     return;
   }
   if (method === 'POST' && url.pathname === '/v1/auth/logout') {

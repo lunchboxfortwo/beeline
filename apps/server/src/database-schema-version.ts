@@ -2,7 +2,7 @@ import { isTransientDatabaseConnectionError, type SqlDatabase, type QueryResult 
 
 // Bump only after every server and auth migration required by that image has
 // completed. Machine boot reads this marker; it never mutates the schema.
-export const REQUIRED_SCHEMA_VERSION = 58;
+export const REQUIRED_SCHEMA_VERSION = 59;
 
 
 export async function markSchemaCurrent(database: SqlDatabase): Promise<void> {

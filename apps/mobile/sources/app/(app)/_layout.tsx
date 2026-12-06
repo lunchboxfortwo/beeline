@@ -208,6 +208,12 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen
+          name="review/once/[code]"
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
           name="settings/index"
           options={{
             headerShown: false,

@@ -376,6 +376,7 @@ async function main() {
   const review = new ReviewAccess({
     ...(process.env.BEELINE_REVIEW_SECRET ? { secret: process.env.BEELINE_REVIEW_SECRET } : {}),
     mint: () => auth.exchangeReviewIdentity(),
+    database,
   });
   // The release pipeline's one caller (unified-release.yml's delivery_report
   // job) posts a release-announcement DM to every person once a release is

@@ -1,6 +1,6 @@
 import type { Href, Router } from 'expo-router';
 import { parseCommunityInviteToken } from '@/buzz/community-invite';
-import { parseReviewSecret } from '@/buzz/review-link';
+import { parseReviewOnceCode, parseReviewSecret } from '@/buzz/review-link';
 
 export type DesktopDeepLinkDestination = {
   href: Href;
@@ -29,6 +29,15 @@ export function desktopDeepLinkDestination(rawUrl: string): DesktopDeepLinkDesti
     return null;
   }
   if (url.protocol !== 'beeline:') return null;
+  if (url.hostname === 'review' && url.pathname.startsWith('/once/')) {
+    return {
+      kind: 'review',
+      href: {
+        pathname: '/review/once/[code]',
+        params: { code: parseReviewOnceCode(rawUrl) ?? routeValue(url).replace(/^once\//, '') },
+      },
+    };
+  }
   if (url.hostname === 'review') {
     return {
       kind: 'review',

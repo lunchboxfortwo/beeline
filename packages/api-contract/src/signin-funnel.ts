@@ -65,6 +65,7 @@ export const FUNNEL_SCREENS = [
   'changelog',
   'join/[token]',
   'review/[secret]',
+  'review/once/[code]',
   'settings',
   'text-selection',
 ] as const;

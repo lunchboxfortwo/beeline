@@ -178,15 +178,24 @@ export class MonolithSession {
    * which surfaces here as the ordinary "sign in" requirement.
    */
   async exchangeReviewSecret(secret: string): Promise<string> {
+    return this.exchangeReview({ secret }, secret);
+  }
+
+  /** The same sign-in from a single-use code; the server refuses it after first use. */
+  async exchangeReviewCode(code: string): Promise<string> {
+    return this.exchangeReview({ code }, code);
+  }
+
+  private async exchangeReview(body: { secret: string } | { code: string }, value: string): Promise<string> {
     const revision = this.credentialRevision;
     const response = await this.fetchImpl(`${this.baseUrl}/v1/auth/review/exchange`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) throw new MonolithSessionRequiredError();
     const tokens = (await response.json()) as MonolithTokens;
-    await this.accept(tokens, true, revision, undefined, bytesToHex(sha256(utf8ToBytes(secret))));
+    await this.accept(tokens, true, revision, undefined, bytesToHex(sha256(utf8ToBytes(value))));
     return tokens.identityId;
   }
 
