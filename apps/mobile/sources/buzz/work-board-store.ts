@@ -127,7 +127,7 @@ export function useWorkBoard(workspaceId: string) {
   return value;
 }
 
-/** Observe the Tasks screen's held board only; badges never start a read or connection. */
+/** Observe the held board; the workspace shell's useWorkBoard keeps it loaded and live. */
 export function useWorkBoardNeedsYouCount(workspaceId: string | null | undefined): number {
   const held = slot(workspaceId ?? '');
   return useSyncExternalStore(

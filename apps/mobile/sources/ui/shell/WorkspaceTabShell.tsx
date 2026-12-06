@@ -14,7 +14,7 @@ import {clientResetGeneration,subscribeClientReset} from '@/sync/client-reset';
 import {BuzzCommunityShell} from '@/components/buzz/CommunityRail';
 import {useIsDesktop} from '@/utils/responsive';
 import {HEIGHT,useTextSize} from '@/ui/grammar';
-import {useWorkBoardNeedsYouCount} from '@/buzz/work-board-store';
+import {useWorkBoard,useWorkBoardNeedsYouCount} from '@/buzz/work-board-store';
 import {SEARCH_HEADER_HEIGHT} from '@/ui/screens/chats/ChatListHeader';
 import {TAB_HEADER_EDGE_HEIGHT,TabHeaderHost} from './TabHeader';
 import {TAB_ROUTES,isTabRootPath,tabForPath} from './tab-routes';
@@ -65,6 +65,8 @@ function PhoneWorkspaceShell({children,phone,pathname}:WorkspaceShellProps&{path
     const {top,bottom}=useSafeAreaInsets();
     const {fontScale}=useWindowDimensions();
     const textSize=useTextSize();
+    // Keep the active Workspace's board live so the Tasks badges show before Tasks is opened.
+    useWorkBoard(active??'');
     const badge=useWorkBoardNeedsYouCount(active??undefined)>0;
     // Reserve the whole bar on the first frame; a measured height replaces it.
     // Hidden overlays measure zero; a tab root under a pushed page keeps its spacing.
