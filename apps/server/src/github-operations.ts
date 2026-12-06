@@ -743,12 +743,12 @@ export function checkFact(event: string, body: GitHubRecord) {
   }
   if (event === 'check_run') {
     const run = record(body.check_run);
-    const completed = body.action === 'completed' || run?.status === 'completed';
     const conclusion = text(run?.conclusion);
     const headSha = text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha);
     return {
       name: text(run?.name) ?? `Check run ${integer(run?.id) ?? ''}`.trim(),
-      status: checksResult(event, body) ?? (completed ? 'failed' : 'pending'),
+      status: checksResult(event, body) ??
+        (body.action === 'completed' || run?.status === 'completed' ? 'failed' : 'pending'),
       ...(conclusion ? { conclusion } : {}),
       ...(text(run?.html_url) ? { url: text(run?.html_url)! } : {}),
       ...(headSha ? { headSha } : {}),
