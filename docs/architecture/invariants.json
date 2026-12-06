@@ -2380,6 +2380,15 @@
           "first_linked_at": "existing before the registry; weekly audit reviews"
         }
       },
+      "review_once_codes": {
+        "module": "Identity and sign-in",
+        "reason": "single-use review sign-in codes must be stored to be spent once",
+        "columns": {
+          "code_hash": "digest of a random code; the code itself is never stored",
+          "expires_at": "the five-minute lifetime is fixed at minting",
+          "consumed_at": "marks the code spent so a replay is refused"
+        }
+      },
       "room_choice_votes": {
         "module": "Rooms and messages",
         "reason": "existing before the registry; weekly audit reviews",

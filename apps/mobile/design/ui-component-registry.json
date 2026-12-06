@@ -552,6 +552,9 @@
     "components/DesktopDeepLinkBridge.tsx": [
       "DesktopDeepLinkBridge"
     ],
+    "components/ReviewSignIn.tsx": [
+      "ReviewSignIn"
+    ],
     "components/DesktopRoomInspector.tsx": [
       "DesktopRoomInspector"
     ],

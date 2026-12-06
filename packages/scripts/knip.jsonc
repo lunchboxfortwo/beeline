@@ -63,6 +63,8 @@
         "packages/scripts/discovery-{launch,mcp,grade}.mjs",
         "packages/scripts/cutover-hooks/generate-daemon-exchanges.mjs",
         "packages/scripts/cleanup-legacy-daemon-chat.ts",
+        // Release-check entrypoint (docs/release-pipeline.md); it launches the browser stand-in by path.
+        "packages/scripts/desktop-google-signin-{check.ts,browser.mjs}",
         // Documented host command-grant build runner.
         "packages/scripts/corner-job.mjs",
         "packages/scripts/check-acp-adapters.mjs",
