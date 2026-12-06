@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
 vi.mock('@/components/buzz/MonoMarkdown', () => ({
-    MonoMarkdown: ({ markdown, textStyle }: any) => React.createElement('MonoMarkdown', { markdown, textStyle }, React.createElement('Text', null, markdown)),
+    MonoMarkdown: ({ markdown, textStyle, boldCodespans }: any) => React.createElement('MonoMarkdown', { markdown, textStyle, boldCodespans }, React.createElement('Text', null, markdown)),
 }));
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -80,11 +80,14 @@ describe('Talk to agent', () => {
             ? ['Recent conversation · alan', 'You', 'Make it thinner.', '@alan', '**Recommendation:** ship it.']
             : ['Ruby', 'This artifact', 'You', 'Make it thinner.', '@alan', '**Recommendation:** ship it.'];
         expect(texts(card)).toEqual(expect.arrayContaining(expected));
-        // Both open branches render entries through MonoMarkdown rather than raw inline text.
-        expect(card.findAllByType('MonoMarkdown' as any).map((node: any) => node.props.markdown)).toEqual([
+        // Both open branches render entries through MonoMarkdown rather than raw inline text,
+        // without opting into the main transcript's boldCodespans dialect.
+        const markdownNodes = card.findAllByType('MonoMarkdown' as any);
+        expect(markdownNodes.map((node: any) => node.props.markdown)).toEqual([
             'Make it thinner.',
             '**Recommendation:** ship it.',
         ]);
+        expect(markdownNodes.every((node: any) => !node.props.boldCodespans)).toBe(true);
         // No inline "speaker: " prefix or duplicate Viewing pill in open artifact dock.
         expect(texts(card).some((t) => t.startsWith('You: ') || t.startsWith('@alan: ') || t.startsWith('Viewing '))).toBe(false);
         expect(tree.root.findAllByType(Composer)).toHaveLength(1);

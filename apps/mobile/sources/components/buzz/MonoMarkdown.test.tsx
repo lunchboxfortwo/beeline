@@ -181,9 +181,7 @@ it('R1: opens clean URLs without trailing backticks for inline code and bold-cod
             'label',
             'https://b.com',
         ]);
-        const rendered = collectText(tree.toJSON());
-        expect(rendered).toContain('const y = 2');
-        expect(rendered).not.toContain('`const y = 2`');
+        expect(collectText(tree.toJSON())).toContain('`const y = 2`');
         for (const link of links) {
             await act(async () => { link.props.onPress(); });
         }
@@ -241,10 +239,10 @@ it('draws each table cell as its own run, as the grid did before the parser chan
 });
 
 /** What a reader sees: the words, and each link's label with the address it opens. */
-async function read(markdown: string) {
+async function read(markdown: string, boldCodespans = false) {
     const { openExternalUrl } = await import('@/utils/open-external-url');
     let tree: any;
-    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+    act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} boldCodespans={boldCodespans} />); });
     const links: [string, string][] = [];
     for (const node of tree.root.findAll((n: any) => n.type === 'Text' && n.props.accessibilityRole === 'link' && n.props.onPress)) {
         vi.mocked(openExternalUrl).mockClear();
@@ -269,8 +267,8 @@ it.each([
     ['https://cuneiform.goodser.ai`', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
     ['**https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
     ['`const x = 1`', 'const x = 1', []],
-    ['**`const x = 1`**', 'const x = 1', []],
-    ['*`const x = 1`*', 'const x = 1', []],
+    ['**`const x = 1`**', '`const x = 1`', []],
+    ['*`const x = 1`*', '`const x = 1`', []],
     ['`curl https://example.com` and `https://`', 'curl https://example.com and https://', []],
     ['[label](https://a.com)', 'label', [['label', 'https://a.com']]],
     ['**See `https://cuneiform.goodser.ai` now**', 'See https://cuneiform.goodser.ai now', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
@@ -283,9 +281,9 @@ it.each([
     ['https://a.com**bold**', 'https://a.combold', [['https://a.com', 'https://a.com']]],
     ['https://a.com*it*', 'https://a.comit', [['https://a.com', 'https://a.com']]],
     ['https://a.com[x](https://b.com)', 'https://a.comx', [['https://a.com', 'https://a.com'], ['x', 'https://b.com']]],
-    ['**`curl https://a.com`**', 'curl https://a.com', []],
-    ['*`open https://a.com/x).`*', 'open https://a.com/x).', []],
-    ['[**`see https://a.com`**](https://b.com)', 'see https://a.com', [['see https://a.com', 'https://b.com']]],
+    ['**`curl https://a.com`**', '`curl https://a.com`', [['https://a.com', 'https://a.com']]],
+    ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
+    ['[**`see https://a.com`**](https://b.com)', '`see https://a.com`', [['`see https://a.com`', 'https://b.com']]],
     ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
 ] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
     const shown = await read(markdown);
@@ -313,7 +311,7 @@ it('ends a list at the first line that is not an item', () => {
     act(() => tree.unmount());
 });
 
-it('renders bold wrapping inline code and trailing punctuation even when marked blockSkip was rewritten by Babel', () => {
+it('renders bold wrapping inline code and trailing punctuation even when marked blockSkip was rewritten by Babel', async () => {
     const markdown = [
         '- **Graphs (`lightweight-charts` + `vega-lite`):** Real 2D interactive charts.',
         '- **Maps / Geo Scenes (`maplibre-gl` + `milsymbol` + `@turf`):** Real 2.5D tilted vector maps (`pitch: 45–60°`).',
@@ -331,7 +329,7 @@ it('renders bold wrapping inline code and trailing punctuation even when marked 
     );
     let tree: any;
     try {
-        act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+        act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} boldCodespans />); });
         const rendered = collectText(tree.toJSON());
         expect(rendered).not.toContain('**');
         expect(rendered).not.toContain('`');
@@ -350,11 +348,29 @@ it('renders bold wrapping inline code and trailing punctuation even when marked 
         expect(hasStyledText('bold text', 'SpaceGrotesk-SemiBold')).toBe(true);
 
         // Unclosed ** stays literal without swallowing trailing prose or inline code.
-        const unclosed = markdownTokens.markdownTokens('**Graphs (`lightweight-charts`): trailing');
+        const unclosed = markdownTokens.markdownTokens('**Graphs (`lightweight-charts`): trailing', { boldCodespans: true });
         expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'strong')).toBe(false);
         expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'codespan' && t.text === 'lightweight-charts')).toBe(true);
+
+        // Cache stays isolated between main transcript (boldCodespans) and other callers (e.g. TalkDock).
+        const sameText = '**Graphs (`lightweight-charts`):** ok';
+        expect((await read(sameText, false)).text).toBe('Graphs (`lightweight-charts`): ok');
+        expect((await read(sameText, true)).text).toBe('Graphs (lightweight-charts): ok');
     } finally {
         Lexer.rules.inline.gfm.blockSkip = originalBlockSkip;
         act(() => tree?.unmount());
     }
+});
+
+it.each([
+    ['**`const x = 1`**', 'const x = 1', []],
+    ['*`const x = 1`*', '`const x = 1`', []],
+    ['**`curl https://a.com`**', 'curl https://a.com', [['https://a.com', 'https://a.com']]],
+    ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
+    ['[**`see https://a.com`**](https://b.com)', 'see https://a.com', [['see https://a.com', 'https://b.com']]],
+    ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
+] as const)('in main transcript (boldCodespans), preserves italic rendering and tappable links for %j', async (markdown, text, links) => {
+    const shown = await read(markdown, true);
+    expect(shown.text).toBe(text);
+    expect(shown.links).toEqual(links);
 });

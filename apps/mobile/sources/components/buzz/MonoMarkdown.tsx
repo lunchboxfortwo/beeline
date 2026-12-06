@@ -558,6 +558,8 @@ type MonoMarkdownProps = {
   textStyle: TextStyle;
   /** Give full-page attachments a reading rhythm without changing chat rows. */
   document?: boolean;
+  /** Render inline code inside bold spans without raw backticks (main transcript). */
+  boldCodespans?: boolean;
   /**
    * A node set as the very first inline child of the first text block — the
    * ledger's speaker handle, so an entry reads as one log line. It nests
@@ -600,6 +602,7 @@ export function monoMarkdownPropsAreEqual(previous: MonoMarkdownProps, next: Mon
     previous.markdown === next.markdown &&
     previous.textStyle === next.textStyle &&
     previous.document === next.document &&
+    previous.boldCodespans === next.boldCodespans &&
     previous.leadingInline === next.leadingInline &&
     previous.channelIndex === next.channelIndex &&
     previous.onChannelReference === next.onChannelReference &&
@@ -653,6 +656,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   markdown,
   textStyle,
   document = false,
+  boldCodespans = false,
   leadingInline,
   mentionHandles,
   viewerHandle,
@@ -664,7 +668,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   testID,
 }: MonoMarkdownProps) {
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const { tokens, fences } = useMarkdownBody(markdown, document);
+  const { tokens, fences } = useMarkdownBody(markdown, document, boldCodespans);
   // Android starts native text selection under a long-pressed link as well as
   // the link's preview. The row's long press already owns selection there, so
   // prose holding a link is not selectable. Tamagui reads an absent userSelect

@@ -23,6 +23,9 @@ export function inlineCodeUrl(text: string): string | null {
  * against it, and trailing punctuation stays prose.
  */
 const BARE_URL = /^https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+/i;
+/** A web address inside literal text, where Markdown no longer applies. */
+const LITERAL_URL = /https?:\/\/[^\s<`]+/gi;
+const HAS_LITERAL_URL = /https?:\/\/[^\s<`]+/i;
 
 function supportsLookbehind(): boolean {
   try {
@@ -57,6 +60,22 @@ function bareUrl(text: string): string {
 
 function linkToken(url: string): Tokens.Link {
   return { type: 'link', raw: url, href: url, text: url, tokens: [textToken(url)] };
+}
+
+/** Literal text with its web addresses linked, as the old reader linked them. */
+function literalTokens(text: string): Token[] {
+  const tokens: Token[] = [];
+  let last = 0;
+  for (const match of text.matchAll(LITERAL_URL)) {
+    const url = bareUrl(match[0]);
+    const at = match.index ?? 0;
+    if (!url) continue;
+    if (at > last) tokens.push(textToken(text.slice(last, at)));
+    tokens.push(linkToken(url));
+    last = at + url.length;
+  }
+  if (last < text.length) tokens.push(textToken(text.slice(last)));
+  return tokens;
 }
 
 function textToken(text: string): Tokens.Text {
@@ -112,18 +131,46 @@ class ChatTokenizer extends Tokenizer {
   }
 }
 
-/** Inline code reads as code, with its characters exactly as typed. */
-function normalizeInline(tokens: Token[]): Token[] {
-  return tokens.map((token): Token => {
+/**
+ * Inline code reads as code, with its characters exactly as typed.
+ * Italic-only spans (and callers outside the main transcript) keep non-URL
+ * backticked words literal, linking embedded web addresses outside explicit
+ * links. When `boldCodespans` is enabled for the main transcript, bold spans
+ * keep inline code without raw backticks while still preserving embedded URLs
+ * as tappable links (and keeping explicit link labels on one destination).
+ */
+function normalizeInline(
+  tokens: Token[],
+  inStrong: boolean,
+  inEm: boolean,
+  inLink: boolean,
+  boldCodespans: boolean,
+): Token[] {
+  return tokens.flatMap((token): Token[] => {
     if (token.type === 'codespan') {
       const span = token as Tokens.Codespan;
+      if (!inlineCodeUrl(span.text)) {
+        if (inEm || (inStrong && !boldCodespans)) {
+          // A link label has one destination: its own words never link again.
+          return inLink ? [textToken(span.raw)] : literalTokens(span.raw);
+        }
+        if (inStrong && !inLink && HAS_LITERAL_URL.test(span.text)) {
+          return literalTokens(span.text);
+        }
+      }
       // The parser decodes entities in code; keep a typed `&amp;` as typed.
-      return { ...span, text: span.text.replace(/&/g, '&amp;') };
+      return [{ ...span, text: span.text.replace(/&/g, '&amp;') }];
     }
     if ('tokens' in token && token.tokens) {
-      token.tokens = normalizeInline(token.tokens);
+      token.tokens = normalizeInline(
+        token.tokens,
+        inStrong || token.type === 'strong',
+        inEm || token.type === 'em',
+        inLink || token.type === 'link',
+        boldCodespans,
+      );
     }
-    return token;
+    return [token];
   });
 }
 
@@ -150,7 +197,7 @@ function openingOnly(token: Tokens.Code): boolean {
   return !closed && token.text.trim() === '';
 }
 
-function normalize(tokens: Token[]): Token[] {
+function normalize(tokens: Token[], boldCodespans: boolean): Token[] {
   return tokens.map((token): Token => {
     if (token.type === 'code' && openingOnly(token as Tokens.Code)) {
       const text = token.raw.trim().split('\n')[0]!.trim();
@@ -160,18 +207,20 @@ function normalize(tokens: Token[]): Token[] {
       // A blank quoted line keeps its gap as an empty line of the quote.
       const quote = token as Tokens.Blockquote;
       quote.tokens = normalize(quote.tokens.map((child) =>
-        child.type === 'space' ? { type: 'paragraph', raw: '', text: '', tokens: [] } : child));
+        child.type === 'space' ? { type: 'paragraph', raw: '', text: '', tokens: [] } : child), boldCodespans);
     }
     if (token.type === 'list') {
-      for (const item of (token as Tokens.List).items) item.tokens = normalize(item.tokens);
+      for (const item of (token as Tokens.List).items) item.tokens = normalize(item.tokens, boldCodespans);
     }
     if (token.type === 'table') {
       const table = token as Tokens.Table;
-      for (const cell of [...table.header, ...table.rows.flat()]) cell.tokens = normalizeInline(cell.tokens);
+      for (const cell of [...table.header, ...table.rows.flat()]) {
+        cell.tokens = normalizeInline(cell.tokens, false, false, false, boldCodespans);
+      }
     }
     markTasks(token);
     if ('tokens' in token && token.tokens && token.type !== 'blockquote' && token.type !== 'list') {
-      token.tokens = normalizeInline(token.tokens);
+      token.tokens = normalizeInline(token.tokens, false, false, false, boldCodespans);
     }
     return token;
   });
@@ -193,15 +242,20 @@ function keepLinkTargets(tokens: readonly Token[]): void {
   }
 }
 
+export type MarkdownTokenOptions = {
+  /** Render inline code inside bold spans without raw backticks (main transcript). */
+  boldCodespans?: boolean;
+};
+
 /** The chat dialect of GitHub Markdown, as the transcript renderer reads it. */
-export function markdownTokens(markdown: string): Token[] {
+export function markdownTokens(markdown: string, options: MarkdownTokenOptions = {}): Token[] {
   const tokenizer = new ChatTokenizer();
   const lexer = new Lexer({ gfm: true, tokenizer });
   tokenizer.rules = {
     ...tokenizer.rules,
     inline: { ...tokenizer.rules.inline, blockSkip: BLOCK_SKIP },
   };
-  const tokens = normalize(lexer.lex(markdown));
+  const tokens = normalize(lexer.lex(markdown), options.boldCodespans === true);
   keepLinkTargets(tokens);
   return tokens;
 }
