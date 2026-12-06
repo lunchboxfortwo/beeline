@@ -6,25 +6,24 @@ export interface GrantOutputLine {
 }
 
 export function scrubSecrets(value: string, secrets: ReadonlyMap<string, string>): string {
-  let scrubbed = value;
+  const replacements = new Map<string, string>();
   for (const [name, secret] of secrets) {
     if (!secret) continue;
     const tag = `[${name}]`;
-    const parts = secret.split(/\r\n|\r|\n/).filter(Boolean);
-    if (parts.length <= 1) {
-      scrubbed = scrubbed.split(secret).join(tag);
-    } else {
-      const pattern = new RegExp(
-        [secret, ...parts]
-          .sort((a, b) => b.length - a.length)
-          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-          .join('|'),
-        'g',
-      );
-      scrubbed = scrubbed.replace(pattern, tag);
+    if (!replacements.has(secret)) replacements.set(secret, tag);
+    for (const part of secret.split(/\r\n|\r|\n/)) {
+      if (part && !replacements.has(part)) replacements.set(part, tag);
     }
   }
-  return scrubbed;
+  if (replacements.size === 0) return value;
+  const pattern = new RegExp(
+    [...replacements.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map((needle) => needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|'),
+    'g',
+  );
+  return value.replace(pattern, (match) => replacements.get(match)!);
 }
 
 export function grantOutputLines(

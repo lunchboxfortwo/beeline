@@ -273,6 +273,39 @@ it('redacts short secrets from streamed output, final output, and the activity l
     for (const surface of [stored, granted, ran, streamed.join(''), ledgerText]) {
       expect(surface).not.toContain(shortSecret);
     }
+
+    // Overlapping secrets: short prefix stored/named before the longer secret must not leak the suffix.
+    const overlapShort = 'tok';
+    const overlapTail = 'super-secret-tail';
+    const overlapLong = `${overlapShort}-${overlapTail}`;
+    await callAgentTool('store_secret', { name: 'OVERLAP_SHORT', value: overlapShort }, 'store-overlap-short');
+    await callAgentTool('store_secret', { name: 'OVERLAP_LONG', value: overlapLong }, 'store-overlap-long');
+    await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'command',
+        target: '/usr/bin/printenv OVERLAP_LONG OVERLAP_SHORT --with OVERLAP_SHORT --with OVERLAP_LONG',
+        action: 'Print overlapping secrets', purpose: 'verify overlapping secret redaction', reason: 'test',
+      },
+      'ask-overlap',
+    );
+    streamed.length = 0;
+    activityPayloads.length = 0;
+    const ranOverlap = await callAgentTool(
+      'run_granted_command',
+      { argv: ['/usr/bin/printenv', 'OVERLAP_LONG', 'OVERLAP_SHORT'] },
+      'run-overlap',
+    );
+    const overlapStream = streamed.join('');
+    const overlapLedger = JSON.stringify(activityPayloads);
+    expect(ranOverlap).toContain('exit 0');
+    for (const surface of [ranOverlap, overlapStream, overlapLedger]) {
+      expect(surface).toContain('[OVERLAP_LONG]');
+      expect(surface).toContain('[OVERLAP_SHORT]');
+      expect(surface).not.toContain(overlapLong);
+      expect(surface).not.toContain(overlapTail);
+      expect(surface).not.toContain(overlapShort);
+    }
   } finally {
     stderrSpy.mockRestore();
     await server.close();

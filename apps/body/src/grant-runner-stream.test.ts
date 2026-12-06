@@ -35,7 +35,7 @@ it('lets only the current reset generation read the live command for a place', a
   }
 });
 
-it.each(['single-line-secret', 'ABCD\nxy', 'x7'])(
+it.each(['single-line-secret', 'ABCD\nxy', 'x7', 'trailing-blank-secret\n\n'])(
   'streams redacted command output before exit and preserves the result (%s)',
   async (secret) => {
     const root = await mkdtemp(join(tmpdir(), 'beeline-command-stream-'));
@@ -122,7 +122,7 @@ let finished=false;const watcher=fs.watch(${JSON.stringify(root)},(_event,name)=
       }));
       expect(lines.map((line) => line.text).join('')).toContain('🐝 [TOKEN]');
       expect(lines.map((line) => line.text).join('')).not.toContain('�');
-      for (const part of secret.split('\n'))
+      for (const part of secret.split('\n').filter(Boolean))
         expect(lines.map((line) => line.text).join('')).not.toContain(part);
     } finally {
       await writeFile(join(root, 'release'), '');
