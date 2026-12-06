@@ -202,6 +202,7 @@ function TypewriterMarkdown({
         v="body"
         color="ink"
         markdown={markdown}
+        boldCodespans
         mentionHandles={mentionHandles}
         viewerHandle={viewerHandle}
         onMention={onMention}
@@ -258,6 +259,7 @@ function SettleFade({ provisional, children }: { provisional: string; children: 
           v="body"
           color="secondary"
           markdown={provisional}
+          boldCodespans
           testID="ledger-settle-ghost"
         />
       </Motion>
@@ -318,6 +320,7 @@ export function LedgerEntry({
         v="body"
         color="ink"
         markdown={text}
+        boldCodespans
         mentionHandles={mentionHandles}
         viewerHandle={viewerHandle}
         onMention={onMention}

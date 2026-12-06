@@ -554,6 +554,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             v="body"
             key={`${index}:${narration}`}
             markdown={narration}
+            boldCodespans
             testID={`activity-narration-${index}`}
           />
         ))}

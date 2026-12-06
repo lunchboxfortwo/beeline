@@ -8,110 +8,26 @@ import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } fr
 import { Check } from 'lucide-react-native';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import { fencePreview } from '@/buzz/code-fence';
-import { fenceLanguage, inlineCodeUrl, TASK_DONE, TASK_OPEN } from '@/components/markdown/markdown-tokens';
 import {
-  findChannelReferences,
+  fenceLanguage,
+  glossProse,
+  inlineCodeUrl,
+  joinCommands,
+  splitCodeUrls,
+  TASK_DONE,
+  TASK_OPEN,
+} from '@/components/markdown/markdown-tokens';
+import {
   type ChannelReferenceIndex,
   type ChannelReferenceTarget,
 } from '@/buzz/channel-reference';
 import { messageLinkId, openMessageLink } from '@/buzz/message-link';
-import { findChatLinkTokens, type ChatLinkToken } from '@beeline/api-contract/phone';
+import { findChatLinkTokens } from '@beeline/api-contract/phone';
 import { ChatLinkRun, MessageLinkLabel } from '@/components/buzz/ChatLinks';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { beelineUrlHref } from '@/buzz/beeline-url';
 
-/** A run of plain prose, split by the tagged-token families below. */
-type Segment = {
-  text: string;
-  url?: string;
-  mention?: boolean;
-  channelRef?: ChannelReferenceTarget;
-  /** A `↳thread` or `¶author-N` token; the server decides what it opens. */
-  chatLink?: ChatLinkToken;
-};
-
-/** Splits every segment that is still plain prose; tagged segments pass through. */
-function splitPlain(
-  segments: Segment[],
-  find: (text: string) => { start: number; end: number; tag: Omit<Segment, 'text'> }[],
-): Segment[] {
-  const out: Segment[] = [];
-  for (const segment of segments) {
-    if (segment.url || segment.mention || segment.channelRef || segment.chatLink) {
-      out.push(segment);
-      continue;
-    }
-    let last = 0;
-    for (const match of find(segment.text)) {
-      if (match.start > last) out.push({ text: segment.text.slice(last, match.start) });
-      out.push({ text: segment.text.slice(match.start, match.end), ...match.tag });
-      last = match.end;
-    }
-    if (last === 0) out.push(segment);
-    else if (last < segment.text.length) out.push({ text: segment.text.slice(last) });
-  }
-  return out;
-}
-
-/** A Beeline object link written bare in prose. */
-const BEELINE_LINK = /(?<![A-Za-z0-9_/#])#beeline\/[^\s/()<>]+\/[0-9a-f]{64}(?![A-Za-z0-9_/-])/g;
-
-/**
- * A tagged identity in prose: `@` and a handle token, the class the
- * composer's mention picker writes. The character before `@` must not be
- * handle text, so an email address never glosses its domain. Only handles
- * backed by this event's tags and current Room members gloss.
- */
-const MENTION_PATTERN = /@([A-Za-z0-9][A-Za-z0-9_-]*)/g;
-
-function findMentions(text: string, handles: ReadonlySet<string>) {
-  const found: { start: number; end: number; tag: Omit<Segment, 'text'> }[] = [];
-  for (const match of text.matchAll(MENTION_PATTERN)) {
-    const at = match.index ?? 0;
-    if (at > 0 && /[A-Za-z0-9_.-]/.test(text[at - 1]!)) continue;
-    const handle = (match[1] ?? '').normalize('NFKC').toLocaleLowerCase();
-    if (handles.has(handle)) found.push({ start: at, end: at + match[0].length, tag: { mention: true } });
-  }
-  return found;
-}
-
-/**
- * Plain prose split into tagged tokens: Beeline links, member mentions,
- * `#room` references that resolve exactly in this workspace, and chat links.
- * Code, links and table cells never reach here.
- */
-export function glossProse(
-  text: string,
-  handles: ReadonlySet<string>,
-  channelIndex?: ChannelReferenceIndex,
-): Segment[] {
-  let segments = splitPlain([{ text }], (value) =>
-    [...value.matchAll(BEELINE_LINK)].map((match) => ({
-      start: match.index ?? 0,
-      end: (match.index ?? 0) + match[0].length,
-      tag: { url: match[0] },
-    })),
-  );
-  if (handles.size) segments = splitPlain(segments, (value) => findMentions(value, handles));
-  if (channelIndex) {
-    segments = splitPlain(segments, (value) =>
-      findChannelReferences(value, channelIndex).map((match) => ({
-        start: match.start,
-        end: match.end,
-        tag: { channelRef: match.target },
-      })),
-    );
-  }
-  return splitPlain(segments, (value) =>
-    findChatLinkTokens(value).map((token) => ({ start: token.start, end: token.end, tag: { chatLink: token } })),
-  );
-}
-
-/** Join only standalone command tokens; paths, URLs and code stay literal. */
-function joinCommands(text: string): string {
-  return text.replace(/(^|[\s(])\/([a-zA-Z][\w-]*)(?=$|[\s).,!?;:])/g,
-    (_, before: string, name: string) => `${before}/\u2060${name.replace(/-/g, '\u2060-\u2060')}`);
-}
+export { glossProse };
 
 /**
  * Column flex weights for a pipe table: each column's longest cell, clamped
@@ -163,6 +79,7 @@ type Level = 1 | 2 | 3 | 4 | 5 | 6;
 type RenderOptions = {
   base: StyleProp<TextStyle>;
   document: boolean;
+  boldCodespans: boolean;
   select: 'none' | 'text';
   taskLine: number;
   handles: ReadonlySet<string>;
@@ -521,9 +438,20 @@ class TranscriptRenderer implements RendererInterface {
     const at = (style ?? {}) as Context;
     const marks = this.marks(style);
     const cell = at.textAlign !== undefined;
+    const codeMarks: ProseMark[] = cell ? marks : [...marks, 'code'];
     const url = at.mdLink ? null : inlineCodeUrl(text);
-    if (url) return this.linkRun(text, url, cell ? marks : [...marks, 'code']);
-    return <ProseRun key={this.next()} marks={cell ? marks : [...marks, 'code']}>{text}</ProseRun>;
+    if (url) return this.linkRun(text, url, codeMarks);
+    if (!at.mdLink && at.mdStrong && this.options.boldCodespans) {
+      const parts = splitCodeUrls(text);
+      if (parts.some((part) => part.url)) {
+        return (
+          <ProseRun key={this.next()} marks={codeMarks}>
+            {parts.map((part) => (part.url ? this.linkRun(part.text, part.url, codeMarks) : part.text))}
+          </ProseRun>
+        );
+      }
+    }
+    return <ProseRun key={this.next()} marks={codeMarks}>{text}</ProseRun>;
   }
 
   br() {
@@ -558,6 +486,8 @@ type MonoMarkdownProps = {
   textStyle: TextStyle;
   /** Give full-page attachments a reading rhythm without changing chat rows. */
   document?: boolean;
+  /** Render inline code inside bold spans without raw backticks (main transcript). */
+  boldCodespans?: boolean;
   /**
    * A node set as the very first inline child of the first text block — the
    * ledger's speaker handle, so an entry reads as one log line. It nests
@@ -600,6 +530,7 @@ export function monoMarkdownPropsAreEqual(previous: MonoMarkdownProps, next: Mon
     previous.markdown === next.markdown &&
     previous.textStyle === next.textStyle &&
     previous.document === next.document &&
+    previous.boldCodespans === next.boldCodespans &&
     previous.leadingInline === next.leadingInline &&
     previous.channelIndex === next.channelIndex &&
     previous.onChannelReference === next.onChannelReference &&
@@ -653,6 +584,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   markdown,
   textStyle,
   document = false,
+  boldCodespans = false,
   leadingInline,
   mentionHandles,
   viewerHandle,
@@ -664,7 +596,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
   testID,
 }: MonoMarkdownProps) {
   const bodyLine = typeStyle('body', useTextSize()).lineHeight;
-  const { tokens, fences } = useMarkdownBody(markdown, document);
+  const { tokens, fences } = useMarkdownBody(markdown, document, boldCodespans);
   // Android starts native text selection under a long-pressed link as well as
   // the link's preview. The row's long press already owns selection there, so
   // prose holding a link is not selectable. Tamagui reads an absent userSelect
@@ -683,6 +615,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
     const renderer = new TranscriptRenderer({
       base: textStyle,
       document,
+      boldCodespans,
       select,
       taskLine,
       handles,
@@ -702,7 +635,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
         ? node
         : <Paragraph key={`inline-${index}`} parts={[node]} {...slot} />,
     );
-  }, [tokens, fences, textStyle, document, select, taskLine, handles, viewer, onLink, onMention, channelIndex, onChannelReference, roomId, messageId, onOpenCode]);
+  }, [tokens, fences, textStyle, document, boldCodespans, select, taskLine, handles, viewer, onLink, onMention, channelIndex, onChannelReference, roomId, messageId, onOpenCode]);
 
   const hosted = Boolean(leadingInline) && blocks.length > 0 && INLINE_HOSTS.has(blocks[0]!.type);
   return (

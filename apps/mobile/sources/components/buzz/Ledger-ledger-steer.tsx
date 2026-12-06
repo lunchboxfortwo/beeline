@@ -61,6 +61,7 @@ export function LedgerSteer({
               v="body"
               color={pending ? 'secondary' : 'ink'}
               markdown={bodyText}
+              boldCodespans
               mentionHandles={mentionHandles}
               viewerHandle={viewerHandle}
               onMention={onMention}
@@ -77,6 +78,7 @@ export function LedgerSteer({
             v="body"
             color={pending ? 'secondary' : 'ink'}
             markdown={bodyText}
+            boldCodespans
             mentionHandles={mentionHandles}
             viewerHandle={viewerHandle}
             onMention={onMention}
