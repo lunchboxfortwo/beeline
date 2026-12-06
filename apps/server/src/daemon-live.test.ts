@@ -785,7 +785,7 @@ it('dispatches turn controls with the registered machine owner through the ordin
     client.send({type:'daemon-operation',agentId:AGENT_A,requestId:'start',operation:'startAgentTurn',input:{roomId:'room',requestId:'command'}});
     await client.next(frame=>frame.requestId==='start');
     expect(daemon.execute).toHaveBeenCalledWith('startAgentTurn',{roomId:'room',requestId:'command'},AGENT_A,
-      {connectionId:expect.any(String),epoch:7});
+      {connectionId:expect.any(String),epoch:7,machineChallenge:expect.stringMatching(/^[0-9a-f]{64}$/)});
   }finally{await database.close();}
 });
 

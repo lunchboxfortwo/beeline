@@ -13,6 +13,7 @@ import { type AgentGrantDecision, type AgentGrantStatus } from '@beeline/api-con
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
+import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -316,13 +317,13 @@ import { effortCatalogAxis } from './read-projection.js';
         if (thread.archived_at) throw new Error('grant decision conflict: this thread is closed');
         // The same eligibility the card used: a bound machine, and a card that
         // offered the choice because it could name that machine.
-        const offered = (await database.query<{ machine_id: string | null; offered: boolean }>(
-          `SELECT g.machine_id,EXISTS (SELECT 1 FROM messages card, jsonb_array_elements(card.card->'grants') entry
-             WHERE card.card_type='grant-request' AND entry->>'grantId'=$1
-               AND btrim(entry->>'thread')<>'' AND btrim(entry->>'machine')<>'') offered
-           FROM agent_grants g WHERE g.id::text=$1`, [input.grantId],
-        )).rows[0];
-        if (!offered?.machine_id || !offered.offered)
+        const offered = (await database.query<{ machine_id: string | null; thread: unknown; machine: unknown }>(
+          `SELECT g.machine_id,entry->'thread' thread,entry->'machine' machine FROM agent_grants g
+           LEFT JOIN messages card ON card.card_type='grant-request'
+           LEFT JOIN LATERAL jsonb_array_elements(card.card->'grants') entry ON true
+           WHERE g.id::text=$1 AND entry->>'grantId'=$1`, [input.grantId],
+        )).rows;
+        if (!offered.some(row => row.machine_id && namesThreadAndMachine(row.thread, row.machine)))
           throw new Error('grant decision is invalid: "This thread" needs the machine the request came from');
       }
       const updated = await database.query<{ decided_at: Date }>(

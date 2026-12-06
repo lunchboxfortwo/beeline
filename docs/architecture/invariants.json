@@ -632,15 +632,15 @@
         },
         "apps/server": {
           "maxFiles": 535,
-          "maxTokens": 757266
+          "maxTokens": 757744
         },
         "apps/body": {
-          "maxFiles": 236,
-          "maxTokens": 389042
+          "maxFiles": 237,
+          "maxTokens": 389566
         },
         "packages/api-contract": {
           "maxFiles": 99,
-          "maxTokens": 115528
+          "maxTokens": 115575
         },
         "packages/scripts": {
           "maxFiles": 249,
@@ -808,6 +808,7 @@
           "connected_at": "existing before the registry; weekly audit reviews",
           "released_at": "existing before the registry; weekly audit reviews",
           "machine_id": "The machine this live connection reported over itself; thread approvals trust only this, and a reconnect clears it.",
+          "verified_machine_key": "The paired machine key this live connection proved by signing its socket challenge; a reconnect clears it.",
           "machine_name": "The display name from that same report, shown on the thread approval card for the bound machine.",
           "turn_connection_id": {
             "reason": "retired: a running turn has no owning connection; kept for serving and rollback overlap",
@@ -1051,6 +1052,7 @@
         "reason": "existing before the registry; weekly audit reviews",
         "columns": {
           "registered_machine_id": "The machine recorded when the owner paired the agent; only pairing writes it, so later reports cannot move thread approvals.",
+          "registered_machine_key": "The paired machine's Ed25519 public key from pairing; a live socket must prove it before thread approvals apply.",
           "agent_id": "existing before the registry; weekly audit reviews",
           "owner_id": "existing before the registry; weekly audit reviews",
           "access_policy": "existing before the registry; weekly audit reviews",

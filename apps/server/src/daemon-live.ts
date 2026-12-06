@@ -106,7 +106,7 @@ export class DaemonAgentSession {
 
   readonly #overlayReleases=new Map<string,()=>void>();
   readonly #overlayCoalescer: HelperOverlayCoalescer;
-  usageOwnerId:string|undefined;
+  usageOwnerId:string|undefined; machineChallenge:string|undefined;
   get usageAccountV1():boolean{return this.presence.usageAccountV1===true&&helperUsageEnabled()&&this.usageOwnerId!==undefined&&this.epoch!==undefined;}
   get overlayV1():boolean{return this.presence.overlayV1===true&&helperOverlayEnabled()&&this.epoch!==undefined;}
   /** Places this agent's queue has named; their room-level wakes reach its helper. */
@@ -359,7 +359,7 @@ export class DaemonAgentSession {
           const input = item.input;
           const result = ['startAgentTurn', 'postAgentMachineReport', 'requestAgentGrant', 'listTurnAgentGrants'].includes(operation)
             ? await this.deps.daemon.execute(operation, input as never, this.agentId,
-              this.epoch === undefined ? undefined : {connectionId:this.connectionId,epoch:this.epoch})
+              this.epoch === undefined ? undefined : {connectionId:this.connectionId,epoch:this.epoch,machineChallenge:this.machineChallenge})
             : await this.deps.daemon.execute(operation, input as never, this.agentId);
           return { result };
         } catch (error) {

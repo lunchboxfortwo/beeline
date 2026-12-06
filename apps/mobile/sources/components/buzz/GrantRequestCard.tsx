@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, X } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
-import { threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
+import { namesThreadAndMachine, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
@@ -112,10 +112,10 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         }
         // A command asked from an open thread offers "This thread"; workspace-wide Always moves into Details.
         // Without the machine's name the card cannot say where, so the choice is withheld.
-        const machine = grant.machine?.trim();
-        const thread = canDecide && grant.kind === 'command' && machine ? grant.thread : undefined;
-        const threadLine = thread && machine
-          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine, thread })
+        const thread = canDecide && grant.kind === 'command' && namesThreadAndMachine(grant.thread, grant.machine)
+          ? grant.thread : undefined;
+        const threadLine = thread
+          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine!, thread })
           : undefined;
         const always: TranscriptCardAction = {
           label: grant.kind === 'command' ? 'Always' : 'Approve',

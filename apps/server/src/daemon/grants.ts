@@ -16,6 +16,7 @@ import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './valu
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
+import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 export { daemonListAgentGrants } from './grant-lists.js';
 
 
@@ -261,8 +262,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
         // "This thread" is offered only from an open thread, named on the card by the
         // machine the asking connection reported; with no machine name it is withheld.
-        ...(context.open_thread_name && machine?.machine_name
-          ? { machine: machine.machine_name, thread: context.open_thread_name }
+        ...(machine && namesThreadAndMachine(context.open_thread_name, machine.machine_name)
+          ? { machine: machine.machine_name!.trim(), thread: context.open_thread_name! }
           : context.machine_name ? { machine: context.machine_name } : {}),
         status,
         requestedBy: requester,

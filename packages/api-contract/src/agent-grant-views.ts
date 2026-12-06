@@ -106,6 +106,11 @@ export type AgentGrantRequestListResult = {
   readonly grants: readonly AgentGrantRequestView[];
 };
 
+/** The one "This thread" eligibility rule for the card, the offer and the decision: both names nonblank by `.trim()`. */
+export function namesThreadAndMachine(thread: unknown, machine: unknown): boolean {
+  return typeof thread === 'string' && thread.trim() !== '' && typeof machine === 'string' && machine.trim() !== '';
+}
+
 /** The settled line on a card approved for one thread. */
 export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';
 

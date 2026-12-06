@@ -31,7 +31,8 @@ describe('monolith integration: "This thread" command approvals', () => {
   };
   const setup = async () => {
     await fixture.database.query(
-      `UPDATE agents SET yolo_mode=false,machine_id='machine-a',machine_name='squire',registered_machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
+      `UPDATE agents SET yolo_mode=false,machine_id='machine-a',machine_name='squire',registered_machine_id='machine-a',
+         registered_machine_key='key:machine-a' WHERE agent_id=$1`, [AGENT]);
     await connect(CONN, 'machine-a', 'squire');
     await openThread(THREAD, 'appimage-smoke');
     await openThread(SIBLING, 'other-work');
@@ -46,6 +47,9 @@ describe('monolith integration: "This thread" command approvals', () => {
     // The helper reports its machine over that connection, as the daemon does on every socket open.
     if (machineId) expect((await fixture.daemonOperation('postAgentMachineReport',
       { machineId, ...(machineName ? { machineName } : {}) }, undefined, connection)).status).toBe(200);
+    // Stands in for that machine's socket proving its own key (the socket suite signs a real challenge).
+    if (machineId) await fixture.database.query(
+      `UPDATE agent_connections SET verified_machine_key=$2 WHERE agent_id=$1`, [AGENT, `key:${machineId}`]);
   };
   const ask = async (fields: Record<string, unknown>, token?: string, connection: typeof CONN | null = CONN) => {
     const response = await fixture.daemonOperation('requestAgentGrant', {
@@ -229,9 +233,10 @@ describe('monolith integration: "This thread" command approvals', () => {
     expect((await grantStatus(host.grantId)).status).toBe('pending');
   });
 
-  it('treats a blank machine name as no name, on the card and at the decision', async () => {
+  it.each([['spaces', '   '], ['tabs', '\t\t'], ['nonbreaking spaces', '\u00a0\u00a0']])(
+    'treats a machine name of %s as no name, on the card and at the decision', async (_label, blankName) => {
     await setup();
-    await connect(CONN, 'machine-a', '   ');
+    await connect(CONN, 'machine-a', blankName);
     const blank = await ask({ target: 'node smoke.js', script: smoke });
     const card = async () => (await fixture.database.query<{ id: string; card: { grants: Array<Record<string, unknown>> } }>(
       `SELECT id,card FROM messages WHERE card_type='grant-request' AND room_id=$1`, [THREAD])).rows[0]!;
@@ -239,7 +244,7 @@ describe('monolith integration: "This thread" command approvals', () => {
     // A card that names the thread but only a blank machine is still refused.
     const stored = await card();
     await fixture.database.query(`UPDATE messages SET card=$2::jsonb WHERE id=$1`, [stored.id,
-      JSON.stringify({ ...stored.card, grants: [{ ...stored.card.grants[0], thread: 'appimage-smoke', machine: '   ' }] })]);
+      JSON.stringify({ ...stored.card, grants: [{ ...stored.card.grants[0], thread: 'appimage-smoke', machine: blankName }] })]);
     const refused = await decide(blank.grantId, 'thread');
     expect(refused.status).not.toBe(200);
     expect(JSON.stringify(await refused.json())).toContain('needs the machine');

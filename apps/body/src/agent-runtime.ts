@@ -30,6 +30,7 @@ import {
 } from './runtime.js';
 import { retireRemovedAgent } from './agent-retirement.js';
 import { readMachineId } from './connect-command.js';
+import { readMachineKey } from './machine-key.js';
 import type { BeelineInstallLayout } from './self-update.js';
 import type { InstalledBundleIdentity } from './self-update-manifest.js';
 import { clearDaemonStartFailures } from './daemon-failure.js';
@@ -315,10 +316,14 @@ export async function runAgentRuntime(
         daemonApi.setConnectorAssignmentListener(() => connectorLoop?.wake());
         // Each new socket reports again: the server binds the machine to that
         // connection, and thread approvals trust only that binding.
-        const machine = readMachineId(process.env);
+        const machine = Promise.all([readMachineId(process.env), readMachineKey(process.env)]);
+        // The report signs this socket's challenge with the machine key the owner paired.
         const reportMachine = () => machine
-          .then(({ machineId, machineName }) =>
-            daemonApi.execute('postAgentMachineReport', { machineId, machineName }))
+          .then(([{ machineId, machineName }, key]) => {
+            const challenge = host.machineLink(runtime.transport!.baseUrl).machineChallenge();
+            return daemonApi.execute('postAgentMachineReport', { machineId, machineName,
+              ...(key && challenge ? { machineProof: { publicKey: key.publicKey, signature: key.prove(challenge) } } : {}) });
+          })
           .catch((error) => console.warn('[body] machine report failed:', error));
         releaseMachineReport?.();
         releaseMachineReport = daemonApi.onLiveOpen(() => void reportMachine());

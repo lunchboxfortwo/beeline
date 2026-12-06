@@ -1,3 +1,4 @@
+import { createPublicKey, verify } from 'node:crypto';
 import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
 import { seconds } from './values.js';
@@ -22,23 +23,61 @@ CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id
 -- The machine a live helper connection reported over itself. A reconnect
 -- clears it until the new connection reports, so it names that session only.
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_id text;
--- The machine recorded when the owner paired the agent. Only pairing writes it;
--- a later machine report cannot move thread authority to another machine.
+-- The machine recorded when the owner paired the agent, and that machine's
+-- public key. Only pairing writes them; a live socket must prove the key.
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS registered_machine_id text;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS registered_machine_key text;
+-- The paired machine key this live connection proved; a reconnect clears it.
+ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS verified_machine_key text;
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_name text;
 `;
 
-export type HelperConnection = { connectionId: string; epoch: number };
+export type HelperConnection = { connectionId: string; epoch: number; machineChallenge?: string };
+
+/** An Ed25519 public key (SPKI DER, base64) a pairing may register, or undefined. */
+export function registeredMachineKey(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 200) return undefined;
+  try {
+    return createPublicKey({ key: Buffer.from(value, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'
+      ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The key a machine socket proved by signing its challenge, or undefined. */
+export function verifiedMachineProof(challenge: string, frame: Record<string, unknown>): string | undefined {
+  const key = registeredMachineKey(frame.publicKey);
+  if (!key || typeof frame.signature !== 'string') return undefined;
+  try {
+    const publicKey = createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' });
+    return verify(null, Buffer.from(`beeline-machine-proof-v1\n${challenge}`), publicKey, Buffer.from(frame.signature, 'base64'))
+      ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Marks a live connection as on the paired machine when its socket proved that machine's key. */
+export async function bindVerifiedMachine(database: SqlDatabase, agentId: string, connection: HelperConnection, key: string) {
+  await database.query(
+    `UPDATE agent_connections c SET verified_machine_key=$4 FROM agents a
+     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL
+       AND a.agent_id=c.agent_id AND a.registered_machine_key=$4`,
+    [agentId, connection.connectionId, connection.epoch, key],
+  );
+}
 
 /**
- * The machine the calling helper connection reported over itself, while it is
- * live and only when it is the machine recorded at pairing.
+ * The paired machine, when the calling live connection proved that machine's
+ * key; the name is the one that connection reported, for display only.
  */
 export async function connectionMachine(database: SqlDatabase, agentId: string, connection?: HelperConnection) {
   if (!connection) return undefined;
   return (await database.query<{ machine_id: string; machine_name: string | null }>(
-    `SELECT c.machine_id,NULLIF(btrim(c.machine_name),'') machine_name FROM agent_connections c
-     JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id=c.machine_id
+    `SELECT a.registered_machine_id machine_id,c.machine_name FROM agent_connections c
+     JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id IS NOT NULL
+       AND a.registered_machine_key=c.verified_machine_key
      WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
     [agentId, connection.connectionId, connection.epoch],
   )).rows[0];
@@ -85,9 +124,9 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
        -- live helper connection on the machine it was asked from. Other lists leave it out.
        AND (g.scope='exact' OR (g.kind='command' AND g.status='approved'
          AND g.room_id=$4::uuid AND g.requested_by=$5
-         AND g.machine_id=(SELECT machine_id FROM agent_connections c WHERE c.agent_id=g.agent_id
-           AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL)
-         AND g.machine_id=(SELECT registered_machine_id FROM agents WHERE agent_id=g.agent_id)
+         AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
+           WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
+             AND c.verified_machine_key=a.registered_machine_key AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
        AND (g.expires_at IS NULL OR g.expires_at>now())

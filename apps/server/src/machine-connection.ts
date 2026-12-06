@@ -2,6 +2,7 @@ import { HELPER_UPDATE_CLOSE_CODE,HELPER_UPDATE_CLOSE_REASON,wall } from '@beeli
 import type { Socket } from 'node:net';
 import type { WebSocket } from 'ws';
 import { DaemonAgentSession,type DaemonLiveDependencies } from './daemon-live.js';
+import { randomBytes } from 'node:crypto';
 import { cachedSentryAccount,noteSentryUser,rememberSentryAccount,withSentryAgent } from './sentry.js';
 export const MACHINE_SOCKET_PROTOCOL = 'beeline.machine.1';
 type SendLive = (payload: string) => void;
@@ -96,8 +97,11 @@ export function serveMachineSocket(
     if (isOpen()) sendLive(JSON.stringify(event));
   };
   trackSubscriptions(() => [...sessions.values()].reduce((sum, session) => sum + session.subscriptions, 0));
+  // Each agent's machine report signs this with the paired machine key, proving this socket's machine.
+  const machineChallenge = randomBytes(32).toString('hex');
   send({
     type: 'hello',
+    machineChallenge,
     protocol: 'machine',
     protocolMin: 1,
     protocolMax: 1,
@@ -168,6 +172,7 @@ export function serveMachineSocket(
         },
       );
       if (authenticated && typeof authenticated!=='string') session.usageOwnerId=authenticated.ownerId ?? undefined;
+      session.machineChallenge = machineChallenge;
       sessions.set(agentId, session);
       registrationStage = 'presence-claim';
       await session.claim();

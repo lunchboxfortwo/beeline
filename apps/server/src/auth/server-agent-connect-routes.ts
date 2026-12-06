@@ -1,4 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
+import { registeredMachineKey } from '../daemon/grant-lists.js';
 import { randomBytes } from 'node:crypto';
 import {
   AGENT_CONNECT_HARNESSES,
@@ -122,6 +123,7 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
     // reused across reconnects and multiple agents on the same host.
     const machineId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
     const machineName = typeof body.machine_name === 'string' ? body.machine_name.trim().slice(0, 200) : '';
+    const machinePublicKey = registeredMachineKey(body.machine_public_key);
     // A two-step CLI (this one) sets this to say it will call
     // `/auth/agent/connect/finish` itself once its rename decision settles.
     // An already-installed CLI built before that flow never sends it, so the
@@ -176,6 +178,7 @@ export function registerServerAgentConnectRoutes(context: AuthRouteContext): voi
       ...(deferJoin ? { deferJoin } : {}),
       ...(machineId ? { machineId } : {}),
       ...(machineName ? { machineName } : {}),
+      ...(machinePublicKey ? { machinePublicKey } : {}),
     });
     if (claim.status === 'not_found') {
       throw new ProtocolError(404, 'pairing_code_not_found', 'pairing code was not found');

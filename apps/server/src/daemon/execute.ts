@@ -310,7 +310,7 @@ import { sendSessionMessage } from '../session-message.js';
 /** Conversational operations have one queue entry and one answer exit. */
 export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: DaemonContext,
   name: Name, input: Input<Name>, agentId: string,
-  helperConnection?: { connectionId: string; epoch: number },
+  helperConnection?: { connectionId: string; epoch: number; machineChallenge?: string },
 ): Promise<Output<Name>> {
   input = normalizePlaceAddresses(name, input);
   const value = input as Record<string, unknown>;

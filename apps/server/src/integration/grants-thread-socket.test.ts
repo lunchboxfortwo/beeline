@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -38,8 +38,11 @@ describe('monolith integration: "This thread" approvals over the live machine so
     socketOrigin = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
 
-  /** One helper machine socket with this agent registered on it. */
-  async function helper() {
+  const machineA = generateKeyPairSync('ed25519'), machineB = generateKeyPairSync('ed25519');
+  const spki = (key: KeyObject) => key.export({ type: 'spki', format: 'der' }).toString('base64');
+
+  /** One helper machine socket with this agent registered on it, proving `machine`'s key when given. */
+  async function helper(machine?: { publicKey: KeyObject; privateKey: KeyObject }) {
     const socket = new WebSocket(`${socketOrigin}/v1/phone/live`, [MACHINE_SOCKET_PROTOCOL]);
     sockets.push(socket);
     const frames: Frame[] = [];
@@ -51,8 +54,12 @@ describe('monolith integration: "This thread" approvals over the live machine so
       frames.splice(frames.indexOf(found!), 1);
       return found!;
     };
+    const hello = await next(frame => frame.type === 'hello');
     socket.send(JSON.stringify({ type: 'register', agentId: AGENT, token: fixture.daemonToken, daemonOperationsV1: true }));
     await next(frame => frame.type === 'registered' && frame.agentId === AGENT);
+    // The helper's machine report signs this socket's challenge with the machine key.
+    const machineProof = machine ? { publicKey: spki(machine.publicKey),
+      signature: sign(null, Buffer.from(`beeline-machine-proof-v1\n${String(hello.machineChallenge)}`), machine.privateKey).toString('base64') } : undefined;
     let sequence = 0;
     const op = async (operation: string, input: Record<string, unknown>) => {
       const requestId = `${operation}-${++sequence}-${Math.random()}`;
@@ -61,7 +68,8 @@ describe('monolith integration: "This thread" approvals over the live machine so
       if (frame.error) throw new Error(String(frame.error));
       return { requestId, result: frame.result as Record<string, unknown> };
     };
-    const report = (machineId: string) => op('postAgentMachineReport', { machineId, machineName: machineId === 'machine-a' ? 'squire' : 'laptop' });
+    const report = (machineId: string) => op('postAgentMachineReport', {
+      machineId, machineName: machineId === 'machine-a' ? 'squire' : 'laptop', ...(machineProof ? { machineProof } : {}) });
     const ask = async (target: string, contents: string) => (await op('requestAgentGrant', {
       roomId: THREAD, requestId: 'socket-turn', kind: 'command', target, reason: 'smoke test', action: 'Smoke test',
       purpose: 'smoke test the AppImage', script: script(target.split(' ')[1]!, contents),
@@ -73,7 +81,8 @@ describe('monolith integration: "This thread" approvals over the live machine so
 
   it('reauthorizes request reuse and the runner lookup on every delivery across sessions, reconnect and revoke', async () => {
     await fixture.database.query(
-      `UPDATE agents SET yolo_mode=false,registered_machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
+      `UPDATE agents SET yolo_mode=false,registered_machine_id='machine-a',registered_machine_key=$2 WHERE agent_id=$1`,
+      [AGENT, spki(machineA.publicKey)]);
     await fixture.database.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,created_by) VALUES($1,$2,$3,'appimage-smoke',$4)`,
       [THREAD, WORKSPACE, ROOM, HUMAN]);
     await insertCornerFacts(fixture.database, { cornerId: THREAD, ownerAgentId: AGENT });
@@ -81,7 +90,7 @@ describe('monolith integration: "This thread" approvals over the live machine so
     // The turn exists before the helper's socket calls name it.
     await fixture.daemonOperation('listTurnAgentGrants', { roomId: THREAD, requestId: 'socket-turn' });
 
-    const first = await helper();
+    const first = await helper(machineA);
     await first.report('machine-a');
     const asked = await first.ask('node smoke.js', 'console.log(1)\n');
     expect(asked).toMatchObject({ status: 'pending', auto: false });
@@ -90,19 +99,28 @@ describe('monolith integration: "This thread" approvals over the live machine so
     const listed = await first.op('listTurnAgentGrants', { roomId: THREAD, requestId: 'socket-turn' });
     expect((listed.result.grants as Array<{ grantId: string }>).map(grant => grant.grantId)).toContain(asked.grantId);
 
-    // A second session for the same agent takes over from another machine.
-    const second = await helper();
+    // A second machine with the same agent token takes over and claims the paired machine's ID.
+    const second = await helper(machineB);
     expect(await second.live()).not.toContain(asked.grantId);
-    await second.report('machine-b');
+    await second.report('machine-a');
     expect(await second.live()).not.toContain(asked.grantId);
     expect(await second.ask('node smoke3.js', 'console.log(3)\n')).toMatchObject({ status: 'pending', auto: false });
+    // Presenting the paired public key without its private half fails the signature check.
+    const forged = await helper({ publicKey: machineA.publicKey, privateKey: machineB.privateKey });
+    await forged.report('machine-a');
+    expect(await forged.live()).not.toContain(asked.grantId);
+    expect(await forged.ask('node smoke3.js', 'console.log(3)\n')).toMatchObject({ status: 'pending', auto: false });
+    // Claiming it with no proof at all fares no better.
+    const unproven = await helper();
+    await unproven.report('machine-a');
+    expect(await unproven.live()).not.toContain(asked.grantId);
+    expect(await unproven.ask('node smoke3.js', 'console.log(3)\n')).toMatchObject({ status: 'pending', auto: false });
     // Its report never moves the machine the owner paired.
     expect((await fixture.database.query(`SELECT registered_machine_id FROM agents WHERE agent_id=$1`, [AGENT])).rows)
       .toEqual([{ registered_machine_id: 'machine-a' }]);
 
-    // A reconnect from the paired machine regains it only after reporting over the new socket.
-    const third = await helper();
-    expect(await third.live()).not.toContain(asked.grantId);
+    // A reconnect from the paired machine proves its key over the new socket and regains it.
+    const third = await helper(machineA);
     await third.report('machine-a');
     expect(await third.live()).toContain(asked.grantId);
     expect(await third.ask('node smoke4.js', 'console.log(4)\n')).toMatchObject({ grantId: asked.grantId, auto: true });

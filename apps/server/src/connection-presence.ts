@@ -106,7 +106,7 @@ export async function claimAgentConnection(
        ON CONFLICT(agent_id) DO UPDATE SET epoch=agent_connections.epoch+1,
          connection_id=EXCLUDED.connection_id,instance_id=EXCLUDED.instance_id,
          connected_at=EXCLUDED.connected_at,offline_since=agent_connections.released_at,released_at=NULL,
-         machine_id=NULL,machine_name=NULL
+         machine_id=NULL,machine_name=NULL,verified_machine_key=NULL
        RETURNING epoch`,
       [agentId, connection.connectionId, connection.instanceId],
     );
