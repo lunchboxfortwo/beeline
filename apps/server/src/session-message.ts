@@ -227,7 +227,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         throw new CommandRefusalError('No commander is recorded for this session.', 400);
       to = {agent: recipient, place};
       if (resumedSource !== undefined)
-        quote = resumedSource?.room_id === place && resumedSource.author_id === recipient ? resumedSource.id : null;
+        quote = resumedSource?.address.place === place && resumedSource.address.agent === recipient ? resumedSource.id : null;
       if (room?.parent_id) {
         if (id) existed = (await db.query('SELECT 1 FROM messages WHERE id=$1', [id])).rowCount > 0;
         openBlockIds = (await db.query<{id:string}>(`SELECT id FROM (${openBlocksSql('$1')}) block WHERE author_id=$2 ORDER BY created_at,id`, [input.roomId,agent]))

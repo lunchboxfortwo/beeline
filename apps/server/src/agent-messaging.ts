@@ -67,92 +67,84 @@ export async function sendMessage(db: SqlDatabase, input: {
   parent?: CommandRow; replyTo?: string | null; attachments?: CommandRow['answer_attachments']; fromThread?: boolean;
 }) {
   assertMemberTranscript(input.route.from.agent);
-  input = { ...input, ask: messageAsk(input) };
+  const { type, parent, replyTo, attachments, route: { from, to: target }, fromThread } = input;
+  const { agent: sender, place: originRoom } = from;
+  const ask = messageAsk(input);
   return db.transaction(async tx => {
-    const reportStatus = input.type === 'blocked' ? 'blocked' : undefined;
+    const reportStatus = type === 'blocked' ? 'blocked' : undefined;
     // Review blockers wake the implementer without creating a wait for the thread itself.
-    const reportToId = input.parent?.reason === 'corner_review_dispatch' ? null : input.route.to.agent;
+    const reportToId = parent?.reason === 'corner_review_dispatch' ? null : target.agent;
     // A null quote keeps the recorded reply route and suppresses the source fallback.
-    const addressedReply = input.replyTo !== undefined;
-    const to = addressedReply || reportStatus ? input.route.to : await messageAddress(tx,input.route.to,input.route.from.agent,input.fromThread);
+    const addressedReply = replyTo !== undefined;
+    const to = addressedReply || reportStatus ? target : await messageAddress(tx,target,sender,fromThread);
     // A recorded reply can cross a private call site the worker never joined.
     // Its recipient still belongs there; the responder belongs at its own origin.
-    const route = { from: input.route.from, to };
+    const route = { from, to };
     const id = input.id ?? randomBytes(32).toString('hex');
-    const targetInfo = (
+    const { kind, name, handle, placeName } = (
       await tx.query<{
         kind: string;
         name: string | null;
         handle: string | null;
-        place_name: string | null;
+        placeName: string | null;
       }>(
         `SELECT recipient.kind,NULLIF(recipient.name,'') name,
                 beeline_room_handle(recipient.id,$2) handle,
-                NULLIF(place.name,'') place_name
+                NULLIF(place.name,'') "placeName"
          FROM identities recipient
          LEFT JOIN rooms place ON place.id=$2
          WHERE recipient.id=$1`,
         [to.agent, to.place],
       )
-    ).rows[0];
-    const human = targetInfo?.kind === 'human';
-    const recipientTag = targetInfo?.handle
-      ? `@${targetInfo.handle.replace(/^@/, '')}`
-      : targetInfo?.name ?? to.agent.slice(0, 8);
-    const placeTag = targetInfo?.place_name ? `#${targetInfo.place_name}` : to.place.slice(0, 8);
-    const toMeta = {
-      identityId: to.agent,
-      ...(targetInfo?.handle ? { handle: targetInfo.handle } : {}),
-      ...(targetInfo?.name ? { name: targetInfo.name } : {}),
-      place: to.place,
-      ...(targetInfo?.place_name ? { placeName: targetInfo.place_name } : {}),
+    ).rows[0] ?? {};
+    const human = kind === 'human';
+    const recipientTag = handle ? `@${handle.replace(/^@/, '')}` : name ?? to.agent.slice(0, 8);
+    const placeTag = placeName ? `#${placeName}` : to.place.slice(0, 8);
+    const delivery = {
+      destination: to,
+      to: { identityId: to.agent, place: to.place, ...(handle && { handle }), ...(name && { name }), ...(placeName && { placeName }) },
+      ...(replyTo && { repliesTo: { messageId: replyTo, authorId: to.agent,
+        ...(handle && { authorHandle: handle }), ...(name && { authorName: name }) } }),
     };
-    const repliesToMeta = input.replyTo
-      ? {
-          messageId: input.replyTo,
-          authorId: to.agent,
-          ...(targetInfo?.handle ? { authorHandle: targetInfo.handle } : {}),
-          ...(targetInfo?.name ? { authorName: targetInfo.name } : {}),
-        }
-      : undefined;
     const actionReceipt =
-      input.type === 'blocked'
+      type === 'blocked'
         ? `Reported blocker to ${recipientTag} in ${placeTag}`
-        : input.replyTo
-          ? `Replied to ${recipientTag} in ${placeTag} quoting ${input.replyTo.slice(0, 8)}`
-          : input.ask
+        : replyTo
+          ? `Replied to ${recipientTag} in ${placeTag} quoting ${replyTo.slice(0, 8)}`
+          : ask
             ? `Asked ${recipientTag} in ${placeTag}`
             : `Sent message to ${recipientTag} in ${placeTag}`;
-    if (!human || route.from.place !== to.place)
-      input = { ...input, text: await normalizeAgentTranscriptText(tx, to.place, route.from.agent, input.text) };
+    const text = !human || originRoom !== to.place
+      ? await normalizeAgentTranscriptText(tx, to.place, sender, input.text) : input.text;
     if (!human) {
       // Self-addressed speech and acknowledgements of informational replies
       // stay in the transcript without authorizing another agent turn.
-      const self = !input.type && to.agent === route.from.agent;
+      const self = !type && to.agent === sender;
       // A commander or implementer may queue one turn for itself in its thread.
       // A turn a self-message started cannot queue another, so it cannot loop.
-      const selfWake = self && !input.replyTo && Boolean(input.parent) && input.parent!.private_payload?.selfWake !== true &&
+      const selfWake = self && !replyTo && parent && parent.private_payload?.selfWake !== true &&
         (await tx.query(`SELECT 1 FROM rooms corner JOIN corner_facts fact ON fact.corner_id=corner.id
           WHERE corner.id=$1 AND corner.archived_at IS NULL
             AND $2 IN (fact.implementer_agent_id,${cornerCommanderIdSql('corner')})`,[to.place,to.agent])).rowCount > 0;
-      const transcriptOnly = self && !selfWake || Boolean(!reportStatus && input.replyTo && !input.ask &&
-        isInformationalReply(input.parent?.reason, input.parent?.private_payload?.messageAsk));
+      const transcriptOnly = self && !selfWake || Boolean(!reportStatus && replyTo && !ask &&
+        isInformationalReply(parent?.reason, parent?.private_payload?.messageAsk));
       if (transcriptOnly && !(await tx.query(`SELECT 1 FROM room_access member
         JOIN rooms room ON room.id=member.room_id AND room.archived_at IS NULL
         WHERE member.room_id=$1 AND member.identity_id=$2 AND member.removed_at IS NULL`,[to.place,to.agent])).rowCount)
         refuseMessageMembership();
+      const kind = replyTo ? 'reply' : 'message';
       const command = transcriptOnly ? undefined : await queueMessage(tx, {
         id, roomId: to.place, agentId: to.agent,sourceMessageId:null,
-        audienceId:input.replyTo || reportStatus ? to.agent : undefined,
-        reason:reportStatus ? 'message' : input.replyTo ? 'reply' : 'message',parent:input.parent,
-        privatePayload:{kind:input.replyTo ? 'reply' : 'message',route,reportStatus,messageAsk:input.ask,inReplyTo:input.replyTo ?? undefined,
-          text:modelText(input.text),authorId:route.from.agent,fromRoomId:route.from.place,
-          returnIdentityId:route.from.agent,attachments:input.attachments,...(selfWake ? {selfWake:true} : {})},
+        audienceId:replyTo || reportStatus ? to.agent : undefined,
+        reason:reportStatus ? 'message' : kind,parent,
+        privatePayload:{kind,route,reportStatus,messageAsk:ask,inReplyTo:replyTo ?? undefined,
+          text:modelText(text),authorId:sender,fromRoomId:originRoom,
+          returnIdentityId:sender,attachments,...(selfWake ? {selfWake:true} : {})},
       });
       // A transcript reference shares a delivered command's identity, but is
       // never a source message or another wake. Room reads enforce place access;
       // card presentation keeps this reference out of agent conversation context.
-      const reportQuote = addressedReply ? input.replyTo : reportStatus ? input.parent?.id : undefined;
+      const reportQuote = addressedReply ? replyTo : reportStatus ? parent?.id : undefined;
       const recorded = await tx.query<{id:string;created_at:Date}>(`INSERT INTO messages(id,room_id,author_id,text,presentation,card_type,card,created_at,reply_to_message_id)
         SELECT $1,$2,$3,$4,CASE WHEN $8::text IS NULL THEN 'card' ELSE 'message' END,CASE WHEN $8::text IS NULL THEN 'agent-command' END,jsonb_build_object(
           'kind',$5::text,'text',$4::text,'recipient',jsonb_build_object(
@@ -160,57 +152,56 @@ export async function sendMessage(db: SqlDatabase, input: {
             'handle',beeline_room_handle(recipient.id,$2))) || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportToId',$11::text,'reportStatus',$8::text,'sourceRoomId',$9::text) END,COALESCE($6::timestamptz,now()),(SELECT id FROM messages WHERE id=$10)
         FROM identities recipient WHERE recipient.id=$7
         ON CONFLICT(id) DO NOTHING RETURNING id,created_at`,
-      [command?.id ?? id,to.place,route.from.agent,input.text,input.replyTo ? 'reply' : 'message',command?.created_at ?? null,to.agent,reportStatus ?? null,route.from.place,reportQuote ?? null,reportToId]);
+      [command?.id ?? id,to.place,sender,text,kind,command?.created_at ?? null,to.agent,reportStatus ?? null,originRoom,reportQuote ?? null,reportToId]);
       const saved = recorded.rows[0] ?? (await tx.query<{id:string;created_at:Date}>(
         'SELECT id,created_at FROM messages WHERE id=$1',[command?.id ?? id])).rows[0]!;
-      return { id:saved.id, messageId: saved.id, commandId: command?.id, destination: to, to: toMeta,
-        ...(repliesToMeta ? { repliesTo: repliesToMeta } : {}),
+      return { id:saved.id, messageId: saved.id, commandId: command?.id, ...delivery,
         queued: Boolean(command), stored: true, visible: true, createdAt:Math.floor(new Date(saved.created_at).getTime()/1000),
         receipt: transcriptOnly
-          ? notWokenReceipt(to.agent === route.from.agent ? 'You addressed yourself; do the work in this turn.'
+          ? notWokenReceipt(to.agent === sender ? 'You addressed yourself; do the work in this turn.'
             : 'An acknowledgement of an informational reply wakes no one; add ask or use message() to reach them.')
           : actionReceipt };
     }
-    const sourceRoomId = reportStatus && input.parent?.private_payload?.reportStatus === 'blocked'
-      ? (await tx.query<{origin:string}>("SELECT card->>'sourceRoomId' origin FROM messages WHERE id=$1",[input.parent.id])).rows[0]?.origin
+    const sourceRoomId = reportStatus && parent?.private_payload?.reportStatus === 'blocked'
+      ? (await tx.query<{origin:string}>("SELECT card->>'sourceRoomId' origin FROM messages WHERE id=$1",[parent.id])).rows[0]?.origin
       : undefined;
-    if (input.ask) {
+    const card = { route, sourceRoomId: sourceRoomId ?? originRoom, ...(reportStatus && {reportStatus,reportToId:to.agent}) };
+    const audienceId = addressedReply || reportStatus ? to.agent : undefined;
+    if (ask) {
       const choice = await postRoomChoice(tx, {
-        roomId: to.place, agentId: route.from.agent, requesterId: to.agent, mode: 'question',
-        messageId: id, messageText: modelText(input.text), messageCard: { route, sourceRoomId: sourceRoomId ?? route.from.place, ...(reportStatus ? {reportStatus,reportToId:to.agent}: {}) },
-        replyTo: addressedReply ? input.replyTo ?? undefined
-          : reportStatus && input.parent?.private_payload?.reportStatus === 'blocked' ? input.parent.id : undefined,
-        parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:addressedReply || reportStatus ? to.agent : undefined,
-        prompt: input.ask.question, ask: input.ask.question, requestId: input.parent?.turn_request_id,
-        options: input.ask.options.map(label => ({ label })),
+        roomId: to.place, agentId: sender, requesterId: to.agent, mode: 'question',
+        messageId: id, messageText: modelText(text), messageCard: card,
+        replyTo: addressedReply ? replyTo ?? undefined
+          : reportStatus && parent?.private_payload?.reportStatus === 'blocked' ? parent.id : undefined,
+        parentCommand:parent,messageAttachments:attachments,messageOrigin:from,messageAudienceId:audienceId,
+        prompt: ask.question, ask: ask.question, requestId: parent?.turn_request_id,
+        options: ask.options.map(label => ({ label })),
       });
       const options = (await tx.query<{ options: { optionId: string; label: string }[] }>(
         'SELECT options FROM room_choices WHERE id=$1',[choice.choiceId])).rows[0]!.options;
-      const origin=(await tx.query<{parent_id:string|null}>('SELECT parent_id FROM rooms WHERE id=$1',[route.from.place])).rows[0];
-      const about=origin?.parent_id ? {kind:'thread',roomId:route.from.place}
-        : {kind:'request',roomId:route.from.place,messageId:input.parent?.source_message_id ?? input.replyTo ?? id};
+      const origin=(await tx.query<{parent_id:string|null}>('SELECT parent_id FROM rooms WHERE id=$1',[originRoom])).rows[0];
+      const about=origin?.parent_id ? {kind:'thread',roomId:originRoom}
+        : {kind:'request',roomId:originRoom,messageId:parent?.source_message_id ?? replyTo ?? id};
       await tx.query(`INSERT INTO work_questions(message_id,room_id,about,question,brief,recommended_option_id)
         VALUES($1,$2,$3::jsonb,$4,$5,$6) ON CONFLICT(message_id) DO NOTHING`,
         [id,to.place,JSON.stringify(about),
-          input.ask.question,input.ask.brief ?? null,options.find(option=>option.label===input.ask!.recommended)?.optionId ?? null]);
-      await updateWorkItem(tx,{id,roomId:to.place,state:'needs-you',assigneeId:to.agent},route.from.agent,input.replyTo || reportStatus ? to.agent : undefined);
-      return { id, messageId: id, destination: to, to: toMeta,
-        ...(repliesToMeta ? { repliesTo: repliesToMeta } : {}),
+          ask.question,ask.brief ?? null,options.find(option=>option.label===ask!.recommended)?.optionId ?? null]);
+      await updateWorkItem(tx,{id,roomId:to.place,state:'needs-you',assigneeId:to.agent},sender,replyTo || reportStatus ? to.agent : undefined);
+      return { id, messageId: id, ...delivery,
         queued: false, stored: true, visible: true, createdAt: Math.floor(Date.now()/1000),
         receipt: actionReceipt };
     }
-    const saved = await queueMessage(tx,{kind:'post',id,roomId:to.place,authorId:route.from.agent,
-      origin:route.from,text:modelText(input.text),card:{route,sourceRoomId:sourceRoomId ?? route.from.place,...(reportStatus ? {reportStatus,reportToId:to.agent}: {})},agentIds:[],audienceId:addressedReply || reportStatus ? to.agent : undefined,
-      attachments:input.attachments,parent:input.parent,replyTo:addressedReply ? input.replyTo ?? undefined : input.parent?.source_message_id ?? (reportStatus ? input.parent?.id : undefined),
-      requestId:input.parent?.turn_request_id,commandRoomId:input.parent?.room_id});
+    const saved = await queueMessage(tx,{kind:'post',id,roomId:to.place,authorId:sender,
+      origin:from,text:modelText(text),card,agentIds:[],audienceId,
+      attachments,parent,replyTo:addressedReply ? replyTo ?? undefined : parent?.source_message_id ?? (reportStatus ? parent?.id : undefined),
+      requestId:parent?.turn_request_id,commandRoomId:parent?.room_id});
     const messageId = saved.stored ? saved.id : undefined;
     const receipt = !saved.stored
       ? saved.receipt
       : saved.receipt && saved.receipt !== 'Message stored and visible.'
         ? `${actionReceipt} · ${saved.receipt}`
         : actionReceipt;
-    return { id: messageId, messageId, destination: to, to: toMeta,
-      ...(repliesToMeta ? { repliesTo: repliesToMeta } : {}),
+    return { id: messageId, messageId, ...delivery,
       queued: false, stored: saved.stored, visible: saved.visible,
       createdAt: saved.stored ? saved.createdAt : undefined, receipt };
   });

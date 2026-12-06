@@ -643,30 +643,3 @@ export function cornerOwedBackfillSql(): string {
     ON CONFLICT(message_id,person_id) DO UPDATE SET
       blocking=EXCLUDED.blocking,expires_at=EXCLUDED.expires_at`;
 }
-
-/**
- * A LATERAL lookup over one corner (`corner`, a `rooms` row) and one viewer
- * (`viewerExpr`) in `corner_owed`, never in messages, yielding:
- *
- * - `owed`: something in the corner is still owed to a human member;
- * - `owed_viewer`: something is owed to the viewer;
- * - `attention`: something owed to the viewer is newer than their read mark
- *   in the corner, so they have not opened it since.
- */
-export function cornerOwedLookupSql(corner: string, viewerExpr: string): string {
-  return `LEFT JOIN LATERAL (
-    SELECT COALESCE(bool_or(true),false) owed,
-      COALESCE(bool_or(owed_item.blocking),false) blocking,
-      COALESCE(bool_or(owed_item.person_id=${viewerExpr}),false) owed_viewer,
-      COALESCE(bool_or(owed_item.person_id=${viewerExpr} AND NOT EXISTS (
-        SELECT 1 FROM room_read_marks seen
-        WHERE seen.room_id=${corner}.id AND seen.identity_id=${viewerExpr}
-          AND (seen.message_created_at,seen.message_id)>=(owed_item.created_at,owed_item.message_id)
-      )),false) attention
-    FROM corner_owed owed_item
-    JOIN memberships current_member ON current_member.room_id=${corner}.parent_id
-      AND current_member.identity_id=owed_item.person_id AND current_member.removed_at IS NULL
-    WHERE owed_item.corner_id=${corner}.id
-      AND (owed_item.expires_at IS NULL OR owed_item.expires_at>now())
-  ) owed ON true`;
-}
