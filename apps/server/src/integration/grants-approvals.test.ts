@@ -1,9 +1,11 @@
 import { advanceCorner } from '.././corner-lifecycle.js';
 import { createAgentCommand } from '.././agent-command.js';
+import { replyToMessage } from '../agent-messaging.js';
+import { cornerWaitingSql } from '../corner-waiting.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { PhoneService } from '.././phone-service.js';
-import { PushDeliveryLoop } from '.././background.js';
+import { PushDeliveryLoop, type PushSender } from '.././background.js';
 import { isAgentDetailView, isRoomView, type RoomView } from '@beeline/api-contract/phone';
 import { taggedIdentityIdsSql } from '.././message-mentions.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';
@@ -791,10 +793,14 @@ const fixture = monolithFixture();
   });
 
   it.each([
-    { path: 'agent-opened thread', targets: ['git status'], humanTrigger: false },
-    { path: 'agent-opened thread with chained grants', targets: ['git status', 'git log'], humanTrigger: false },
-    { path: 'human tag with chained grants', targets: ['git status', 'git log'], humanTrigger: true },
-  ])('grant-resume-push-1: finishes a resumed turn in a $path', async ({ targets, humanTrigger }) => {
+    { path: 'grant-resume-push-1 agent-opened thread', targets: ['git status'], humanTrigger: false },
+    { path: 'grant-resume-push-1 agent-opened thread with chained grants', targets: ['git status', 'git log'], humanTrigger: false },
+    { path: 'grant-resume-push-1 human tag with chained grants', targets: ['git status', 'git log'], humanTrigger: true },
+    { path: 'grant-resume-question-3 explicit reply', targets: ['git status', 'git log'], humanTrigger: true, question: 'reply' },
+    { path: 'grant-resume-question-3 standalone question', targets: ['git status'], humanTrigger: false, question: 'standalone' },
+    { path: 'grant-resume-question-3 standalone question for a requester', targets: ['git status'], humanTrigger: true, question: 'standalone' },
+    { path: 'grant-resume-question-3 reply to commander', targets: ['git status'], humanTrigger: false, question: 'commander' },
+  ])('publishes after approval ($path)', async ({ targets, humanTrigger, question }) => {
     await fixture.database.query(`UPDATE agents SET yolo_mode=false WHERE agent_id=$1`, [AGENT]);
     const opened = await fixture.daemonOperation('createCorner', {
       roomId: ROOM, name: 'Approval follow-up', objective: 'Check the working tree',
@@ -829,7 +835,7 @@ const fixture = monolithFixture();
       )).rows[0]!.id;
     }
 
-    const send = vi.fn(async () => undefined);
+    const send = vi.fn<PushSender['send']>(async () => undefined);
     const pushes = new PushDeliveryLoop(fixture.database, { send });
     await pushes.runOnce();
     await fixture.database.query(`UPDATE identities SET push_level='attention' WHERE id IN ($1,$2)`, [HUMAN, requester]);
@@ -861,6 +867,35 @@ const fixture = monolithFixture();
     send.mockClear();
 
     expect((await daemon('startAgentTurn', { requestId })).status).toBe(200);
+    if (question) {
+      const prompt = 'Which branch should I use?';
+      let cardId: string | undefined;
+      if (question !== 'standalone') {
+        const reply = await replyToMessage(fixture.database, AGENT, {
+          roomId: cornerId, id: requestId, text: prompt, ask: { question: prompt, options: ['Main', 'Release'] },
+        });
+        if (question === 'commander') expect(reply).toMatchObject({ destination: { agent: AGENT, place: ROOM }, queued: true });
+        cardId = reply.messageId;
+      } else {
+        const asked = await daemon('askRoomChoice', { requestId, prompt, options: [{ label: 'Main' }, { label: 'Release' }] });
+        expect(asked.status).toBe(200);
+        cardId = (await asked.json() as { messageId: string }).messageId;
+      }
+      const card = (await fixture.database.query(`SELECT card->'requester'->>'pubkey' requester,reply_to_message_id
+        FROM messages WHERE id=$1`, [cardId])).rows[0];
+      const waiting = (await fixture.database.query(`SELECT DISTINCT waiting.person_id FROM rooms corner
+        CROSS JOIN LATERAL (${cornerWaitingSql('corner')}) waiting
+        WHERE corner.id=$1 AND waiting.item_id=$2 AND waiting.person_id IS NOT NULL ORDER BY 1`, [cornerId, cardId])).rows;
+      await pushes.runOnce();
+      const pushed = send.mock.calls.map(([, push]) => push.recipientIdentityId).sort();
+      const waitingOn = humanTrigger ? requester : question === 'commander' ? AGENT : undefined;
+      expect({ card, waiting, pushed }).toEqual({
+        card: { requester: humanTrigger ? requester : null, reply_to_message_id: question === 'standalone' ? null : humanMessageId },
+        waiting: waitingOn ? [{ person_id: waitingOn }] : [],
+        pushed: humanTrigger ? [requester] : [],
+      });
+      return;
+    }
     const response = await daemon('postRoomMessage', { requestId, text: 'The working tree is clean.' });
     expect(response.status).toBe(200);
     const answer = await response.json() as { messageId: string };

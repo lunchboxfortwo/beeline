@@ -66,9 +66,10 @@ export async function recordedMessageRoute(db:SqlDatabase,item:CommandRow):Promi
   return replyAddress ? {...route,from:replyAddress} : route;
 }
 
-/** Reports follow the session's recorded chain of command. */
-export async function reportRecipient(db:SqlDatabase,item:CommandRow):Promise<MessageAddress | undefined> {
+/** Reports follow the recorded chain of command. An explicit question answers its visible issuer. */
+export async function reportRecipient(db: SqlDatabase,item:CommandRow, reply?:MessageAddress):Promise<MessageAddress | undefined> {
   const source = await visibleSourceForHiddenWake(db,item);
+  if (reply && source !== null) return source?.address ?? reply;
   const address = source === undefined ? (await recordedMessageRoute(db,item)).from : source?.address;
   const sender = source === undefined ? item.message?.route?.from ?? item.private_payload?.route?.from ?? address : address;
   // A system wake (a Sentry alert) records who it answers; that is the issuer, not the System.

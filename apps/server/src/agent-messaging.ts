@@ -12,6 +12,7 @@ import type { SqlDatabase } from './database.js';
 import { assertMemberTranscript, modelText } from './message-origin.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
 import { postRoomChoice } from './room-choice.js';
+import { reportRecipient } from './message-route.js';
 import { updateWorkItem } from './work-board.js';
 
 /** Validate the advertised ask schema before any lookup or publication. */
@@ -76,7 +77,9 @@ export async function sendMessage(db: SqlDatabase, input: {
     const reportToId = parent?.reason === 'corner_review_dispatch' ? null : target.agent;
     // A null quote keeps the recorded reply route and suppresses the source fallback.
     const addressedReply = replyTo !== undefined;
-    const to = addressedReply || reportStatus ? target : await messageAddress(tx,target,sender,fromThread);
+    const to = ask && parent && addressedReply && !type ? await reportRecipient(tx,parent,target)
+      : addressedReply || reportStatus ? target : await messageAddress(tx,target,sender,fromThread);
+    if (!to) refuseMessageMembership('Address the question with a new message.');
     // A recorded reply can cross a private call site the worker never joined.
     // Its recipient still belongs there; the responder belongs at its own origin.
     const route = { from, to };
@@ -119,7 +122,7 @@ export async function sendMessage(db: SqlDatabase, input: {
     if (!human) {
       // Self-addressed speech and acknowledgements of informational replies
       // stay in the transcript without authorizing another agent turn.
-      const self = !type && to.agent === sender;
+      const self = !type && to.agent === sender && (!addressedReply || to === target || to.place === originRoom);
       // A commander or implementer may queue one turn for itself in its thread.
       // A turn a self-message started cannot queue another, so it cannot loop.
       const selfWake = self && !replyTo && parent && parent.private_payload?.selfWake !== true &&
@@ -181,7 +184,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         'SELECT options FROM room_choices WHERE id=$1',[choice.choiceId])).rows[0]!.options;
       const origin=(await tx.query<{parent_id:string|null}>('SELECT parent_id FROM rooms WHERE id=$1',[originRoom])).rows[0];
       const about=origin?.parent_id ? {kind:'thread',roomId:originRoom}
-        : {kind:'request',roomId:originRoom,messageId:parent?.source_message_id ?? replyTo ?? id};
+        : {kind:'request',roomId:originRoom,messageId:replyTo ?? parent?.source_message_id ?? id};
       await tx.query(`INSERT INTO work_questions(message_id,room_id,about,question,brief,recommended_option_id)
         VALUES($1,$2,$3::jsonb,$4,$5,$6) ON CONFLICT(message_id) DO NOTHING`,
         [id,to.place,JSON.stringify(about),

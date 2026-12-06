@@ -25,6 +25,8 @@ import { typedMentionHandles } from './message-mentions.js';
 import { identitySubject, systemLine } from './system-line.js';
 import { queueMessage,type CommandRow } from './agent-command.js';
 import type { AgentVoice } from './message-origin.js';
+import { threadCommanderAddressSql } from './corner-commander.js';
+import { queuedReplyTargetSql } from './message-route.js';
 
 export { CORNER_LIFECYCLE_CARD_TYPE, HIDDEN_WAKE_CARD_TYPES, hiddenWakeCardSql } from './hidden-wake-card.js';
 
@@ -313,22 +315,23 @@ export async function postRoomChoice(
   electorateCount: number;
   closesAt?: number;
 }> {
-  const prompt = normalizeChoicePrompt(input.prompt, input.mode);
+  const { mode, roomId, agentId, requestId } = input;
+  const prompt = normalizeChoicePrompt(input.prompt, mode);
   const constraint = normalizeChoiceConstraint(input.constraint);
   const options = normalizeChoiceOptions(input.options);
-  const ttlSeconds = normalizeChoiceTtl(input.ttlSeconds, input.mode === 'poll');
+  const ttlSeconds = normalizeChoiceTtl(input.ttlSeconds, mode === 'poll');
   const room = (
     await database.query<{
       workspace_id: string;
       direct_participants: unknown;
-    }>(`SELECT workspace_id,direct_participants FROM rooms WHERE id=$1`, [input.roomId])
+    }>(`SELECT workspace_id,direct_participants FROM rooms WHERE id=$1`, [roomId])
   ).rows[0];
   if (!room) throw new Error('room not found');
-  if (input.mode === 'poll' && room.direct_participants != null) {
+  if (mode === 'poll' && room.direct_participants != null) {
     throw new Error('open_poll is invalid in a direct message; use ask_choice');
   }
-  const electorate = await loadHumanElectorate(database, input.roomId);
-  if (input.mode === 'poll') {
+  const electorate = await loadHumanElectorate(database, roomId);
+  if (mode === 'poll') {
     if (electorate.length < CHOICE_POLL_ELECTORATE_MIN) {
       throw new Error(
         `a poll is invalid below ${CHOICE_POLL_ELECTORATE_MIN} human members; use ask_choice`,
@@ -341,21 +344,24 @@ export async function postRoomChoice(
     }
   }
   // Settle ended workflow gates; independent questions may remain open together.
-  await closeEndedRunChoices(database, { roomId: input.roomId, agentId: input.agentId });
-  const agent = await loadIdentity(database, input.agentId,input.roomId);
-  const requesterRow = input.requesterId ? await loadIdentity(database,input.requesterId,input.roomId) : input.workflowRunId && input.workflowOwnerId
-    ? await loadIdentity(database, input.workflowOwnerId,input.roomId)
+  await closeEndedRunChoices(database, { roomId, agentId });
+  const agent = await loadIdentity(database, agentId,roomId);
+  const requesterId = input.requesterId || (input.workflowRunId && input.workflowOwnerId);
+  const requesterRow = requesterId ? await loadIdentity(database,requesterId,roomId)
     : agent.kind === 'agent' ? (await database.query<IdentityRow>(
       `SELECT identity.id,identity.kind,identity.name,beeline_room_handle(identity.id,command.room_id) handle,identity.avatar,identity.face_id
-       FROM agent_commands command
-       JOIN messages message ON message.id=command.source_message_id
-       JOIN identities identity ON identity.id=message.author_id
-       WHERE command.room_id=$1 AND command.agent_id=$2 AND message.author_id<>$2
-       ORDER BY command.created_at DESC,command.id DESC LIMIT 1`,
-      [input.roomId, input.agentId],
+       FROM (
+         SELECT command.* FROM agent_commands command JOIN messages wake ON wake.id=command.source_message_id
+         WHERE command.room_id=$1 AND command.agent_id=$2 AND wake.author_id<>$2
+         ORDER BY (command.turn_request_id=$3) DESC NULLS LAST,command.created_at DESC,command.id DESC LIMIT 1
+       ) command
+       LEFT JOIN messages source ON source.id=${mode === 'question' ? queuedReplyTargetSql('command', 'NULL') : 'command.source_message_id'}
+       JOIN identities identity ON identity.id=COALESCE(source.author_id,${threadCommanderAddressSql('command.room_id')}->>'agent')
+         AND identity.id<>$2`,
+      [roomId, agentId, requestId ?? null],
     )).rows[0] : undefined;
   const requester = requesterRow ? cardIdentity(requesterRow) : undefined;
-  const mentionIds = await loadMentionIds(database, input.roomId, prompt, constraint);
+  const mentionIds = await loadMentionIds(database, roomId, prompt, constraint);
   const digest = input.messageId ? createHash('sha256').update(`message-ask:${input.messageId}`).digest() : undefined;
   if (digest) {
     digest.writeUInt8((digest.readUInt8(6) & 0x0f) | 0x40, 6);
@@ -369,7 +375,7 @@ export async function postRoomChoice(
   const closesAt = ttlSeconds ? new Date(Date.now() + ttlSeconds * 1000) : null;
   const card = buildChoiceCard({
     choiceId,
-    mode: input.mode,
+    mode,
     status: 'open',
     agent: cardIdentity(agent),
     requester,
@@ -383,14 +389,14 @@ export async function postRoomChoice(
     responses: [],
   });
   if (input.messageText !== undefined) await queueMessage(database, {
-    kind:'post',id:messageId,roomId:input.roomId,authorId:input.agentId,text:input.messageText,
-    replyTo:input.replyTo,parent:input.parentCommand,origin:input.messageOrigin,audienceId:input.messageAudienceId,presentation:'card',cardType:CHOICE_CARD_TYPE,card:{...card,...input.messageCard},agentIds:[],requestId:input.requestId,
+    kind:'post',id:messageId,roomId,authorId:agentId,text:input.messageText,
+    replyTo:input.replyTo,parent:input.parentCommand,origin:input.messageOrigin,audienceId:input.messageAudienceId,presentation:'card',cardType:CHOICE_CARD_TYPE,card:{...card,...input.messageCard},agentIds:[],requestId,
     attachments:input.messageAttachments,
   });
   else await systemLine(database, {
     id: messageId,
-    roomId: input.roomId,
-    authorId: input.agentId,
+    roomId,
+    authorId: agentId,
     subject: identitySubject({ id: agent.id, kind: agent.kind, name: agent.name }),
     verb: systemMessage("room-choice.asked"),
     object: prompt,
@@ -398,14 +404,14 @@ export async function postRoomChoice(
     presentation: 'card',
     cardType: CHOICE_CARD_TYPE,
     card: card as unknown as Record<string, unknown>,
-    ...(input.requestId ? { requestId: input.requestId } : {}),
+    ...(requestId ? { requestId } : {}),
   });
   // Publication serializes replays of a message. Read its stored choice after
   // that boundary so even a concurrent legacy writer keeps its original ID.
   if (input.messageId) {
     const existing = (await database.query<{ id: string }>(
       'SELECT id FROM room_choices WHERE message_id=$1 AND room_id=$2 AND agent_id=$3 LIMIT 1',
-      [input.messageId, input.roomId, input.agentId],
+      [input.messageId, roomId, agentId],
     )).rows[0];
     if (existing) choiceId = existing.id;
   }
@@ -416,11 +422,11 @@ export async function postRoomChoice(
      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::text[],$11,'open',$12) ON CONFLICT(id) DO NOTHING`,
     [
       choiceId,
-      input.roomId,
+      roomId,
       room.workspace_id,
-      input.agentId,
+      agentId,
       messageId,
-      input.mode,
+      mode,
       prompt,
       constraint ?? null,
       JSON.stringify(options),
@@ -432,7 +438,7 @@ export async function postRoomChoice(
   return {
     choiceId,
     messageId,
-    mode: input.mode,
+    mode,
     electorateCount: electorate.length,
     ...(closesAt ? { closesAt: unix(closesAt) } : {}),
   };
