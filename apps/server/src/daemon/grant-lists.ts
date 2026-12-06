@@ -37,7 +37,7 @@ export type HelperConnection = { connectionId: string; epoch: number };
 export async function connectionMachine(database: SqlDatabase, agentId: string, connection?: HelperConnection) {
   if (!connection) return undefined;
   return (await database.query<{ machine_id: string; machine_name: string | null }>(
-    `SELECT c.machine_id,c.machine_name FROM agent_connections c
+    `SELECT c.machine_id,NULLIF(btrim(c.machine_name),'') machine_name FROM agent_connections c
      JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id=c.machine_id
      WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
     [agentId, connection.connectionId, connection.epoch],

@@ -229,6 +229,23 @@ describe('monolith integration: "This thread" command approvals', () => {
     expect((await grantStatus(host.grantId)).status).toBe('pending');
   });
 
+  it('treats a blank machine name as no name, on the card and at the decision', async () => {
+    await setup();
+    await connect(CONN, 'machine-a', '   ');
+    const blank = await ask({ target: 'node smoke.js', script: smoke });
+    const card = async () => (await fixture.database.query<{ id: string; card: { grants: Array<Record<string, unknown>> } }>(
+      `SELECT id,card FROM messages WHERE card_type='grant-request' AND room_id=$1`, [THREAD])).rows[0]!;
+    expect((await card()).card.grants[0]!.thread).toBeUndefined();
+    // A card that names the thread but only a blank machine is still refused.
+    const stored = await card();
+    await fixture.database.query(`UPDATE messages SET card=$2::jsonb WHERE id=$1`, [stored.id,
+      JSON.stringify({ ...stored.card, grants: [{ ...stored.card.grants[0], thread: 'appimage-smoke', machine: '   ' }] })]);
+    const refused = await decide(blank.grantId, 'thread');
+    expect(refused.status).not.toBe(200);
+    expect(JSON.stringify(await refused.json())).toContain('needs the machine');
+    expect((await grantStatus(blank.grantId)).status).toBe('pending');
+  });
+
   it('never covers a secret or a credential file', async () => {
     await setup();
     const first = await approveThread();

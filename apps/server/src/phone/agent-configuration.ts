@@ -319,7 +319,7 @@ import { effortCatalogAxis } from './read-projection.js';
         const offered = (await database.query<{ machine_id: string | null; offered: boolean }>(
           `SELECT g.machine_id,EXISTS (SELECT 1 FROM messages card, jsonb_array_elements(card.card->'grants') entry
              WHERE card.card_type='grant-request' AND entry->>'grantId'=$1
-               AND entry->>'thread' IS NOT NULL AND entry->>'machine' IS NOT NULL) offered
+               AND btrim(entry->>'thread')<>'' AND btrim(entry->>'machine')<>'') offered
            FROM agent_grants g WHERE g.id::text=$1`, [input.grantId],
         )).rows[0];
         if (!offered?.machine_id || !offered.offered)
