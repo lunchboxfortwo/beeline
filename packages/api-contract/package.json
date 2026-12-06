@@ -44,6 +44,11 @@
       "import": "./dist/agent-access.js",
       "default": "./dist/agent-access.js"
     },
+    "./agent-grant-thread": {
+      "types": "./dist/agent-grant-thread.d.ts",
+      "import": "./dist/agent-grant-thread.js",
+      "default": "./dist/agent-grant-thread.js"
+    },
     "./agent-grants": {
       "types": "./dist/agent-grants.d.ts",
       "import": "./dist/agent-grants.js",

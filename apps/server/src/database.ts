@@ -8,6 +8,7 @@ import { DATABASE_SCHEMA_WORKFLOW_BACKFILLS } from './database-schema-workflow-b
 import { DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS } from './database-schema-institutional-memory-items.js';
 import { DATABASE_SCHEMA_CORNER_FACTS } from './database-schema-corner-facts.js';
 import { DATABASE_SCHEMA_AGENT_GRANTS } from './database-schema-agent-grants.js';
+import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from './database-schema-agent-grant-scope.js';
 import { DATABASE_SCHEMA_TABLES } from './database-schema-tables.js';
 import { postgresPoolConfig } from './postgres-pool-config.js';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
@@ -22,7 +23,7 @@ import { backfillSquireApprovalExpiry, keywordsFromBody, MESSAGE_SEARCH_BACKFILL
 
 
 
-export const SCHEMA = DATABASE_SCHEMA_WORKFLOW_BACKFILLS + ROOM_COVERAGE_SCHEMA + DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS + DATABASE_SCHEMA_CORNER_FACTS + DATABASE_SCHEMA_AGENT_GRANTS + DATABASE_SCHEMA_TABLES + DIAGNOSTICS_SCHEMA;
+export const SCHEMA = DATABASE_SCHEMA_WORKFLOW_BACKFILLS + ROOM_COVERAGE_SCHEMA + DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS + DATABASE_SCHEMA_CORNER_FACTS + DATABASE_SCHEMA_AGENT_GRANTS + DATABASE_SCHEMA_AGENT_GRANT_SCOPE + DATABASE_SCHEMA_TABLES + DIAGNOSTICS_SCHEMA;
 
 
 export * from './postgres-pool-config.js';

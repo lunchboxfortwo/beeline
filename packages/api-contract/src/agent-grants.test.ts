@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { threadGrantChoiceLine } from './agent-grant-thread.js';
 import {
-  threadGrantChoiceLine,
   grantPresentation,
   hostGrantSshArgv,
   parseHostGrantTarget,

@@ -35,6 +35,8 @@ export type TranscriptCardAction = {
   accessibilityRole?: 'button' | 'link';
   /** Where the action goes, drawn after its label. */
   destination?: ButtonDestination;
+  /** Shown only inside an open Details: a broader choice kept out of first view. */
+  inDetails?: boolean;
 };
 
 /** An optional one-line text field above the choices (a workflow gate's note). */
@@ -96,8 +98,6 @@ export type TranscriptCardProps = {
   decisionNote?: boolean;
   decisionScope?: 'Once' | 'Always';
   actions?: readonly TranscriptCardAction[];
-  /** Choices shown only inside an open Details (a broader choice kept out of first view). */
-  detailActions?: readonly TranscriptCardAction[];
   onHeaderPress?(): void;
   headerExpanded?: boolean;
   headerTestID?: string;
@@ -154,7 +154,6 @@ export function TranscriptCard({
   decisionNote = false,
   decisionScope,
   actions = [],
-  detailActions = [],
   onHeaderPress,
   headerExpanded,
   headerTestID,
@@ -166,15 +165,16 @@ export function TranscriptCard({
   const identity = useContext(transcriptCardInGutter) ? undefined : ownIdentity;
   const [codeOpen, setCodeOpen] = useTranscriptRowState(false);
   const [detailsOpen, setDetailsOpen] = useTranscriptRowState(false);
+  const detailActions = actions.filter((action) => action.inDetails);
   const hasDetails = Boolean(body) || facts.length > 0 || code !== undefined || detailActions.length > 0;
   const foldInHeader = foldDetails && tier === 'record' && hasDetails;
   const headerPress = foldInHeader ? () => setDetailsOpen((open) => !open) : onHeaderPress;
   const headerOpen = foldInHeader ? detailsOpen : headerExpanded;
   const showDetails = !foldDetails || detailsOpen;
-  const links = actions.filter((action) => action.accessibilityRole === 'link');
+  const links = actions.filter((action) => action.accessibilityRole === 'link' && !action.inDetails);
   // Approve leads, as in the mock's ApproveDeny; the rest keep their order.
   const decisions = actions
-    .filter((action) => action.accessibilityRole !== 'link')
+    .filter((action) => action.accessibilityRole !== 'link' && !action.inDetails)
     .sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)));
   const headingLine = typeStyle('heading', useTextSize()).lineHeight;
   const headSlot = identity ? Math.max(28, headingLine) : headingLine;

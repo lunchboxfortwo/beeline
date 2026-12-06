@@ -3,7 +3,8 @@ import React from 'react';
 import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
-import { AGENT_GRANT_VERBS, THREAD_GRANT_SETTLED_LABEL, grantPresentation, threadGrantChoiceLine } from '@beeline/api-contract/agent-grants';
+import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
+import { THREAD_GRANT_SETTLED_LABEL, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-thread';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';
@@ -86,6 +87,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
           loading: busy && !thread,
           onPress: () => onDecision(grant.grantId, 'always'),
           testID: `grant-${grant.grantId}-always`,
+          inDetails: Boolean(thread),
         };
         const actions: TranscriptCardAction[] =
           pendingGrant && canDecide
@@ -100,6 +102,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
                       testID: `grant-${grant.grantId}-thread`,
                     }
                   : always,
+                ...(thread ? [always] : []),
                 ...(!sharedAssetRequest ? [{
                   label: 'Once',
                   secondary: true,
@@ -176,7 +179,6 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             footerNoteTone={approvalDecisionTone(grant.status)}
             footerNoteTestID={!pendingGrant ? `grant-${grant.grantId}-outcome` : undefined}
             actions={actions}
-            detailActions={thread ? [always] : undefined}
           />
         );
       })}

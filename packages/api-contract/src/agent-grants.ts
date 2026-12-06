@@ -35,25 +35,8 @@ export function isRequestableAgentGrantKind(
 export const AGENT_GRANT_STATUSES = ['pending', 'approved', 'once', 'denied', 'revoked'] as const;
 export type AgentGrantStatus = (typeof AGENT_GRANT_STATUSES)[number];
 
-/**
- * The owner's taps on the card. 'thread' is offered only on a command card
- * raised in an open thread: it lets that agent run any command on that
- * machine in that thread until the thread closes.
- */
+/** The owner's taps on the card; 'thread' covers a command card's open thread. */
 export type AgentGrantDecision = 'always' | 'once' | 'deny' | 'thread';
-
-/** How far an approved command row reaches: its exact rule, or its whole thread. */
-export type AgentGrantScope = 'exact' | 'thread';
-
-/** The settled line on a card approved for one thread. */
-export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';
-
-/** The one line beside the "This thread" choice. */
-export function threadGrantChoiceLine(grant: { agentName: string; machine?: string; thread: string }): string {
-  const agent = grant.agentName.replace(/^@/, '');
-  const machine = grant.machine?.trim();
-  return `Allow @${agent} to run other commands, including new scripts, ${machine ? `on ${machine} ` : ''}in ${grant.thread} until it closes.`;
-}
 
 export const AGENT_GRANT_TARGET_MAX_LENGTH = 512;
 export const AGENT_GRANT_REASON_MAX_LENGTH = 1_000;
@@ -226,15 +209,14 @@ export type GrantDecisionLine = {
   readonly target: string;
 };
 
-const DECISION_VERBS: Readonly<Record<AgentGrantDecision, string>> = {
+const DECISION_VERBS: Readonly<Record<Exclude<AgentGrantDecision, 'thread'>, string>> = {
   always: 'approved',
-  thread: 'approved',
   once: 'approved once',
   deny: 'declined',
 };
 
 export function formatGrantDecisionLine(line: GrantDecisionLine): string {
-  return `${line.deciderName} ${DECISION_VERBS[line.decision]} ${line.kind} ${line.target}`;
+  return `${line.deciderName} ${DECISION_VERBS[line.decision === 'thread' ? 'always' : line.decision]} ${line.kind} ${line.target}`;
 }
 
 const DECISION_LINE = new RegExp(

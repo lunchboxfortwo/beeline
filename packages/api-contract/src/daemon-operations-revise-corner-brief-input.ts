@@ -103,54 +103,7 @@ export type RequestAgentGrantResult = {
   readonly escalations?: readonly AgentGrantEscalation[];
 };
 
-/** Every live (approved or once, unexpired) grant of this agent, for the rule runner. */
-export type AgentGrantListResult = {
-  readonly grants: readonly {
-    readonly grantId: string;
-    readonly workspaceId: string;
-    readonly roomId: string;
-    readonly kind: AgentGrantKind;
-    readonly target: string;
-    readonly capabilities?: string;
-    readonly status: AgentGrantStatus;
-    readonly requestedBy: string;
-    readonly requestedByName?: string;
-    readonly expiresAt?: number;
-    /**
-     * 'thread': an owner approved this command row for its thread only. It is
-     * listed only for a turn in that open thread, for the same requester and
-     * on the machine it was asked from, and it covers any argv and script.
-     */
-    readonly scope?: 'thread';
-    /** The script bytes this approval was bound to, for the runner's re-check. */
-    readonly script?: CommandGrantScript;
-  }[];
-};
-
-/** One grant row for the agent's own inspection (`list_grants`), never authority. */
-export type AgentGrantRequestView = {
-  readonly grantId: string;
-  /** Present when inspecting the implementer's grant as a corner reviewer. */
-  readonly agentId?: string;
-  readonly workspaceId: string;
-  readonly roomId: string;
-  readonly kind: AgentGrantKind;
-  readonly target: string;
-  readonly reason: string;
-  readonly status: AgentGrantStatus;
-  /** True when yolo approved it on the spot with no card. */
-  readonly auto: boolean;
-  readonly requestedBy: string;
-  readonly requestedByName?: string;
-  /** Absolute Unix seconds when the request was raised. */
-  readonly createdAt: number;
-  readonly expiresAt?: number;
-};
-
-/** Every grant this agent raised, pending and live, for inspection. */
-export type AgentGrantRequestListResult = {
-  readonly grants: readonly AgentGrantRequestView[];
-};
+export type { AgentGrantListResult, AgentGrantRequestView, AgentGrantRequestListResult } from './agent-grant-views.js';
 
 /** A 'once' grant is spent by its first run. */
 export type ConsumeAgentGrantInput = { readonly grantId: string };

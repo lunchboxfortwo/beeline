@@ -2,7 +2,7 @@ import type { SquireApprovalDetails } from './approval-copy.js';
 import type { RepositoryOnboardingCard } from './repository-onboarding.js';
 import type { AgentUsage } from './agent-usage.js';
 import type { SystemEvent } from './system-events.js';
-import type { AgentGrantKind, AgentGrantStatus, CommandGrantScript } from './agent-grants.js';
+import type { GrantRequestCardView } from './agent-grant-views.js';
 import type { ChoiceMode, ChoiceOptionView, ChoiceStatus } from './room-choices.js';
 import type { ConnectorOfferCardView } from './connector-offers.js';
 import type { readHeader, readMember } from './phone-guards.js';
@@ -544,61 +544,7 @@ export type MessageReactionView = {
 };
 
 
-/** One line of a grant card and one row of the agent profile's grant list. */
-export type AgentGrantView = {
-  readonly grantId: string;
-  readonly kind: AgentGrantKind;
-  readonly target: string;
-  /** Product name for a connection-install permission; never an authority target. */
-  readonly appName?: string;
-  readonly purpose?: string;
-  readonly action?: string;
-  readonly touches?: string;
-  readonly capabilities?: string;
-  readonly machine?: string;
-  /**
-   * The thread's name when this command card offers "This thread": the
-   * request came from an open thread on a machine with a known ID.
-   */
-  readonly thread?: string;
-  /** 'thread' once the owner approved this row for its thread only. */
-  readonly scope?: 'thread';
-  readonly reason: string;
-  readonly status: AgentGrantStatus;
-  readonly requestedBy: RoomViewIdentity;
-  readonly decidedBy?: RoomViewIdentity;
-  readonly roomId: string;
-  /** Absolute Unix timestamps in seconds. */
-  readonly createdAt: number;
-  readonly decidedAt?: number;
-  readonly expiresAt?: number;
-  /** True when approved under yolo without a card. */
-  readonly auto: boolean;
-  /**
-   * For an interpreter command, the script the approval is bound to: the card
-   * shows these bytes and the runner refuses if the file no longer hashes to
-   * them (C94).
-   */
-  readonly script?: CommandGrantScript;
-};
-
-
-/** A settled grant attributed to one agent owned by a Workspace member. */
-export type WorkspaceMemberGrantView = AgentGrantView & {
-  readonly roomName?: string;
-  readonly agent: RoomViewIdentity;
-};
-
-
-export type GrantRequestCardView = {
-  readonly agent: RoomViewIdentity;
-  readonly owner: RoomViewIdentity;
-  readonly requester: RoomViewIdentity;
-  readonly grants: readonly AgentGrantView[];
-  /** The message that caused a Squire route ask, when this card is in the owner's @System DM. */
-  readonly sourceRoomId?: string;
-  readonly sourceMessageId?: string;
-};
+export type { AgentGrantView, WorkspaceMemberGrantView, GrantRequestCardView } from './agent-grant-views.js';
 
 
 export type SquireApprovalCardView = SquireApprovalDetails & {
