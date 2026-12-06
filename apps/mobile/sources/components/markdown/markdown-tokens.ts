@@ -23,8 +23,33 @@ export function inlineCodeUrl(text: string): string | null {
  * against it, and trailing punctuation stays prose.
  */
 const BARE_URL = /^https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+/i;
-/** A web address inside literal text, where Markdown no longer applies. */
-const LITERAL_URL = /https?:\/\/[^\s<`]+/gi;
+
+function supportsLookbehind(): boolean {
+  try {
+    return Boolean(new RegExp('(?<=1)(?<!1)'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Marked's `blockSkip` joins two regex literals that each use a named capture
+ * group (`(?<a>`+)...\k<a>` and `(?<b>`+)...\k<b>`). When Metro compiles
+ * `marked` for Hermes, `@babel/plugin-transform-named-capturing-groups-regex`
+ * rewrites each literal independently to `\1`, so in the combined regex the
+ * code-span branch's `\1` points at the link branch's group 1 instead of its
+ * own group 3 and masks out closing `**`/`*` delimiters on native builds.
+ * Building `blockSkip` from strings with explicit numbered backreferences
+ * (`\1` for link, `\3` for code) prevents Babel from rewriting it.
+ */
+const BLOCK_SKIP = new RegExp(
+  [
+    '\\[(?:[^\\[\\]`]|(`+)[^`]+\\1(?!`))*?\\]\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)]|\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)])*\\))*\\)',
+    `${supportsLookbehind() ? '(?<!`)()' : '(^|[^`])'}(\`+)[^\`]+\\3(?!\`)`,
+    '<(?! )[^<>]*?>',
+  ].join('|'),
+  'g',
+);
 
 function bareUrl(text: string): string {
   return text.replace(/[),.;:!?]+$/, '');
@@ -32,22 +57,6 @@ function bareUrl(text: string): string {
 
 function linkToken(url: string): Tokens.Link {
   return { type: 'link', raw: url, href: url, text: url, tokens: [textToken(url)] };
-}
-
-/** Literal text with its web addresses linked, as the old reader linked them. */
-function literalTokens(text: string): Token[] {
-  const tokens: Token[] = [];
-  let last = 0;
-  for (const match of text.matchAll(LITERAL_URL)) {
-    const url = bareUrl(match[0]);
-    const at = match.index ?? 0;
-    if (!url) continue;
-    if (at > last) tokens.push(textToken(text.slice(last, at)));
-    tokens.push(linkToken(url));
-    last = at + url.length;
-  }
-  if (last < text.length) tokens.push(textToken(text.slice(last)));
-  return tokens;
 }
 
 function textToken(text: string): Tokens.Text {
@@ -103,24 +112,18 @@ class ChatTokenizer extends Tokenizer {
   }
 }
 
-/**
- * Inline code reads as code, with its characters exactly as typed. Inside
- * emphasis only a web address is code; other backticked words stay literal.
- */
-function normalizeInline(tokens: Token[], emphasized: boolean, inLink = false): Token[] {
-  return tokens.flatMap((token): Token[] => {
+/** Inline code reads as code, with its characters exactly as typed. */
+function normalizeInline(tokens: Token[]): Token[] {
+  return tokens.map((token): Token => {
     if (token.type === 'codespan') {
       const span = token as Tokens.Codespan;
-      // A link label has one destination: its own words never link again.
-      if (emphasized && !inlineCodeUrl(span.text)) return inLink ? [textToken(span.raw)] : literalTokens(span.raw);
       // The parser decodes entities in code; keep a typed `&amp;` as typed.
-      return [{ ...span, text: span.text.replace(/&/g, '&amp;') }];
+      return { ...span, text: span.text.replace(/&/g, '&amp;') };
     }
     if ('tokens' in token && token.tokens) {
-      token.tokens = normalizeInline(token.tokens, emphasized || token.type === 'strong' || token.type === 'em',
-        inLink || token.type === 'link');
+      token.tokens = normalizeInline(token.tokens);
     }
-    return [token];
+    return token;
   });
 }
 
@@ -164,11 +167,11 @@ function normalize(tokens: Token[]): Token[] {
     }
     if (token.type === 'table') {
       const table = token as Tokens.Table;
-      for (const cell of [...table.header, ...table.rows.flat()]) cell.tokens = normalizeInline(cell.tokens, false);
+      for (const cell of [...table.header, ...table.rows.flat()]) cell.tokens = normalizeInline(cell.tokens);
     }
     markTasks(token);
     if ('tokens' in token && token.tokens && token.type !== 'blockquote' && token.type !== 'list') {
-      token.tokens = normalizeInline(token.tokens, false);
+      token.tokens = normalizeInline(token.tokens);
     }
     return token;
   });
@@ -193,7 +196,12 @@ function keepLinkTargets(tokens: readonly Token[]): void {
 /** The chat dialect of GitHub Markdown, as the transcript renderer reads it. */
 export function markdownTokens(markdown: string): Token[] {
   const tokenizer = new ChatTokenizer();
-  const tokens = normalize(new Lexer({ gfm: true, tokenizer }).lex(markdown));
+  const lexer = new Lexer({ gfm: true, tokenizer });
+  tokenizer.rules = {
+    ...tokenizer.rules,
+    inline: { ...tokenizer.rules.inline, blockSkip: BLOCK_SKIP },
+  };
+  const tokens = normalize(lexer.lex(markdown));
   keepLinkTargets(tokens);
   return tokens;
 }

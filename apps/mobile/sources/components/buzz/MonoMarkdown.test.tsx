@@ -15,6 +15,7 @@ vi.mock('@/buzz/message-link', () => ({ messageLinkId: () => undefined, openMess
 const routerNavigate = vi.hoisted(() => vi.fn());
 vi.mock('expo-router', () => ({ router: { navigate: routerNavigate } }));
 vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn().mockResolvedValue(undefined) }));
+import { Lexer } from 'marked';
 import { STEP } from '@/ui/grammar';
 import { MonoMarkdown } from './MonoMarkdown';
 import * as markdownTokens from '@/components/markdown/markdown-tokens';
@@ -180,7 +181,9 @@ it('R1: opens clean URLs without trailing backticks for inline code and bold-cod
             'label',
             'https://b.com',
         ]);
-        expect(collectText(tree.toJSON())).toContain('`const y = 2`');
+        const rendered = collectText(tree.toJSON());
+        expect(rendered).toContain('const y = 2');
+        expect(rendered).not.toContain('`const y = 2`');
         for (const link of links) {
             await act(async () => { link.props.onPress(); });
         }
@@ -266,8 +269,8 @@ it.each([
     ['https://cuneiform.goodser.ai`', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
     ['**https://cuneiform.goodser.ai`**', 'https://cuneiform.goodser.ai`', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
     ['`const x = 1`', 'const x = 1', []],
-    ['**`const x = 1`**', '`const x = 1`', []],
-    ['*`const x = 1`*', '`const x = 1`', []],
+    ['**`const x = 1`**', 'const x = 1', []],
+    ['*`const x = 1`*', 'const x = 1', []],
     ['`curl https://example.com` and `https://`', 'curl https://example.com and https://', []],
     ['[label](https://a.com)', 'label', [['label', 'https://a.com']]],
     ['**See `https://cuneiform.goodser.ai` now**', 'See https://cuneiform.goodser.ai now', [['https://cuneiform.goodser.ai', 'https://cuneiform.goodser.ai']]],
@@ -280,9 +283,9 @@ it.each([
     ['https://a.com**bold**', 'https://a.combold', [['https://a.com', 'https://a.com']]],
     ['https://a.com*it*', 'https://a.comit', [['https://a.com', 'https://a.com']]],
     ['https://a.com[x](https://b.com)', 'https://a.comx', [['https://a.com', 'https://a.com'], ['x', 'https://b.com']]],
-    ['**`curl https://a.com`**', '`curl https://a.com`', [['https://a.com', 'https://a.com']]],
-    ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
-    ['[**`see https://a.com`**](https://b.com)', '`see https://a.com`', [['`see https://a.com`', 'https://b.com']]],
+    ['**`curl https://a.com`**', 'curl https://a.com', []],
+    ['*`open https://a.com/x).`*', 'open https://a.com/x).', []],
+    ['[**`see https://a.com`**](https://b.com)', 'see https://a.com', [['see https://a.com', 'https://b.com']]],
     ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
 ] as const)('keeps the text and link targets of %j as the old reader drew them', async (markdown, text, links) => {
     const shown = await read(markdown);
@@ -308,4 +311,50 @@ it('ends a list at the first line that is not an item', () => {
     expect(collectText(lists[0].findAllByType('Text').map((t: any) => t.children).flat().filter((c: any) => typeof c === 'string'))).not.toContain('plain line');
     expect(collectText(tree.toJSON())).toContain('2. two');
     act(() => tree.unmount());
+});
+
+it('renders bold wrapping inline code and trailing punctuation even when marked blockSkip was rewritten by Babel', () => {
+    const markdown = [
+        '- **Graphs (`lightweight-charts` + `vega-lite`):** Real 2D interactive charts.',
+        '- **Maps / Geo Scenes (`maplibre-gl` + `milsymbol` + `@turf`):** Real 2.5D tilted vector maps (`pitch: 45–60°`).',
+        '- **Relationships (`elkjs`, optionally `@xyflow/react`):** Auto-laid-out node/edge graphs.',
+        'See `foo_bar_baz` and **bold text** after it, plus **`https://cuneiform.goodser.ai`**.',
+    ].join('\n');
+    // Simulate @babel/plugin-transform-named-capturing-groups-regex rewriting
+    // marked's `link` and `code` literals independently to backreference `\1`.
+    const originalBlockSkip = Lexer.rules.inline.gfm.blockSkip;
+    Lexer.rules.inline.gfm.blockSkip = new RegExp(
+        /\[(?:[^\[\]`]|(`+)[^`]+\1(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/.source +
+        '|(?<!`)()' + /(`+)[^`]+\1(?!`)/.source +
+        '|<(?! )[^<>]*?>',
+        'g',
+    );
+    let tree: any;
+    try {
+        act(() => { tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />); });
+        const rendered = collectText(tree.toJSON());
+        expect(rendered).not.toContain('**');
+        expect(rendered).not.toContain('`');
+        expect(rendered).toContain('Graphs (lightweight-charts + vega-lite): Real 2D interactive charts.');
+        expect(rendered).toContain('Maps / Geo Scenes (maplibre-gl + milsymbol + @turf): Real 2.5D tilted vector maps (pitch: 45–60°).');
+        expect(rendered).toContain('Relationships (elkjs, optionally @xyflow/react): Auto-laid-out node/edge graphs.');
+        expect(rendered).toContain('See foo_bar_baz and bold text after it, plus https://cuneiform.goodser.ai.');
+
+        const texts = tree.root.findAll((node: any) => node.type === 'Text');
+        const hasStyledText = (label: string, fontFamily: string) =>
+            texts.some((node: any) => node.props.children === label &&
+                [node.props.style].flat(Infinity).some((s: any) => s?.fontFamily === fontFamily));
+        expect(hasStyledText('Graphs (', 'SpaceGrotesk-SemiBold')).toBe(true);
+        expect(hasStyledText('lightweight-charts', 'IBMPlexMono-Regular')).toBe(true);
+        expect(hasStyledText('):', 'SpaceGrotesk-SemiBold')).toBe(true);
+        expect(hasStyledText('bold text', 'SpaceGrotesk-SemiBold')).toBe(true);
+
+        // Unclosed ** stays literal without swallowing trailing prose or inline code.
+        const unclosed = markdownTokens.markdownTokens('**Graphs (`lightweight-charts`): trailing');
+        expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'strong')).toBe(false);
+        expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'codespan' && t.text === 'lightweight-charts')).toBe(true);
+    } finally {
+        Lexer.rules.inline.gfm.blockSkip = originalBlockSkip;
+        act(() => tree?.unmount());
+    }
 });
