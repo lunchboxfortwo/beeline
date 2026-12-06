@@ -946,9 +946,9 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
       if (!messageText && !messageAsk)
         return {commandId:item.id,completed:false,published:false,answered:false,
           queued:false,stored:false,visible:false,destination:to};
-      const id = hash(`answer:${item.id}:${to.place}:${to.agent}:${messageText}:${JSON.stringify(messageAsk ?? null)}`);
-      const saved = await sendMessage(db,{route:{from:{agent:agentId,place:item.room_id},to},text:messageText,ask:messageAsk,id,parent:item,
-        replyTo:scheduleReply?.id ?? item.reply_target});
+      const from = {agent:agentId,place:item.room_id};
+      const saved = await sendMessage(db,{route:{from,to},text:messageText,ask:messageAsk,parent:item,replyTo:scheduleReply?.id ?? item.reply_target,
+        id:hash(`answer:${item.id}:${to.place}:${to.agent}:${messageText}:${JSON.stringify(messageAsk ?? null)}`)});
       if (!saved.stored || !saved.messageId)
         return {...saved, commandId:item.id, completed:false, published:false, answered:false};
       await db.query('UPDATE agent_commands SET reply_tool_message_id=$2 WHERE id=$1',[item.id,saved.messageId]);
