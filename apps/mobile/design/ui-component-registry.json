@@ -1015,7 +1015,6 @@
       "BrowserViewerFrame"
     ],
     "ui/screens/viewers/TalkDock.tsx": [
-      "ContextChip",
       "TalkDock",
       "TalkGlyphButton",
       "lines"
