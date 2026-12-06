@@ -60,12 +60,13 @@ pub fn browser_environment(
 }
 
 /// AppImage type 2 runtimes mount the image at a directory named `.mount_<name>`.
+/// Compare encoded bytes so names that are not valid UTF-8 still match.
 fn in_appimage_mount(path: &Path) -> bool {
     path.components().any(|component| {
         component
             .as_os_str()
-            .to_str()
-            .is_some_and(|name| name.starts_with(".mount_"))
+            .as_encoded_bytes()
+            .starts_with(b".mount_")
     })
 }
 
@@ -124,6 +125,21 @@ mod tests {
                 ("LD_LIBRARY_PATH".into(), Some("/custom/lib".into())),
                 ("GIO_EXTRA_MODULES".into(), None),
             ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removes_paths_from_appimage_mounts_with_non_utf8_names() {
+        use std::os::unix::ffi::OsStringExt;
+        let mut value = b"/tmp/.mount_Beel\xffB2/usr/lib".to_vec();
+        value.extend_from_slice(b":/custom/lib");
+        assert_eq!(
+            browser_environment(
+                [("LD_LIBRARY_PATH".into(), OsString::from_vec(value))],
+                Path::new("/image"),
+            ),
+            vec![("LD_LIBRARY_PATH".into(), Some("/custom/lib".into()))]
         );
     }
 
