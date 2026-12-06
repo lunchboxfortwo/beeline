@@ -90,10 +90,12 @@ it('renders optional eyebrow text above the PlaceHeader and ScreenHeader title',
     expect(texts[1].props.fontSize).toBe(24);
 });
 
-it("draws a chat name's # in brass", () => {
+it("draws a chat name with no hyphen as one text node, its # in brass", () => {
     let tree: any;
-    act(() => { tree = create(<ChatName v="listTitle" name="#beeline" />); });
+    act(() => { tree = create(<ChatName v="listTitle" name="#beeline" testID="chat-title" />); });
+    expect(tree.root.findAll((node: any) => node.type === 'XStack')).toHaveLength(0);
     const texts = tree.root.findAll((node: any) => node.type === 'Text');
+    expect(texts).toHaveLength(2);
     expect(texts[1].props.color).toBe('needsYou');
     expect(texts[1].props.children).toBe('#');
     expect(texts[0].props.children).toContain('beeline');
@@ -107,6 +109,7 @@ it('wraps a chat name only at hyphens, keeping the brass # on the first run', ()
     expect(row.props.accessibilityLabel).toBe('#amazing-adventure');
     const runs = row.children.map((run: any) => [run.props.children].flat(2).map((c: any) => typeof c === 'string' ? c : c?.props?.children).join(''));
     expect(runs).toEqual(['#amazing-', 'adventure']);
+    expect(row.children.map((run: any) => run.props.maxWidth)).toEqual([undefined, undefined]);
 });
 
 const at = (textSize: TextSize, node: React.ReactElement) => {
