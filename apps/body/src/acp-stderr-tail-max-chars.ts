@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { type TurnTokenFigure } from './harness-turn-tokens.js';
 import { maskCredentialResult } from './mask-credential-result.js';
+import { normalizePlanItems } from './plan-items.js';
 
 
 
@@ -547,39 +548,21 @@ export type AgentTurnStep =
   | { kind: 'tool'; call: ToolCallEntry };
 
 
-function normalizePlanEntries(update: Record<string, unknown>): Array<{ step: string; status: 'pending' | 'in_progress' | 'completed' }> {
-  const raw = Array.isArray(update.entries)
-    ? update.entries
-    : Array.isArray(update.items)
-      ? update.items
-      : [];
-  const items: Array<{ step: string; status: 'pending' | 'in_progress' | 'completed' }> = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const rec = entry as Record<string, unknown>;
-    const step =
-      (typeof rec.content === 'string' && rec.content.trim()) ||
-      (typeof rec.step === 'string' && rec.step.trim()) ||
-      (typeof rec.title === 'string' && rec.title.trim()) ||
-      '';
-    if (!step) continue;
-    const rawStatus = typeof rec.status === 'string' ? rec.status.toLowerCase() : '';
-    const status: 'pending' | 'in_progress' | 'completed' =
-      rawStatus === 'completed' || rawStatus === 'done'
-        ? 'completed'
-        : rawStatus === 'in_progress' || rawStatus === 'in-progress' || rawStatus === 'working'
-          ? 'in_progress'
-          : 'pending';
-    items.push({ step, status });
-  }
-  return items;
-}
-
 function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolCallEntry }[] {
   let latest: { at: number; call: ToolCallEntry } | undefined;
   for (const [index, { update }] of updates.entries()) {
     if (update.sessionUpdate !== 'plan') continue;
-    const items = normalizePlanEntries(update);
+    const entries = Array.isArray(update.entries)
+      ? update.entries
+      : Array.isArray(update.items)
+        ? update.items
+        : [];
+    const items = normalizePlanItems(entries, (entry) =>
+      (typeof entry.content === 'string' && entry.content.trim()) ||
+      (typeof entry.step === 'string' && entry.step.trim()) ||
+      (typeof entry.title === 'string' && entry.title.trim()) ||
+      '',
+    );
     if (!items.length) continue;
     const objective =
       typeof update.objective === 'string' && update.objective.trim()

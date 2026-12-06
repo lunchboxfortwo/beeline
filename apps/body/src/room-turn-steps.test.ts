@@ -499,6 +499,11 @@ describe('roomReplySteps', () => {
   });
 
   it('promotes rawOutput.isError and is_error to failed, summarizes media/resources without base64, and extracts TodoWrite plans', () => {
+    const longText = 'x'.repeat(200);
+    const planLists = {
+      items: [{ step: 'Item' }],
+      entries: [{ step: 'Entry' }],
+    };
     const rows = roomReplySteps([
       {
         kind: 'tool',
@@ -531,14 +536,30 @@ describe('roomReplySteps', () => {
         kind: 'tool',
         call: {
           title: 'TodoWrite',
+          kind: 'plan',
           rawInput: {
+            ...planLists,
+            objective: `  Bearer planted-objective\n${longText}  `,
             todos: [
-              { content: 'Fix wire guard', status: 'completed' },
-              { content: 'Ship sheet', status: 'in_progress' },
+              null,
+              'invalid',
+              { step: ' ', content: 'Ignored after whitespace selection' },
+              { step: '  Fix\n wire guard  ', content: 'Ignored content', status: 'COMPLETED' },
+              { step: '', content: 'Ship sheet', title: 'Ignored title', status: 'In_Progress' },
+              { title: 'Review', status: 'In-Progress' },
+              { title: 'Run checks', status: 'Working' },
+              { title: 'Build', status: 'DONE' },
+              { title: 'Ship', status: 'blocked' },
+              ...Array<null>(30).fill(null),
+              { step: `Bearer planted-step\n${longText}` },
+              { step: 'Beyond the candidate limit' },
             ],
           },
         },
       },
+      { kind: 'tool', call: { title: 'Read', rawInput: planLists } },
+      { kind: 'tool', call: { name: 'plan', rawInput: planLists } },
+      { kind: 'tool', call: { kind: 'plan', rawInput: { entries: planLists.entries } } },
     ]);
 
     expect(rows[0]!.status).toBe('failed');
@@ -548,11 +569,20 @@ describe('roomReplySteps', () => {
     expect(rows[2]!.output).toContain('Spec preview');
     expect(rows[2]!.output).not.toContain('iVBORw0KGgo');
     expect(rows[3]!.plan).toEqual({
+      objective: `Bearer [REDACTED] ${'x'.repeat(182)}`,
       items: [
         { step: 'Fix wire guard', status: 'completed' },
         { step: 'Ship sheet', status: 'in_progress' },
+        { step: 'Review', status: 'in_progress' },
+        { step: 'Run checks', status: 'in_progress' },
+        { step: 'Build', status: 'completed' },
+        { step: 'Ship', status: 'pending' },
+        { step: `Bearer [REDACTED] ${'x'.repeat(182)}`, status: 'pending' },
       ],
     });
+    expect(rows[4]!.plan).toBeUndefined();
+    expect(rows[5]!.plan).toEqual({ items: [{ step: 'Item', status: 'pending' }] });
+    expect(rows[6]!.plan).toEqual({ items: [{ step: 'Entry', status: 'pending' }] });
   });
 
   it('keeps >4 KiB JSON outputs valid JSON with _omittedCount within MAX_STEP_OUTPUT_BYTES', () => {

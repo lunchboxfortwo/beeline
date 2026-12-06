@@ -208,17 +208,32 @@ it('defaults async_task_progress without state to in_progress and preserves stop
 it('projects ACP plan session updates into agentTurnSteps', () => {
   const steps = agentTurnSteps([
     {
-      sessionId: 's1',
-      update: {
-        sessionUpdate: 'plan',
-        entries: [
-          { content: 'Audit wire guards', status: 'completed' },
-          { content: 'Update ToolOutputSheet', status: 'in_progress' },
-        ],
-      },
+      sessionUpdate: 'plan',
+      entries: [],
+      items: [{ step: 'Ignored fallback' }],
     },
-  ]);
+    { sessionUpdate: 'tool_call', toolCallId: 'read', title: 'Read' },
+    { sessionUpdate: 'plan', entries: [{ content: 'Draft plan' }] },
+    { sessionUpdate: 'tool_call', toolCallId: 'check', title: 'Check' },
+    {
+      sessionUpdate: 'plan',
+      objective: '  Ship checklist  ',
+      items: [
+        null,
+        'invalid',
+        { status: 'done' },
+        { content: ' Audit wire guards ', step: 'Ignored step', status: 'COMPLETED' },
+        { content: ' ', step: ' Update ToolOutputSheet ', title: 'Ignored title', status: 'IN_PROGRESS' },
+        { step: '', title: ' Review ', status: 'In-Progress' },
+        { title: 'Run checks', status: 'Working' },
+        { title: 'Build', status: 'DONE' },
+        { title: 'Ship', status: 'blocked' },
+      ],
+    },
+    { sessionUpdate: 'plan', entries: [{ content: '  ' }] },
+  ].map(update => ({ sessionId: 's1', update })));
   expect(steps).toEqual([
+    { kind: 'tool', call: { id: 'read', title: 'Read' } },
     {
       kind: 'tool',
       call: {
@@ -228,12 +243,18 @@ it('projects ACP plan session updates into agentTurnSteps', () => {
         kind: 'plan',
         status: 'completed',
         rawInput: {
+          objective: 'Ship checklist',
           items: [
             { step: 'Audit wire guards', status: 'completed' },
             { step: 'Update ToolOutputSheet', status: 'in_progress' },
+            { step: 'Review', status: 'in_progress' },
+            { step: 'Run checks', status: 'in_progress' },
+            { step: 'Build', status: 'completed' },
+            { step: 'Ship', status: 'pending' },
           ],
         },
       },
     },
+    { kind: 'tool', call: { id: 'check', title: 'Check' } },
   ]);
 });

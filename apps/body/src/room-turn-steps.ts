@@ -3,6 +3,7 @@ import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import type { AgentTurnStep, ToolCallEntry } from './acp.js';
 import { redactToolDetail } from './turn-failure-reason.js';
 import { asRecord, extractStepFiles, oneLine, stripRecognizedDisplayPrefix } from './room-turn-steps-files.js';
+import { normalizePlanItems } from './plan-items.js';
 import {
   boundStepOutputHeadTail,
   enforceStepByteBudget,
@@ -291,27 +292,15 @@ function extractPlan(
     : call.kind === 'plan' || call.name === 'plan'
       ? (Array.isArray(args.items) ? args.items : Array.isArray(args.entries) ? args.entries : [])
       : [];
-  if (!rawList.length) return undefined;
-  const items: Array<{ step: string; status: 'pending' | 'in_progress' | 'completed' }> = [];
-  for (const entry of rawList.slice(0, 40)) {
-    const rec = asRecord(entry);
-    if (!rec) continue;
+  const items = normalizePlanItems(rawList.slice(0, 40), (entry) => {
+    if (Array.isArray(entry)) return '';
     const rawStep =
-      (typeof rec.step === 'string' && rec.step) ||
-      (typeof rec.content === 'string' && rec.content) ||
-      (typeof rec.title === 'string' && rec.title) ||
+      (typeof entry.step === 'string' && entry.step) ||
+      (typeof entry.content === 'string' && entry.content) ||
+      (typeof entry.title === 'string' && entry.title) ||
       '';
-    const step = oneLine(redactToolDetail(rawStep)).slice(0, 200);
-    if (!step) continue;
-    const rawStatus = typeof rec.status === 'string' ? rec.status.toLowerCase() : '';
-    const status: 'pending' | 'in_progress' | 'completed' =
-      rawStatus === 'completed' || rawStatus === 'done'
-        ? 'completed'
-        : rawStatus === 'in_progress' || rawStatus === 'in-progress' || rawStatus === 'working'
-          ? 'in_progress'
-          : 'pending';
-    items.push({ step, status });
-  }
+    return oneLine(redactToolDetail(rawStep)).slice(0, 200);
+  });
   if (!items.length) return undefined;
   const objective =
     typeof args.objective === 'string' && args.objective.trim()
