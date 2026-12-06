@@ -159,7 +159,7 @@ type CardFields = Pick<
   | 'deleted' | 'writePermission' | 'grantRequest' | 'squireApproval' | 'connectorOffer' | 'choice'
   | 'targetBranchProposal' | 'appSignIn' | 'agentSignIn' | 'onboarding' | 'vaultSave'
   | 'walletTx' | 'walletInsufficient' | 'walletDelegation' | 'authorIdentity' | 'awayWarning'
-  | 'roomUpdate' | 'computerSession'
+  | 'roomUpdate' | 'computerSession' | 'systemEvent'
 >;
 
 function agent(pubkey: string | undefined, identity?: { name?: string; avatar?: string; face?: string }): TranscriptCardAuthor | null {
@@ -186,7 +186,15 @@ export function transcriptCardAuthor(message: CardFields): TranscriptCardAuthor 
   if (message.writePermission) return agent(message.writePermission.agentPubkey);
   if (message.grantRequest) return agent(message.grantRequest.agent?.pubkey, message.grantRequest.agent);
   if (message.squireApproval) return agent(message.squireApproval.agent?.pubkey, message.squireApproval.agent);
-  if (message.computerSession) return undefined;
+  if (message.computerSession) {
+    if (message.authorIdentity?.kind === 'agent' && message.authorIdentity.pubkey) {
+      return agent(message.authorIdentity.pubkey, message.authorIdentity);
+    }
+    if (message.systemEvent?.subject?.kind === 'agent') {
+      return agent(message.systemEvent.subject.id, message.systemEvent.subject);
+    }
+    return null;
+  }
   if (message.onboarding) return agent(message.onboarding.agentId);
   if (message.choice && (message.choice.mode === 'poll' || message.choice.runId)) {
     const who = message.choice.agent;

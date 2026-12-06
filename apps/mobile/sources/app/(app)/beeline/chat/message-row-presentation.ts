@@ -182,6 +182,12 @@ function cardAgentPubkey(item: ChatDisplayMessage): string | undefined {
     item.writePermission?.agentPubkey ??
     item.grantRequest?.agent.pubkey ??
     item.squireApproval?.agent.pubkey ??
+    (item.computerSession
+      ? (item.authorIdentity?.kind === 'agent' && item.authorIdentity.pubkey
+          ? item.authorIdentity.pubkey
+          : undefined) ??
+        (item.systemEvent?.subject?.kind === 'agent' ? item.systemEvent.subject.id : undefined)
+      : undefined) ??
     item.onboarding?.agentId ??
     item.choice?.agent.pubkey ??
     item.appSignIn?.agentId ??

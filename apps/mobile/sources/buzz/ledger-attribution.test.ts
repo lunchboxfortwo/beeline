@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { continuedSpeakerIds, ledgerSpeakerKey, type LedgerAttributionMessage } from './ledger-attribution';
+import { continuedSpeakerIds, ledgerSpeakerKey, transcriptCardAuthor, type LedgerAttributionMessage } from './ledger-attribution';
 
 const agent = (id: string, pubkey = 'beebee') => ({ id, speaker: `agent:${pubkey}` });
 const other = (id: string) => ({ id, speaker: null });
@@ -82,6 +82,43 @@ describe('ledger attribution runs', () => {
       { id: 'grant', speaker: key(grant as LedgerAttributionMessage) },
     ]);
     expect([...continued]).toEqual(['gate', 'after']);
+  });
+
+  it('SB-MARGIN-1: attributes shared browser cards to their sharing agent or empty gutter', () => {
+    const known = new Set(['jellybean', 'ruby']);
+    const key = (message: LedgerAttributionMessage) => ledgerSpeakerKey(message, known);
+    const byAuthor = {
+      id: 'share-author',
+      computerSession: { id: 'a'.repeat(43), title: 'GitHub sign-in', status: 'ended' as const, url: 'https://server.usebeeline.app/s/' + 'a'.repeat(43) + '/' },
+      authorIdentity: { pubkey: 'jellybean', kind: 'agent' as const, name: 'Jellybean', face: 'cat' },
+    };
+    const bySystemEvent = {
+      id: 'share-event',
+      computerSession: byAuthor.computerSession,
+      authorIdentity: { pubkey: 'system', kind: 'human' as const, name: 'System' },
+      systemEvent: { subject: { kind: 'agent' as const, id: 'ruby', name: 'Ruby' }, verb: 'shared' },
+    };
+    const unattributed = {
+      id: 'share-none',
+      computerSession: byAuthor.computerSession,
+    };
+
+    expect(transcriptCardAuthor(byAuthor)).toEqual({ pubkey: 'jellybean', kind: 'agent', name: 'Jellybean', face: 'cat' });
+    expect(transcriptCardAuthor(bySystemEvent)).toEqual({ pubkey: 'ruby', kind: 'agent', name: 'Ruby' });
+    expect(transcriptCardAuthor(unattributed)).toBeNull();
+
+    expect(key(byAuthor as LedgerAttributionMessage)).toBe('agent:jellybean');
+    expect(key(bySystemEvent as LedgerAttributionMessage)).toBe('agent:ruby');
+    expect(key(unattributed as LedgerAttributionMessage)).toBeNull();
+
+    const continued = continuedSpeakerIds([
+      { id: 'share-author', speaker: key(byAuthor as LedgerAttributionMessage) },
+      { id: 'jelly-prose', speaker: key({ id: 'jelly-prose', pubkey: 'jellybean', isAgentAuthor: true }) },
+      { id: 'share-live', speaker: key({ ...byAuthor, id: 'share-live' } as LedgerAttributionMessage) },
+      { id: 'share-none', speaker: key(unattributed as LedgerAttributionMessage) },
+      { id: 'jelly-after', speaker: key({ id: 'jelly-after', pubkey: 'jellybean', isAgentAuthor: true }) },
+    ]);
+    expect([...continued]).toEqual(['jelly-prose', 'share-live']);
   });
 
   it('always announces the first message from a new speaker', () => {

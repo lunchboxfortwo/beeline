@@ -12,6 +12,7 @@ import { openComputerInDesktopWorkPane } from '@/buzz/desktop-computer-pane';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { ViewerConversationDock } from '@/components/buzz/ViewerConversationDock';
 import { BrowserCard, BrowserStreamNote, BrowserViewerFrame } from '@/ui/screens/viewers/BrowserChrome';
+import { transcriptCardInGutter } from './TranscriptCard';
 import { currentViewerConversation, subscribeViewerConversation } from '@/buzz/viewer-conversation';
 import { useArtifactRowVisible } from '@/buzz/artifact-viewport';
 import {
@@ -182,6 +183,7 @@ function ComputerStream({ session, preview = false, onEnded, onUnavailable, onFi
 
 /** Only actual visible rows stream; opening captures the latest frame once. */
 export function ComputerSessionCard({ session, messageId, roomId, isDesktop, agentHandle }: { session: ComputerSessionView; messageId: string; roomId: string; isDesktop?: boolean; agentHandle?: string }) {
+  const inGutter = React.useContext(transcriptCardInGutter);
   const rowVisible = useArtifactRowVisible(messageId, true);
   const foreground = useComputerForeground();
   const visible = rowVisible && foreground;
@@ -346,6 +348,7 @@ export function ComputerSessionCard({ session, messageId, roomId, isDesktop, age
       onOpen={() => void open()}
       onRecheck={effectiveStatus === 'unavailable' ? () => void recheckBrowser() : undefined}
       checking={checking}
+      inGutter={inGutter}
       testID={`computer-session-card-${effectiveStatus}`}
     />
   );
