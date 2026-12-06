@@ -210,7 +210,8 @@
       "GitHubMark"
     ],
     "components/buzz/GrantRequestCard.tsx": [
-      "GrantRequestCard"
+      "GrantRequestCard",
+      "SettledGrantLine"
     ],
     "components/buzz/HullActionSheet.tsx": [
       "HULL_SHEET_INSET",
