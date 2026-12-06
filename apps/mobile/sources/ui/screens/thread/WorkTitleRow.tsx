@@ -17,7 +17,10 @@ function hyphenRuns(name: string): string[] {
 export function ChatName({ name, v = 'title', numberOfLines, testID }: { name: string; v?: 'title' | 'listTitle'; numberOfLines?: number; testID?: string }) {
     const hash = name.startsWith('#');
     const rest = hash ? name.slice(1) : name;
-    if (numberOfLines) {
+    const runs = hyphenRuns(rest);
+    // One text node when there is nothing to wrap at: the wrapping row below can
+    // measure a line too tall on Android during a re-layout.
+    if (numberOfLines || runs.length === 1) {
         return (
             <T v={v} numberOfLines={numberOfLines} testID={testID}>
                 {hash ? <T v={v} color="needsYou">#</T> : null}
@@ -25,10 +28,12 @@ export function ChatName({ name, v = 'title', numberOfLines, testID }: { name: s
             </T>
         );
     }
+    // Runs shrink to the row instead of taking a percentage maxWidth, which can
+    // make Android measure the wrapping row a line too tall.
     return (
         <XStack flexShrink={1} minWidth={0} flexWrap="wrap" accessible accessibilityLabel={name} aria-label={name} testID={testID}>
-            {hyphenRuns(rest).map((run, index) => (
-                <T key={index} v={v} maxWidth="100%">
+            {runs.map((run, index) => (
+                <T key={index} v={v} flexShrink={1} minWidth={0}>
                     {hash && index === 0 ? <T v={v} color="needsYou">#</T> : null}
                     {run}
                 </T>
