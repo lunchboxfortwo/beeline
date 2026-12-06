@@ -34,6 +34,7 @@ import {
   artifactByteMetadata,
   OBJECT_DEDUPE_CONFLICT_SQL,
   OBJECT_DEDUPE_UPDATE_SQL,
+  type ReadyObjectRow,
 } from './artifact-byte-metadata.js';
 import {
   contentDisposition,
@@ -341,22 +342,14 @@ export class ObjectService {
   ): Promise<UploadArtifactResult> {
     const retentionHours = retentionHoursOverride ?? this.#retentionHours(kind);
     const digest = createHash('sha256').update(bytes).digest('hex');
-    const existing = await database.query<{
-      id: string;
-      kind: string;
-      mime: string;
-      title: string | null;
-      size: string;
-    }>(`SELECT id,kind,mime,title,size FROM objects WHERE owner_id=$1 AND sha256=$2`, [
-      ownerId,
-      digest,
-    ]);
+    const existing = await database.query<{ id: string }>(
+      `SELECT id FROM objects WHERE owner_id=$1 AND sha256=$2`,
+      [ownerId, digest],
+    );
     if (existing.rows[0]) {
       // Same bytes again is an upload: restart the TTL window, clear any
       // tombstone, preserve active artifact MIMEs, and drop stale previews on MIME change.
-      const updated = await database.query<{
-        id: string; kind: string; mime: string; title: string | null; size: string;
-      }>(
+      const updated = await database.query<ReadyObjectRow>(
         `UPDATE objects
          SET expires_at=now()+($2 || ' hours')::interval,title=$3,${OBJECT_DEDUPE_UPDATE_SQL}
          WHERE id=$1
@@ -370,9 +363,7 @@ export class ObjectService {
     const key = `${kind}/${ownerId}/${digest}`;
     await storage.putObject(key, bytes, mimeType);
     const id = randomUUID();
-    const stored = await database.query<{
-      id: string; kind: string; mime: string; title: string | null; size: string;
-    }>(
+    const stored = await database.query<ReadyObjectRow>(
       `INSERT INTO objects(id,owner_id,kind,key,mime,title,size,sha256,state,expires_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready',now()+($9 || ' hours')::interval)
        ON CONFLICT(owner_id,sha256) DO UPDATE SET
@@ -385,7 +376,7 @@ export class ObjectService {
   }
 
   #result(
-    row: { id: string; kind: string; mime: string; title: string | null; size: string },
+    row: ReadyObjectRow,
     _ownerId: string,
     digest: string,
   ): UploadArtifactResult {

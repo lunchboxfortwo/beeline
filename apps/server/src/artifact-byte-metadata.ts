@@ -30,6 +30,8 @@ export function splitTitle(name: string, extensions: readonly string[]): [string
   return [stem, name.slice(stem.length) || (extensions[0] ?? '')];
 }
 
+export type ReadyObjectRow = { id: string; kind: string; mime: string; title: string | null; size: string };
+
 /** SQL SET assignments for object dedupe: preserve active artifact MIMEs on
  *  inert `text/plain` re-uploads and clear stale preview columns on MIME change. */
 export const OBJECT_DEDUPE_UPDATE_SQL = `mime=CASE WHEN kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain' THEN mime ELSE $4 END,
