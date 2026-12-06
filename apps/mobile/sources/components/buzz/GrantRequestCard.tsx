@@ -75,9 +75,11 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         // What the grant can do stays in view while the ask is open; the full Can fact stays in Details.
         const risk = pendingGrant ? facts.find((fact) => fact.label === 'Can')?.value : undefined;
         // A command asked from an open thread offers "This thread"; workspace-wide Always moves into Details.
-        const thread = pendingGrant && canDecide && grant.kind === 'command' ? grant.thread : undefined;
-        const threadLine = thread
-          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine, thread })
+        // Without the machine's name the card cannot say where, so the choice is withheld.
+        const machine = grant.machine?.trim();
+        const thread = pendingGrant && canDecide && grant.kind === 'command' && machine ? grant.thread : undefined;
+        const threadLine = thread && machine
+          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine, thread })
           : undefined;
         const always: TranscriptCardAction = {
           label: grant.kind === 'command' ? 'Always' : 'Approve',

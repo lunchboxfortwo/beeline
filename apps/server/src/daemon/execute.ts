@@ -221,7 +221,7 @@ import { sendSessionMessage } from '../session-message.js';
             !(await db.query('SELECT 1 FROM corner_facts WHERE corner_id=$1', [scopedRoom])).rowCount)
           return daemonWriteResult(ctx) as Output<Name>;
         const scoped = createDaemonCommandService(ctx.dependencies, {
-          database: db, live: buffered, authorizedCommand: command,
+          database: db, live: buffered, authorizedCommand: command, helperConnection: ctx.helperConnection,
           starterOnboarding: ctx.starterOnboarding, memoryEmbed,
           afterCommit: (task) => { committedTasks.push(task); },
         });

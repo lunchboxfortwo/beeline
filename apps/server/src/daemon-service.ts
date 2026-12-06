@@ -106,6 +106,9 @@ export class DaemonService {
 
   /** Collects network work that must wait for the command transaction to commit. */
    afterCommit: AfterCommit | undefined;
+
+  /** The live helper connection a connection-bound operation arrived on. */
+   helperConnection: DaemonContext['helperConnection'];
   async execute<Name extends keyof DaemonOperationMap>(...args: CommandArguments<typeof daemonExecute<Name>>): ReturnType<typeof daemonExecute<Name>> {
     const [name, input] = args;
     if (name === 'postRoomMessage' &&
@@ -229,7 +232,7 @@ export class DaemonService {
 /** Command-local state is installed together before any handler runs. */
 export function createDaemonCommandService(
   dependencies: DaemonDependencies,
-  scope: Pick<DaemonContext, 'database' | 'live' | 'starterOnboarding' | 'memoryEmbed' | 'afterCommit'> & { authorizedCommand: CommandRow },
+  scope: Pick<DaemonContext, 'database' | 'live' | 'starterOnboarding' | 'memoryEmbed' | 'afterCommit' | 'helperConnection'> & { authorizedCommand: CommandRow },
 ): DaemonService {
   const service = DaemonService.fromDependencies({
     ...dependencies, database: scope.database, live: scope.live,
@@ -238,5 +241,6 @@ export function createDaemonCommandService(
   service.starterOnboarding = scope.starterOnboarding;
   service.memoryEmbed = scope.memoryEmbed;
   service.afterCommit = scope.afterCommit;
+  service.helperConnection = scope.helperConnection;
   return service;
 }

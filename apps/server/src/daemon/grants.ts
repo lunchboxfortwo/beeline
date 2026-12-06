@@ -15,7 +15,7 @@ import type { DaemonContext } from './context.js';
 import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './values.js';
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
-import { daemonListAgentGrants } from './grant-lists.js';
+import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
 export { daemonListAgentGrants } from './grant-lists.js';
 
 
@@ -81,7 +81,6 @@ export { daemonListAgentGrants } from './grant-lists.js';
         owner_id: string;
         yolo_mode: boolean;
         machine_name: string | null;
-        machine_id: string | null;
         open_thread_name: string | null;
         agent_name: string;
         agent_handle: string | null;
@@ -90,7 +89,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
         owner_handle: string | null;
         owner_avatar: string | null;
       }>(
-        `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,a.machine_id,
+        `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,
                 CASE WHEN room.parent_id IS NOT NULL AND room.archived_at IS NULL
                   AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)
                   THEN room.name END open_thread_name,
@@ -109,6 +108,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
     if (!context) throw new Error('agent not found');
     const source = await daemonApprovalSource(ctx, 'grant-request');
     const requesterRow = await daemonGrantRequester(ctx);
+    // Thread approvals bind to the machine this helper connection reported over itself.
+    const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
@@ -116,7 +117,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
       // The same authenticated turn lookup as execution: a "This thread" row is
       // listed only in its own open thread, for this requester and machine.
       const live = await daemonListAgentGrants(ctx, agentId, input.roomId, {
-        turnScope: { roomId: input.roomId, requesterId: requesterRow.id },
+        turnScope: { roomId: input.roomId, requesterId: requesterRow.id, connection: ctx.helperConnection },
       });
       // A thread approval covers any argv and script, but never a secret or a
       // credential file: those still need their own approval.
@@ -245,7 +246,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
           intent.purpose,
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
-          kind === 'command' ? context.machine_id : null,
+          machine?.machine_id ?? null,
         ],
       );
       const row = inserted.rows[0]!;
@@ -258,10 +259,11 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...intent,
         ...(input.touches ? { touches: input.touches.trim() } : {}),
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
-        ...(context.machine_name ? { machine: context.machine_name } : {}),
-        // "This thread" is offered only from an open thread on a known machine.
-        ...(kind === 'command' && context.open_thread_name && context.machine_id
-          ? { thread: context.open_thread_name } : {}),
+        // "This thread" is offered only from an open thread, named on the card by the
+        // machine the asking connection reported; with no machine name it is withheld.
+        ...(context.open_thread_name && machine?.machine_name
+          ? { machine: machine.machine_name, thread: context.open_thread_name }
+          : context.machine_name ? { machine: context.machine_name } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
@@ -440,7 +442,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
   export async function daemonListTurnAgentGrants(ctx: DaemonContext, agentId: string, roomId: string) {
     const requester = await daemonGrantRequester(ctx);
     return daemonListAgentGrants(ctx, agentId, roomId, {
-      turnScope: { roomId, requesterId: requester.id },
+      turnScope: { roomId, requesterId: requester.id, connection: ctx.helperConnection },
     });
   }
 
@@ -479,9 +481,10 @@ export { daemonListAgentGrants } from './grant-lists.js';
       requester_name: string | null;
       created_at: Date;
       expires_at: Date | null;
+      scope: 'exact' | 'thread';
     }>(
       `SELECT g.agent_id,g.id,g.workspace_id,g.room_id,g.kind,g.target,g.reason,g.status,g.auto,
-              g.requested_by,requester.name requester_name,g.created_at,g.expires_at
+              g.requested_by,requester.name requester_name,g.created_at,g.expires_at,g.scope
        FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
        WHERE (g.agent_id=$1 OR EXISTS (
          SELECT 1 FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
@@ -489,7 +492,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
          WHERE corner.id=$2 AND g.room_id=corner.id
            AND g.agent_id=${cornerImplementerSql('fact', 'corner')}
            AND ${cornerReviewerSql()}=$1
-       )) AND g.superseded_at IS NULL
+       )) AND g.superseded_at IS NULL AND (g.scope='exact' OR g.room_id=$2::uuid)
          AND ((g.status IN ('pending','approved','once') AND (g.expires_at IS NULL OR g.expires_at>now()))
            OR (g.kind='command' AND g.agent_id=$1 AND g.status IN ('approved','once','revoked','denied'))
            OR (g.kind='host' AND g.status IN ('denied','revoked')))
@@ -512,6 +515,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...(row.requester_name ? { requestedByName: row.requester_name } : {}),
         createdAt: seconds(row.created_at),
         ...(row.expires_at ? { expiresAt: seconds(row.expires_at) } : {}),
+        ...(row.scope === 'thread' ? { scope: 'thread' as const } : {}),
       })),
     };
   }

@@ -632,11 +632,11 @@
         },
         "apps/server": {
           "maxFiles": 535,
-          "maxTokens": 757001
+          "maxTokens": 757266
         },
         "apps/body": {
           "maxFiles": 236,
-          "maxTokens": 388990
+          "maxTokens": 389042
         },
         "packages/api-contract": {
           "maxFiles": 99,
@@ -807,6 +807,8 @@
           "instance_id": "existing before the registry; weekly audit reviews",
           "connected_at": "existing before the registry; weekly audit reviews",
           "released_at": "existing before the registry; weekly audit reviews",
+          "machine_id": "The machine this live connection reported over itself; thread approvals trust only this, and a reconnect clears it.",
+          "machine_name": "The display name from that same report, shown on the thread approval card for the bound machine.",
           "turn_connection_id": {
             "reason": "retired: a running turn has no owning connection; kept for serving and rollback overlap",
             "drop": "docs/agent-server-surfaces.md#turn-transport-storage-retirement (no unreleased registration holds a value, and rollback floor passes 4267)"

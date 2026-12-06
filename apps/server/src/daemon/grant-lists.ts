@@ -1,6 +1,41 @@
 import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
 import { seconds } from './values.js';
+import type { SqlDatabase } from '../database.js';
+
+/** Runs after DATABASE_SCHEMA_AGENT_GRANTS and agent_connections exist. */
+export const DATABASE_SCHEMA_AGENT_GRANT_SCOPE = `-- A "This thread" approval: 'thread' rows cover any command in their room
+-- for the same agent, requester and machine until the thread closes.
+-- machine_id is the machine of the helper connection that asked.
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'exact';
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_id text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='agent_grants'::regclass
+      AND conname='agent_grants_scope_check') THEN
+    ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_scope_check
+      CHECK (scope IN ('exact','thread') AND (scope='exact' OR (kind='command' AND machine_id IS NOT NULL))) NOT VALID;
+  END IF;
+END $$;
+ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
+CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id)
+  WHERE scope='thread' AND status='approved';
+-- The machine a live helper connection reported over itself. A reconnect
+-- clears it until the new connection reports, so it names that session only.
+ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_id text;
+ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_name text;
+`;
+
+export type HelperConnection = { connectionId: string; epoch: number };
+
+/** The machine the calling helper connection reported over itself, while it is live. */
+export async function connectionMachine(database: SqlDatabase, agentId: string, connection?: HelperConnection) {
+  if (!connection) return undefined;
+  return (await database.query<{ machine_id: string; machine_name: string | null }>(
+    `SELECT machine_id,machine_name FROM agent_connections WHERE agent_id=$1 AND connection_id=$2
+       AND epoch=$3 AND released_at IS NULL AND machine_id IS NOT NULL`,
+    [agentId, connection.connectionId, connection.epoch],
+  )).rows[0];
+}
 
 /** Workspace-wide turn authority matching `daemonRequestAgentGrant` reuse. */
 function grantsTurnWorkspaceCapability(row: {
@@ -19,7 +54,7 @@ function grantsTurnWorkspaceCapability(row: {
 
 /** Every live rule for this agent: approved or once, unexpired, not revoked. */
 export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
-  options: { personDecidedOnly?: boolean; turnScope?: { roomId: string; requesterId: string } } = {}) {
+  options: { personDecidedOnly?: boolean; turnScope?: { roomId: string; requesterId: string; connection?: HelperConnection } } = {}) {
   const rows = await ctx.database.query<{
     id: string;
     workspace_id: string;
@@ -39,11 +74,12 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
             requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope
      FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
      WHERE g.agent_id=$1 AND g.status IN ('approved','once')
-       -- A thread row reaches only its own open thread, for its requester, on
-       -- the machine it was asked from. Every other list leaves it out.
+       -- A thread row reaches only its own open thread, for its requester, from a
+       -- live helper connection on the machine it was asked from. Other lists leave it out.
        AND (g.scope='exact' OR (g.kind='command' AND g.status='approved'
          AND g.room_id=$4::uuid AND g.requested_by=$5
-         AND g.machine_id=(SELECT machine_id FROM agents WHERE agent_id=g.agent_id)
+         AND g.machine_id=(SELECT machine_id FROM agent_connections c WHERE c.agent_id=g.agent_id
+           AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
        AND (g.expires_at IS NULL OR g.expires_at>now())
@@ -66,7 +102,8 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
        AND NOT ($3::boolean AND g.auto)
      ORDER BY g.created_at DESC,g.id`,
     [agentId, roomId ?? null, options.personDecidedOnly === true,
-      options.turnScope?.roomId ?? null, options.turnScope?.requesterId ?? null],
+      options.turnScope?.roomId ?? null, options.turnScope?.requesterId ?? null,
+      options.turnScope?.connection?.connectionId ?? null, options.turnScope?.connection?.epoch ?? null],
   );
   const turnScope = options.turnScope;
   const matched = turnScope

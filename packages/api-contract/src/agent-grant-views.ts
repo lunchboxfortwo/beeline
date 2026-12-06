@@ -99,6 +99,8 @@ export type AgentGrantRequestView = {
   /** Absolute Unix seconds when the request was raised. */
   readonly createdAt: number;
   readonly expiresAt?: number;
+  /** 'thread': listed only from its own thread. */
+  readonly scope?: 'thread';
 };
 
 /** Every grant this agent raised, pending and live, for inspection. */
@@ -110,10 +112,9 @@ export type AgentGrantRequestListResult = {
 export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';
 
 /** The one line beside the "This thread" choice. */
-export function threadGrantChoiceLine(grant: { agentName: string; machine?: string; thread: string }): string {
+export function threadGrantChoiceLine(grant: { agentName: string; machine: string; thread: string }): string {
   const agent = grant.agentName.replace(/^@/, '');
-  const machine = grant.machine?.trim();
-  return `Allow @${agent} to run other commands, including new scripts, ${machine ? `on ${machine} ` : ''}in ${grant.thread} until it closes.`;
+  return `Allow @${agent} to run other commands, including new scripts, on ${grant.machine.trim()} in ${grant.thread} until it closes.`;
 }
 
 /** The thread offer and scope a command card carries, read from untrusted card JSON. */

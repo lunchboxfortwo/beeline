@@ -12,6 +12,7 @@ import { type SqlDatabase } from '../database.js';
 import { type AgentGrantDecision, type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
+import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -303,10 +304,12 @@ import { effortCatalogAxis } from './read-projection.js';
       if (decision === 'thread') {
         // The same lock archiveCorner takes, so a tap that races the close
         // either lands first and is revoked with the thread, or is refused.
+        // Lock first, then read the room in its own statement: a read joined to
+        // the lock wait would use a snapshot taken before archive committed.
+        await lockCornerLifecycle(database, grant.room_id);
         const thread = (await database.query<{ archived_at: Date | null; parent_id: string | null }>(
-          `SELECT room.archived_at,room.parent_id FROM corner_facts fact
-           JOIN rooms room ON room.id=fact.corner_id
-           WHERE fact.corner_id=$1 FOR UPDATE OF fact`,
+          `SELECT room.archived_at,room.parent_id FROM rooms room
+           WHERE room.id=$1 AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)`,
           [grant.room_id],
         )).rows[0];
         if (!thread?.parent_id) throw new Error('grant decision is invalid: "This thread" needs a request from a thread');

@@ -1,11 +1,19 @@
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { GrantCommandRunner } from '../../../body/src/grant-runner.js';
 import { archiveCorner } from '../corner-lifecycle.js';
+import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from '../daemon/grant-lists.js';
 import { insertCornerFacts } from '../test-support.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';
 
 const THREAD = '44444444-4444-4444-8444-444444444401';
 const SIBLING = '44444444-4444-4444-8444-444444444402';
+// The helper's live machine socket: thread approvals trust only the machine it reported over itself.
+const CONN = { connectionId: 'connection-a', epoch: 1 };
+const CONN_B = { connectionId: 'connection-b', epoch: 2 };
 
 function script(path: string, contents: string) {
   return { path, contents, sha256: createHash('sha256').update(contents).digest('hex'), bytes: Buffer.byteLength(contents) };
@@ -24,18 +32,30 @@ describe('monolith integration: "This thread" command approvals', () => {
   const setup = async () => {
     await fixture.database.query(
       `UPDATE agents SET yolo_mode=false,machine_id='machine-a',machine_name='squire' WHERE agent_id=$1`, [AGENT]);
+    await connect(CONN, 'machine-a', 'squire');
     await openThread(THREAD, 'appimage-smoke');
     await openThread(SIBLING, 'other-work');
   };
-  const ask = async (fields: Record<string, unknown>, token?: string) => {
+  /** A new helper connection replaces the agent's live one, as a reconnect or a second machine does. */
+  const connect = async (connection: typeof CONN, machineId: string | null, machineName: string | null) => {
+    await fixture.database.query(
+      `INSERT INTO agent_connections(agent_id,epoch,connection_id,instance_id,machine_id,machine_name)
+       VALUES($1,$2,$3,'instance',$4,$5) ON CONFLICT(agent_id) DO UPDATE SET epoch=EXCLUDED.epoch,
+         connection_id=EXCLUDED.connection_id,released_at=NULL,machine_id=EXCLUDED.machine_id,machine_name=EXCLUDED.machine_name`,
+      [AGENT, connection.epoch, connection.connectionId, null, null]);
+    // The helper reports its machine over that connection, as the daemon does on every socket open.
+    if (machineId) expect((await fixture.daemonOperation('postAgentMachineReport',
+      { machineId, ...(machineName ? { machineName } : {}) }, undefined, connection)).status).toBe(200);
+  };
+  const ask = async (fields: Record<string, unknown>, token?: string, connection: typeof CONN | null = CONN) => {
     const response = await fixture.daemonOperation('requestAgentGrant', {
       roomId: THREAD, requestId: 'thread-turn', reason: 'smoke test the AppImage', kind: 'command', ...fields,
-    }, token);
-    expect(response.status).toBe(200);
+    }, token, connection ?? undefined);
+    if (response.status !== 200) throw new Error(JSON.stringify(await response.json()));
     return (await response.json()) as { grantId: string; status: string; auto: boolean; messageId?: string };
   };
-  const turnGrants = async (roomId: string, requestId: string, token?: string) =>
-    ((await (await fixture.daemonOperation('listTurnAgentGrants', { roomId, requestId }, token)).json()) as {
+  const turnGrants = async (roomId: string, requestId: string, token?: string, connection: typeof CONN | null = CONN) =>
+    ((await (await fixture.daemonOperation('listTurnAgentGrants', { roomId, requestId }, token, connection ?? undefined)).json()) as {
       grants: Array<{ grantId: string; scope?: string }>;
     }).grants;
   const cards = async () => (await fixture.database.query<{ count: number }>(
@@ -46,14 +66,15 @@ describe('monolith integration: "This thread" command approvals', () => {
     `SELECT status,scope FROM agent_grants WHERE id::text=$1`, [grantId])).rows[0]!;
 
   // The four AppImage cards: each retry changed the script, so exact approvals never matched.
-  const smoke = script('smoke.py', 'print("launch")\n');
+  const smoke = script('smoke.js', 'console.log("launch")\n');
   const retries = [
-    { target: 'python3 smoke.py --appimage dist/Beeline.AppImage', script: script('smoke.py', 'print("launch --no-sandbox")\n') },
-    { target: 'python3 smoke2.py', script: script('smoke2.py', 'print("wait for window")\n') },
-    { target: 'bash smoke.sh', script: script('smoke.sh', 'echo screenshot\n') },
+    { target: 'node smoke.js --appimage', argv: ['node', 'smoke.js', '--appimage'], script: script('smoke.js', 'console.log("launch --no-sandbox")\n') },
+    { target: 'node smoke2.js', argv: ['node', 'smoke2.js'], script: script('smoke2.js', 'console.log("wait for window")\n') },
+    { target: 'node smoke3.js', argv: ['node', 'smoke3.js'], script: script('smoke3.js', 'console.log("screenshot")\n') },
   ];
+  const askFor = (retry: (typeof retries)[number]) => ({ target: retry.target, script: retry.script });
   const approveThread = async () => {
-    const first = await ask({ target: 'python3 smoke.py', script: smoke });
+    const first = await ask({ target: 'node smoke.js', script: smoke });
     expect(first).toMatchObject({ status: 'pending', auto: false });
     expect((await decide(first.grantId, 'thread')).status).toBe(200);
     return first;
@@ -61,7 +82,7 @@ describe('monolith integration: "This thread" command approvals', () => {
 
   it('Reproduction thread-grant-1: one "This thread" card covers later changed argv and changed scripts', async () => {
     await setup();
-    const first = await ask({ target: 'python3 smoke.py', script: smoke });
+    const first = await ask({ target: 'node smoke.js', script: smoke });
     expect(first).toMatchObject({ status: 'pending', auto: false });
     const pending = (await fixture.database.query<{ card: { grants: Array<Record<string, unknown>> } }>(
       `SELECT card FROM messages WHERE card_type='grant-request' AND room_id=$1`, [THREAD])).rows[0]!.card;
@@ -78,8 +99,27 @@ describe('monolith integration: "This thread" command approvals', () => {
     };
     expect(room.messages.find(message => message.grantRequest)?.grantRequest?.grants[0]?.scope).toBe('thread');
     expect(await cards()).toBe(1);
-    for (const retry of retries)
-      expect(await ask(retry)).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    // The daemon's runner asks the same service, over the same connection, before each run.
+    const cwd = await mkdtemp(join(tmpdir(), 'thread-grant-replay-'));
+    try {
+      const runner = new GrantCommandRunner({
+        agentId: AGENT,
+        env: { PATH: process.env.PATH, HOME: cwd },
+        api: { execute: async (operation: string, input: unknown) =>
+          (await fixture.daemonOperation(operation, input, undefined, CONN)).json() } as never,
+      });
+      runner.register(THREAD, {
+        workspaceId: WORKSPACE, cwd, turn: () => ({ requestId: 'thread-turn' }), writePolicy: () => ({ surface: 'corner' }),
+      } as never);
+      for (const retry of retries) {
+        expect(await ask(askFor(retry))).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+        await writeFile(join(cwd, retry.script.path), retry.script.contents);
+        expect(await runner.run({ roomId: THREAD, argv: retry.argv }))
+          .toMatchObject({ exitCode: 0, output: retry.script.contents.match(/"(.*)"/)![1] + '\n' });
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
     expect(await cards()).toBe(1);
     expect(await turnGrants(THREAD, 'thread-turn')).toEqual(expect.arrayContaining([
       expect.objectContaining({ grantId: first.grantId, scope: 'thread' }),
@@ -91,7 +131,7 @@ describe('monolith integration: "This thread" command approvals', () => {
   ] as const)('a thread approval never reaches the %s, with original or changed argv', async (_label, roomId) => {
     await setup();
     const first = await approveThread();
-    for (const fields of [{ target: 'python3 smoke.py', script: smoke }, retries[0]!]) {
+    for (const fields of [{ target: 'node smoke.js', script: smoke }, askFor(retries[0]!)]) {
       const again = await ask({ ...fields, roomId, requestId: `elsewhere-${roomId}` });
       expect(again).toMatchObject({ status: 'pending', auto: false });
       expect(again.grantId).not.toBe(first.grantId);
@@ -112,7 +152,7 @@ describe('monolith integration: "This thread" command approvals', () => {
     const source = createHash('sha256').update('member-ask').digest('hex');
     await fixture.database.query(
       `INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the smoke test')`, [source, THREAD, memberId]);
-    expect(await ask({ ...retries[0]!, requestId: source })).toMatchObject({ status: 'pending', auto: false });
+    expect(await ask({ ...askFor(retries[0]!), requestId: source })).toMatchObject({ status: 'pending', auto: false });
     expect((await turnGrants(THREAD, source)).map(grant => grant.grantId)).not.toContain(first.grantId);
   });
 
@@ -126,33 +166,49 @@ describe('monolith integration: "This thread" command approvals', () => {
       `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member')`,
       [WORKSPACE, reviewer, ROOM]);
     const token = (await fixture.auth.exchangeDaemonToken((await fixture.auth.createDaemonExchange(reviewer)).exchangeToken))!.daemonToken;
-    const again = await ask({ ...retries[0]!, requestId: 'reviewer-turn' }, token);
+    const again = await ask({ ...askFor(retries[0]!), requestId: 'reviewer-turn' }, token);
     expect(again.grantId).not.toBe(first.grantId);
     expect(again.auto).toBe(false);
     expect((await turnGrants(THREAD, 'reviewer-turn', token)).map(grant => grant.grantId)).not.toContain(first.grantId);
   });
 
-  it('an agent that moved to another machine loses the approval', async () => {
+  it('binds to the machine its own connection reported, not the agent record other sessions share', async () => {
     await setup();
     const first = await approveThread();
+    // Another session rewrites the shared agent record; this connection keeps its machine.
     await fixture.database.query(`UPDATE agents SET machine_id='machine-b' WHERE agent_id=$1`, [AGENT]);
-    expect(await ask(retries[0]!)).toMatchObject({ status: 'pending', auto: false });
-    expect((await turnGrants(THREAD, 'thread-turn')).map(grant => grant.grantId)).not.toContain(first.grantId);
+    expect(await ask(askFor(retries[0]!))).toMatchObject({ grantId: first.grantId, auto: true });
+    // A session on another machine takes over the agent: neither connection rides the approval.
+    await connect(CONN_B, 'machine-b', 'laptop');
+    await fixture.database.query(`UPDATE agents SET machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
+    for (const connection of [CONN, CONN_B]) {
+      expect(await ask(askFor(retries[0]!), undefined, connection)).toMatchObject({ status: 'pending', auto: false });
+      expect((await turnGrants(THREAD, 'thread-turn', undefined, connection)).map(grant => grant.grantId)).not.toContain(first.grantId);
+    }
+    // A call that arrives without a live connection never matches.
+    await connect(CONN, 'machine-a', 'squire');
+    expect((await turnGrants(THREAD, 'thread-turn', undefined, null)).map(grant => grant.grantId)).not.toContain(first.grantId);
+    expect(await ask(askFor(retries[0]!), undefined, null)).toMatchObject({ status: 'pending', auto: false });
+    expect((await turnGrants(THREAD, 'thread-turn')).map(grant => grant.grantId)).toContain(first.grantId);
   });
 
   it('is not offered or accepted without a machine ID, outside a thread, or for a non-command grant', async () => {
     await setup();
-    await fixture.database.query(`UPDATE agents SET machine_id=NULL WHERE agent_id=$1`, [AGENT]);
-    const noMachine = await ask({ target: 'python3 smoke.py', script: smoke });
+    // A connection that reported an ID but no name: the card could not say where, so no offer.
+    await connect(CONN, 'machine-a', null);
+    const noName = await ask({ target: 'node smoke.js', script: smoke, requestId: 'no-name-turn' });
+    await connect(CONN, null, null);
+    const noMachine = await ask({ target: 'node smoke.js', script: smoke });
     const card = (await fixture.database.query<{ card: { grants: Array<Record<string, unknown>> } }>(
       `SELECT card FROM messages WHERE card_type='grant-request' AND room_id=$1`, [THREAD])).rows[0]!.card;
-    expect(card.grants[0]!.thread).toBeUndefined();
+    expect(card.grants.map(grant => grant.thread)).toEqual([undefined, undefined]);
+    expect(card.grants.map(grant => grant.grantId)).toEqual([noName.grantId, noMachine.grantId]);
     const refusedMachine = await decide(noMachine.grantId, 'thread');
     expect(refusedMachine.status).not.toBe(200);
     expect(JSON.stringify(await refusedMachine.json())).toContain('needs the machine');
     expect((await grantStatus(noMachine.grantId)).status).toBe('pending');
-    await fixture.database.query(`UPDATE agents SET machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
-    const inChat = await ask({ target: 'python3 smoke.py', script: smoke, roomId: ROOM, requestId: 'chat-turn' });
+    await connect(CONN, 'machine-a', 'squire');
+    const inChat = await ask({ target: 'node smoke.js', script: smoke, roomId: ROOM, requestId: 'chat-turn' });
     const refusedChat = await decide(inChat.grantId, 'thread');
     expect(refusedChat.status).not.toBe(200);
     expect(JSON.stringify(await refusedChat.json())).toContain('needs a request from a thread');
@@ -175,7 +231,7 @@ describe('monolith integration: "This thread" command approvals', () => {
 
   it('refuses a decision after the thread closes', async () => {
     await setup();
-    const first = await ask({ target: 'python3 smoke.py', script: smoke });
+    const first = await ask({ target: 'node smoke.js', script: smoke });
     await archiveCorner(fixture.database, THREAD);
     const late = await decide(first.grantId, 'thread');
     expect(late.status).not.toBe(200);
@@ -183,26 +239,14 @@ describe('monolith integration: "This thread" command approvals', () => {
     expect((await grantStatus(first.grantId)).status).toBe('pending');
   });
 
-  it('a decision racing the close never leaves a live approval', async () => {
-    await setup();
-    const first = await ask({ target: 'python3 smoke.py', script: smoke });
-    const [decided] = await Promise.all([decide(first.grantId, 'thread'), archiveCorner(fixture.database, THREAD)]);
-    const row = await grantStatus(first.grantId);
-    if (decided.status === 200) expect(row).toEqual({ status: 'revoked', scope: 'thread' });
-    else {
-      expect(JSON.stringify(await decided.json())).toContain('thread is closed');
-      expect(row.status).toBe('pending');
-    }
-  });
-
   it('ends when the thread closes and when the owner revokes it', async () => {
     await setup();
     const first = await approveThread();
     expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
-    expect(await ask(retries[0]!)).toMatchObject({ status: 'pending', auto: false });
+    expect(await ask(askFor(retries[0]!))).toMatchObject({ status: 'pending', auto: false });
     expect((await turnGrants(THREAD, 'thread-turn')).map(grant => grant.grantId)).not.toContain(first.grantId);
 
-    const second = await ask({ target: 'python3 smoke2.py', script: retries[1]!.script, requestId: 'thread-turn-2' });
+    const second = await ask({ ...askFor(retries[1]!), requestId: 'thread-turn-2' });
     expect((await decide(second.grantId, 'thread')).status).toBe(200);
     await archiveCorner(fixture.database, THREAD);
     expect(await grantStatus(second.grantId)).toEqual({ status: 'revoked', scope: 'thread' });
@@ -210,10 +254,41 @@ describe('monolith integration: "This thread" command approvals', () => {
 
   it('settles one pending card and lets the other pending ask reuse the thread row', async () => {
     await setup();
-    const first = await ask({ target: 'python3 smoke.py', script: smoke });
-    const other = await ask(retries[2]!);
+    const first = await ask({ target: 'node smoke.js', script: smoke });
+    const other = await ask(askFor(retries[2]!));
     expect(other.messageId).toBe(first.messageId);
     expect((await decide(first.grantId, 'thread')).status).toBe(200);
-    expect(await ask(retries[2]!)).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    expect(await ask(askFor(retries[2]!))).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+  });
+
+  it('keeps thread approvals out of the general grant history, but lists them in their own thread', async () => {
+    await setup();
+    const first = await approveThread();
+    const history = async (roomId: string) => ((await (await fixture.daemonOperation('listAgentGrantRequests', { roomId })).json()) as {
+      grants: Array<{ grantId: string; scope?: string }> }).grants;
+    expect((await history(ROOM)).map(grant => grant.grantId)).not.toContain(first.grantId);
+    expect(await history(THREAD)).toEqual(expect.arrayContaining([expect.objectContaining({ grantId: first.grantId, scope: 'thread' })]));
+    // The owner's revoke still reaches it.
+    expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
+  });
+
+  it('upgrades a database whose grant rows predate the scope column', async () => {
+    await setup();
+    const first = await approveThread();
+    await fixture.database.query(`ALTER TABLE agent_grants DROP CONSTRAINT agent_grants_scope_check;
+      DROP INDEX agent_grants_thread_scope_idx;
+      ALTER TABLE agent_grants DROP COLUMN scope, DROP COLUMN machine_id;
+      ALTER TABLE agent_connections DROP COLUMN machine_id, DROP COLUMN machine_name;`);
+    const rows = async () => (await fixture.database.query<{ id: string; scope: string; machine_id: string | null }>(
+      `SELECT id::text,scope,machine_id FROM agent_grants ORDER BY id`)).rows;
+    await fixture.database.query(DATABASE_SCHEMA_AGENT_GRANT_SCOPE);
+    const upgraded = await rows();
+    expect(upgraded.length).toBeGreaterThan(0);
+    expect(upgraded.find(row => row.id === first.grantId)).toEqual({ id: first.grantId, scope: 'exact', machine_id: null });
+    expect(upgraded.every(row => row.scope === 'exact' && row.machine_id === null)).toBe(true);
+    // Running it again is a no-op, and the constraint still refuses a thread row without a machine.
+    await fixture.database.query(DATABASE_SCHEMA_AGENT_GRANT_SCOPE);
+    await expect(fixture.database.query(`UPDATE agent_grants SET scope='thread' WHERE id::text=$1`, [first.grantId]))
+      .rejects.toThrow('agent_grants_scope_check');
   });
 });

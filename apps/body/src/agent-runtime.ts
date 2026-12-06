@@ -220,6 +220,7 @@ export async function runAgentRuntime(
   // Join this agent to its plan account now, so it shows its siblings' reads while idle.
   void refreshUsage.attach();
   let connectorLoop: ConnectorAssignmentLoop | undefined;
+  let releaseMachineReport: (() => void) | undefined;
   let agentSignIn: AgentSignIn | undefined;
   let registryMcpBroker: RegistryMcpHostBroker | undefined;
   let browserShareHost: BrowserShareHost | undefined;
@@ -312,11 +313,16 @@ export async function runAgentRuntime(
           log: (message) => console.log(`[body] connector: ${message}`),
         });
         daemonApi.setConnectorAssignmentListener(() => connectorLoop?.wake());
-        void readMachineId(process.env)
+        // Each new socket reports again: the server binds the machine to that
+        // connection, and thread approvals trust only that binding.
+        const machine = readMachineId(process.env);
+        const reportMachine = () => machine
           .then(({ machineId, machineName }) =>
             daemonApi.execute('postAgentMachineReport', { machineId, machineName }))
-          .catch((error) => console.warn('[body] machine report failed:', error))
-          .finally(() => connectorLoop?.start());
+          .catch((error) => console.warn('[body] machine report failed:', error));
+        releaseMachineReport?.();
+        releaseMachineReport = daemonApi.onLiveOpen(() => void reportMachine());
+        void reportMachine().finally(() => connectorLoop?.start());
         // `@agent /login`: the owner's Room card relays each step over the
         // live socket; the login lands where this harness reads it.
         const signInHarness = agentSignInHarness(agent.kind);
@@ -359,6 +365,7 @@ export async function runAgentRuntime(
     signal.removeEventListener('abort', abortFromHost);
     leaveHost?.();
     connectorLoop?.stop();
+    releaseMachineReport?.();
     agentSignIn?.stop();
     await registryMcpBroker?.stop();
     await browserShareHost?.stop();

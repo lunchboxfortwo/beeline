@@ -205,6 +205,13 @@ describe('"This thread" command card', () => {
         expect(onDecision).toHaveBeenCalledWith('grant-1', 'always');
     });
 
+    it('withholds This thread when the card has no machine name to show', () => {
+        const unnamed = { ...threadMessage, grantRequest: { ...threadMessage.grantRequest, grants: [{ ...threadGrant, machine: undefined }] } };
+        const tree = render({ message: unnamed });
+        expect(tree.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-thread')).toHaveLength(0);
+        expect(button(tree, 'grant-grant-1-always')).toBeDefined();
+    });
+
     it('settles as Allowed for this thread', () => {
         const settled = { ...threadMessage, grantRequest: { ...threadMessage.grantRequest, grants: [{ ...threadGrant,
             status: 'approved', scope: 'thread', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };

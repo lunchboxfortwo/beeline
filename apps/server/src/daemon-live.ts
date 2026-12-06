@@ -357,7 +357,7 @@ export class DaemonAgentSession {
           const operation = item.operation as keyof DaemonOperationMap;
           if (!DAEMON_OPERATION_NAMES.has(operation)) return { error: 'invalid_daemon_operation', status: 400 };
           const input = item.input;
-          const result = operation === 'startAgentTurn'
+          const result = ['startAgentTurn', 'postAgentMachineReport', 'requestAgentGrant', 'listTurnAgentGrants'].includes(operation)
             ? await this.deps.daemon.execute(operation, input as never, this.agentId,
               this.epoch === undefined ? undefined : {connectionId:this.connectionId,epoch:this.epoch})
             : await this.deps.daemon.execute(operation, input as never, this.agentId);

@@ -111,5 +111,12 @@ import { daemonWriteResult } from './corner-messages.js';
        WHERE agent_id=$1`,
       [agentId, input.machineId, input.machineName],
     );
-    return ctx.writeResult();
+    // The same report, bound to the live connection it came over: thread
+    // approvals trust only this, not the shared agent row above.
+    if (ctx.helperConnection) await ctx.database.query(
+      `UPDATE agent_connections SET machine_id=$4,machine_name=$5
+       WHERE agent_id=$1 AND connection_id=$2 AND epoch=$3 AND released_at IS NULL`,
+      [agentId, ctx.helperConnection.connectionId, ctx.helperConnection.epoch, input.machineId, input.machineName],
+    );
+    return daemonWriteResult(ctx);
   }
