@@ -714,20 +714,12 @@ export function branchForEvent(event: string, body: GitHubRecord): string | unde
 }
 
 
-/**
- * GitHub can leave a check run's status at in_progress after it has a
- * conclusion and a finish time. Such a run is finished.
- */
-function checkRunFinished(action: unknown, run: GitHubRecord | undefined): boolean {
-  if (action === 'completed' || run?.status === 'completed') return true;
-  return Boolean(text(run?.conclusion) && text(run?.completed_at));
-}
-
 export function checksResult(event: string, body: GitHubRecord): 'passed' | 'failed' | undefined {
   let value: string | undefined;
   if (event === 'check_run') {
     const run = record(body.check_run);
-    if (!checkRunFinished(body.action, run)) return undefined;
+    // GitHub can leave status in_progress after a run has a conclusion and finish time.
+    if (body.action !== 'completed' && run?.status !== 'completed' && !run?.completed_at) return undefined;
     value = text(run?.conclusion);
   } else if (event === 'check_suite') {
     const suite = record(body.check_suite);
@@ -751,22 +743,15 @@ export function checkFact(event: string, body: GitHubRecord) {
   }
   if (event === 'check_run') {
     const run = record(body.check_run);
-    const completed = checkRunFinished(body.action, run);
+    const completed = body.action === 'completed' || run?.status === 'completed';
     const conclusion = text(run?.conclusion);
+    const headSha = text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha);
     return {
       name: text(run?.name) ?? `Check run ${integer(run?.id) ?? ''}`.trim(),
-      status: completed
-        ? checksResult(event, body) === 'passed'
-          ? 'passed'
-          : 'failed'
-        : 'pending',
+      status: checksResult(event, body) ?? (completed ? 'failed' : 'pending'),
       ...(conclusion ? { conclusion } : {}),
       ...(text(run?.html_url) ? { url: text(run?.html_url)! } : {}),
-      ...((text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha))
-        ? {
-            headSha: (text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha))!,
-          }
-        : {}),
+      ...(headSha ? { headSha } : {}),
     } as const;
   }
   if (event === 'check_suite') {
