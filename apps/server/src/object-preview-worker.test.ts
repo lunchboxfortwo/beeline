@@ -944,6 +944,37 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
         await gatedScheduler.close();
       }
     }
+
+    // A duplicate request during a successful job must not remain in the deferred set after completion.
+    const dupStart = signal(), dupGate = signal();
+    let dupCalls = 0;
+    const dupWorker = {
+      generateOutcome: vi.fn(async () => (++dupCalls === 1 ? (dupStart.fire(), await dupGate.wait, freshOk) : invalid)),
+      close: vi.fn(async () => undefined),
+    } as unknown as ObjectPreviewWorker;
+    const dupScheduler = new ObjectPreviewScheduler(
+      database, storage.asStorage(), objects, live, dupWorker, { recoverOnStart: false },
+    );
+    objects.setPreviewScheduler(dupScheduler);
+    const querySpy = vi.spyOn(database, 'query');
+    try {
+      const dupBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>dup-cleanup</text></svg>');
+      await objects.uploadSharedFile(VIEWER, dupBytes, 'image/svg+xml', 'dup.svg');
+      await dupStart.wait;
+      await objects.uploadSharedFile(VIEWER, dupBytes, 'image/svg+xml', 'dup.svg');
+      dupGate.fire();
+      await dupScheduler.drain();
+
+      querySpy.mockClear();
+      await objects.uploadSharedFile(VIEWER, dupBytes, 'IMAGE/SVG+XML', 'dup.svg');
+      await dupScheduler.drain();
+      const refillQueries = querySpy.mock.calls.filter(([sql]) => String(sql).includes('SELECT id::text AS id'));
+      expect(refillQueries).toHaveLength(0);
+    } finally {
+      dupGate.fire();
+      querySpy.mockRestore();
+      await dupScheduler.close();
+    }
   }, 15_000);
 
   it('generates SVG previews when stored MIME has whitespace before its parameter separator', async () => {

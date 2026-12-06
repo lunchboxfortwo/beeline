@@ -513,7 +513,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       const task = this.#run(job).finally(() => {
         this.#activeIds.delete(job.objectId);
         this.#activeTasks.delete(task);
-        this.#hasDeferred ||= this.#deferredIds.delete(job.objectId);
+        this.#hasDeferred = this.#deferredIds.delete(job.objectId) || this.#hasDeferred;
         this.#pump();
       });
       this.#activeTasks.add(task);
