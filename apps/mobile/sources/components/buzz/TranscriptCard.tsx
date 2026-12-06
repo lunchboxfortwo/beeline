@@ -35,6 +35,8 @@ export type TranscriptCardAction = {
   accessibilityRole?: 'button' | 'link';
   /** Where the action goes, drawn after its label. */
   destination?: ButtonDestination;
+  /** A link that belongs to the folded details: shown only while they are open. */
+  inDetails?: boolean;
 };
 
 /** An optional one-line text field above the choices (a workflow gate's note). */
@@ -168,10 +170,11 @@ export function TranscriptCard({
   const headerPress = foldInHeader ? () => setDetailsOpen((open) => !open) : onHeaderPress;
   const headerOpen = foldInHeader ? detailsOpen : headerExpanded;
   const showDetails = !foldDetails || detailsOpen;
-  const links = actions.filter((action) => action.accessibilityRole === 'link');
+  const links = actions.filter((action) => action.accessibilityRole === 'link' && !action.inDetails);
+  const detailLinks = showDetails ? actions.filter((action) => action.inDetails) : [];
   // Approve leads, as in the mock's ApproveDeny; the rest keep their order.
   const decisions = actions
-    .filter((action) => action.accessibilityRole !== 'link')
+    .filter((action) => action.accessibilityRole !== 'link' && !action.inDetails)
     .sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)));
   const headingLine = typeStyle('heading', useTextSize()).lineHeight;
   const headSlot = identity ? Math.max(28, headingLine) : headingLine;
@@ -252,8 +255,16 @@ export function TranscriptCard({
       {lead}
       {foldDetails ? media : null}
       {foldDetails && tier === 'ask' && hasDetails ? (
+        // ListItem renders a list item and drops accessibilityRole on web; the role,
+        // tab stop and Enter/Space make the fold a button keyboard users can reach and press.
         <ListItem padding="0" gap="2" minHeight={HEIGHT.control} backgroundColor="transparent"
           onPress={() => setDetailsOpen((open) => !open)} accessibilityRole="button"
+          role="button" tabIndex={0}
+          onKeyDown={(event: { key: string; preventDefault: () => void }) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            setDetailsOpen((open) => !open);
+          }}
           aria-label="Details" aria-expanded={detailsOpen}
           testID={testID ? `${testID}-details-toggle` : undefined}>
           <Glyph icon={detailsOpen ? ChevronDown : ChevronRight} size={16} />
@@ -294,6 +305,11 @@ export function TranscriptCard({
           {codePath ? <T v="code" color="secondary">{codePath}</T> : null}
           <T v="code" userSelect="text">{code}</T>
         </YStack>
+      ) : null}
+      {detailLinks.length ? (
+        <XStack gap="2" flexWrap="wrap" alignItems="center">
+          {detailLinks.map((action) => <ActionButton key={action.testID ?? action.label} action={action} />)}
+        </XStack>
       ) : null}
       {rows.length ? (
         <YStack>

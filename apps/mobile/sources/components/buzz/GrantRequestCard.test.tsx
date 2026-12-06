@@ -45,20 +45,26 @@ const button = (tree: any, testID: string) => tree.root.find((node: any) => node
 
 describe('grant request card', () => {
     it('sits on the prose column with the agent face in the speaker gutter', () => {
-        const settled = { ...message as any, grantRequest: { ...(message as any).grantRequest,
+        const settled = { ...message as any, grantRequest: { ...(message as any).grantRequest, sourceRoomId: 'room-2', sourceMessageId: 'f'.repeat(64),
             grants: [{ ...grant, status: 'approved', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
         const sender = { name: 'Alan', stamp: '09:04', mark: { kind: 'agent' as const, seed: AGENT.pubkey } };
         const inRow = (card: any, continued: boolean) => {
             let tree: any;
             act(() => {
                 tree = create(<AgentCardLine gutter sender={sender} continued={continued}>
-                    <GrantRequestCard message={card} viewerIsAgent={false} viewerPubkey={OWNER} actionId={null} onDecision={() => undefined} />
+                    <GrantRequestCard message={card} viewerIsAgent={false} viewerPubkey={OWNER} actionId={null} onDecision={() => undefined} onOpenSource={() => undefined} />
                 </AgentCardLine>);
             });
             return tree;
         };
         for (const [card, fill] of [[settled, 'transparent'], [message, 'raised']] as const) {
             const tree = inRow(card, false);
+            // A settled grant is one line until it is opened.
+            const toggle = tree.root.findAll((node: any) => node.props?.testID === 'grant-grant-1-details-toggle' && node.type === 'ListItem');
+            if (card === settled) {
+                expect(tree.root.findAll((node: any) => node.type === 'Card')).toHaveLength(0);
+                act(() => { toggle[0].props.onPress(); });
+            }
             const frame = tree.root.find((node: any) => node.type === 'Card');
             expect(frame.props.backgroundColor).toBe(fill);
             // The face is in the gutter once, never inside the frame, and there is no name line.
@@ -89,7 +95,7 @@ describe('grant request card', () => {
         expect(JSON.stringify(tree.toJSON())).toContain('/private/deploy.mjs');
         expect(JSON.stringify(tree.toJSON())).toContain('Deploy Milo on squire to publish the updated site');
     });
-    it('keeps what the grant can do in view and wraps pending and settled titles without truncation', () => {
+    it('keeps what the grant can do in view, wraps the pending title and holds a settled grant to one line', () => {
         const updated = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
             grants: [{ ...grant, action: 'Update the skill', purpose: 'apply the update', capabilities: 'Rewrites the installed skill files' }] } };
         const tree = render({ message: updated as any });
@@ -103,12 +109,12 @@ describe('grant request card', () => {
         const texts = tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
         expect(texts.filter((text: unknown) => text === 'Rewrites the installed skill files')).toHaveLength(2);
 
-        const settled = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+        const settled = { ...(message as any), grantRequest: { ...(message as any).grantRequest, sourceRoomId: 'room-2', sourceMessageId: 'f'.repeat(64),
             grants: [{ ...grant, action: 'SSH to chad as firstmate to inspect worker logs', status: 'approved',
                 decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
-        const settledTree = render({ message: settled as any });
-        const settledTitle = settledTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-title');
-        expect(settledTitle.props.numberOfLines).toBeUndefined();
+        const settledTree = render({ message: settled as any, onOpenSource: () => undefined });
+        const settledLine = settledTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
+        expect(settledLine.props.numberOfLines).toBe(1);
     });
 
     it('names the asking agent in its own hue on a pending card', () => {
@@ -148,30 +154,114 @@ describe('grant request card', () => {
         expect(tree.root.findAll((node: any) => node.type === 'Button').every((node: any) => node.props.disabled)).toBe(true);
     });
 
-    it('settles into one quiet line naming who decided', () => {
-        const settled = { ...message as any, grantRequest: { ...(message as any).grantRequest,
-            grants: [{ ...grant, status: 'approved', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
-        const tree = render({ message: settled });
-        expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
-        // A settled record has no fill; only an open ask is raised.
-        expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('transparent');
-        const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
-        expect(String(outcome.props.children)).toMatch(/^Always · Allowed by you · /);
-        expect(JSON.stringify(tree.toJSON())).not.toContain('printf check');
-        const header = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
-        act(() => { header.props.onPress(); });
-        expect(header.props['aria-expanded']).toBe(true);
-        expect(JSON.stringify(tree.toJSON())).toContain('Script · 1 lines');
-        expect(tree.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(1);
-        expect(tree.root.findAllByType('Svg')).toHaveLength(0);
+    const settledAs = (status: string, decider = OWNER, extra: Record<string, unknown> = {}) => ({ ...message as any,
+        grantRequest: { ...(message as any).grantRequest, sourceRoomId: 'room-2', sourceMessageId: 'f'.repeat(64),
+            grants: [{ ...grant, action: 'Run the Linux AppImage smoke test', machine: 'squire', status,
+                decidedBy: { pubkey: decider, kind: 'human', name: 'Hoots', handle: 'hoots' }, decidedAt: 1793700000, ...extra }] } });
+    const visibleText = (tree: any) => tree.root.findAll((node: any) => node.type === 'Text')
+        .map((node: any) => String(node.props.children));
 
-        const denied = { ...message as any, grantRequest: { ...(message as any).grantRequest,
-            grants: [{ ...grant, status: 'denied', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
-        const deniedTree = render({ message: denied });
-        const deniedOutcome = deniedTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
-        expect(String(deniedOutcome.props.children)).toMatch(/^Denied by you · /);
-        expect(deniedTree.root.findAll((node: any) => node.type === 'Icon.X')).toHaveLength(1);
-        expect(deniedTree.root.findAllByType('Svg')).toHaveLength(0);
+    it('settles into one line with the scope and the action, and opens its details on tap', () => {
+        const onOpenSource = vi.fn();
+        const tree = render({ message: settledAs('approved') as any, onOpenSource });
+        expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
+        expect(tree.root.findAll((node: any) => node.type === 'Card')).toHaveLength(0);
+        // One line: no machine, audience, time or "View request" until it is opened.
+        expect(visibleText(tree)).toEqual(['Allowed always · Run the Linux AppImage smoke test']);
+        expect(tree.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(1);
+        expect(tree.root.findAll((node: any) => node.type === 'Icon.ChevronRight')).toHaveLength(1);
+        const line = tree.root.find((node: any) => node.type === 'ListItem' && node.props.testID === 'grant-grant-1-details-toggle');
+        // A keyboard reaches the line as a button, and Enter or Space opens it.
+        expect(line.props.role).toBe('button');
+        expect(line.props.tabIndex).toBe(0);
+        const key = (k: string) => act(() => { line.props.onKeyDown({ key: k, preventDefault: () => undefined }); });
+        key('Enter');
+        expect(line.props['aria-expanded']).toBe(true);
+        key(' ');
+        expect(line.props['aria-expanded']).toBe(false);
+        act(() => { line.props.onPress(); });
+        expect(line.props['aria-expanded']).toBe(true);
+        // A settled record has no fill; machine, time, script and the source link are in the details.
+        expect(tree.root.find((node: any) => node.type === 'Card').props.backgroundColor).toBe('transparent');
+        const opened = visibleText(tree);
+        expect(opened).toContain('squire');
+        expect(opened).toContain(ledgerStamp(1793700000));
+        expect(JSON.stringify(tree.toJSON())).toContain('Script · 1 lines');
+        act(() => { button(tree, 'grant-grant-1-source').props.onPress(); });
+        expect(onOpenSource).toHaveBeenCalledWith('room-2', 'f'.repeat(64));
+        expect(tree.root.findAllByType('Svg')).toHaveLength(0);
+    });
+
+    it('names the decider only when it was someone else', () => {
+        const other = 'd'.repeat(64);
+        const outcome = (tree: any) => String(tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome').props.children);
+        expect(outcome(render({ message: settledAs('once', other) as any }))).toBe('Allowed once by @hoots · Run the Linux AppImage smoke test');
+        expect(outcome(render({ message: settledAs('once') as any }))).toBe('Allowed once · Run the Linux AppImage smoke test');
+    });
+
+    it('draws a denied grant in the warning tone, not as a success', () => {
+        for (const status of ['denied', 'revoked']) {
+            const tree = render({ message: settledAs(status) as any });
+            const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
+            expect(String(outcome.props.children)).toBe(`${status === 'denied' ? 'Denied' : 'Revoked'} · Run the Linux AppImage smoke test`);
+            expect(outcome.props.color).not.toBe(render({ message: settledAs('approved') as any }).root
+                .find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome').props.color);
+            expect(tree.root.findAll((node: any) => node.type === 'Icon.X')).toHaveLength(1);
+            expect(tree.root.findAll((node: any) => node.type === 'Icon.Check')).toHaveLength(0);
+        }
+    });
+
+    it('is plain text with no toggle or chevron when the request has no source', () => {
+        const tree = render({ message: { ...settledAs('approved'), grantRequest: { ...settledAs('approved').grantRequest,
+            sourceRoomId: undefined, sourceMessageId: undefined } } as any, onOpenSource: vi.fn() });
+        expect(visibleText(tree)).toEqual(['Allowed always · Run the Linux AppImage smoke test']);
+        expect(tree.root.findAll((node: any) => node.props?.testID === 'grant-grant-1-details-toggle')).toHaveLength(0);
+        expect(tree.root.findAll((node: any) => typeof node.props?.onPress === 'function')).toHaveLength(0);
+        expect(tree.root.findAll((node: any) => node.type === 'Icon.ChevronRight')).toHaveLength(0);
+        // Nothing opens the details here, so the line wraps instead of cutting the action.
+        expect(tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome').props.numberOfLines).toBeUndefined();
+    });
+
+    it('renders each grant of a mixed request in its own state', () => {
+        const mixed = { ...message as any, grantRequest: { ...(message as any).grantRequest, grants: [
+            { ...grant, grantId: 'grant-1', action: 'Build it', status: 'approved', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' } },
+            { ...grant, grantId: 'grant-2', action: 'Ship it' },
+        ] } };
+        const tree = render({ message: mixed });
+        expect(String(tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome').props.children))
+            .toBe('Allowed always · Build it');
+        expect(tree.root.find((node: any) => node.type === 'Card').props.testID).toBe('grant-grant-2');
+        expect(tree.root.findAll((node: any) => node.type === 'Button').map((node: any) => node.props.testID))
+            .toEqual(['grant-grant-2-always', 'grant-grant-2-once', 'grant-grant-2-deny']);
+    });
+
+    it('keeps only what the decider needs on a pending card', () => {
+        const pending = { ...settledAs('pending'), grantRequest: { ...settledAs('pending').grantRequest,
+            grants: [{ ...settledAs('pending').grantRequest.grants[0], decidedBy: undefined, decidedAt: undefined }] } };
+        const onOpenSource = vi.fn();
+        const tree = render({ message: pending as any, onOpenSource });
+        const texts = visibleText(tree);
+        expect(texts).not.toContain('for you');
+        expect(texts.some((text: string) => text.includes('squire'))).toBe(false);
+        expect(tree.root.findAll((node: any) => node.props?.testID === 'grant-grant-1-source')).toHaveLength(0);
+        expect(tree.root.findAll((node: any) => node.type === 'Button').map((node: any) => node.props['aria-label'])).toEqual(['Always', 'Once', 'Deny']);
+        // The machine and the original request stay in Details, which a keyboard reaches and opens.
+        const fold = tree.root.find((node: any) => node.type === 'ListItem' && node.props.testID === 'grant-grant-1-details-toggle');
+        expect(fold.props.role).toBe('button');
+        expect(fold.props.tabIndex).toBe(0);
+        const key = (k: string) => act(() => { fold.props.onKeyDown({ key: k, preventDefault: () => undefined }); });
+        key('Enter');
+        expect(fold.props['aria-expanded']).toBe(true);
+        key(' ');
+        expect(fold.props['aria-expanded']).toBe(false);
+        key(' ');
+        expect(visibleText(tree)).toContain('squire');
+        act(() => { button(tree, 'grant-grant-1-source').props.onPress(); });
+        expect(onOpenSource).toHaveBeenCalledWith('room-2', 'f'.repeat(64));
+        // Someone who cannot decide still sees whose ask it is and why there are no buttons.
+        const waiting = visibleText(render({ message: pending as any, viewerPubkey: 'c'.repeat(64) }));
+        expect(waiting).toContain('for @Dan');
+        expect(waiting).toContain('waiting for @Dan');
     });
 
     it('shows another Room member the request without decision controls', () => {
