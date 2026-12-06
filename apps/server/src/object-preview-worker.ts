@@ -6,6 +6,8 @@ import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { finishLiveClose } from './shutdown.js';
 import { flushPendingMessageBumps } from './message-attachment-media.js';
 import {
+  buildPreviewBoundaryCommand,
+  CLEAR_ENV_PREFIX,
   DOCUMENT_PREVIEW_MIME_TYPES,
   isPreviewableMimeType,
   PREVIEW_DEFAULT_TIMEOUT_MS,
@@ -14,25 +16,18 @@ import {
   PREVIEW_WORKER_MAX_QUEUE,
   PREVIEW_WORKER_MAX_QUEUED_BYTES,
   PREVIEW_WORKER_SCRIPT,
+  previewBoundaryCandidates,
+  type PreviewExecutionBoundary,
   RASTER_PREVIEW_MIME_TYPES,
 } from './object-preview-script.js';
 
-export { isPreviewableMimeType };
+export { buildPreviewBoundaryCommand, isPreviewableMimeType, type PreviewExecutionBoundary };
 
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const BOUNDARY_PROBE_TIMEOUT_MS = 2_000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
 const DEFAULT_RETRY_MAX_MS = 30_000;
 const PREVIEWABLE_MIME_LIST = [...RASTER_PREVIEW_MIME_TYPES, ...DOCUMENT_PREVIEW_MIME_TYPES];
-// Node's child_process injects NODE_V8_COVERAGE even when `env: {}` is passed;
-// clear the environment explicitly inside the boundary before launching Node.
-const CLEAR_ENV_PREFIX = ['/usr/bin/env', '-i'] as const;
-
-export interface PreviewExecutionBoundary {
-  readonly kind: 'unshare' | 'bwrap' | 'sandbox-exec';
-  readonly command: string;
-  readonly prefixArgs: readonly string[];
-}
 
 export interface ObjectPreviewInput {
   readonly bytes: Uint8Array;
@@ -53,29 +48,6 @@ export interface ObjectPreviewResult {
 let cachedBoundary: PreviewExecutionBoundary | null | undefined;
 let warnedMissingBoundary = false;
 
-function boundaryCandidates(): readonly PreviewExecutionBoundary[] {
-  if (process.platform === 'linux') {
-    return [
-      { kind: 'unshare', command: 'unshare', prefixArgs: ['--user', '--net', '--'] },
-      {
-        kind: 'bwrap',
-        command: 'bwrap',
-        prefixArgs: ['--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent', '--'],
-      },
-    ];
-  }
-  if (process.platform === 'darwin') {
-    return [
-      {
-        kind: 'sandbox-exec',
-        command: 'sandbox-exec',
-        prefixArgs: ['-p', '(version 1)(allow default)(deny network*)', '--'],
-      },
-    ];
-  }
-  return [];
-}
-
 /**
  * Probe and cache a verified OS network-denied execution boundary for preview
  * decoding. Returns `null` when none works so decoding fails closed instead of
@@ -85,7 +57,7 @@ export function detectNetworkDeniedBoundary(
   bypassCache = false,
 ): PreviewExecutionBoundary | null {
   if (!bypassCache && cachedBoundary !== undefined) return cachedBoundary;
-  for (const candidate of boundaryCandidates()) {
+  for (const candidate of previewBoundaryCandidates()) {
     const probe = spawnSync(
       candidate.command,
       [...candidate.prefixArgs, ...CLEAR_ENV_PREFIX, process.execPath, '--version'],
@@ -102,26 +74,6 @@ export function detectNetworkDeniedBoundary(
   }
   if (!bypassCache) cachedBoundary = null;
   return null;
-}
-
-/** Build the exact command and argv used to run a script inside the network-denied boundary. */
-export function buildPreviewBoundaryCommand(
-  boundary: PreviewExecutionBoundary,
-  script: string,
-  extraArgs: readonly string[] = [],
-): { command: string; args: string[] } {
-  return {
-    command: boundary.command,
-    args: [
-      ...boundary.prefixArgs,
-      ...CLEAR_ENV_PREFIX,
-      process.execPath,
-      '--input-type=module',
-      '--eval',
-      script,
-      ...extraArgs,
-    ],
-  };
 }
 
 type ObjectPreviewOutcome =
@@ -449,6 +401,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
   readonly #queue: ObjectPreviewJob[] = [];
   readonly #queuedIds = new Set<string>();
   readonly #activeIds = new Set<string>();
+  readonly #deferredIds = new Set<string>();
   readonly #activeTasks = new Set<Promise<void>>();
   #hasDeferred = false;
   #refillTask: Promise<void> | null = null;
@@ -495,7 +448,12 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
 
   schedule(job: ObjectPreviewJob): void {
     if (this.#closed || !isPreviewableMimeType(job.mimeType)) return;
-    if (this.#activeIds.has(job.objectId) || this.#queuedIds.has(job.objectId)) return;
+    if (this.#activeIds.has(job.objectId) || this.#queuedIds.has(job.objectId)) {
+      // Remember replacement schedules (e.g. MIME changes while in flight) and
+      // trigger a durable refill once this object leaves the active set.
+      this.#deferredIds.add(job.objectId);
+      return;
+    }
     if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
       // Keep the in-memory queue strictly bounded; durable `objects` rows with
       // `thumbhash IS NULL AND preview_failed_at IS NULL` are recovered as slots free up.
@@ -555,6 +513,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       const task = this.#run(job).finally(() => {
         this.#activeIds.delete(job.objectId);
         this.#activeTasks.delete(task);
+        this.#hasDeferred ||= this.#deferredIds.delete(job.objectId);
         this.#pump();
       });
       this.#activeTasks.add(task);
@@ -584,6 +543,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     );
     if (freeSlots <= 0) return;
     const excludedIds = [...this.#activeIds, ...this.#queuedIds];
+    this.#hasDeferred = false;
     try {
       const rows = (
         await this.database.query<{
@@ -608,7 +568,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
         )
       ).rows;
       if (this.#closed) return;
-      this.#hasDeferred = rows.length > freeSlots;
+      this.#hasDeferred ||= rows.length > freeSlots;
       for (const row of rows.slice(0, freeSlots)) {
         if (this.#activeIds.has(row.id) || this.#queuedIds.has(row.id)) continue;
         if (this.#activeIds.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueueSize) {
@@ -759,6 +719,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     this.#finishRetryWait();
     this.#queue.length = 0;
     this.#queuedIds.clear();
+    this.#deferredIds.clear();
     if (this.#ownsWorker) {
       await this.#worker.close();
     }

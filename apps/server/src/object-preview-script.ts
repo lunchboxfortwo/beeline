@@ -28,6 +28,59 @@ export function isPreviewableMimeType(mimeType: string): boolean {
   return RASTER_PREVIEW_MIME_TYPES.has(mime) || DOCUMENT_PREVIEW_MIME_TYPES.has(mime);
 }
 
+// Node's child_process injects NODE_V8_COVERAGE even when `env: {}` is passed;
+// clear the environment explicitly inside the boundary before launching Node.
+export const CLEAR_ENV_PREFIX = ['/usr/bin/env', '-i'] as const;
+
+export interface PreviewExecutionBoundary {
+  readonly kind: 'unshare' | 'bwrap' | 'sandbox-exec';
+  readonly command: string;
+  readonly prefixArgs: readonly string[];
+}
+
+export function previewBoundaryCandidates(): readonly PreviewExecutionBoundary[] {
+  if (process.platform === 'linux') {
+    return [
+      { kind: 'unshare', command: 'unshare', prefixArgs: ['--user', '--net', '--'] },
+      {
+        kind: 'bwrap',
+        command: 'bwrap',
+        prefixArgs: ['--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent', '--'],
+      },
+    ];
+  }
+  if (process.platform === 'darwin') {
+    return [
+      {
+        kind: 'sandbox-exec',
+        command: 'sandbox-exec',
+        prefixArgs: ['-p', '(version 1)(allow default)(deny network*)', '--'],
+      },
+    ];
+  }
+  return [];
+}
+
+/** Build the exact command and argv used to run a script inside the network-denied boundary. */
+export function buildPreviewBoundaryCommand(
+  boundary: PreviewExecutionBoundary,
+  script: string,
+  extraArgs: readonly string[] = [],
+): { command: string; args: string[] } {
+  return {
+    command: boundary.command,
+    args: [
+      ...boundary.prefixArgs,
+      ...CLEAR_ENV_PREFIX,
+      process.execPath,
+      '--input-type=module',
+      '--eval',
+      script,
+      ...extraArgs,
+    ],
+  };
+}
+
 /**
  * Self-contained ESM decoder executed inside a network-denied, empty-env child
  * process. Reads `[4-byte jsonLen][json header][raw bytes]` from stdin and

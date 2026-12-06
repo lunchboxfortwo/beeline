@@ -882,30 +882,33 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     }
   }, 15_000);
 
-  it('keeps preview metadata and failure markers clear when dedupe changes stored MIME while a preview job is in flight', async () => {
+  it('discards stale preview writes on dedupe MIME change and runs a replacement job when the new MIME is previewable', async () => {
     await scheduler.close();
     const previewWebp = await sharp({
       create: { width: 32, height: 32, channels: 3, background: { r: 20, g: 120, b: 220 } },
     }).webp().toBuffer();
-    const okOutcome = {
+    const ok = (width: number, height: number, thumbhash: string) => ({
       status: 'ok' as const,
-      result: { width: 640, height: 320, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=', preview: { bytes: previewWebp, mimeType: 'image/webp' as const } },
-    };
-    const invalidOutcome = { status: 'invalid-input' as const, error: 'corrupt svg' };
-    const cases = [
-      { nextMime: 'text/plain', outcome: okOutcome },
-      { nextMime: 'text/plain', outcome: invalidOutcome },
-      { nextMime: 'IMAGE/SVG+XML', outcome: okOutcome },
-      { nextMime: 'image/svg+xml; charset=utf-8', outcome: invalidOutcome },
-    ];
+      result: { width, height, thumbhash, preview: { bytes: previewWebp, mimeType: 'image/webp' as const } },
+    });
+    const staleOk = ok(111, 222, 'IQgGFYIHd3h4d3d4eHeHeHg=');
+    const freshOk = ok(640, 320, 'KQgGFYIHd3h4d3d4eHeHeHg=');
+    const invalid = { status: 'invalid-input' as const, error: 'corrupt svg' };
+    const empty = { width: null, height: null, thumbhash: null, preview_object_id: null, preview_failed_at: null };
+    const signal = () => { let fire!: () => void; return { wait: new Promise<void>((r) => { fire = r; }), fire }; };
+    const readRow = async (id: string) =>
+      (await database.query(`SELECT mime,width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at FROM objects WHERE id=$1`, [id])).rows[0]!;
 
-    for (const [index, testCase] of cases.entries()) {
-      let jobStarted!: () => void;
-      const started = new Promise<void>((resolve) => { jobStarted = resolve; });
-      let releaseJob!: () => void;
-      const gate = new Promise<void>((resolve) => { releaseJob = resolve; });
+    for (const [index, [nextMime, stale, replaced]] of [
+      ['text/plain', staleOk, false],
+      ['text/plain', invalid, false],
+      ['IMAGE/SVG+XML', staleOk, true],
+      ['image/svg+xml; charset=utf-8', invalid, true],
+    ].entries() as IterableIterator<[number, [string, typeof staleOk | typeof invalid, boolean]]>) {
+      const s1 = signal(), g1 = signal(), s2 = signal(), g2 = signal();
+      let calls = 0;
       const pausedWorker = {
-        generateOutcome: vi.fn(async () => { jobStarted(); await gate; return testCase.outcome; }),
+        generateOutcome: vi.fn(async () => (++calls === 1 ? (s1.fire(), await g1.wait, stale) : (s2.fire(), await g2.wait, freshOk))),
         close: vi.fn(async () => undefined),
       } as unknown as ObjectPreviewWorker;
       const gatedScheduler = new ObjectPreviewScheduler(
@@ -913,24 +916,31 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       );
       objects.setPreviewScheduler(gatedScheduler);
       try {
-        const svgBytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><text>${index}-${testCase.nextMime}</text></svg>`);
+        const svgBytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><text>${index}-${nextMime}</text></svg>`);
         const uploaded = await objects.uploadSharedFile(VIEWER, svgBytes, 'image/svg+xml', 'diagram.svg');
-        await started;
-        const deduped = await objects.uploadSharedFile(VIEWER, svgBytes, testCase.nextMime, 'diagram.out');
-        expect(deduped.objectId).toBe(uploaded.objectId);
-        releaseJob();
-        await gatedScheduler.drain();
+        await s1.wait;
+        expect((await objects.uploadSharedFile(VIEWER, svgBytes, nextMime, 'diagram.out')).objectId).toBe(uploaded.objectId);
+        g1.fire();
 
-        expect(pausedWorker.generateOutcome).toHaveBeenCalledTimes(1);
-        const row = (await database.query(
-          `SELECT mime,width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at FROM objects WHERE id=$1`,
-          [uploaded.objectId],
-        )).rows[0];
-        expect(row).toEqual({
-          mime: testCase.nextMime, width: null, height: null, thumbhash: null, preview_object_id: null, preview_failed_at: null,
-        });
+        if (replaced) {
+          await s2.wait;
+          // Before the replacement job finishes, the stale job must have written nothing.
+          expect(await readRow(uploaded.objectId)).toEqual({ mime: nextMime, ...empty });
+          g2.fire();
+          await gatedScheduler.drain();
+          expect(pausedWorker.generateOutcome).toHaveBeenCalledTimes(2);
+          expect(pausedWorker.generateOutcome).toHaveBeenNthCalledWith(2, expect.objectContaining({ mimeType: nextMime }));
+          const finalRow = await readRow(uploaded.objectId);
+          expect(finalRow).toMatchObject({ mime: nextMime, width: 640, height: 320, thumbhash: freshOk.result.thumbhash, preview_failed_at: null });
+          expect(finalRow.preview_object_id).toBeTruthy();
+        } else {
+          await gatedScheduler.drain();
+          expect(pausedWorker.generateOutcome).toHaveBeenCalledTimes(1);
+          expect(await readRow(uploaded.objectId)).toEqual({ mime: nextMime, ...empty });
+        }
       } finally {
-        releaseJob();
+        g1.fire();
+        g2.fire();
         await gatedScheduler.close();
       }
     }
@@ -940,9 +950,7 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
     const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#16a34a"/></svg>');
     const uploaded = await objects.uploadSharedFile(VIEWER, svgBytes, 'image/svg+xml ; charset=utf-8', 'spaced.svg');
     await scheduler.drain();
-    const row = (await database.query<{
-      mime: string; width: number | null; height: number | null; thumbhash: string | null; preview_object_id: string | null; preview_failed_at: Date | null;
-    }>(
+    const row = (await database.query(
       `SELECT mime,width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at FROM objects WHERE id=$1`,
       [uploaded.objectId],
     )).rows[0]!;
