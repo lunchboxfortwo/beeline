@@ -4,12 +4,12 @@ import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
-import { currentViewerConversation, subscribeViewerConversation, viewerAgentHandle, viewerContext, viewerContextSwitchLabel } from '@/buzz/viewer-conversation';
+import { currentViewerConversation, subscribeViewerConversation, viewerAgentHandle, viewerContext, viewerContextLabel, viewerContextSwitchLabel } from '@/buzz/viewer-conversation';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 import { COMPOSER_SINGLE_LINE_INPUT_HEIGHT, ConversationComposer, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { TalkDock } from '@/ui/screens/viewers/TalkDock';
 
-type Entry = { id: string; speaker: string; text: string; mine: boolean; contextChange?: string };
+type Entry = { id: string; speaker: string; text: string; mine: boolean; context?: string; contextChange?: string };
 
 function matchesTrackedReply(message: RoomViewMessage, trackedIds: ReadonlySet<string>): boolean {
   if (!trackedIds.size) return false;
@@ -45,7 +45,7 @@ export function ViewerConversationDock({
   const initialTranscriptSeen = React.useRef(Boolean(conversation));
   const receivedIds = React.useRef(new Set<string>());
   const trackedIds = React.useRef(new Set<string>());
-  const lastSentContext = React.useRef<string | null>(null);
+  const lastSentTargetKey = React.useRef<string | null>(null);
   const [entries, setEntries] = React.useState<Entry[]>([]);
   const [draft, setDraft] = React.useState('');
   const draftRef = React.useRef('');
@@ -68,6 +68,7 @@ export function ViewerConversationDock({
     windowHeight * 0.4, windowHeight - top - (keyboardAvoidedByParent ? keyboardLift : 0) - bottom - 44 - 9,
   ));
   const context = viewerContext(kind, title);
+  const targetKey = artifact ? `${context}\0${artifact.url}\0${artifact.sha256 ?? ''}` : context;
   const currentAgent = viewerAgentHandle(kind, agentHandle, conversation?.messages ?? []);
   const currentAgentName = React.useMemo(() => {
     if (!currentAgent) return undefined;
@@ -118,17 +119,18 @@ export function ViewerConversationDock({
     setSending(true);
     setError(null);
     let preparedId: string | null = null;
-    const previousContext = lastSentContext.current;
-    const contextChange = previousContext && previousContext !== context
+    const previousTargetKey = lastSentTargetKey.current;
+    const contextChange = kind === 'artifact' && previousTargetKey && previousTargetKey !== targetKey
       ? viewerContextSwitchLabel(context)
       : undefined;
     const appendSentEntry = (id: string) => {
-      lastSentContext.current = context;
+      lastSentTargetKey.current = targetKey;
       setEntries((current) => [...current, {
         id,
         speaker: 'You',
         text,
         mine: true,
+        ...(kind === 'computer' ? { context } : {}),
         ...(contextChange ? { contextChange } : {}),
       }].slice(-8));
     };
@@ -137,7 +139,7 @@ export function ViewerConversationDock({
       const id = preparedId;
       preparedId = null;
       trackedIds.current.delete(id);
-      lastSentContext.current = previousContext;
+      lastSentTargetKey.current = previousTargetKey;
       setEntries((current) => current.filter((entry) => entry.id !== id));
     };
     try {
@@ -190,12 +192,13 @@ export function ViewerConversationDock({
       maxTranscriptHeight={transcriptMaxHeight}
       heading={kind === 'computer' ? `Recent conversation · ${currentAgent ?? 'agent'}` : (currentAgentName ?? 'Agent')}
       scopeLabel={kind === 'artifact' ? 'This artifact' : undefined}
-      entries={recent.map((entry, index) => ({
+      entries={recent.map((entry) => ({
         id: entry.id,
         speaker: entry.speaker,
         text: entry.text,
         mine: entry.mine,
-        ...(index > 0 && entry.contextChange ? { contextChange: entry.contextChange } : {}),
+        ...(entry.context ? { context: viewerContextLabel(entry.context) } : {}),
+        ...(entry.contextChange ? { contextChange: entry.contextChange } : {}),
       }))}
       showTranscript={showTranscript}
       error={error}

@@ -12,6 +12,8 @@ export type TalkDockEntry = {
     speaker: string;
     text: string;
     mine: boolean;
+    /** Compact browser context line shown on sent turns. */
+    context?: string;
     /** Inline divider shown only when the user switched to a different file mid-session. */
     contextChange?: string;
 };
@@ -70,7 +72,9 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
                 padding="4" borderRadius="transcript" borderWidth={1} borderColor="strongStroke" backgroundColor="raised" overflow="hidden" testID="viewer-conversation-transcript">
                 <Copy small quiet>{heading}</Copy>
                 <ScrollView ref={scroll as never} flexShrink={1} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled" onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
-                    <YStack gap="2" marginTop="1">{lines}</YStack>
+                    {entries.map(entry => <YStack key={entry.id} marginTop="1" testID="viewer-conversation-entry"><T v="metaStrong" color={entry.mine ? 'needsYou' : 'ink'}>{entry.speaker}</T>
+                        {open ? <TypedView view={MonoMarkdown} v="body" markdown={entry.text}/> : <Copy numberOfLines={2}>{entry.text}</Copy>}
+                        {entry.context ? <T v="code" color="secondary">{entry.context}</T> : null}</YStack>)}
                     {error ? <T color="removed">{error}</T> : null}
                 </ScrollView>
             </YStack> : null}

@@ -101,6 +101,24 @@ describe('Talk to agent', () => {
         expect(texts(dividers[0])).toEqual(['Switched to adapter-audit.md']);
     });
 
+    it('compact: preserves original entry spacing and browser context line', () => {
+        const tree = render(true, vi.fn(), true, [
+            { id: 'a', speaker: 'You', text: 'Click continue', mine: true, context: 'Viewing shared browser' },
+            { id: 'b', speaker: '@alan', text: 'Done.', mine: false },
+        ]);
+        const scroll = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'viewer-conversation-scroll');
+        const entries = scroll.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'viewer-conversation-entry');
+        expect(entries).toHaveLength(2);
+        // Each entry is a direct child of the compact ScrollView (no extra wrapper stack with gap).
+        expect(scroll.children.map((child: any) => child.props.testID)).toEqual([
+            'viewer-conversation-entry',
+            'viewer-conversation-entry',
+        ]);
+        expect(entries[0].props.marginTop).toBe('1');
+        expect(entries[0].props.gap).toBeUndefined();
+        expect(texts(entries[0])).toEqual(['You', 'Click continue', 'Viewing shared browser']);
+    });
+
     it('compact: the transcript and pill share one bottom-aligned column with no measured offset', () => {
         const tree = render(true, vi.fn(), true);
         const byId = (id: string) => tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === id);

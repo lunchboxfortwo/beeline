@@ -213,14 +213,117 @@ it('shows an inline context-switch divider only when the artifact changes mid-se
     { id: 'm-switch-3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
   ]);
 
+  // Two replies push the switch turn to index 0 of the 3-entry window; its divider must stay attached.
+  act(() => {
+    publishViewerConversation({
+      roomId: ROOM_ID,
+      messages: [
+        agentMessage('m-reply-b-1', 'First reply on B', { eventId: 'm-switch-3', rootId: 'm-switch-3' }),
+        agentMessage('m-reply-b-2', 'Second reply on B', { eventId: 'm-reply-b-1', rootId: 'm-switch-3' }),
+      ],
+      send: async (input) => {
+        seq += 1;
+        input.onPrepared?.(`m-switch-${seq}`);
+        return true;
+      },
+    });
+  });
+
+  expect(dock().props.entries).toEqual([
+    { id: 'm-switch-3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
+    { id: 'm-reply-b-1', speaker: 'Ruby', text: 'First reply on B', mine: false },
+    { id: 'm-reply-b-2', speaker: 'Ruby', text: 'Second reply on B', mine: false },
+  ]);
+
   // Another send on adapter-audit.md: no second divider.
   act(() => composer().props.onChangeText('Follow-up on B'));
   await act(async () => { await composer().props.onSend(); });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-switch-2', speaker: 'You', text: 'Second on A', mine: true },
-    { id: 'm-switch-3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
+    { id: 'm-reply-b-1', speaker: 'Ruby', text: 'First reply on B', mine: false },
+    { id: 'm-reply-b-2', speaker: 'Ruby', text: 'Second reply on B', mine: false },
     { id: 'm-switch-4', speaker: 'You', text: 'Follow-up on B', mine: true },
+  ]);
+
+  act(() => tree.unmount());
+});
+
+it('detects switching between distinct attachments that share the same filename while keeping the send envelope', async () => {
+  const sentContexts: string[] = [];
+  let seq = 0;
+  publishViewerConversation({
+    roomId: ROOM_ID,
+    messages: [],
+    send: async (input) => {
+      sentContexts.push(input.context);
+      seq += 1;
+      input.onPrepared?.(`m-same-name-${seq}`);
+      return true;
+    },
+  });
+
+  const fileA = { url: '/v1/media/file-a', name: 'report.md', mimeType: 'text/markdown', size: 120 };
+  const fileB = { url: '/v1/media/file-b', name: 'report.md', mimeType: 'text/markdown', size: 240 };
+
+  let tree: any;
+  act(() => {
+    tree = create(<ViewerConversationDock kind="artifact" title="report.md" artifact={fileA} roomId={ROOM_ID} />);
+  });
+  const dock = () => tree.root.findByType('TalkDock' as any);
+  const composer = () => tree.root.findByType('ConversationComposer' as any);
+  act(() => dock().props.onToggle());
+
+  act(() => composer().props.onChangeText('About first report'));
+  await act(async () => { await composer().props.onSend(); });
+
+  act(() => {
+    tree.update(<ViewerConversationDock kind="artifact" title="report.md" artifact={fileB} roomId={ROOM_ID} />);
+  });
+  act(() => composer().props.onChangeText('About second report'));
+  await act(async () => { await composer().props.onSend(); });
+
+  expect(sentContexts).toEqual(['Viewing artifact: report.md', 'Viewing artifact: report.md']);
+  expect(dock().props.entries).toEqual([
+    { id: 'm-same-name-1', speaker: 'You', text: 'About first report', mine: true },
+    { id: 'm-same-name-2', speaker: 'You', text: 'About second report', mine: true, contextChange: 'Switched to report.md' },
+  ]);
+
+  act(() => tree.unmount());
+});
+
+it('preserves the compact browser context line on sent turns', async () => {
+  publishViewerConversation({
+    roomId: ROOM_ID,
+    messages: [],
+    send: async (input) => {
+      input.onPrepared?.('m-browser-1');
+      return true;
+    },
+  });
+
+  let tree: any;
+  act(() => {
+    tree = create(
+      <ViewerConversationDock
+        kind="computer"
+        title="Checkout · Chrome"
+        roomId={ROOM_ID}
+        agentHandle="ruby"
+        captureScreen={async () => 'base64-frame'}
+      />,
+    );
+  });
+  const dock = () => tree.root.findByType('TalkDock' as any);
+  const composer = () => tree.root.findByType('ConversationComposer' as any);
+  expect(dock().props.compact).toBe(true);
+  expect(dock().props.scopeLabel).toBeUndefined();
+
+  act(() => dock().props.onToggle());
+  act(() => composer().props.onChangeText('Click continue'));
+  await act(async () => { await composer().props.onSend(); });
+
+  expect(dock().props.entries).toEqual([
+    { id: 'm-browser-1', speaker: 'You', text: 'Click continue', mine: true, context: 'Viewing shared browser' },
   ]);
 
   act(() => tree.unmount());
