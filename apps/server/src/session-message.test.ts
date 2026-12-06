@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
-import { createAgentCommand, readAgentCommands } from './agent-command.js';
+import { createAgentCommand, queueMessage, readAgentCommands, type CommandRow } from './agent-command.js';
 import { closeAgentAsk } from './agent-open-asks.js';
 import { AgentScheduleLoop } from './agent-schedules.js';
 import { becomeThreadImplementer } from './corner-lifecycle.js';
@@ -19,6 +19,9 @@ const WS = '11111111-1111-4111-8111-111111111111';
 const CHAT = '22222222-2222-4222-8222-222222222222';
 const TRIAGE = '33333333-3333-4333-8333-333333333333';
 const PRIVATE_CHAT = '44444444-4444-4444-8444-444444444444';
+const PEER_AGENT = 'f'.repeat(64);
+const OTHER_WS = '55555555-5555-4555-8555-555555555555';
+const OTHER_WS_CHAT = '66666666-6666-4666-8666-666666666666';
 
 describe('session-message blocked commander fallback and structured ask', () => {
   let db: PgliteDatabase;
@@ -61,6 +64,25 @@ describe('session-message blocked commander fallback and structured ask', () => 
     return wakes.at(-1)!;
   }
 
+  // A person asks Ruby, Ruby asks the reviewer, and the reviewer's reply wakes Ruby.
+  async function startChain() {
+    const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: OWNER, text: '@ruby Ask the reviewer' });
+    const first = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE agent_id=$1 AND source_message_id=$2', [RUBY, asked.id])).rows[0]!;
+    await startTurn(RUBY, first);
+    await daemon.execute('message',
+      { roomId: CHAT, requestId: first.turn_request_id, type: 'normal', address: `${REVIEWER}@${CHAT}`, text: 'Please review' }, RUBY);
+    await db.query("UPDATE agent_commands SET state='complete' WHERE id=$1", [first.id]);
+    const review = (await db.query<CommandRow>("SELECT * FROM agent_commands WHERE agent_id=$1 AND state='pending'", [REVIEWER])).rows[0]!;
+    await startTurn(REVIEWER, review);
+    await daemon.execute('message', { roomId: CHAT, requestId: review.turn_request_id, type: 'reply', text: 'Looks good' }, REVIEWER);
+    const wake = (await db.query<CommandRow>("SELECT * FROM agent_commands WHERE agent_id=$1 AND state='pending'", [RUBY])).rows[0]!;
+    await startTurn(RUBY, wake);
+    return { asked, wake };
+  }
+
+  const startTurn = (agent: string, command: CommandRow) => daemon.execute('startAgentTurn',
+    { roomId: command.room_id, requestId: command.turn_request_id, invocationId: command.id }, agent);
+
   beforeAll(async () => {
     db = await migratedDatabase();
     await db.query(
@@ -68,8 +90,9 @@ describe('session-message blocked commander fallback and structured ask', () => 
          ($1,'human','Owner','owner'),
          ($2,'human','Peer','peer'),
          ($3,'agent','Ruby','ruby'),
-         ($4,'agent','Reviewer','reviewer')`,
-      [OWNER, PEER, RUBY, REVIEWER],
+         ($4,'agent','Reviewer','reviewer'),
+         ($5,'agent','Peer agent','peeragent')`,
+      [OWNER, PEER, RUBY, REVIEWER, PEER_AGENT],
     );
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$3),($2,$3)', [
       RUBY,
@@ -93,7 +116,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
          ($3,$4,NULL,'private-ops',$6)`,
       [CHAT, TRIAGE, PRIVATE_CHAT, WS, OWNER, RUBY],
     );
-    for (const member of [OWNER, PEER, RUBY, REVIEWER]) {
+    for (const member of [OWNER, PEER, RUBY, REVIEWER, PEER_AGENT]) {
       await db.query(
         `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES
            ($1,NULL,$2,'owner'),
@@ -105,6 +128,9 @@ describe('session-message blocked commander fallback and structured ask', () => 
       `INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`,
       [WS, PRIVATE_CHAT, RUBY],
     );
+    await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Elsewhere')", [OTHER_WS]);
+    await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name,created_by) VALUES($1,$2,NULL,'elsewhere',$3)",
+      [OTHER_WS_CHAT, OTHER_WS, OWNER]);
     await insertCornerFacts(db, { cornerId: TRIAGE });
     await becomeThreadImplementer(db, TRIAGE, RUBY);
   });
@@ -423,5 +449,44 @@ describe('session-message blocked commander fallback and structured ask', () => 
     );
     expect(reviewBlock.destination).toEqual({ agent: RUBY, place: TRIAGE });
     expect((await db.query('SELECT message_id FROM work_questions')).rowCount).toBe(0);
+  });
+
+  it('Reproduction quote-root-1: a reply woken by another agent can quote the person request that started the chain', async () => {
+    const { asked, wake } = await startChain();
+    expect(wake.root_source_message_id).toBe(asked.id);
+    const reply = (quoteMsgId: string) => daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', quoteMsgId, text: 'Reviewer approved' }, RUBY);
+    const refused = 'Quote a message that woke this turn';
+
+    // Any other message id stays refused.
+    const other = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: 'Unrelated' });
+    await expect(reply(other.id)).rejects.toThrow(refused);
+    // A root that is deleted, a system event, or in another workspace is refused.
+    for (const [change, undo] of [
+      ['UPDATE messages SET deleted_at=now() WHERE id=$1', 'UPDATE messages SET deleted_at=NULL WHERE id=$1'],
+      [`UPDATE messages SET system_event='{"kind":"test"}' WHERE id=$1`, 'UPDATE messages SET system_event=NULL WHERE id=$1'],
+      [`UPDATE messages SET room_id='${OTHER_WS_CHAT}' WHERE id=$1`, `UPDATE messages SET room_id='${CHAT}' WHERE id=$1`],
+    ] as const) {
+      await db.query(change, [asked.id]);
+      await expect(reply(asked.id)).rejects.toThrow(refused);
+      await db.query(undo, [asked.id]);
+    }
+    // Without a recorded root message, quoting the old request id is refused.
+    await db.query("UPDATE agent_commands SET root_source_message_id='missing' WHERE id=$1", [wake.id]);
+    await expect(reply(asked.id)).rejects.toThrow(refused);
+    await db.query('UPDATE agent_commands SET root_source_message_id=$2 WHERE id=$1', [wake.id, asked.id]);
+
+    const sent = await reply(asked.id);
+    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect((await db.query('SELECT reply_to_message_id FROM messages WHERE id=$1', [sent.messageId])).rows)
+      .toEqual([{ reply_to_message_id: asked.id }]);
+  });
+
+  it('routes a root quote to an agent author', async () => {
+    const { asked, wake } = await startChain();
+    await db.query('UPDATE messages SET author_id=$2 WHERE id=$1', [asked.id, PEER_AGENT]);
+    const sent = await daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', quoteMsgId: asked.id, text: 'Reviewer approved' }, RUBY);
+    expect(sent.destination).toEqual({ agent: PEER_AGENT, place: CHAT });
   });
 });

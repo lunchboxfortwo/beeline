@@ -58,8 +58,11 @@ export async function currentInvocationCommand(db: SqlDatabase, agent: string, r
     WHERE turn.status='working' AND NOT receipt.ended AND first.state<>'cancelled'
       AND wake.agent_id=$1 AND wake.room_id=$2 AND wake.action='input'
       AND (NOT $3::boolean AND (wake.id=first.id OR wake.reason='corner_review_dispatch' AND wake.state='pending')
-        OR $3 AND wake.state='pending' AND (wake.message->>'id'=$4 OR $4 IS NULL AND wake.id=first.id))
-    ORDER BY (NOT $3 AND wake.reason='corner_review_dispatch') DESC,(wake.id=first.id) DESC,wake.inbox_sequence
+        OR $3 AND wake.state='pending' AND (wake.message->>'id'=$4 OR $4 IS NULL AND wake.id=first.id
+          -- A reply may also quote the request that started the wake's chain.
+          OR wake.root_source_message_id=$4))
+    ORDER BY (NOT $3 AND wake.reason='corner_review_dispatch') DESC,
+      COALESCE(wake.message->>'id'=$4,false) DESC,(wake.id=first.id) DESC,wake.inbox_sequence
     LIMIT 1 FOR UPDATE OF receipt,wake`,
     [agent,room,Boolean(reply),reply?.quote ?? null])).rows[0];
 }
