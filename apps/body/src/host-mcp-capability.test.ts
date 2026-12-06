@@ -120,7 +120,7 @@ describe('capability-bound host MCP endpoint', () => {
       ),
     ).rejects.toThrow('capability expired or revoked');
 
-    const cap1 = server.mintCapability({
+    const cap1 = server.bindCapability({
       agentId: 'agent-1',
       placeId: 'place-a',
       role: 'corner',
@@ -198,8 +198,20 @@ describe('capability-bound host MCP endpoint', () => {
       ),
     ).rejects.toThrow('session reset revoked capability');
 
-    // Minting a replacement invocation immediately revokes the prior one.
-    const cap2 = server.mintCapability({
+    const call = (env: NodeJS.ProcessEnv, extra: Record<string, unknown> = {}) =>
+      sessionToolRequest(
+        '/session',
+        { placeId: 'place-a', ...extra, action: 'operation', operation: 'listRooms', input: {} },
+        undefined,
+        env,
+      );
+
+    // Between turns the place keeps its key, but the key acts for no turn.
+    server.unbindCapability('place-a', 'inv-1');
+    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
+
+    // The next turn rebinds the same key to its own invocation.
+    const cap2 = server.bindCapability({
       agentId: 'agent-1',
       placeId: 'place-a',
       role: 'reviewer',
@@ -207,34 +219,44 @@ describe('capability-bound host MCP endpoint', () => {
       requestId: 'req-2',
       resetId: 'reset-1',
     });
-    await expect(
-      sessionToolRequest(
-        '/session',
-        { placeId: 'place-a', action: 'operation', operation: 'listRooms', input: {} },
-        undefined,
-        env1,
-      ),
-    ).rejects.toThrow('capability expired or revoked');
+    expect(cap2.token).toBe(cap1.token);
+    await expect(call(env1)).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-2' });
+    // The replaced turn cannot act under the shared key.
+    await expect(call(env1, { invocationId: 'inv-1' })).rejects.toThrow('capability invocation mismatch');
+    // Unbinding a turn that is no longer current leaves the current turn bound.
+    server.unbindCapability('place-a', 'inv-1');
+    await expect(call(env1, { invocationId: 'inv-2' })).resolves.toMatchObject({ invocationId: 'inv-2' });
 
-    // Replacement succeeds until explicitly revoked.
+    // Another place on the same body gets its own key, which cannot reach place-a.
+    const other = server.bindCapability({
+      agentId: 'agent-1',
+      placeId: 'place-b',
+      role: 'room',
+      invocationId: 'inv-b',
+      requestId: 'req-b',
+      resetId: 'reset-1',
+    });
+    expect(other.token).not.toBe(cap1.token);
     await expect(
-      sessionToolRequest(
-        '/session',
-        { placeId: 'place-a', invocationId: 'inv-2', action: 'operation', operation: 'listRooms', input: {} },
-        undefined,
-        { BEELINE_GRANT_RUNNER_URL: cap2.url, BEELINE_GRANT_RUNNER_TOKEN: cap2.token, BEELINE_PLACE_RESET_ID: 'reset-1' },
-      ),
-    ).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-2' });
+      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: other.token }),
+    ).rejects.toThrow('capability is bound to another place');
 
-    server.revokeCapability('place-a', 'inv-2');
+    // A session restart revokes the key; the next turn gets a new one.
+    server.revokeCapability('place-a');
+    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
+    const cap3 = server.bindCapability({
+      agentId: 'agent-1',
+      placeId: 'place-a',
+      role: 'corner',
+      invocationId: 'inv-3',
+      requestId: 'req-3',
+      resetId: 'reset-1',
+    });
+    expect(cap3.token).not.toBe(cap1.token);
+    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
     await expect(
-      sessionToolRequest(
-        '/session',
-        { placeId: 'place-a', invocationId: 'inv-2', action: 'operation', operation: 'listRooms', input: {} },
-        undefined,
-        { BEELINE_GRANT_RUNNER_URL: cap2.url, BEELINE_GRANT_RUNNER_TOKEN: cap2.token, BEELINE_PLACE_RESET_ID: 'reset-1' },
-      ),
-    ).rejects.toThrow('capability expired or revoked');
+      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: cap3.token }),
+    ).resolves.toMatchObject({ invocationId: 'inv-3' });
   });
 
   it('enforces per-tool allowlist, capability role surface, and place/identity payload binding on the host', async () => {
@@ -271,7 +293,7 @@ describe('capability-bound host MCP endpoint', () => {
     servers.push(server);
     await server.start();
 
-    const cornerCap = server.mintCapability({
+    const cornerCap = server.bindCapability({
       agentId: 'agent-1',
       placeId: 'corner-a',
       parentRoomId: 'parent-room',
@@ -436,7 +458,7 @@ describe('capability-bound host MCP endpoint', () => {
     });
 
     // Switch to reviewer capability: allowed to approve its own thread, denied implementer/mutating ops and cross-thread approval.
-    const reviewerCap = server.mintCapability({
+    const reviewerCap = server.bindCapability({
       agentId: 'agent-1',
       placeId: 'corner-a',
       parentRoomId: 'parent-room',
@@ -568,7 +590,7 @@ describe('capability-bound host MCP endpoint', () => {
 
     for (const { path, body, mode } of routes) {
       const invocationId = String(body.invocationId);
-      const cap = server.mintCapability({
+      const cap = server.bindCapability({
         agentId: 'agent-1',
         placeId: 'place-a',
         role: 'corner',
@@ -607,9 +629,9 @@ describe('capability-bound host MCP endpoint', () => {
         // Wait for headers/chunk delivery, then revoke or replace the capability while request is pending.
         setTimeout(() => {
           if (mode === 'revoke') {
-            server.revokeCapability('place-a', invocationId);
+            server.unbindCapability('place-a', invocationId);
           } else {
-            server.mintCapability({
+            server.bindCapability({
               agentId: 'agent-1',
               placeId: 'place-a',
               role: 'corner',

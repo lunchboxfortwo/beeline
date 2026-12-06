@@ -302,6 +302,9 @@ export class PlaceSession {
     if (this.client === client) this.running.report(report);
   }
 
+  /** How many times a harness session started here; each start gets a new session key. */
+  starts = 0;
+
   get alive(): boolean {
     return this.client?.isAlive === true && Boolean(this.sessionId);
   }
@@ -356,6 +359,7 @@ export class PlaceSession {
 
   private async startFresh(): Promise<void> {
     await this.stop();
+    this.starts += 1;
     this.stale = false;
     this.running.reset();
     this.notes = [

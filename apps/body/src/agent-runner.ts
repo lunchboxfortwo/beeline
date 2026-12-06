@@ -350,7 +350,7 @@ export class AgentRunner {
     // queue absence cannot carry the Stop. Its closing receipt still follows.
     for (const [placeId, place] of this.places)
       if (place.running && stopped.includes(place.running.id)) {
-        this.grantRunnerServer.revokeCapability(placeId);
+        this.grantRunnerServer.unbindCapability(placeId);
         void rm(place.capabilityFile, { force: true }).catch(() => undefined);
         place.session.cancel();
       }
@@ -435,7 +435,7 @@ export class AgentRunner {
       if (this.places.get(item.roomId) === place && place.running === item &&
           !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
           !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
-        this.grantRunnerServer.revokeCapability(item.roomId);
+        this.grantRunnerServer.unbindCapability(item.roomId);
         void rm(place.capabilityFile, { force: true }).catch(() => undefined);
         place.session.cancel();
       }
@@ -495,7 +495,8 @@ export class AgentRunner {
           : item.threadRole?.role === 'reviewer'
             ? 'reviewer'
             : 'corner';
-        const cap = this.grantRunnerServer.mintCapability({
+        // One key per harness session, rebound to each turn it serves.
+        const cap = this.grantRunnerServer.bindCapability({
           agentId: this.agent.publicKey,
           placeId,
           ...(item.parentRoomId ? { parentRoomId: item.parentRoomId } : {}),
@@ -504,13 +505,13 @@ export class AgentRunner {
           requestId: item.turnRequestId,
           ...(place.resetId ? { resetId: place.resetId } : {}),
           ...(item.operatorAgent === true ? { operatorAgent: true } : {}),
-        });
+        }, place.session.starts);
         await writePrivateFileAtomically(
           place.capabilityFile,
           JSON.stringify({ url: cap.url, token: cap.token, invocationId: invocation.id }),
         );
         if (this.archived.has(placeId) || retirement.aborted) {
-          this.grantRunnerServer.revokeCapability(placeId, invocation.id);
+          this.grantRunnerServer.revokeCapability(placeId);
           await rm(place.capabilityFile, { force: true }).catch(() => undefined);
         }
       }
@@ -635,7 +636,7 @@ export class AgentRunner {
         }
       }
     } finally {
-      this.grantRunnerServer.revokeCapability(placeId, invocation.id);
+      this.grantRunnerServer.unbindCapability(placeId, invocation.id);
       place.running = undefined;
       place.turnStarted = undefined;
       HostPlaces.leave(placeId);
