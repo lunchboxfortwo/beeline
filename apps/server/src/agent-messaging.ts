@@ -152,6 +152,7 @@ export async function sendMessage(db: SqlDatabase, input: {
       // A transcript reference shares a delivered command's identity, but is
       // never a source message or another wake. Room reads enforce place access;
       // card presentation keeps this reference out of agent conversation context.
+      const reportQuote = addressedReply ? input.replyTo : reportStatus ? input.parent?.id : undefined;
       const recorded = await tx.query<{id:string;created_at:Date}>(`INSERT INTO messages(id,room_id,author_id,text,presentation,card_type,card,created_at,reply_to_message_id)
         SELECT $1,$2,$3,$4,CASE WHEN $8::text IS NULL THEN 'card' ELSE 'message' END,CASE WHEN $8::text IS NULL THEN 'agent-command' END,jsonb_build_object(
           'kind',$5::text,'text',$4::text,'recipient',jsonb_build_object(
@@ -159,7 +160,7 @@ export async function sendMessage(db: SqlDatabase, input: {
             'handle',beeline_room_handle(recipient.id,$2))) || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportToId',$11::text,'reportStatus',$8::text,'sourceRoomId',$9::text) END,COALESCE($6::timestamptz,now()),(SELECT id FROM messages WHERE id=$10)
         FROM identities recipient WHERE recipient.id=$7
         ON CONFLICT(id) DO NOTHING RETURNING id,created_at`,
-      [command?.id ?? id,to.place,route.from.agent,input.text,input.replyTo ? 'reply' : 'message',command?.created_at ?? null,to.agent,reportStatus ?? null,route.from.place,input.replyTo ?? (reportStatus ? input.parent?.id : undefined) ?? null,reportToId]);
+      [command?.id ?? id,to.place,route.from.agent,input.text,input.replyTo ? 'reply' : 'message',command?.created_at ?? null,to.agent,reportStatus ?? null,route.from.place,reportQuote ?? null,reportToId]);
       const saved = recorded.rows[0] ?? (await tx.query<{id:string;created_at:Date}>(
         'SELECT id,created_at FROM messages WHERE id=$1',[command?.id ?? id])).rows[0]!;
       return { id:saved.id, messageId: saved.id, commandId: command?.id, destination: to, to: toMeta,
@@ -177,7 +178,8 @@ export async function sendMessage(db: SqlDatabase, input: {
       const choice = await postRoomChoice(tx, {
         roomId: to.place, agentId: route.from.agent, requesterId: to.agent, mode: 'question',
         messageId: id, messageText: modelText(input.text), messageCard: { route, sourceRoomId: sourceRoomId ?? route.from.place, ...(reportStatus ? {reportStatus,reportToId:to.agent}: {}) },
-        replyTo: input.replyTo ?? (reportStatus && input.parent?.private_payload?.reportStatus === 'blocked' ? input.parent.id : undefined),
+        replyTo: addressedReply ? input.replyTo ?? undefined
+          : reportStatus && input.parent?.private_payload?.reportStatus === 'blocked' ? input.parent.id : undefined,
         parentCommand:input.parent,messageAttachments:input.attachments,messageOrigin:route.from,messageAudienceId:addressedReply || reportStatus ? to.agent : undefined,
         prompt: input.ask.question, ask: input.ask.question, requestId: input.parent?.turn_request_id,
         options: input.ask.options.map(label => ({ label })),
