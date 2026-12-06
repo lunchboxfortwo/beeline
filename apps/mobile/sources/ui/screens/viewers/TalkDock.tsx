@@ -3,19 +3,27 @@ import { useSharedValue, useAnimatedStyle, withTiming } from 'react-native-reani
 import { Platform } from 'react-native';
 import { ConversationGlyph } from '@/components/buzz/MicGlyph';
 import { MonoMarkdown } from '@/components/buzz/MonoMarkdown';
-import { Card, ScrollView, XStack, YStack } from 'tamagui';
-import { MessagesSquare } from 'lucide-react-native';
+import { Card, ScrollView, Separator, XStack, YStack } from 'tamagui';
+import { FileText, MessagesSquare } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, T, Inked, Motion, TypedView } from '@/ui/grammar';
 
-export type TalkDockEntry = { id: string; speaker: string; text: string; mine: boolean; context?: string };
+export type TalkDockEntry = {
+    id: string;
+    speaker: string;
+    text: string;
+    mine: boolean;
+    /** Compact browser context line shown on sent turns. */
+    context?: string;
+    /** Inline divider shown only when the user switched to a different file mid-session. */
+    contextChange?: string;
+};
 
 /**
  * Talk to agent: a floating glyph for the browser, or a pill for artifacts, opening
- * into a raised card with the recent conversation, what the viewer is looking
- * at, and the field. Positions come from the mechanics file, which owns the
- * keyboard lift.
+ * into a raised card with the recent conversation, quiet scope header, and composer.
+ * Positions come from the mechanics file, which owns the keyboard lift.
  */
-export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight, heading, entries, showTranscript, error, contextLabel, composer, compact }: {
+export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight, heading, scopeLabel, entries, showTranscript, error, composer, compact }: {
     open: boolean;
     compact?: boolean;
     onToggle: () => void;
@@ -25,11 +33,11 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
     top?: number;
     maxTranscriptHeight: number;
     heading: string;
+    /** Quiet scope label shown in the artifact dock header (e.g. "This artifact"). */
+    scopeLabel?: string;
     entries: readonly TalkDockEntry[];
     showTranscript: boolean;
     error: string | null;
-    /** What this viewer shows, said with the message. */
-    contextLabel?: string;
     composer: React.ReactNode;
 }) {
     const scroll = React.useRef<{ scrollToEnd(options?: { animated?: boolean }): void } | null>(null);
@@ -40,11 +48,15 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
     const scrollToNewest = () => { const run = () => scroll.current?.scrollToEnd({ animated: false }); if (Platform.OS === 'web') run(); else requestAnimationFrame(run); };
     const lines = entries.map((entry) => (
         <YStack key={entry.id} gap="1" testID="viewer-conversation-entry">
-            <Copy small numberOfLines={open ? undefined : 2}>
-                <T v="metaStrong" color={entry.mine ? 'needsYou' : 'ink'}>{`${entry.speaker}: `}</T>
-                {entry.text}
-            </Copy>
-            {entry.context ? <ContextChip text={entry.context} /> : null}
+            {entry.contextChange ? (
+                <XStack alignItems="center" gap="2" paddingVertical="1" testID="viewer-conversation-context-divider">
+                    <Separator flex={1} borderColor="stroke" />
+                    <Copy small quiet numberOfLines={1}>{entry.contextChange}</Copy>
+                    <Separator flex={1} borderColor="stroke" />
+                </XStack>
+            ) : null}
+            <T v="metaStrong" color={entry.mine ? 'needsYou' : 'ink'}>{entry.speaker}</T>
+            {open ? <TypedView view={MonoMarkdown} v="body" markdown={entry.text} /> : <Copy numberOfLines={2}>{entry.text}</Copy>}
         </YStack>
     ));
     // Compact: the transcript and the pill share one bottom-aligned column, so
@@ -60,7 +72,7 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
                 padding="4" borderRadius="transcript" borderWidth={1} borderColor="strongStroke" backgroundColor="raised" overflow="hidden" testID="viewer-conversation-transcript">
                 <Copy small quiet>{heading}</Copy>
                 <ScrollView ref={scroll as never} flexShrink={1} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled" onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
-                    {entries.map(entry => <YStack key={entry.id} marginTop="1" testID="viewer-conversation-entry"><T v="code" color="needsYou">{entry.speaker}</T>
+                    {entries.map(entry => <YStack key={entry.id} marginTop="1" testID="viewer-conversation-entry"><T v="metaStrong" color={entry.mine ? 'needsYou' : 'ink'}>{entry.speaker}</T>
                         {open ? <TypedView view={MonoMarkdown} v="body" markdown={entry.text}/> : <Copy numberOfLines={2}>{entry.text}</Copy>}
                         {entry.context ? <T v="code" color="secondary">{entry.context}</T> : null}</YStack>)}
                     {error ? <T color="removed">{error}</T> : null}
@@ -87,22 +99,30 @@ export function TalkDock({ open, onToggle, bottom, top = 0, maxTranscriptHeight,
     );
     return (
         <YStack position="absolute" top={0} left={0} right={0} bottom={0} zIndex={20} pointerEvents="box-none" testID="viewer-conversation-dock">
-            <YStack position="absolute" right={compact ? 24 : 12} left={open ? 12 : undefined} bottom={bottom} alignItems="flex-end" gap="2" pointerEvents="box-none">
+            <YStack position="absolute" right={12} left={open ? 12 : undefined} bottom={bottom} alignItems="flex-end" gap="2" pointerEvents="box-none">
                 {showTranscript || open ? (
-                    <Card backgroundColor="raised" borderWidth={1} borderColor="strongStroke" padding="3" gap="2" alignSelf="stretch" testID="viewer-conversation-transcript">
+                    <Card backgroundColor="raised" borderRadius="transcript" borderWidth={1} borderColor="strongStroke" padding="3" gap="2" alignSelf="stretch" testID="viewer-conversation-transcript">
+                        <XStack alignItems="center" justifyContent="space-between" gap="2" testID="viewer-conversation-header">
+                            <T v="metaStrong" color="ink" numberOfLines={1}>{heading}</T>
+                            {scopeLabel ? (
+                                <XStack alignItems="center" gap="1" flexShrink={1} minWidth={0} testID="viewer-conversation-scope">
+                                    <Glyph icon={FileText} size={14} />
+                                    <Copy small quiet numberOfLines={1}>{scopeLabel}</Copy>
+                                </XStack>
+                            ) : null}
+                        </XStack>
+                        <Separator borderColor="stroke" />
                         {showTranscript ? (
                             <>
-                                <Copy small quiet>{heading}</Copy>
                                 {open ? (
                                     <ScrollView ref={scroll as never} maxHeight={maxTranscriptHeight} keyboardShouldPersistTaps="handled"
-                                        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })} testID="viewer-conversation-scroll">
-                                        <YStack gap="2">{lines}</YStack>
+                                        onLayout={scrollToNewest} onContentSizeChange={scrollToNewest} testID="viewer-conversation-scroll">
+                                        <YStack gap="3">{lines}</YStack>
                                     </ScrollView>
-                                ) : lines}
+                                ) : <YStack gap="2">{lines}</YStack>}
                                 {error ? <T v="meta" color="removed" testID="viewer-conversation-error">{error}</T> : null}
                             </>
                         ) : null}
-                        {open && contextLabel ? <ContextChip text={contextLabel} /> : null}
                         {open ? composer : null}
                     </Card>
                 ) : null}
@@ -135,14 +155,5 @@ function TalkGlyphButton({ onPress }: { onPress: () => void }) {
             backgroundColor="canvas" padding={0} testID="viewer-conversation-toggle">
             <Inked glyph={ConversationGlyph} color="ink" size={20}/>
         </Btn>
-    );
-}
-
-/** What the reader was looking at when they spoke. */
-export function ContextChip({ text }: { text: string }) {
-    return (
-        <XStack alignSelf="flex-start" paddingHorizontal="2" paddingVertical="1" borderRadius="full" borderWidth={1} borderColor="stroke">
-            <Copy small quiet numberOfLines={1}>{text}</Copy>
-        </XStack>
     );
 }

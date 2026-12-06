@@ -17,6 +17,8 @@ export type ViewerMessage = {
   artifact?: AttachmentReference;
   screenshotBase64?: string;
   pickedAttachments?: readonly PickedChatAttachment[];
+  /** Fired synchronously after signing and before delivery so the viewer can match fast replies. */
+  onPrepared?: (messageId: string) => void;
 };
 
 const VIEWER_CONTEXT_PATTERN = /\n\n\[Viewing (artifact|browser): ([^\]\n]{1,120})\]$/;
@@ -36,6 +38,12 @@ export function splitViewerContext(text: string): { body: string; context?: stri
 export function viewerContextLabel(context: string): string {
   return context.startsWith('Viewing browser:') ? 'Viewing shared browser'
     : context.replace(/^Viewing artifact: /, 'Viewing ');
+}
+
+/** Label for an inline divider when the user switches files within one viewer session. */
+export function viewerContextSwitchLabel(context: string): string {
+  const target = context.replace(/^Viewing (?:artifact|browser): /, '').trim();
+  return target ? `Switched to ${target}` : viewerContextLabel(context);
 }
 
 export function viewerAgentHandle(

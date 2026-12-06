@@ -4,12 +4,19 @@ import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
-import { currentViewerConversation, subscribeViewerConversation, viewerAgentHandle, viewerContext, viewerContextLabel } from '@/buzz/viewer-conversation';
+import { currentViewerConversation, subscribeViewerConversation, viewerAgentHandle, viewerContext, viewerContextLabel, viewerContextSwitchLabel } from '@/buzz/viewer-conversation';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 import { COMPOSER_SINGLE_LINE_INPUT_HEIGHT, ConversationComposer, type DictatedSend } from '@/components/buzz/ConversationComposer';
 import { TalkDock } from '@/ui/screens/viewers/TalkDock';
 
-type Entry = { id: string; speaker: string; text: string; context?: string };
+type Entry = { id: string; speaker: string; text: string; mine: boolean; context?: string; contextChange?: string };
+
+function matchesTrackedReply(message: RoomViewMessage, trackedIds: ReadonlySet<string>): boolean {
+  if (!trackedIds.size) return false;
+  const replyTo = message.reply?.eventId;
+  const rootId = message.reply?.rootId;
+  return Boolean((replyTo && trackedIds.has(replyTo)) || (rootId && trackedIds.has(rootId)));
+}
 
 /** Small conversation controls that float above a full-height viewer. */
 export function ViewerConversationDock({
@@ -37,7 +44,8 @@ export function ViewerConversationDock({
   const initialIds = React.useRef(new Set(conversation?.messages.map((message) => message.id) ?? []));
   const initialTranscriptSeen = React.useRef(Boolean(conversation));
   const receivedIds = React.useRef(new Set<string>());
-  const sentToAgent = React.useRef(false);
+  const trackedIds = React.useRef(new Set<string>());
+  const lastSentTargetKey = React.useRef<string | null>(null);
   const [entries, setEntries] = React.useState<Entry[]>([]);
   const [draft, setDraft] = React.useState('');
   const draftRef = React.useRef('');
@@ -60,7 +68,14 @@ export function ViewerConversationDock({
     windowHeight * 0.4, windowHeight - top - (keyboardAvoidedByParent ? keyboardLift : 0) - bottom - 44 - 9,
   ));
   const context = viewerContext(kind, title);
+  const targetKey = artifact ? `${context}\0${artifact.url}\0${artifact.sha256 ?? ''}` : context;
   const currentAgent = viewerAgentHandle(kind, agentHandle, conversation?.messages ?? []);
+  const currentAgentName = React.useMemo(() => {
+    if (!currentAgent) return undefined;
+    const match = [...(conversation?.messages ?? [])].reverse().find((message) =>
+      message.author.kind === 'agent' && message.author.handle?.replace(/^@/, '') === currentAgent);
+    return match?.author.name?.trim() || currentAgent;
+  }, [conversation?.messages, currentAgent]);
 
   React.useEffect(() => {
     if (conversation && !initialTranscriptSeen.current) {
@@ -73,20 +88,26 @@ export function ViewerConversationDock({
       !initialIds.current.has(message.id) && !receivedIds.current.has(message.id));
     if (!arrivals.length) return;
     for (const message of arrivals) receivedIds.current.add(message.id);
-    if (!sentToAgent.current) return;
-    const replies = arrivals.filter((message) => !currentAgent ||
-      message.author.handle?.replace(/^@/, '') === currentAgent);
+    if (!trackedIds.current.size) return;
+    const replies: RoomViewMessage[] = [];
+    for (const message of arrivals) {
+      if (matchesTrackedReply(message, trackedIds.current)) {
+        trackedIds.current.add(message.id);
+        replies.push(message);
+      }
+    }
     if (!replies.length) return;
     setEntries((current) => [...current, ...replies.map((message) => ({
       id: message.id,
-      speaker: message.author.handle ?? message.author.name,
+      speaker: message.author.name?.trim() || message.author.handle?.replace(/^@/, '') || 'Agent',
       text: message.text,
+      mine: false,
     }))].slice(-8));
-  }, [conversation?.messages, currentAgent]);
+  }, [conversation?.messages]);
 
   React.useEffect(() => {
     if (!entries.length) return;
-    if (entries.at(-1)?.speaker === 'You') { setTickerVisible(false); return; }
+    if (entries.at(-1)?.mine) { setTickerVisible(false); return; }
     setTickerVisible(true);
     const timeout = setTimeout(() => setTickerVisible(false), 5500);
     return () => clearTimeout(timeout);
@@ -97,37 +118,67 @@ export function ViewerConversationDock({
     if (!text || !conversation || sending) return false;
     setSending(true);
     setError(null);
-    const previouslySent = sentToAgent.current;
+    let preparedId: string | null = null;
+    const previousTargetKey = lastSentTargetKey.current;
+    const contextChange = kind === 'artifact' && previousTargetKey && previousTargetKey !== targetKey
+      ? viewerContextSwitchLabel(context)
+      : undefined;
+    const appendSentEntry = (id: string) => {
+      lastSentTargetKey.current = targetKey;
+      setEntries((current) => [...current, {
+        id,
+        speaker: 'You',
+        text,
+        mine: true,
+        ...(kind === 'computer' ? { context } : {}),
+        ...(contextChange ? { contextChange } : {}),
+      }].slice(-8));
+    };
+    const rollbackPrepared = () => {
+      if (!preparedId) return;
+      const id = preparedId;
+      preparedId = null;
+      trackedIds.current.delete(id);
+      lastSentTargetKey.current = previousTargetKey;
+      setEntries((current) => current.filter((entry) => entry.id !== id));
+    };
     try {
       const screenshotBase64 = kind === 'computer' ? await captureScreen?.() : undefined;
       if (kind === 'computer' && !screenshotBase64) throw new Error('The browser screen is not ready to capture. Try again.');
-      // A fast reply can arrive before the send RPC returns.
-      sentToAgent.current = true;
       const succeeded = await conversation.send({
         text, context, agentHandle: currentAgent,
         ...(artifact ? { artifact } : {}),
         ...(screenshotBase64 ? { screenshotBase64 } : {}),
+        onPrepared: (messageId) => {
+          preparedId = messageId;
+          trackedIds.current.add(messageId);
+          appendSentEntry(messageId);
+        },
       }, dictated);
-      if (!succeeded) { sentToAgent.current = previouslySent; return false; }
-      setEntries((current) => [...current, {
-        id: `local:${Date.now()}`, speaker: 'You', text, context,
-      }].slice(-8));
+      if (!succeeded) {
+        rollbackPrepared();
+        return false;
+      }
+      if (!preparedId) appendSentEntry(`local:${Date.now()}`);
       setDraft('');
       draftRef.current = '';
       setHeight(COMPOSER_SINGLE_LINE_INPUT_HEIGHT);
       setRevision((current) => current + 1);
       return true;
     } catch (caught) {
-      sentToAgent.current = previouslySent;
+      rollbackPrepared();
       setError(appErrorCopy(caught, 'Could not send this message.'));
       return false;
     } finally {
       setSending(false);
     }
   };
-  const agentReplies = entries.filter((entry) => entry.speaker !== 'You');
+  const agentReplies = entries.filter((entry) => !entry.mine);
   const showTranscript = Boolean(error || (open && entries.length) || (tickerVisible && agentReplies.length));
   const recent = open ? entries.slice(-3) : agentReplies.slice(-2);
+  const composerPlaceholder = kind === 'artifact'
+    ? (currentAgentName ? `Ask ${currentAgentName} about this…` : 'Ask about this…')
+    : undefined;
   return (
     <TalkDock
       compact={kind === 'computer'}
@@ -139,18 +190,22 @@ export function ViewerConversationDock({
       bottom={bottom}
       top={top}
       maxTranscriptHeight={transcriptMaxHeight}
-      heading={`Recent conversation · ${currentAgent ?? 'agent'}`}
+      heading={kind === 'computer' ? `Recent conversation · ${currentAgent ?? 'agent'}` : (currentAgentName ?? 'Agent')}
+      scopeLabel={kind === 'artifact' ? 'This artifact' : undefined}
       entries={recent.map((entry) => ({
-        id: entry.id, speaker: entry.speaker, text: entry.text, mine: entry.speaker === 'You',
+        id: entry.id,
+        speaker: entry.speaker,
+        text: entry.text,
+        mine: entry.mine,
         ...(entry.context ? { context: viewerContextLabel(entry.context) } : {}),
+        ...(entry.contextChange ? { contextChange: entry.contextChange } : {}),
       }))}
       showTranscript={showTranscript}
       error={error}
-      contextLabel={viewerContextLabel(context)}
       composer={
         <ConversationComposer
           viewerPill value={draft} height={height} focused={focused} disabled={sending || !conversation}
-          inputRevision={revision} testIDPrefix="viewer" speechEnabled
+          inputRevision={revision} testIDPrefix="viewer" speechEnabled placeholder={composerPlaceholder}
           onBlur={() => setFocused(false)} onFocus={() => setFocused(true)}
           onChangeText={(text) => { draftRef.current = text; setDraft(text); }}
           onContentSizeChange={(event) => setHeight(draft.trim()

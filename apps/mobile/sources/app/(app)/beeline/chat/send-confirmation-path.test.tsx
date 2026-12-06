@@ -189,3 +189,64 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     expect(inputRef.current).toBe(draft.value);
   } finally { act(() => tree.unmount()); }
 });
+
+it('notifies viewer.onPrepared with the signed event id before outbox delivery begins', async () => {
+  const order: string[] = [];
+  const composeMessage = vi.fn(async () => ({ id: 'signed-viewer-msg', created_at: 200 }));
+  const outbox = {
+    enqueue: vi.fn(async () => { order.push('enqueue'); }),
+    send: vi.fn(async () => { order.push('send'); return { externalAgentHandles: ['ruby'] }; }),
+    get: () => true,
+    state: () => undefined,
+  };
+  const no = () => undefined;
+  const draft = { value: '', set: no, captureMessage: () => () => false };
+  const args = {
+    composerDraft: draft,
+    activeComposerDraftRef: { current: draft },
+    composerRef: { current: null },
+    inputTextRef: { current: '' },
+    composerInputRevisionRef: { current: 0 },
+    composerInput: { setComposerInputRevision: no, setComposerHeight: no, setInputSelection: no },
+    selectedAgentMentionsRef: { current: new Map() },
+    selectedMentionsRef: { current: new Map() },
+    sendInFlightRef: { current: false },
+    pendingAttachmentsRef: { current: [] },
+    attachmentUploader: { state: () => 'uploaded', hold: () => no, uploadAll: vi.fn(async () => []) },
+    replyTarget: null,
+    replacePendingAttachments: no,
+    setReplyTarget: no,
+    setSending: no,
+    room: {
+      acknowledgeReadMark: no, activeCommunityId: null, applyPendingAgentCommands: no,
+      applyRoomMessageResult: no, captureUntaggedSend: () => no, decodedId: 'room-1',
+      desktopExperience: true, githubScope: null, isArchived: false, isCorner: false,
+      isDirectMessage: false, isFocused: () => true, outbox: { current: () => outbox },
+      roomRepoAccessIssue: null, roomRepoCandidates: [], roomRepository: null,
+      roomRepositoryResolved: false, roomSurface: null, setCornerOpenRepoPrompt: no,
+      setSessionTransport: no, transport: { composeMessage }, userPubkey: 'viewer',
+    },
+    win: {
+      activeAgentTurn: null, addMessages: no, landAtOwnSend: no, removeOptimistic: no,
+      roomAgents: [], roomParticipants: [], setPendingAck: no, setReceivedSteer: no,
+    },
+  };
+  const prepared: string[] = [];
+  const ok = await sendChatMessage(args as unknown as SendChatMessageInput, {
+    text: 'Check this chart',
+    viewer: {
+      context: 'Viewing artifact: Grunt architecture map v1',
+      agentHandle: 'ruby',
+      onPrepared: (id) => { prepared.push(id); order.push('onPrepared'); },
+    },
+  });
+  expect(ok).toBe(true);
+  expect(prepared).toEqual(['signed-viewer-msg']);
+  expect(order).toEqual(['onPrepared', 'enqueue', 'send']);
+  expect(composeMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: '@ruby Check this chart\n\n[Viewing artifact: Grunt architecture map v1]',
+    }),
+    undefined,
+  );
+});
