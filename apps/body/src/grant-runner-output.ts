@@ -6,24 +6,45 @@ export interface GrantOutputLine {
 }
 
 export function scrubSecrets(value: string, secrets: ReadonlyMap<string, string>): string {
-  const replacements = new Map<string, string>();
+  const needles = new Map<string, string>();
   for (const [name, secret] of secrets) {
     if (!secret) continue;
     const tag = `[${name}]`;
-    if (!replacements.has(secret)) replacements.set(secret, tag);
+    if (!needles.has(secret)) needles.set(secret, tag);
     for (const part of secret.split(/\r\n|\r|\n/)) {
-      if (part && !replacements.has(part)) replacements.set(part, tag);
+      if (part && !needles.has(part)) needles.set(part, tag);
     }
   }
-  if (replacements.size === 0) return value;
-  const pattern = new RegExp(
-    [...replacements.keys()]
-      .sort((a, b) => b.length - a.length)
-      .map((needle) => needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('|'),
-    'g',
-  );
-  return value.replace(pattern, (match) => replacements.get(match)!);
+  if (needles.size === 0 || !value) return value;
+  const spans: Array<{ start: number; end: number; tag: string }> = [];
+  for (const [needle, tag] of needles) {
+    for (let pos = 0; (pos = value.indexOf(needle, pos)) !== -1; pos += 1) {
+      spans.push({ start: pos, end: pos + needle.length, tag });
+    }
+  }
+  if (spans.length === 0) return value;
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: Array<{ start: number; end: number; tag: string; maxLen: number }> = [];
+  for (const span of spans) {
+    const len = span.end - span.start;
+    const last = merged[merged.length - 1];
+    if (last && span.start < last.end) {
+      if (span.end > last.end) last.end = span.end;
+      if (len > last.maxLen) {
+        last.tag = span.tag;
+        last.maxLen = len;
+      }
+    } else {
+      merged.push({ ...span, maxLen: len });
+    }
+  }
+  let out = '';
+  let cursor = 0;
+  for (const span of merged) {
+    out += value.slice(cursor, span.start) + span.tag;
+    cursor = span.end;
+  }
+  return out + value.slice(cursor);
 }
 
 export function grantOutputLines(

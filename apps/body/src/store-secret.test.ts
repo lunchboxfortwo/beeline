@@ -44,6 +44,7 @@ it('Reproduction store-secret-granted-cmd: stores secrets in the daemon key stor
         grants.push({
           grantId, workspaceId: 'workspace', roomId: 'room',
           kind: payload.kind, target: payload.target, status: 'approved', requestedBy: 'owner',
+          ...(payload.script ? { script: payload.script } : {}),
         });
         return { grantId, status: 'approved', auto: true };
       }
@@ -232,6 +233,7 @@ it('redacts short secrets from streamed output, final output, and the activity l
         grants.push({
           grantId, workspaceId: 'workspace', roomId: 'room',
           kind: payload.kind, target: payload.target, status: 'approved', requestedBy: 'owner',
+          ...(payload.script ? { script: payload.script } : {}),
         });
         return { grantId, status: 'approved', auto: true };
       }
@@ -305,6 +307,45 @@ it('redacts short secrets from streamed output, final output, and the activity l
       expect(surface).not.toContain(overlapLong);
       expect(surface).not.toContain(overlapTail);
       expect(surface).not.toContain(overlapShort);
+    }
+
+    // Staggered overlapping secrets: shorter match starting earlier must merge with the longer match.
+    const staggerLead = 'lead-ov';
+    const staggerSuffix = 'trail-secret-99';
+    const staggerTrail = `ov-${staggerSuffix}`;
+    const staggerFile = join(root, 'stagger.mjs');
+    await writeFile(
+      staggerFile,
+      'console.log(process.env.STAGGER_LEAD.slice(0, -2) + process.env.STAGGER_TRAIL);\n',
+    );
+    await callAgentTool('store_secret', { name: 'STAGGER_LEAD', value: staggerLead }, 'store-stagger-lead');
+    await callAgentTool('store_secret', { name: 'STAGGER_TRAIL', value: staggerTrail }, 'store-stagger-trail');
+    vi.stubEnv('BEELINE_ATTACH_ROOT', root);
+    await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'command',
+        target: `${process.execPath} ${staggerFile} --with STAGGER_LEAD --with STAGGER_TRAIL`,
+        action: 'Print staggered overlapping secrets', purpose: 'verify staggered overlap redaction', reason: 'test',
+      },
+      'ask-stagger',
+    );
+    streamed.length = 0;
+    activityPayloads.length = 0;
+    const ranStagger = await callAgentTool(
+      'run_granted_command',
+      { argv: [process.execPath, staggerFile] },
+      'run-stagger',
+    );
+    const staggerStream = streamed.join('');
+    const staggerLedger = JSON.stringify(activityPayloads);
+    expect(ranStagger).toContain('exit 0');
+    for (const surface of [ranStagger, staggerStream, staggerLedger]) {
+      expect(surface).toContain('[STAGGER_TRAIL]');
+      expect(surface).not.toContain(staggerLead);
+      expect(surface).not.toContain(staggerTrail);
+      expect(surface).not.toContain(staggerSuffix);
+      expect(surface).not.toContain('lead-');
     }
   } finally {
     stderrSpy.mockRestore();
