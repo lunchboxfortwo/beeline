@@ -59,7 +59,6 @@ export class GrantRunnerServer {
   private endpoint?: GrantRunnerEndpoint;
   private readonly capabilities = new Map<string, HostMcpCapability>();
   private readonly activePlaceToken = new Map<string, string>();
-  private readonly keySessions = new Map<string, object | undefined>();
 
   constructor(
     private readonly runner: GrantCommandRunner,
@@ -74,17 +73,13 @@ export class GrantRunnerServer {
     private readonly options?: { requireCapability?: boolean },
   ) {}
 
-  /** Bind the place's session key to a new turn. The key lasts as long as the
-   *  harness session (`session` is that session's harness client), so a session that keeps
-   *  running between turns keeps working; only the invocation it acts for changes.
-   *  A new harness session, or a place whose key was revoked, gets a new key. */
+  /** Bind the place's session key to a new turn. The key lasts until `revokeCapability`
+   *  (a new harness session, chat reset, archive), so a session that keeps running
+   *  between turns keeps working; only the invocation it acts for changes. */
   bindCapability(
     scope: Omit<HostMcpCapability, 'token'>,
-    session?: object,
-  ): GrantRunnerEndpoint {
+  ) {
     if (!this.endpoint) throw new Error('Grant runner server is not listening');
-    if (this.keySessions.get(scope.placeId) !== session) this.revokeCapability(scope.placeId);
-    this.keySessions.set(scope.placeId, session);
     const token = this.activePlaceToken.get(scope.placeId) ?? randomBytes(32).toString('base64url');
     this.capabilities.set(token, { ...scope, token });
     this.activePlaceToken.set(scope.placeId, token);
@@ -98,12 +93,12 @@ export class GrantRunnerServer {
    * the write, and a turn that ended meanwhile releases only its own binding.
    */
   async publishTurn(
-    place: { capabilityFile: string; resetId?: string; session: { client?: object } },
+    place: { capabilityFile: string; resetId?: string },
     agentId: string,
     item: AgentCommand,
     invocationId: string,
     current: () => boolean,
-  ): Promise<void> {
+  ) {
     if (!current()) return;
     const { parentRoomId, operatorAgent } = item;
     const key = this.bindCapability({
@@ -114,25 +109,24 @@ export class GrantRunnerServer {
       invocationId,
       requestId: item.turnRequestId,
       ...(place.resetId ? { resetId: place.resetId } : {}),
-      ...(operatorAgent ? { operatorAgent } : {}),
-    }, place.session.client);
+      ...(operatorAgent && { operatorAgent }),
+    });
     await writePrivateFileAtomically(place.capabilityFile, JSON.stringify(key));
     if (!current()) this.unbindCapability(item.roomId, invocationId);
   }
 
   /** End or stop a turn: the place keeps its key, but the key acts for no
    *  invocation until the next `bindCapability`, so calls between turns are refused. */
-  unbindCapability(placeId: string, invocationId?: string): void {
+  unbindCapability(placeId: string, invocationId?: string) {
     const token = this.activePlaceToken.get(placeId);
     if (token && (!invocationId || this.capabilities.get(token)?.invocationId === invocationId))
       this.capabilities.delete(token);
   }
 
   /** Drop the place's key (chat reset, archive, retire); the next turn gets a new key. */
-  revokeCapability(placeId: string): void {
+  revokeCapability(placeId: string) {
     this.unbindCapability(placeId);
     this.activePlaceToken.delete(placeId);
-    this.keySessions.delete(placeId);
   }
 
   /** Verifies that a capability token has not been revoked or replaced. */
@@ -140,8 +134,7 @@ export class GrantRunnerServer {
     if (!bearer) return false;
     const live = this.capabilities.get(bearer);
     return (
-      live !== undefined &&
-      live.invocationId === expected.invocationId &&
+      live?.invocationId === expected.invocationId &&
       live.placeId === expected.placeId &&
       this.activePlaceToken.get(expected.placeId) === bearer
     );

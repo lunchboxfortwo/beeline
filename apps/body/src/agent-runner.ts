@@ -54,6 +54,8 @@ interface Place {
   idleTimer?: NodeJS.Timeout;
   /** Aborted when a person stops the running turn; a stopped turn must not regain tools or start. */
   stop?: AbortController;
+  /** The harness client its session key was issued to; a new harness gets a new key. */
+  keyClient?: object;
 }
 
 /**
@@ -493,6 +495,7 @@ export class AgentRunner {
       retirement.throwIfAborted();
       started = true;
       const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted;
+      if (place.keyClient !== (place.keyClient = place.session.client)) this.grantRunnerServer.revokeCapability(placeId);
       if (await this.grantRunnerEndpoint())
         await this.grantRunnerServer.publishTurn(place, this.agent.publicKey, item, invocation.id, current);
       stop.throwIfAborted();

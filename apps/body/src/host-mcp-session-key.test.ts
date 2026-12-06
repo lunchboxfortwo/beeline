@@ -8,7 +8,7 @@ import { GrantCommandRunner, GrantRunnerServer } from './grant-runner.js';
 import type { BodyConfig } from './config.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
-import { sessionToolRequest } from './session-tool-connection.js';
+import { asCallingTurn, sessionToolRequest } from './session-tool-connection.js';
 
 const mockPlaceState = vi.hoisted(() => ({
   deliver: vi.fn(),
@@ -215,21 +215,76 @@ describe('host MCP session key', () => {
     await h.stop();
   });
 
-  it('revokes the key when the thread is archived and when the agent stops serving', async () => {
+  it('refuses a delayed call from an earlier turn through the file-backed client and accepts the new turn', async () => {
+    const h = await harness();
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', h.keyFile());
+    try {
+      const message = (text: string, invocationId?: string) =>
+        ({ placeId: 'room-1', ...(invocationId ? { invocationId } : {}), action: 'operation', operation: 'postRoomMessage', input: { text } });
+      const turn1 = await h.startTurn(h.command(1));
+      // A tool call arrives during turn 1 and makes its request only after turn 2 has started.
+      let resume!: () => void;
+      const paused = new Promise<void>((resolve) => { resume = resolve; });
+      const delayed = asCallingTurn(async () => {
+        await paused;
+        return sessionToolRequest('/session', message('late'));
+      });
+      await h.finish(turn1);
+      const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
+      resume();
+      await expect(delayed).rejects.toThrow('capability invocation mismatch');
+      // A request that names turn 1 keeps that name; the key file names only the newest turn.
+      await expect(sessionToolRequest('/session', message('late', turn1.saved.invocationId)))
+        .rejects.toThrow('capability invocation mismatch');
+      // A call that arrives during turn 2 acts as turn 2.
+      await expect(asCallingTurn(() => sessionToolRequest('/session', message('fresh'))))
+        .resolves.toEqual({ id: 'ok', createdAt: 1 });
+      expect(h.execute).toHaveBeenLastCalledWith(
+        'postRoomMessage',
+        expect.objectContaining({ text: 'fresh', invocation: { id: turn2.saved.invocationId, requestId: 'req-2' } }),
+        'cmd-2',
+      );
+      expect(h.execute.mock.calls.some(([op, input]) => op === 'postRoomMessage' && (input as { text?: string }).text === 'late')).toBe(false);
+      await h.finish(turn2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await h.stop();
+  });
+
+  it('revokes the key when the thread is archived', async () => {
     const revoke = vi.spyOn(GrantRunnerServer.prototype, 'revokeCapability');
     try {
       const h = await harness();
-      await h.finish(await h.startTurn(h.command(1)));
+      const turn = await h.startTurn(h.command(1));
+      await expect(h.post(turn.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+      await h.finish(turn);
+      // Only the archive may revoke from here on; the first binding's own revoke is not counted.
+      revoke.mockClear();
       h.onCornerComplete()('room-1');
       await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('room-1'));
-      const retired = await harness();
-      const turn = await retired.startTurn(retired.command(1));
-      await retired.stop();
-      await expect(retired.post(turn.saved)).rejects.toThrow();
+      await expect(h.post(turn.saved)).rejects.toThrow('capability expired or revoked');
       await h.stop();
     } finally {
       revoke.mockRestore();
     }
+  });
+
+  it('closes the key when the agent stops serving, and a fresh session gets a different key', async () => {
+    const retired = await harness();
+    const turn = await retired.startTurn(retired.command(1));
+    await expect(retired.post(turn.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+    turn.release();
+    await retired.stop();
+    // The loopback door is closed with its keys: the old key reaches nothing.
+    await expect(retired.post(turn.saved)).rejects.toThrow(/ECONNREFUSED/);
+    const fresh = await harness();
+    const next = await fresh.startTurn(fresh.command(1));
+    expect(next.saved.token).not.toBe(turn.saved.token);
+    await expect(fresh.post(turn.saved, next.saved.invocationId)).rejects.toThrow(/ECONNREFUSED|capability expired or revoked/);
+    await expect(fresh.post(next.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+    await fresh.finish(next);
+    await fresh.stop();
   });
 
   it('lets a retired generation clean up only its own binding and file', async () => {
