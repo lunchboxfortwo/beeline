@@ -108,6 +108,9 @@ function holdLiveBoard(workspaceId: string): () => void {
       connected();
     };
     refresh();
+  } else if (!held.value && !held.reading) {
+    // A later reader retries a failed load; held and in-flight reads are shared.
+    void loadWorkBoard(workspaceId).catch(() => undefined);
   }
   return () => {
     held.readers--;

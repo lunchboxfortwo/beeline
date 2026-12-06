@@ -167,6 +167,18 @@ it('shares the shell reader when Tasks opens after the badge has loaded', async 
   expect(mock.frames.size).toBe(1);
 });
 
+it('retries a failed shell load through the shared reader when Tasks opens', async () => {
+  mock.read.mockRejectedValueOnce({ status: 503 }).mockResolvedValue(board([{ ...item, ask }]));
+  await act(async () => { tree = create(shell()); });
+  expect(count()).toBe(0);
+  await act(async () => { tree.update(shell(true)); });
+  expect(asks()).toHaveLength(1);
+  expect(count()).toBe(1);
+  expect(mock.read).toHaveBeenCalledTimes(2);
+  expect(mock.register).toHaveBeenCalledOnce();
+  expect(mock.frames.size).toBe(1);
+});
+
 it('shows no badge and reads once when the Workspace is unavailable', async () => {
   mock.read.mockRejectedValue({ status: 403 });
   await act(async () => { tree = create(shell()); });
