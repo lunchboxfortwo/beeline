@@ -546,9 +546,11 @@ describe('capability-bound host MCP endpoint', () => {
     });
   });
 
-  it('revalidates capability immediately before dispatch across /session, /workspace, and /run when revoked mid-request', async () => {
+  it('revalidates capability immediately before dispatch across /session, /workspace, /secrets, and /run when revoked mid-request', async () => {
     const runner = new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent-1' });
     const runSpy = vi.spyOn(runner, 'run').mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' } as never);
+    const storeSecretSpy = vi.spyOn(runner, 'storeSecret').mockResolvedValue(undefined);
+    const hasSecretSpy = vi.spyOn(runner, 'hasSecret').mockResolvedValue(false);
     const workspaceSpy = vi.fn(async () => '/checkout/place-a');
     const sessionSpy = vi.fn(async () => ({ ok: true }));
 
@@ -560,6 +562,8 @@ describe('capability-bound host MCP endpoint', () => {
       { path: '/session', body: { placeId: 'place-a', invocationId: 'inv-1', action: 'operation', operation: 'listRooms', input: {} }, mode: 'revoke' },
       { path: '/workspace', body: { placeId: 'place-a', invocationId: 'inv-2' }, mode: 'revoke' },
       { path: '/run', body: { roomId: 'place-a', invocationId: 'inv-3', argv: ['echo', 'hi'] }, mode: 'replace' },
+      { path: '/secrets', body: { roomId: 'place-a', invocationId: 'inv-4', action: 'store', name: 'FLY_TOKEN', value: 'v' }, mode: 'revoke' },
+      { path: '/secrets', body: { roomId: 'place-a', invocationId: 'inv-5', action: 'has', name: 'FLY_TOKEN' }, mode: 'replace' },
     ];
 
     for (const { path, body, mode } of routes) {
@@ -627,6 +631,8 @@ describe('capability-bound host MCP endpoint', () => {
     expect(sessionSpy).not.toHaveBeenCalled();
     expect(workspaceSpy).not.toHaveBeenCalled();
     expect(runSpy).not.toHaveBeenCalled();
+    expect(storeSecretSpy).not.toHaveBeenCalled();
+    expect(hasSecretSpy).not.toHaveBeenCalled();
   });
 
   it('enforces capability role and place authority directly through AgentRunner host /session bridge', async () => {

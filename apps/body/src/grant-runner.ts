@@ -1,6 +1,5 @@
 import { runOwned } from './wait.js';
 import { grantOutputLines, type GrantOutputLine } from './grant-runner-output.js';
-import { withKernelLockWhenFree } from './kernel-lock.js';
 import {
   installedGrantExecutable,
   isNativeGrantExecutable,
@@ -68,23 +67,21 @@ import {
   matchHostGrant,
   trustedHostSsh,
 } from './grant-host.js';
-import { requireSecretGrants, validateRequestedSecrets } from './grant-secret.js';
+import {
+  operatorSecretResolver,
+  requireSecretGrants,
+  storeOperatorSecret,
+  validateRequestedSecrets,
+  validateSecretName,
+  validateSecretValue,
+  type SecretResolver,
+} from './grant-secret.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { killChildProcessGroup } from './acp-stderr-tail-max-chars.js';
 import { surfaceAllows, type AgentSurface } from '@beeline/api-contract/surface-capabilities';
 import type { ChildProcess } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import {
-  chmod,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
   grantedSandboxDevices,
@@ -94,12 +91,6 @@ import {
   type SandboxSessionSpec,
 } from './bwrap-sandbox.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
-import {
-  PROVIDER_KEY_ENV_VARS,
-  providerKeyStorePath,
-  readProviderKeyStore,
-  type ProviderKeyProvider,
-} from './provider-key-store.js';
 
 export const GRANT_COMMAND_TIMEOUT_MS = 10 * 60_000;
 export const GRANT_COMMAND_OUTPUT_CAP_BYTES = 64 * 1024;
@@ -180,212 +171,6 @@ export const ROOM_SANDBOX_UNAVAILABLE =
 
 export const ROOM_WRITE_REFUSED_NOTE =
   '[beeline] a remaining read-only mount refused this write; request the specific path capability before retrying.';
-
-export type SecretResolver = (name: string) => Promise<string | undefined>;
-
-/** The saved-secrets file beside the operator key store: `{ NAME: value }`. */
-function operatorSecretsPath(env: NodeJS.ProcessEnv = process.env): string {
-  return resolve(dirname(providerKeyStorePath(env)), 'secrets.json');
-}
-
-/** The store's current `{ NAME: value }` map, never the file's history. */
-async function readOperatorSecrets(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<Record<string, string>> {
-  const raw = await readFile(operatorSecretsPath(env), 'utf8').catch(() => undefined);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed as Record<string, unknown>).filter(
-        (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
-/** The holder's unguessable owner token, which also names its lock marker file. */
-function operatorSecretsLockToken(): string {
-  return `${process.pid}:${randomUUID()}`;
-}
-
-/** The lock directory's current owner marker, or undefined if there is no lock. */
-async function operatorSecretsLockOwner(lockDir: string): Promise<string | undefined> {
-  let entries: string[];
-  try {
-    entries = await readdir(lockDir);
-  } catch {
-    return undefined;
-  }
-  const marker = entries.find((entry) => !entry.endsWith('/'));
-  return marker ?? undefined;
-}
-
-function operatorSecretsLockRefused(lockDir: string): Error {
-  return new Error(
-    `operator secret store is locked by another Beeline process at ${lockDir}; if no Beeline process is running, remove that directory`,
-  );
-}
-
-/**
- * Remove a marker whose owner is demonstrably gone: its `<pid>:<token>` names a
- * pid that is no longer alive. A live, empty or unreadable marker is never
- * taken over, however old. The marker and directory go through ownership-safe
- * primitives: `rmdir` succeeds only on an empty directory, so a rival that
- * re-created it with its own marker keeps it.
- */
-async function removeDeadOperatorSecretsLock(lockDir: string): Promise<boolean> {
-  const owner = await operatorSecretsLockOwner(lockDir);
-  const pid = Number(owner?.split(':')[0]);
-  if (!owner || !Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
-  }
-  await rm(joinDirSafe(lockDir, owner), { force: true });
-  try {
-    await rmdir(lockDir);
-  } catch {
-    return false; // a rival re-created the directory with its own marker
-  }
-  return true;
-}
-
-/**
- * Release the lock this holder owns. We unlink our own uniquely named marker
- * (a no-op if the directory was taken over), then `rmdir` the directory —
- * which succeeds only while it is still EMPTY, i.e. still ours. If a rival
- * re-created it with its own marker, `rmdir` returns ENOTEMPTY and removes
- * nothing. No interleaving of another process can make this release delete
- * somebody else's lock.
- */
-async function releaseOperatorSecretsLock(lockDir: string, owner: string): Promise<void> {
-  await rm(joinDirSafe(lockDir, owner), { force: true }).catch(() => {});
-  await rmdir(lockDir).catch(() => {});
-}
-
-/** `join(dir, name)` for a lock marker, with no path traversal. */
-function joinDirSafe(dir: string, name: string): string {
-  return /^[A-Za-z0-9:._-]+$/.test(name) ? `${dir}/${name}` : dir;
-}
-
-/** Take the `secrets.json.lock` marker older releases exclude each other with. */
-async function takeOperatorSecretsMarker(lockDir: string, owner: string): Promise<void> {
-  try {
-    await mkdir(lockDir, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    if (!(await removeDeadOperatorSecretsLock(lockDir))) throw operatorSecretsLockRefused(lockDir);
-    try {
-      await mkdir(lockDir, { mode: 0o700 });
-    } catch (again) {
-      if ((again as NodeJS.ErrnoException).code === 'EEXIST')
-        throw operatorSecretsLockRefused(lockDir);
-      throw again;
-    }
-  }
-  try {
-    await writeFile(`${lockDir}/${owner}`, `${process.pid}\n`, { mode: 0o600 });
-  } catch (error) {
-    // A rival removed the directory before our marker landed: it is not ours.
-    await rmdir(lockDir).catch(() => {});
-    throw error;
-  }
-}
-
-/**
- * Hold the operator-store lock for one read-modify-write. A kernel lock keyed
- * by the store path is followed while another Beeline process holds it.
- * While an older release may still run, the holder also takes its
- * `secrets.json.lock` DIRECTORY with an unguessably named owner marker
- * inside; every removal goes through `rmdir`, which succeeds only on an empty
- * directory. A marker held by a live older process, or one with no readable
- * owner, refuses at once naming its path; one whose owner pid is dead is
- * removed. Releases both locks when the supplied work settles.
- */
-export async function withOperatorSecretStoreLock<T>(
-  path: string,
-  work: () => Promise<T>,
-): Promise<T> {
-  const lockDir = `${path}.lock`;
-  return withKernelLockWhenFree(
-    `beeline-operator-secrets:${resolve(path)}`,
-    async () => {
-      const owner = operatorSecretsLockToken();
-      await takeOperatorSecretsMarker(lockDir, owner);
-      try {
-        return await work();
-      } finally {
-        await releaseOperatorSecretsLock(lockDir, owner);
-      }
-    },
-    { step: 'operator secret store' },
-  );
-}
-
-/**
- * Store one operator secret by name so a command grant's `--with NAME` resolves
- * at run time. Written to secrets.json beside the operator key store, mode
- * 0600, value never echoed. Storing the same name replaces its value.
- *
- * The write is a read-modify-write of one shared file, so it is serialized
- * under an exclusive lockfile that coordinates across processes; without it
- * two stores in flight both write from the same snapshot and the last one
- * drops the other's secret. The file is written to a sibling temp and renamed
- * into place so a concurrent reader never sees a torn file.
- */
-export async function storeOperatorSecret(
-  name: string,
-  value: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
-  const path = operatorSecretsPath(env);
-  // The lock file lives beside the store, so the directory must exist first;
-  // recursive mkdir is idempotent and safe when several processes race to it.
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await withOperatorSecretStoreLock(path, async () => {
-    const store = { ...(await readOperatorSecrets(env)), [name]: value };
-    // A unique temporary: an older release writing `secrets.json.tmp` cannot collide with it.
-    const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
-    await rename(tmp, path);
-    await chmod(path, 0o600);
-  });
-}
-
-/**
- * Resolve one named secret from the operator key store, then the daemon
- * environment, never echoing it.
- */
-export function operatorSecretResolver(env: NodeJS.ProcessEnv = process.env): SecretResolver {
-  const providerByEnvVar = new Map(
-    (Object.entries(PROVIDER_KEY_ENV_VARS) as [ProviderKeyProvider, string][]).map(
-      ([provider, envVar]) => [envVar, provider],
-    ),
-  );
-  return async (name) => {
-    const provider = providerByEnvVar.get(name);
-    if (provider) {
-      const saved = (await readProviderKeyStore(env))[provider];
-      if (saved) return saved;
-    }
-    const store = await readOperatorSecrets(env);
-    const saved = store[name];
-    if (saved) return saved;
-    // Last-resort fallback: a secret the daemon itself runs with (an env file
-    // systemd sourced, a CI-style injected var) is a real secret the operator
-    // already chose to expose to this process, so a `--with NAME` grant may use
-    // it without a separate copy in the store.
-    const fromEnv = env[name]?.trim();
-    if (fromEnv) return fromEnv;
-    return undefined;
-  };
-}
 
 export function validateGrantArgv(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0)
@@ -503,6 +288,28 @@ export class GrantCommandRunner {
       options.resolveSecret ?? operatorSecretResolver(options.env ?? process.env);
   }
 
+  private requireRoom(roomId: unknown): GrantRunnerRoom {
+    if (typeof roomId !== 'string' || !roomId) throw new Error('roomId is required');
+    const room = this.rooms.get(roomId);
+    if (!room) throw new Error('this daemon is not serving that chat');
+    return room;
+  }
+
+  async storeSecret(input: { roomId: unknown; name: unknown; value: unknown }): Promise<void> {
+    if (!this.requireRoom(input.roomId).turn()?.requestId)
+      throw new Error('store_secret requires an active turn');
+    await storeOperatorSecret(
+      validateSecretName(input.name),
+      validateSecretValue(input.value),
+      this.options.env ?? process.env,
+    );
+  }
+
+  async hasSecret(input: { roomId: unknown; name: unknown }): Promise<boolean> {
+    this.requireRoom(input.roomId);
+    return Boolean(await this.resolveSecret(validateSecretName(input.name)));
+  }
+
   register(roomId: string, room: GrantRunnerRoom): void {
     this.rooms.set(roomId, room);
   }
@@ -523,9 +330,8 @@ export class GrantCommandRunner {
     input: { roomId: unknown; argv: unknown; stdin?: unknown; secrets?: unknown },
     onOutput?: (line: GrantOutputLine) => void,
   ): Promise<GrantRunResult> {
-    if (typeof input.roomId !== 'string' || !input.roomId) throw new Error('roomId is required');
-    const room = this.rooms.get(input.roomId);
-    if (!room) throw new Error('this daemon is not serving that chat');
+    const room = this.requireRoom(input.roomId);
+    const roomId = input.roomId as string;
     const argv = validateGrantArgv(input.argv);
     if (
       input.stdin !== undefined &&
@@ -539,7 +345,7 @@ export class GrantCommandRunner {
     const turn = room.turn();
     if (!turn?.requestId) throw new Error('command requires an active turn');
     const live = await this.options.api.execute('listTurnAgentGrants', {
-      roomId: input.roomId,
+      roomId,
       requestId: turn.requestId,
     });
     const policy = room.writePolicy();
@@ -584,7 +390,7 @@ export class GrantCommandRunner {
       if (hostRefusal) throw new Error(hostRefusal);
       const history = await this.options.api.execute('listAgentGrantRequests', {
         agentId: this.options.agentId,
-        roomId: input.roomId,
+        roomId,
       });
       const nearest = closestCommandGrant(history.grants ?? live.grants, room.workspaceId, argv);
       throw new Error(
@@ -622,7 +428,7 @@ export class GrantCommandRunner {
     // A once grant is spent before the command starts, so a second call in the
     // same instant cannot ride the same approval.
     for (const spent of [grant, ...secretGrants]) {
-      if (this.rooms.get(input.roomId) !== room) throw new Error('this daemon is not serving that chat');
+      if (this.rooms.get(roomId) !== room) throw new Error('this daemon is not serving that chat');
       if (spent.status === 'once')
         await this.options.api.execute('consumeAgentGrant', { grantId: spent.grantId });
     }
@@ -666,7 +472,7 @@ export class GrantCommandRunner {
         );
     // Re-check after secret resolution and Once consumption, immediately before exec.
     if (match) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
-    if (this.rooms.get(input.roomId) !== room) throw new Error('this daemon is not serving that chat');
+    if (this.rooms.get(roomId) !== room) throw new Error('this daemon is not serving that chat');
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let failure: Error | undefined;
@@ -702,7 +508,7 @@ export class GrantCommandRunner {
       captureOutput: false,
       onSpawn: (spawned) => {
         child = spawned;
-        this.children.set(spawned, input.roomId as string);
+        this.children.set(spawned, roomId);
         spawned.on('error', (error) => {
           failure = error;
         });
@@ -771,9 +577,9 @@ export class GrantCommandRunner {
         : signal
           ? `signalled (${signal})`
           : exitCode === null ? 'did not start' : `exit ${exitCode}`;
-    if (this.rooms.get(input.roomId) === room) await this.options.api.execute('postAgentActivity', {
+    if (this.rooms.get(roomId) === room) await this.options.api.execute('postAgentActivity', {
       agentId: this.options.agentId,
-      roomId: input.roomId,
+      roomId,
       requestId: turn?.requestId ?? `grant:${grant.grantId}`,
       activity: [
         {

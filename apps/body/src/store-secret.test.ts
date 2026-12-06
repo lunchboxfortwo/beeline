@@ -1,52 +1,198 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DaemonApiClient } from './daemon-api-client.js';
-import { GrantCommandRunner, GrantRunnerServer, operatorSecretResolver } from './grant-runner.js';
+import { GrantCommandRunner, GrantRunnerServer } from './grant-runner.js';
+import { operatorSecretResolver } from './grant-secret.js';
 import { callAgentTool } from './read-only-mcp.js';
 import { agentToolsFor } from './minimal-tool-surface.js';
 import { isBeelineAgentMcpPermissionRequest } from './read-only-policy.js';
 
 const secret = 'opaque-test-value-with-no-provider-format';
+const rotatedSecret = 'rotated-opaque-test-value-second-write';
 afterEach(() => vi.unstubAllEnvs());
 
-it('stores an agent-supplied secret and injects it into the next granted command without returning it', async () => {
+it('Reproduction store-secret-granted-cmd: stores secrets in the daemon key store across sandboxed XDG_CONFIG_HOME for request_grant and run_granted_command', async () => {
   const root = await mkdtemp(join(process.cwd(), '.store-secret-test-'));
+  const daemonConfig = join(root, 'operator-config');
+  const sandboxConfig = join(root, 'agent-home', 'user', '.config');
+  await mkdir(daemonConfig, { recursive: true });
+  await mkdir(sandboxConfig, { recursive: true });
+  const grants: Array<Record<string, unknown>> = [];
   const calls: unknown[] = [];
   const execute = vi.fn(async (operation: string, input: unknown) => {
     calls.push({ operation, input });
-    if (operation === 'listTurnAgentGrants') return { grants: [{
-      grantId: 'grant', workspaceId: 'workspace', roomId: 'room', kind: 'command',
-      target: '/usr/bin/printenv FLY_TOKEN --with FLY_TOKEN', status: 'approved', requestedBy: 'owner',
-    }] };
+    if (operation === 'listTurnAgentGrants' || operation === 'listAgentGrantRequests') {
+      return { grants };
+    }
     return {};
   }) as DaemonApiClient['execute'];
-  const env = { XDG_CONFIG_HOME: root, HOME: root, PATH: process.env.PATH };
-  const runner = new GrantCommandRunner({ api: { execute }, agentId: 'agent', env });
+  const daemonEnv = { XDG_CONFIG_HOME: daemonConfig, HOME: root, PATH: process.env.PATH };
+  const runner = new GrantCommandRunner({ api: { execute }, agentId: 'agent', env: daemonEnv });
   runner.register('room', {
     workspaceId: 'workspace', cwd: root, writePolicy: () => ({ surface: 'corner' }),
-    turn: () => ({ requestId: 'request', generationId: 'generation' }),
+    turn: () => ({ requestId: 'request' }),
   });
-  const server = new GrantRunnerServer(runner);
+  const server = new GrantRunnerServer(
+    runner,
+    undefined,
+    async (_placeId, input) => {
+      if (input.action === 'command') return { roomId: 'room', requestId: 'request', itemId: 'cmd-1' };
+      if (input.action === 'operation' && input.operation === 'requestAgentGrant') {
+        const payload = input.input as Record<string, unknown>;
+        const grantId = `grant-${grants.length + 1}`;
+        grants.push({
+          grantId, workspaceId: 'workspace', roomId: 'room',
+          kind: payload.kind, target: payload.target, status: 'approved', requestedBy: 'owner',
+        });
+        return { grantId, status: 'approved', auto: true };
+      }
+      if (input.action === 'operation' && input.operation === 'listAgentGrantRequests') {
+        return { grants };
+      }
+      throw new Error(`unexpected session action ${String(input.action)}`);
+    },
+  );
   try {
     const endpoint = await server.start();
-    vi.stubEnv('XDG_CONFIG_HOME', root);
+    // Simulate a sandboxed MCP server whose XDG_CONFIG_HOME is isolated from the daemon's.
+    vi.stubEnv('XDG_CONFIG_HOME', sandboxConfig);
     vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
     vi.stubEnv('BEELINE_DAEMON_CORNER_ID', '');
+    vi.stubEnv('BEELINE_DAEMON_TOKEN', '');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
     vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
     vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
-    const stored = await callAgentTool('store_secret', { name: 'FLY_TOKEN', value: secret }, 'store');
-    expect(stored).toContain('stored secret FLY_TOKEN');
+
+    const target = '/usr/bin/printenv CLOUDFLARE_API_KEY --with CLOUDFLARE_API_KEY';
+    await expect(
+      callAgentTool(
+        'request_grant',
+        {
+          mode: 'request', kind: 'command', target,
+          action: 'Print Cloudflare secret', purpose: 'verify --with secret', reason: 'deploy',
+        },
+        'ask-before-store',
+      ),
+    ).rejects.toThrow('secret CLOUDFLARE_API_KEY is not in the operator key store or the daemon environment');
+
+    const stored = await callAgentTool('store_secret', { name: 'CLOUDFLARE_API_KEY', value: secret }, 'store');
+    expect(stored).toContain('stored secret CLOUDFLARE_API_KEY');
     expect(calls).toEqual([]); // Storage makes no server operation or ledger entry.
-    expect(JSON.parse(await readFile(join(root, 'beeline', 'secrets.json'), 'utf8'))).toEqual({ FLY_TOKEN: secret });
-    expect((await stat(join(root, 'beeline', 'secrets.json'))).mode & 0o777).toBe(0o600);
-    expect(await operatorSecretResolver(env)('FLY_TOKEN')).toBe(secret);
+    expect(JSON.parse(await readFile(join(daemonConfig, 'beeline', 'secrets.json'), 'utf8'))).toEqual({
+      CLOUDFLARE_API_KEY: secret,
+    });
+    expect((await stat(join(daemonConfig, 'beeline', 'secrets.json'))).mode & 0o777).toBe(0o600);
+    await expect(stat(join(sandboxConfig, 'beeline', 'secrets.json'))).rejects.toThrow();
+    expect(await operatorSecretResolver(daemonEnv)('CLOUDFLARE_API_KEY')).toBe(secret);
+
+    const granted = await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'command', target,
+        action: 'Print Cloudflare secret', purpose: 'verify --with secret', reason: 'deploy',
+      },
+      'ask-after-store',
+    );
+    expect(granted).toContain('approved: run /usr/bin/printenv CLOUDFLARE_API_KEY --with CLOUDFLARE_API_KEY');
+    const listed = await callAgentTool('request_grant', { mode: 'list' }, 'list');
+    expect(listed).toContain('secrets present');
+
     // --with is part of the approved target; only executable argv goes to the runner.
-    const ran = await callAgentTool('run_granted_command', { argv: ['/usr/bin/printenv', 'FLY_TOKEN'] }, 'run');
+    const ran = await callAgentTool('run_granted_command', { argv: ['/usr/bin/printenv', 'CLOUDFLARE_API_KEY'] }, 'run');
     expect(ran).toContain('exit 0');
-    expect(ran).toContain('[FLY_TOKEN]');
+    expect(ran).toContain('[CLOUDFLARE_API_KEY]');
+
+    // Repeated store_secret updates the daemon store and subsequent runs pick up the new value.
+    const updated = await callAgentTool('store_secret', { name: 'CLOUDFLARE_API_KEY', value: rotatedSecret }, 'store-again');
+    expect(updated).toContain('stored secret CLOUDFLARE_API_KEY');
+    expect(await operatorSecretResolver(daemonEnv)('CLOUDFLARE_API_KEY')).toBe(rotatedSecret);
+    const ranAgain = await callAgentTool('run_granted_command', { argv: ['/usr/bin/printenv', 'CLOUDFLARE_API_KEY'] }, 'run-again');
+    expect(ranAgain).toContain('exit 0');
+    expect(ranAgain).toContain('[CLOUDFLARE_API_KEY]');
+
+    // Explicit secret grant + run_granted_command(secrets) also resolves from the same store.
+    await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'secret', target: 'CLOUDFLARE_API_KEY',
+        action: 'Use Cloudflare secret', purpose: 'pass secret to granted command', reason: 'deploy',
+      },
+      'ask-secret',
+    );
+    await callAgentTool(
+      'request_grant',
+      {
+        mode: 'request', kind: 'command', target: '/usr/bin/env',
+        action: 'Print environment', purpose: 'verify explicit secrets param', reason: 'deploy',
+      },
+      'ask-env',
+    );
+    const ranExplicit = await callAgentTool(
+      'run_granted_command',
+      { argv: ['/usr/bin/env'], secrets: ['CLOUDFLARE_API_KEY'] },
+      'run-explicit',
+    );
+    expect(ranExplicit).toContain('exit 0');
+    expect(ranExplicit).toContain('CLOUDFLARE_API_KEY=[CLOUDFLARE_API_KEY]');
+
     expect(calls).toEqual(expect.arrayContaining([expect.objectContaining({ operation: 'postAgentActivity' })]));
-    expect(JSON.stringify([stored, ran, calls])).not.toContain(secret);
+    const serialized = JSON.stringify([stored, granted, listed, ran, updated, ranAgain, ranExplicit, calls]);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain(rotatedSecret);
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('fails cleanly when a --with secret is genuinely absent from the daemon key store even if present in sandbox config', async () => {
+  const root = await mkdtemp(join(process.cwd(), '.store-secret-missing-'));
+  const daemonConfig = join(root, 'operator-config');
+  const sandboxConfig = join(root, 'agent-home', 'user', '.config');
+  await mkdir(daemonConfig, { recursive: true });
+  await mkdir(join(sandboxConfig, 'beeline'), { recursive: true });
+  await writeFile(join(sandboxConfig, 'beeline', 'secrets.json'), JSON.stringify({ ABSENT_SECRET: secret }));
+
+  const grants = [{
+    grantId: 'grant-missing', workspaceId: 'workspace', roomId: 'room', kind: 'command',
+    target: '/usr/bin/printenv ABSENT_SECRET --with ABSENT_SECRET', status: 'approved', requestedBy: 'owner',
+  }];
+  const execute = vi.fn(async (operation: string) =>
+    operation === 'listTurnAgentGrants' || operation === 'listAgentGrantRequests' ? { grants } : {},
+  ) as DaemonApiClient['execute'];
+  const runner = new GrantCommandRunner({
+    api: { execute }, agentId: 'agent',
+    env: { XDG_CONFIG_HOME: daemonConfig, HOME: root, PATH: process.env.PATH },
+  });
+  runner.register('room', {
+    workspaceId: 'workspace', cwd: root, writePolicy: () => ({ surface: 'corner' }),
+    turn: () => ({ requestId: 'request' }),
+  });
+  const server = new GrantRunnerServer(
+    runner,
+    undefined,
+    async (_placeId, input) => {
+      if (input.action === 'command') return { roomId: 'room', requestId: 'request', itemId: 'cmd-1' };
+      if (input.action === 'operation' && input.operation === 'listAgentGrantRequests') return { grants };
+      throw new Error(`unexpected session action ${String(input.action)}`);
+    },
+  );
+  try {
+    const endpoint = await server.start();
+    vi.stubEnv('XDG_CONFIG_HOME', sandboxConfig);
+    vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
+    vi.stubEnv('BEELINE_DAEMON_CORNER_ID', '');
+    vi.stubEnv('BEELINE_DAEMON_TOKEN', '');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
+    vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
+
+    const listed = await callAgentTool('request_grant', { mode: 'list' }, 'list-missing');
+    expect(listed).toContain('secrets ABSENT_SECRET NOT resolvable');
+    await expect(
+      callAgentTool('run_granted_command', { argv: ['/usr/bin/printenv', 'ABSENT_SECRET'] }, 'run-missing'),
+    ).rejects.toThrow('secret ABSENT_SECRET is not in the operator key store');
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

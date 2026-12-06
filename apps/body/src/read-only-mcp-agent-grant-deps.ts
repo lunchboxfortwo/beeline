@@ -1,5 +1,5 @@
 import { normalizeApprovalIntent } from '@beeline/api-contract/phone';
-import { type SecretResolver, operatorSecretResolver, storeOperatorSecret } from "./grant-runner.js";
+import { agentSecretAccess, secretPresenceChecker, storeOperatorSecret, validateSecretName, validateSecretValue, type SecretResolver } from './grant-secret.js';
 import { pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
 import { type CommandGrantRule, type CommandGrantScript, interpreterScriptArgument, isRequestableAgentGrantKind, REQUESTABLE_AGENT_GRANT_KINDS, AGENT_GRANT_TARGET_MAX_LENGTH, parseCommandGrantTarget, AGENT_GRANT_REASON_MAX_LENGTH, AGENT_GRANT_VERBS, type AgentGrantEscalation, formatGrantEscalationReason, isSharedAssetCategory, SHARED_ASSET_CATEGORIES, COMMAND_SECRET_NAME, parseHostGrantTarget } from "@beeline/api-contract/agent-grants";
 import { resolveGrantCommand, isNativeGrantExecutable, installedGrantExecutable } from "./grant-script.js";
@@ -31,6 +31,8 @@ export interface AgentGrantDeps {
   scriptEnv?: NodeJS.ProcessEnv;
   /** Test seam for reading those bytes. */
   readScript?: (path: string) => Buffer;
+  /** Checks whether a named secret resolves without exposing its value. */
+  hasSecret?: (name: string) => Promise<boolean>;
   /**
    * Where a command grant's named secrets resolve from, at ask time and for
    * `list_grants`. Defaults to the operator key store, secrets.json, then the
@@ -45,14 +47,14 @@ export interface AgentGrantDeps {
 
 
 export function agentGrantDepsFromEnv(): AgentGrantDeps {
+  const roomId = agentScheduleRoomId();
   const scratchRoot = process.env.BEELINE_ATTACH_SCRATCH_ROOT?.trim();
   const attachRoot = process.env.BEELINE_ATTACH_ROOT?.trim();
   return {
-    roomId: agentScheduleRoomId(),
+    roomId,
     execute: daemonExecute,
     scriptRoots: [...(attachRoot ? [attachRoot] : []), ...(scratchRoot ? [scratchRoot] : [])],
-    resolveSecret: operatorSecretResolver(process.env),
-    storeSecret: (name, value) => storeOperatorSecret(name, value, process.env),
+    ...agentSecretAccess(roomId),
   };
 }
 
@@ -159,7 +161,7 @@ export async function requestGrant(
     if (!COMMAND_SECRET_NAME.test(target))
       throw new Error('a secret grant target is one UPPER_CASE secret name, such as FLY_TOKEN.');
     // An approved secret that cannot resolve could never be used, so refuse now.
-    if (!(await (deps.resolveSecret ?? operatorSecretResolver(process.env))(target)))
+    if (!(await secretPresenceChecker(deps)(target)))
       throw new Error(
         `secret ${target} is not in the operator key store or the daemon environment, so a grant for it could never be used. Store it first with store_secret.`,
       );
@@ -186,10 +188,10 @@ export async function requestGrant(
   // Resolvable means the operator key store, secrets.json, or the daemon's own
   // environment has a value for the name, now.
   if (kind === 'command' && rule && rule.secrets.length) {
-    const resolveSecret = deps.resolveSecret ?? operatorSecretResolver(process.env);
+    const hasSecret = secretPresenceChecker(deps);
     const missing: string[] = [];
     for (const name of rule.secrets) {
-      if (!(await resolveSecret(name))) missing.push(name);
+      if (!(await hasSecret(name))) missing.push(name);
     }
     if (missing.length) {
       throw new Error(
@@ -214,17 +216,17 @@ export async function requestGrant(
   const grantId = typeof result.grantId === 'string' ? result.grantId : 'unknown';
   const ask = `${kind === 'path' && pathGrantAllowsWrite(stringArg(args, 'capabilities')) ? 'read and write' : AGENT_GRANT_VERBS[kind]} ${target}`;
   if (result.auto === true) {
-    if (kind === 'command')
-      return `approved: ${ask} [grant ${grantId}]. Run it now with run_granted_command and the argv.`;
+    const prefix = `approved: ${ask} [grant ${grantId}]`;
+    if (kind === 'command') return `${prefix}. Run it now with run_granted_command and the argv.`;
     if (kind === 'device') {
       return sandboxDevicePath(target)
-        ? `approved: ${ask} [grant ${grantId}]. Use it now through run_granted_command; its tool sandbox loads the current device grant.`
-        : `approved: ${ask} [grant ${grantId}], but only device nodes under /dev/ are added to your session, so nothing was added.`;
+        ? `${prefix}. Use it now through run_granted_command; its tool sandbox loads the current device grant.`
+        : `${prefix}, but only device nodes under /dev/ are added to your session, so nothing was added.`;
     }
-    if (kind === 'path') return `approved: ${ask} [grant ${grantId}]. Use it now through run_granted_command; its tool sandbox loads the current path grant.`;
-    if (kind === 'mcp') return `approved: ${ask} [grant ${grantId}]. Use your session tools; read(facet:session,name:details) shows the route's load result.`;
-    if (kind === 'host') return `approved: ${ask} [grant ${grantId}]. ${hostGrantUse(target)}`;
-    if (kind === 'secret') return `approved: ${ask} [grant ${grantId}]. ${secretGrantUse(target)}`;
+    if (kind === 'path') return `${prefix}. Use it now through run_granted_command; its tool sandbox loads the current path grant.`;
+    if (kind === 'mcp') return `${prefix}. Use your session tools; read(facet:session,name:details) shows the route's load result.`;
+    if (kind === 'host') return `${prefix}. ${hostGrantUse(target)}`;
+    if (kind === 'secret') return `${prefix}. ${secretGrantUse(target)}`;
     throw new Error(`grant ${grantId} was approved, but Beeline has no way to use a ${kind} grant in this session.`);
   }
   // Yolo covers most asks; these two shapes never do, and saying which one this
@@ -235,21 +237,16 @@ export async function requestGrant(
   const because = formatGrantEscalationReason(escalations);
   const approval = asObject(result.approval);
   const authority =
-    approval.authority === 'workspace-manager'
-      ? 'A Workspace owner or admin'
-      : approval.authority === 'resource-owner'
-        ? 'The resource owner'
-        : 'An authorized person';
+    ({ 'workspace-manager': 'A Workspace owner or admin', 'resource-owner': 'The resource owner' } as Record<string, string>)[
+      String(approval.authority)
+    ] ?? 'An authorized person';
   const destination =
-    approval.destination === 'room'
-      ? 'on the card in this chat'
-      : approval.destination === 'trusty-squire-dm'
-        ? "in the resource owner's private Trusty Squire DM"
-        : approval.destination === 'wallet-dm'
-          ? "in the resource owner's private Wallet DM"
-          : approval.destination === 'system-dm'
-            ? "in the resource owner's private @system DM"
-            : 'on the approval card';
+    ({
+      room: 'on the card in this chat',
+      'trusty-squire-dm': "in the resource owner's private Trusty Squire DM",
+      'wallet-dm': "in the resource owner's private Wallet DM",
+      'system-dm': "in the resource owner's private @system DM",
+    } as Record<string, string>)[String(approval.destination)] ?? 'on the approval card';
   return (
     `pending, card posted: ${ask} [grant ${grantId}]. ` +
     (because ? `A human always answers this one because ${because}. ` : '') +
@@ -303,7 +300,7 @@ export async function listGrants(
   if (!grants.length) {
     return 'no grants right now: nothing pending an answer, approved, or spent-once';
   }
-  const resolveSecret = deps.resolveSecret ?? operatorSecretResolver(process.env);
+  const hasSecret = secretPresenceChecker(deps);
   const lines: string[] = [];
   for (const entry of grants) {
     const grantId = typeof entry.grantId === 'string' ? entry.grantId : 'unknown';
@@ -318,7 +315,7 @@ export async function listGrants(
         if (rule.secrets.length) {
           const missing = (
             await Promise.all(
-              rule.secrets.map(async (name) => ((await resolveSecret(name)) ? null : name)),
+              rule.secrets.map(async (name) => ((await hasSecret(name)) ? null : name)),
             )
           ).filter((name): name is string => name !== null);
           secretsNote = missing.length
@@ -347,17 +344,8 @@ export async function storeSecret(
   args: JsonObject,
   deps: AgentGrantDeps = agentGrantDepsFromEnv(),
 ): Promise<string> {
-  const name = stringArg(args, 'name')?.trim();
-  const value = args.value;
-  if (!name || !COMMAND_SECRET_NAME.test(name)) {
-    throw new Error('name must be one UPPER_CASE secret name (A-Z, 0-9, underscore, max 64 chars)');
-  }
-  if (typeof value !== 'string' || !value) {
-    throw new Error('value must be a non-empty string');
-  }
-  if (value.length > 8192) {
-    throw new Error('value is too long: secrets are capped at 8192 characters');
-  }
+  const name = validateSecretName(stringArg(args, 'name'));
+  const value = validateSecretValue(args.value);
   await (deps.storeSecret ?? ((n, v) => storeOperatorSecret(n, v)))(name, value);
   return `stored secret ${name} in the operator key store; it now resolves for --with ${name}. The value was never echoed.`;
 }
