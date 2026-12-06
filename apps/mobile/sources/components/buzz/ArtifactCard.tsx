@@ -21,7 +21,7 @@ import {
   fetchArtifactText,
 } from '@/buzz/artifact-link';
 import { ArtifactDocumentPreview } from './ArtifactDocumentPreview';
-import { ARTIFACT_GROUP_VISIBLE_ROWS, authorKindLine, fileKindLine } from '@/buzz/artifact-group';
+import { ARTIFACT_GROUP_VISIBLE_ROWS, authorKindLine, compactFileKindLine, fileKindLine } from '@/buzz/artifact-group';
 
 export { artifactKindWord } from '@/buzz/artifact-group';
 import { openArtifactInDesktopWorkPane } from '@/buzz/desktop-artifact-pane';
@@ -228,7 +228,7 @@ function ArtifactCompactGroup({ files, authorHandle, isDesktop }: {
         return {
           key: `${file.url}-${rowIndex}`,
           title: fileTitle,
-          kindLine: fileKindLine(file),
+          kindLine: compactFileKindLine(file),
           onOpen: () => {
             openArtifactViewer(file, isDesktop, currentViewerConversation()?.roomId, activeAuthorHandle, files);
           },

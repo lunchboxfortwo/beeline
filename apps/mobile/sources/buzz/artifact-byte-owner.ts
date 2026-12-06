@@ -109,14 +109,9 @@ export function sniffRasterMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** Reject raster magic headers or NUL bytes so binary data never decodes as UTF-8 text. */
+/** Reject raster magic headers or any NUL byte so binary data never decodes as UTF-8 text. */
 export function isBinaryArtifactBytes(bytes: Uint8Array): boolean {
-  if (sniffRasterMime(bytes) !== null) return true;
-  const limit = Math.min(bytes.byteLength, 8192);
-  for (let index = 0; index < limit; index += 1) {
-    if (bytes[index] === 0x00) return true;
-  }
-  return false;
+  return sniffRasterMime(bytes) !== null || bytes.includes(0x00);
 }
 
 function currentSessionEpoch(): number {

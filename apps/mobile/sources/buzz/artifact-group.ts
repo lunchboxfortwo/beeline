@@ -30,6 +30,36 @@ export function artifactKindWord(mimeType: string, format: ReturnType<typeof art
   return (subtype === 'plain' ? 'text' : subtype).toUpperCase();
 }
 
+/** Short kind word for compact grouped rows (“ZIP”, “MP4”, “PDF”, “Interactive”). */
+const COMPACT_DOCUMENT_KIND: Readonly<Record<string, string>> = {
+  'application/zip': 'ZIP',
+  'video/mp4': 'MP4',
+  'video/quicktime': 'MOV',
+  'video/webm': 'WEBM',
+  'audio/mpeg': 'MP3',
+  'audio/wav': 'WAV',
+  'audio/mp4': 'M4A',
+};
+
+function compactKindWord(attachment: AttachmentReference): string {
+  const format = artifactFormat(attachment.mimeType);
+  if (format !== 'document') return artifactKindWord(attachment.mimeType, format);
+  const mime = attachment.mimeType.toLowerCase().split(';')[0]!.trim();
+  const known = COMPACT_DOCUMENT_KIND[mime];
+  if (known) return known;
+  if (mime === 'application/octet-stream') {
+    const ext = /\.([a-z0-9]{1,8})$/i.exec(attachment.name.trim())?.[1];
+    return ext ? ext.toUpperCase() : 'FILE';
+  }
+  const subtype = mime.split('/')[1]?.split('+')[0];
+  return subtype ? subtype.toUpperCase() : artifactKindWord(attachment.mimeType, format);
+}
+
+/** “ZIP · 2.3 MB”: short kind word and size for grouped compact file rows. */
+export function compactFileKindLine(attachment: AttachmentReference): string {
+  return `${compactKindWord(attachment)} · ${formatAttachmentSize(attachment.size)}`;
+}
+
 /** “PNG · 57 KB”: the file's kind word and size. */
 export function fileKindLine(attachment: AttachmentReference): string {
   return `${artifactKindWord(attachment.mimeType, artifactFormat(attachment.mimeType))} · ${formatAttachmentSize(attachment.size)}`;

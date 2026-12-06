@@ -227,6 +227,23 @@ describe('artifact local URI and byte fetches', () => {
     await expect(
       fetchArtifactText({ ...mdFile, url: `/v1/media/${binaryId}`, size: webp.byteLength }),
     ).rejects.toBeInstanceOf(ArtifactPreviewUnavailable);
+
+    // Late NUL byte past 8 KiB must be rejected across the full bounded payload.
+    const lateNulId = '44444444-4444-4444-8444-444444444444';
+    const lateNul = new Uint8Array(12 * 1024).fill(0x61);
+    lateNul[10 * 1024] = 0x00;
+    mocks.fetch.mockResolvedValueOnce(bytesResponse(lateNul));
+    await expect(
+      fetchArtifactText({ ...mdFile, url: `/v1/media/${lateNulId}`, size: lateNul.byteLength }, { preview: true }),
+    ).rejects.toBeInstanceOf(ArtifactPreviewUnavailable);
+
+    // Malformed UTF-8 with no NUL bytes must be rejected instead of decoding replacement chars.
+    const badUtf8Id = '55555555-5555-4555-8555-555555555555';
+    const badUtf8 = new Uint8Array([0x23, 0x20, 0xff, 0xfe, 0x80, 0xc3, 0x28]);
+    mocks.fetch.mockResolvedValueOnce(bytesResponse(badUtf8));
+    await expect(
+      fetchArtifactText({ ...mdFile, url: `/v1/media/${badUtf8Id}`, size: badUtf8.byteLength }, { preview: true }),
+    ).rejects.toBeInstanceOf(ArtifactPreviewUnavailable);
   });
 });
 

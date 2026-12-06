@@ -26,10 +26,10 @@ vi.mock('./ArtifactMedia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./ArtifactMedia')>();
   return {
     ArtifactRaster: actual.ArtifactRaster,
+    ArtifactText: actual.ArtifactText,
     resolveDirectArtifactMedia: actual.resolveDirectArtifactMedia,
     useDirectImageErrorRecovery: actual.useDirectImageErrorRecovery,
     ArtifactImage: 'ArtifactImage',
-    ArtifactText: 'ArtifactText',
   };
 });
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewerScreen: 'ArtifactViewerScreen' }));
@@ -210,7 +210,10 @@ describe('agent-posted artifact card previews', () => {
     expect(mdTree.root.findAllByProps({ testID: 'artifact-preview-loading' })).toHaveLength(0);
     expect(host.fetch).toHaveBeenCalledTimes(2);
   });
-  it('renders Markdown from original bytes even when a legacy WebP thumbnailUrl is present, and rejects binary payloads', async () => {
+  it('renders plain text and Markdown from original bytes despite legacy WebP thumbnails, and routes late NUL, malformed UTF-8, and oversized payloads to Preview unavailable', async () => {
+    const thumbUrl = '/v1/media/22222222-2222-4222-8222-222222222222';
+
+    // Valid Markdown and plain text with legacy WebP thumbnailUrl render actual text.
     const mdBytes = install('# Clean Notes\nNo WebP bytes.', 'text/markdown', true);
     const mdAttachment = {
       ...attachment,
@@ -218,7 +221,7 @@ describe('agent-posted artifact card previews', () => {
       name: 'notes.md',
       mimeType: 'text/markdown',
       size: mdBytes.byteLength,
-      thumbnailUrl: '/v1/media/22222222-2222-4222-8222-222222222222',
+      thumbnailUrl: thumbUrl,
     };
     let mdTree!: ReactTestRenderer;
     await act(async () => { mdTree = create(<ArtifactCard attachment={mdAttachment} />); });
@@ -228,29 +231,81 @@ describe('agent-posted artifact card previews', () => {
       expect(mdTree.root.findByProps({ testID: 'artifact-preview-markdown' })).toBeDefined();
     });
     expect(mdTree.root.findByType('MonoMarkdown').props.markdown).toBe('# Clean Notes\nNo WebP bytes.');
-    expect(host.fetch).toHaveBeenCalledWith(
+    expect(host.fetch).toHaveBeenLastCalledWith(
       'https://media.test/v1/media/77777777-7777-4777-8777-777777777777',
       expect.anything(),
       expect.anything(),
     );
 
-    // If a markdown object itself holds WebP bytes, preview fails cleanly instead of printing RIFF/WEBPVP8.
-    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
-    install(webp, 'text/markdown');
-    let corruptTree!: ReactTestRenderer;
-    await act(async () => {
-      corruptTree = create(<ArtifactCard attachment={{
-        ...mdAttachment,
-        url: '/v1/media/88888888-8888-4888-8888-888888888888',
-        size: webp.byteLength,
-      }} />);
-    });
-    renderers.push(corruptTree);
+    const txtBytes = install('status=ok\nlatency=42ms', 'text/plain', true);
+    const txtAttachment = {
+      ...attachment,
+      url: '/v1/media/77777777-7777-4777-8777-777777777778',
+      name: 'status.txt',
+      mimeType: 'text/plain',
+      size: txtBytes.byteLength,
+      thumbnailUrl: thumbUrl,
+    };
+    let txtTree!: ReactTestRenderer;
+    await act(async () => { txtTree = create(<ArtifactCard attachment={txtAttachment} />); });
+    renderers.push(txtTree);
     await vi.waitFor(async () => {
       await act(async () => { await Promise.resolve(); });
-      expect(corruptTree.root.findByProps({ testID: 'artifact-preview-failed' })).toBeDefined();
+      expect(txtTree.root.findByProps({ testID: 'artifact-preview-text' })).toBeDefined();
     });
-    expect(corruptTree.root.findAllByType('MonoMarkdown')).toHaveLength(0);
+    expect(JSON.stringify(txtTree.toJSON())).toContain('status=ok');
+    expect(JSON.stringify(txtTree.toJSON())).not.toContain('WEBPVP8');
+
+    // Oversized plain text (82 KB) with legacy WebP thumbnailUrl settles to Preview unavailable without fetching thumbnailUrl.
+    const fetchCountBeforeBig = host.fetch.mock.calls.length;
+    let bigPlainTree!: ReactTestRenderer;
+    await act(async () => {
+      bigPlainTree = create(<ArtifactCard attachment={{
+        ...txtAttachment,
+        url: '/v1/media/77777777-7777-4777-8777-777777777779',
+        name: 'alexander-vector-beats.html',
+        size: 82 * 1024,
+        thumbnailUrl: thumbUrl,
+      }} />);
+    });
+    renderers.push(bigPlainTree);
+    await vi.waitFor(async () => {
+      await act(async () => { await Promise.resolve(); });
+      expect(bigPlainTree.root.findByProps({ testID: 'artifact-text-failed' }).findByType('IndexRow').props.title).toBe('Preview unavailable');
+    });
+    expect(host.fetch.mock.calls.length).toBe(fetchCountBeforeBig);
+
+    // Late NUL byte (>8 KiB) and malformed UTF-8 (no NUL bytes) both settle to Preview unavailable on Markdown and plain text cards.
+    const lateNul = new Uint8Array(12 * 1024).fill(0x61);
+    lateNul[10 * 1024] = 0x00;
+    const badUtf8 = new Uint8Array([0x23, 0x20, 0xff, 0xfe, 0x80, 0xc3, 0x28]);
+    const invalidCases = [
+      { id: '88888888-8888-4888-8888-888888888881', mimeType: 'text/markdown', name: 'late-nul.md', bytes: lateNul, failedTestID: 'artifact-preview-failed' },
+      { id: '88888888-8888-4888-8888-888888888882', mimeType: 'text/markdown', name: 'bad-utf8.md', bytes: badUtf8, failedTestID: 'artifact-preview-failed' },
+      { id: '88888888-8888-4888-8888-888888888883', mimeType: 'text/plain', name: 'late-nul.txt', bytes: lateNul, failedTestID: 'artifact-text-failed' },
+      { id: '88888888-8888-4888-8888-888888888884', mimeType: 'text/plain', name: 'bad-utf8.txt', bytes: badUtf8, failedTestID: 'artifact-text-failed' },
+    ];
+    for (const item of invalidCases) {
+      install(item.bytes, item.mimeType, true);
+      let invalidTree!: ReactTestRenderer;
+      await act(async () => {
+        invalidTree = create(<ArtifactCard attachment={{
+          ...attachment,
+          url: `/v1/media/${item.id}`,
+          name: item.name,
+          mimeType: item.mimeType,
+          size: item.bytes.byteLength,
+          thumbnailUrl: thumbUrl,
+        }} />);
+      });
+      renderers.push(invalidTree);
+      await vi.waitFor(async () => {
+        await act(async () => { await Promise.resolve(); });
+        expect(invalidTree.root.findByProps({ testID: item.failedTestID }).findByType('IndexRow').props.title).toBe('Preview unavailable');
+      });
+      expect(invalidTree.root.findAllByType('MonoMarkdown')).toHaveLength(0);
+      expect(invalidTree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'artifact-preview-text')).toHaveLength(0);
+    }
   });
   it('keeps hidden cards on the placeholder frame without waking previews', async () => {
     const image = { ...attachment, name: 'warm.png', mimeType: 'image/png', size: 100 };
@@ -376,11 +431,13 @@ describe('stacked card and Option A grouped card for a message with several file
     expect(threeTree.root.findAll((node: any) => node.props.testID === 'artifact-group-more')).toHaveLength(0);
   });
 
-  it('folds 5 compact files past 3 rows with Show 2 more and opens the tapped file in desktop pane with full paging', async () => {
+  it('folds 5 compact files past 3 rows with Show 2 more, uses short Option A kind labels, and opens the tapped file in desktop pane with full paging', async () => {
     vi.mocked(openArtifactInDesktopWorkPane).mockReturnValueOnce(true);
     const five = [attachment, zip, mp4, pdf, game];
     const tree = await stack(five, true);
     expect(groupRows(tree)).toHaveLength(3);
+    expect(byId(tree, 'artifact-group-row-1').findByProps({ testID: 'artifact-kind-line' }).props.children).toBe('ZIP · 9 B');
+    expect(byId(tree, 'artifact-group-row-2').findByProps({ testID: 'artifact-kind-line' }).props.children).toBe('MP4 · 8 KB');
     const more = byId(tree, 'artifact-group-more');
     expect(more.props['aria-label']).toBe('Show 2 more files');
     act(() => { more.props.onPress(); });

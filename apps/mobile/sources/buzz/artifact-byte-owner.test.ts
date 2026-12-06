@@ -177,17 +177,20 @@ describe('the shared artifact byte owner', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it('identifies raster headers and NUL bytes as binary while accepting UTF-8 text', () => {
+  it('identifies raster headers and NUL bytes anywhere in the payload as binary while accepting UTF-8 text', () => {
     const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
     const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
     const nul = new Uint8Array([0x41, 0x42, 0x00, 0x43]);
+    const lateNul = new Uint8Array(12 * 1024).fill(0x61);
+    lateNul[10 * 1024] = 0x00;
     expect(isBinaryArtifactBytes(webp)).toBe(true);
     expect(isBinaryArtifactBytes(png)).toBe(true);
     expect(isBinaryArtifactBytes(jpeg)).toBe(true);
     expect(isBinaryArtifactBytes(gif)).toBe(true);
     expect(isBinaryArtifactBytes(nul)).toBe(true);
+    expect(isBinaryArtifactBytes(lateNul)).toBe(true);
     expect(isBinaryArtifactBytes(new TextEncoder().encode('# Hello\n{"ok":true}\n'))).toBe(false);
   });
 

@@ -75,7 +75,11 @@ export async function fetchArtifactBytes(attachment: AttachmentReference, option
 export async function fetchArtifactText(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
   const bytes = await fetchArtifactBytes(attachment, { ...options, thumbnail: false });
   if (isBinaryArtifactBytes(bytes)) throw new ArtifactPreviewUnavailable();
-  return new TextDecoder().decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new ArtifactPreviewUnavailable();
+  }
 }
 export async function artifactLocalUri(attachment: AttachmentReference, options: ArtifactByteOptions = {}): Promise<string> {
   const value = await readObject(attachment, options);

@@ -881,4 +881,79 @@ describe('async object preview generation, projection, HTTP delivery, and cleanu
       await inspectWorker.close();
     }
   }, 15_000);
+
+  it('keeps preview metadata and failure markers clear when dedupe changes MIME while a preview job is in flight', async () => {
+    await scheduler.close();
+    const previewWebp = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: { r: 20, g: 120, b: 220 } },
+    })
+      .webp()
+      .toBuffer();
+
+    for (const outcome of [
+      { status: 'ok' as const, result: { width: 640, height: 320, thumbhash: 'IQgGFYIHd3h4d3d4eHeHeHg=', preview: { bytes: previewWebp, mimeType: 'image/webp' as const } } },
+      { status: 'invalid-input' as const, error: 'corrupt svg' },
+    ]) {
+      let jobStarted!: () => void;
+      const started = new Promise<void>((resolve) => { jobStarted = resolve; });
+      let releaseJob!: () => void;
+      const gate = new Promise<void>((resolve) => { releaseJob = resolve; });
+      const pausedWorker = {
+        generateOutcome: vi.fn(async () => {
+          jobStarted();
+          await gate;
+          return outcome;
+        }),
+        close: vi.fn(async () => undefined),
+      } as unknown as ObjectPreviewWorker;
+
+      const gatedScheduler = new ObjectPreviewScheduler(
+        database,
+        storage.asStorage(),
+        objects,
+        live,
+        pausedWorker,
+        { recoverOnStart: false },
+      );
+      objects.setPreviewScheduler(gatedScheduler);
+      try {
+        const svgBytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><text>${outcome.status}</text></svg>`);
+        const uploaded = await objects.uploadSharedFile(VIEWER, svgBytes, 'image/svg+xml', 'diagram.svg');
+        await started;
+
+        // Dedupe the same bytes to text/plain while the SVG preview job is paused in flight.
+        const deduped = await objects.uploadSharedFile(VIEWER, svgBytes, 'text/plain', 'diagram.txt');
+        expect(deduped.objectId).toBe(uploaded.objectId);
+
+        releaseJob();
+        await gatedScheduler.drain();
+
+        const row = (
+          await database.query<{
+            mime: string;
+            width: number | null;
+            height: number | null;
+            thumbhash: string | null;
+            preview_object_id: string | null;
+            preview_failed_at: Date | null;
+          }>(
+            `SELECT mime,width,height,thumbhash,preview_object_id::text preview_object_id,preview_failed_at
+             FROM objects WHERE id=$1`,
+            [uploaded.objectId],
+          )
+        ).rows[0]!;
+        expect(row).toEqual({
+          mime: 'text/plain',
+          width: null,
+          height: null,
+          thumbhash: null,
+          preview_object_id: null,
+          preview_failed_at: null,
+        });
+      } finally {
+        releaseJob();
+        await gatedScheduler.close();
+      }
+    }
+  }, 15_000);
 });

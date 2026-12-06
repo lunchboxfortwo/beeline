@@ -528,14 +528,14 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     this.#retryClock.arm(delayMs);
   }
 
-  async #markTerminalFailure(objectId: string): Promise<void> {
+  async #markTerminalFailure(objectId: string, mime: string): Promise<void> {
     if (this.#closed) return;
     try {
       await this.database.query(
         `UPDATE objects
          SET preview_failed_at=COALESCE(preview_failed_at, now())
-         WHERE id=$1::uuid AND thumbhash IS NULL`,
-        [objectId],
+         WHERE id=$1::uuid AND thumbhash IS NULL AND split_part(lower(trim(mime)), ';', 1)=$2`,
+        [objectId, mime],
       );
     } catch (error) {
       if (!this.#closed) {
@@ -650,6 +650,7 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (this.#closed || !this.storage) return;
     try {
+      const mime = job.mimeType.split(';')[0]!.trim().toLowerCase();
       const existing = (
         await this.database.query<{
           key: string;
@@ -659,12 +660,11 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
           preview_failed_at: Date | null;
         }>(
           `SELECT key,state,thumbhash,preview_object_id::text preview_object_id,preview_failed_at
-           FROM objects WHERE id=$1::uuid`,
-          [job.objectId],
+           FROM objects WHERE id=$1::uuid AND split_part(lower(trim(mime)), ';', 1)=$2`,
+          [job.objectId, mime],
         )
       ).rows[0];
       if (!existing || existing.state !== 'ready' || existing.preview_failed_at) return;
-      const mime = job.mimeType.split(';')[0]!.trim().toLowerCase();
       if (existing.thumbhash && (RASTER_PREVIEW_MIME_TYPES.has(mime) || existing.preview_object_id)) {
         return;
       }
@@ -672,14 +672,14 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
       const bytes = await this.storage.getObject(existing.key);
       if (this.#closed) return;
       if (!bytes?.byteLength) {
-        await this.#markTerminalFailure(job.objectId);
+        await this.#markTerminalFailure(job.objectId, mime);
         return;
       }
 
       const outcome = await this.#worker.generateOutcome({ bytes, mimeType: job.mimeType, title: job.title });
       if (this.#closed) return;
       if (outcome.status === 'invalid-input') {
-        await this.#markTerminalFailure(job.objectId);
+        await this.#markTerminalFailure(job.objectId, mime);
         return;
       }
       if (outcome.status === 'retryable') {
@@ -714,8 +714,8 @@ export class ObjectPreviewScheduler implements ObjectPreviewTrigger {
              preview_object_id=COALESCE($5::uuid,preview_object_id),
              preview_failed_at=NULL,
              message_bump_pending_at=now()
-         WHERE id=$1::uuid AND state='ready'`,
-        [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId],
+         WHERE id=$1::uuid AND state='ready' AND split_part(lower(trim(mime)), ';', 1)=$6`,
+        [job.objectId, generated.width, generated.height, generated.thumbhash, previewObjectId, mime],
       );
 
       // The next durable refill bumps referencing messages (message_bump_pending_at)
