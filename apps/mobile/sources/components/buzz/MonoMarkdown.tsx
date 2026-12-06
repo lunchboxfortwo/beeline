@@ -8,8 +8,14 @@ import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } fr
 import { Check } from 'lucide-react-native';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import { fencePreview } from '@/buzz/code-fence';
-import { fenceLanguage, inlineCodeUrl, TASK_DONE, TASK_OPEN } from '@/components/markdown/markdown-tokens';
-import { glossProse, joinCommands } from '@/buzz/markdown-prose';
+import {
+  fenceLanguage,
+  glossProse,
+  inlineCodeUrl,
+  joinCommands,
+  TASK_DONE,
+  TASK_OPEN,
+} from '@/components/markdown/markdown-tokens';
 import {
   type ChannelReferenceIndex,
   type ChannelReferenceTarget,
