@@ -1,4 +1,5 @@
 import { describe, expect, it, HUMAN, fixtureScope1, fixtureScope2 } from './test-support-github-operations.test-support.js';
+import { checkFact, checksResult } from './github-operations.js';
 
 describe('GitHub phone operations', () => {
 const scope1 = fixtureScope1();
@@ -319,4 +320,22 @@ const scope2 = fixtureScope2(scope1);
       ).toBe(OTHER);
     });
 });
+});
+
+describe('check_run webhook completion', () => {
+  const webhook = (action: string, run: Record<string, unknown>) => ({
+    action,
+    check_run: { name: 'NATIVE FINGERPRINT', status: 'in_progress', head_sha: 'c90f5f7e', ...run },
+  });
+
+  it.each([
+    ['created', { conclusion: 'success', completed_at: '2026-12-04T14:36:37Z' }, 'passed'],
+    ['in_progress', { conclusion: 'failure', completed_at: '2026-12-04T14:36:37Z' }, 'failed'],
+    ['in_progress', { conclusion: 'success', completed_at: null }, undefined],
+    ['in_progress', { conclusion: null, completed_at: '2026-12-04T14:36:37Z' }, undefined],
+  ] as const)('Reproduction live-435: a %s webhook with %o is %s', (action, run, result) => {
+    const body = webhook(action, run);
+    expect(checksResult('check_run', body)).toBe(result);
+    expect(checkFact('check_run', body)).toMatchObject({ status: result ?? 'pending' });
+  });
 });

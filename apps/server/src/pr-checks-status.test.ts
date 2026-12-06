@@ -327,6 +327,32 @@ describe('PR-scoped check gate', () => {
   });
 
 
+  it.each([
+    ['SUCCESS', 'SUCCESS', '2026-12-04T14:36:37Z', 'passed', 'passed'],
+    ['SUCCESS', 'SUCCESS', null, 'pending', 'pending'],
+    ['FAILURE', 'FAILURE', '2026-12-04T14:36:37Z', 'failed', 'failed'],
+  ])('Reproduction live-435: an IN_PROGRESS run with conclusion %s/%s and completedAt %s is %s', async (
+    state, conclusion, completedAt, checkState, checks,
+  ) => {
+    // An unprotected base branch: every rollup check decides the verdict.
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = state;
+    rootFixture.rollupContexts = {
+      totalCount: 2,
+      nodes: [
+        { __typename: 'CheckRun', name: 'TYPECHECK', status: 'COMPLETED', conclusion: 'SUCCESS',
+          completedAt: '2026-12-04T14:40:29Z' },
+        { __typename: 'CheckRun', name: 'NATIVE FINGERPRINT', status: 'IN_PROGRESS', conclusion, completedAt },
+      ],
+    };
+    const status = await gate();
+    expect(status).toMatchObject({ checks });
+    expect(status.checkStates[checkState]).toBeGreaterThan(0);
+    if (checkState === 'pending') expect(status.checkStates.pendingNames).toEqual(['NATIVE FINGERPRINT']);
+    if (checkState === 'failed') expect(status.checkStates.failedNames).toEqual(['NATIVE FINGERPRINT']);
+  });
+
+
   it('does not promote a head with no rollup', async () => {
     rootFixture.rollupState = null;
     expect(await gate()).toMatchObject({
