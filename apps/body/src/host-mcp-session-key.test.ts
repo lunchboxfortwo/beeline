@@ -287,6 +287,36 @@ describe('host MCP session key', () => {
     await fresh.stop();
   });
 
+  it('refuses session requests for a call whose turn could not be read, even after a new turn publishes its key', async () => {
+    const server = new GrantRunnerServer(new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent-1' }),
+      undefined, async () => ({ ok: true }), undefined, { requireCapability: true });
+    servers.push(server);
+    await server.start();
+    const root = await mkdtemp(join(tmpdir(), 'session-key-capture-'));
+    tempDirs.push(root);
+    const keyFile = join(root, 'session-capability.json');
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', keyFile);
+    try {
+      let resume!: () => void;
+      const paused = new Promise<void>((resolve) => { resume = resolve; });
+      // The call arrives while the key file cannot be read.
+      const call = asCallingTurn(async () => {
+        await paused;
+        return sessionToolRequest('/session', { placeId: 'room-1', action: 'command' });
+      });
+      const item = { roomId: 'room-1', turnRequestId: 'req-2' } as AgentCommand;
+      await server.publishTurn({ capabilityFile: keyFile }, 'agent-1', item, 'inv-2', () => true);
+      resume();
+      await expect(call).rejects.toThrow(/ENOENT/);
+      // An unscoped caller, and a call that arrives now, act as the published turn.
+      await expect(sessionToolRequest('/session', { placeId: 'room-1', action: 'command' })).resolves.toEqual({ ok: true });
+      await expect(asCallingTurn(() => sessionToolRequest('/session', { placeId: 'room-1', action: 'command' })))
+        .resolves.toEqual({ ok: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('lets a retired generation clean up only its own binding and file', async () => {
     const server = new GrantRunnerServer(new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent-1' }),
       undefined, async () => ({ ok: true }), undefined, { requireCapability: true });

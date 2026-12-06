@@ -118,9 +118,8 @@ export class GrantRunnerServer {
   /** End or stop a turn: the place keeps its key, but the key acts for no
    *  invocation until the next `bindCapability`, so calls between turns are refused. */
   unbindCapability(placeId: string, invocationId?: string) {
-    const token = this.activePlaceToken.get(placeId);
-    if (token && (!invocationId || this.capabilities.get(token)?.invocationId === invocationId))
-      this.capabilities.delete(token);
+    const token = this.activePlaceToken.get(placeId) ?? '';
+    if (!invocationId || this.capabilities.get(token)?.invocationId === invocationId) this.capabilities.delete(token);
   }
 
   /** Drop the place's key (chat reset, archive, retire); the next turn gets a new key. */
@@ -135,7 +134,6 @@ export class GrantRunnerServer {
     const live = this.capabilities.get(bearer);
     return (
       live?.invocationId === expected.invocationId &&
-      live.placeId === expected.placeId &&
       this.activePlaceToken.get(expected.placeId) === bearer
     );
   }

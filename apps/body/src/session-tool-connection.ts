@@ -18,13 +18,20 @@ export async function sessionToolConnection(env: NodeJS.ProcessEnv = process.env
   return { url, token };
 }
 
-const callingTurn = new AsyncLocalStorage<string | undefined>();
+const callingTurn = new AsyncLocalStorage<Promise<string | undefined>>();
+
+/** The turn current now, read when a call is received. A failed read stays a
+ *  failure: session requests made for that call are refused, never re-read later. */
+export function captureTurn(env = Promise.resolve(process.env)) {
+  const turn = env.then(sessionToolConnection).then(endpoint => endpoint.invocationId);
+  turn.catch(() => undefined);
+  return turn;
+}
 
 /** Run one harness tool call as the turn that was current when it arrived. Every
  *  session request it makes names that turn, so a call still running after a
  *  newer turn started is refused instead of acting as the newer turn. */
-export const asCallingTurn = async <T>(run: () => Promise<T>) =>
-  callingTurn.run((await sessionToolConnection().catch(() => undefined))?.invocationId, run);
+export const asCallingTurn = <T>(run: () => Promise<T>, turn = captureTurn()) => callingTurn.run(turn, run);
 
 /** The transport's own reason a request ended without an answer, e.g. `UND_ERR_HEADERS_TIMEOUT`. */
 export function transportCause(error: unknown): string {
@@ -85,7 +92,7 @@ export async function sessionToolRequest(
   let body: { error?: string };
   const resetId = env.BEELINE_PLACE_RESET_ID;
   // A request that already names its turn keeps it; the key file only names the newest turn.
-  const invocationId = callingTurn.getStore() ?? endpoint.invocationId;
+  const invocationId = (await callingTurn.getStore()) ?? endpoint.invocationId;
   const payload =
     invocationId && typeof input === 'object' && !Array.isArray(input)
       ? { invocationId, ...(input as Record<string, unknown>) }

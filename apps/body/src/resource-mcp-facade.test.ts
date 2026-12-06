@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { expect, it, vi } from 'vitest';
+import { GrantCommandRunner, GrantRunnerServer } from './grant-runner.js';
 import { authorizeResourceMessage } from './resource-mcp-facade.js';
 
 it.each(['codegraph', 'beeline', 'signed-host'])('connects %s before a prompt and gates its tool calls', async target => {
@@ -243,4 +244,73 @@ it('keeps permission denial per-call and refuses inactive commands without HTTP'
     expect(await authorizeResourceMessage(message, 'files', authPath, true, fetchImpl)).toBe(false);
     expect(calls).toBe(2);
   } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+});
+
+it('authorizes a queued call as the turn it arrived in, not the turn current when its queue slot comes up', async () => {
+  const root = await mkdtemp(join(process.cwd(), '.resource-facade-'));
+  const keyFile = join(root, 'session-capability.json');
+  let releaseFirst!: () => void;
+  const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve; });
+  let firstSeen!: () => void;
+  const seen = new Promise<void>(resolve => { firstSeen = resolve; });
+  let commands = 0;
+  const authorized: string[] = [];
+  const server = new GrantRunnerServer(new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent' }), undefined,
+    async (_placeId, input, capability) => {
+      if (input.action === 'command') {
+        if (++commands === 1) { firstSeen(); await firstHeld; }
+        return { roomId: 'room', requestId: capability!.requestId, itemId: 'd'.repeat(64) };
+      }
+      authorized.push(capability!.invocationId);
+      return { allowed: true };
+    }, undefined, { requireCapability: true });
+  await server.start();
+  const turn = (invocationId: string) => writeFile(keyFile, JSON.stringify(server.bindCapability(
+    { agentId: 'agent', placeId: 'room', role: 'room', invocationId, requestId: `req-${invocationId}` })));
+  await turn('inv-1');
+  await writeFile(join(root, 'auth.json'), JSON.stringify({ placeId: 'room', grantRunnerFile: keyFile }));
+  const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./resource-mcp-facade.ts', import.meta.url))], {
+    env: { ...process.env, BEELINE_RESOURCE_TARGET: 'files', BEELINE_RESOURCE_AUTH_FILE: join(root, 'auth.json'),
+      BEELINE_GRANT_RUNNER_URL: '', BEELINE_GRANT_RUNNER_TOKEN: '', BEELINE_GRANT_RUNNER_FILE: '',
+      BEELINE_RESOURCE_LAUNCH: JSON.stringify({ command: process.execPath, args: ['-e', `
+        require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+          const { id, method } = JSON.parse(line);
+          if (id === undefined) return;
+          const result = method === 'initialize' ? { protocolVersion: '2024-11-05', capabilities: {} } : { ok: true };
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+        });
+      `] }) },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const replies = new Map<number, Record<string, unknown>>();
+  createInterface({ input: child.stdout }).on('line', line => {
+    const message = JSON.parse(line);
+    replies.set(message.id, message);
+  });
+  const send = (id: number, method: string) =>
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: method === 'tools/call' ? { name: 'lookup' } : {} }) + '\n');
+  try {
+    send(1, 'initialize');
+    send(2, 'tools/call');
+    await seen;
+    // Call 3 arrives during turn 1 and waits behind call 2.
+    send(3, 'tools/call');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    server.unbindCapability('room', 'inv-1');
+    await turn('inv-2');
+    releaseFirst();
+    await vi.waitFor(() => expect(replies.has(3)).toBe(true), { timeout: 10_000 });
+    expect(replies.get(2)).toHaveProperty('error.code', -32001);
+    expect(replies.get(3)).toHaveProperty('error.code', -32001);
+    // A call that arrives during turn 2 is authorized as turn 2.
+    send(4, 'tools/call');
+    await vi.waitFor(() => expect(replies.get(4)).toHaveProperty('result.ok', true), { timeout: 10_000 });
+    expect(authorized.length).toBeGreaterThan(0);
+    expect(new Set(authorized)).toEqual(new Set(['inv-2']));
+  } finally {
+    child.kill('SIGTERM');
+    await once(child, 'close');
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
