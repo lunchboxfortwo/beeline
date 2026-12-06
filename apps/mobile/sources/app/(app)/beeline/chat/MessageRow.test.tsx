@@ -123,21 +123,15 @@ function useTestTranscriptRenderer(args: any) {
   const knownAgents = new Set<string>(args.agentByPubkey?.keys?.() ?? []);
   const resolvePillIdentity = (id: string, name: string, kind?: 'human' | 'agent') =>
     resolvePillIdentityFor(id, name, kind, args.agentByPubkey ?? new Map(), args.personProfileByPubkey ?? new Map());
-  const failureGroups = messageFailureGroups(args.visibleMessages ?? [], args.outbox?.states);
-  const room = {
-    ...args,
+  const failureGroups = messageFailureGroups(args.visibleMessages ?? [], args.outbox?.states ?? new Map());
+  const room = { rowActions: {}, hintMessageIds: new Set(), ...args,
     roomRepository: args.targetBranch ? { targetBranch: args.targetBranch } : args.roomRepository,
-    outbox: {
-      states: args.outbox?.states ?? new Map(),
-      failedIds: args.failedOutboxIds ?? new Set(),
-      retry: args.outbox?.retry ?? (() => {}),
-      dismiss: args.outbox?.dismiss ?? (() => {}),
-    },
+    outbox: { states: args.outbox?.states ?? new Map(), failedIds: args.failedOutboxIds ?? new Set(),
+      retry: args.outbox?.retry ?? (() => {}), dismiss: args.outbox?.dismiss ?? (() => {}) },
   };
-  const win = {
-    speakerRoleByPubkey: new Map(), agentProfileModelByPubkey: new Map(), personProfileByPubkey: new Map(),
-    agentByPubkey: new Map(), roomParticipants: [], ...args, visibleMessageById: args.visibleMessageById ?? new Map(),
-  };
+  const win = { speakerRoleByPubkey: new Map(), agentProfileModelByPubkey: new Map(), personProfileByPubkey: new Map(),
+    agentByPubkey: new Map(), roomParticipants: [], bylineOpeners: new Set(), answerByMessageId: new Map(),
+    ...args, visibleMessageById: args.visibleMessageById ?? new Map() };
   const renderItem = useMessageRowRenderItem({
     store: React.useMemo(createRoomTranscriptStore, []),
     render: (item, ctx) => renderMessageRow(item, ctx, { room, win, ex: { ...args, resolvePillIdentity } }),
@@ -179,8 +173,8 @@ vi.mock('./chat-surface-values', () => ({
 }));
 vi.mock('./MessageRow', async importOriginal => ({
   ...await importOriginal<typeof import('./MessageRow')>(),
-  useMessageRowRenderItem: ({ render, presentationForMessage }: any) => ({ item }: any) =>
-    render(item, presentationForMessage(item)),
+  useMessageRowRenderItem: ({ render, presentationForMessage, continuedIds }: any) => ({ item }: any) =>
+    render(item, { ...presentationForMessage(item), continued: Boolean(continuedIds?.has(item.id)) }),
 }));
 const VIEWER = 'a'.repeat(64);
 /** Synthetic regression fixture matching a legacy hash-derived choice ID and three images. */
@@ -981,3 +975,20 @@ it('single-turn-progress-1: omits the alive ring on settled and live agent trans
   expect(liveMark).toMatchObject({ seed: agent.pubkey, kind: 'agent', face: 'fox' });
   expect(liveMark).not.toHaveProperty('alive');
 });
+
+it.each([['opening a run', false, 'identity'], ['continuing a run', true, 'identity'], ['systemEvent.subject', false, 'systemEvent'], ['unattributed', false, 'none']] as const)(
+  'SB-MARGIN-1: wraps shared browser cards in AgentCardLine gutter (%s)', (_name, continued, author) => {
+    const agent = { pubkey: 'b'.repeat(64), displayName: 'Jellybean', face: 'cat', handle: 'jellybean' };
+    const row: ChatDisplayMessage = {
+      id: 'e'.repeat(64), text: '@jellybean shared a live browser', isUser: false, timestamp: 1793700000, presentation: 'card',
+      computerSession: { id: 'a'.repeat(43), title: 'Beeline AppImage GitHub sign-in', status: 'ended', url: `https://server.usebeeline.app/s/${'a'.repeat(43)}/` },
+      ...(author === 'identity' ? { authorIdentity: { pubkey: agent.pubkey, kind: 'agent', name: agent.displayName, handle: agent.handle, face: agent.face } }
+        : author === 'systemEvent' ? { systemEvent: { subject: { kind: 'agent', id: agent.pubkey, name: agent.displayName }, verb: 'shared' } } : {}),
+    };
+    const Fixture = () => useTestTranscriptRenderer({ agentByPubkey: new Map([[agent.pubkey, agent]]), decodedId: syntheticImageChoice.room_id, cacheViewerPubkey: VIEWER, continuedAttributionIds: continued ? new Set([row.id]) : new Set(), visibleMessages: [row] }).renderItem({ item: row });
+    vi.mocked(AgentCardLine).mockClear();
+    act(() => { renderer = create(<Fixture />); });
+    const line = vi.mocked(AgentCardLine).mock.calls.at(-1)?.[0] as any;
+    expect(line).toMatchObject({ gutter: true, continued });
+    expect(line.sender).toEqual(author === 'none' ? undefined : expect.objectContaining({ name: 'Jellybean', mark: expect.objectContaining({ kind: 'agent', seed: agent.pubkey, face: 'cat' }) }));
+  });

@@ -46,6 +46,7 @@ import { Platform } from 'react-native';
 import { publishViewerConversation, removeViewerConversation } from '@/buzz/viewer-conversation';
 import { observeArtifactRows, setArtifactViewportActive } from '@/buzz/artifact-viewport';
 import { Btn, SafeBottom, SafeTop } from '@/ui/grammar';
+import { transcriptCardInGutter } from './TranscriptCard';
 import { ComputerSessionCard, ComputerSessionViewer, WarmComputerSessionHost, openComputerSessionViewer, type ComputerSessionView } from './ComputerSession';
 
 const session = {
@@ -691,4 +692,31 @@ it('refreshes preview authorization once on 403 and disables the card if access 
   expect(tree.root.findAllByProps({ testID: 'computer-session-open' })).toHaveLength(0);
   expect(tree.root.findByType('ListItem').props.onPress).toBeUndefined();
   await act(async () => tree.unmount());
+});
+
+it('SB-MARGIN-1: drops BrowserCard outer marginTop inside transcriptCardInGutter while preserving it standalone', async () => {
+  let standalone!: ReturnType<typeof create>;
+  await act(async () => {
+    standalone = create(<ComputerSessionCard messageId="message-1" roomId="computer-test" session={session} />);
+  });
+  const standaloneCard = standalone.root.findByType('Card');
+  expect(standaloneCard.props.marginTop).toBe('2');
+  const bodyStack = standaloneCard.findByType('ListItem').findAllByType('YStack')[0]!;
+  expect(bodyStack.props.minWidth).toBe(0);
+  await act(async () => standalone.unmount());
+
+  for (const status of ['live', 'ended'] as const) {
+    let inGutter!: ReturnType<typeof create>;
+    await act(async () => {
+      inGutter = create(
+        <transcriptCardInGutter.Provider value>
+          <ComputerSessionCard messageId="message-1" roomId="computer-test" session={{ ...session, status }} />
+        </transcriptCardInGutter.Provider>,
+      );
+    });
+    const gutterCard = inGutter.root.findByType('Card');
+    expect(gutterCard.props.testID).toBe(`computer-session-card-${status}`);
+    expect(gutterCard.props.marginTop).toBeUndefined();
+    await act(async () => inGutter.unmount());
+  }
 });
