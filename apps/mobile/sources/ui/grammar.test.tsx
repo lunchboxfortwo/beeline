@@ -98,6 +98,16 @@ it("draws a chat name's # in brass", () => {
     expect(texts[0].props.children).toContain('beeline');
 });
 
+it('wraps a chat name only at hyphens, keeping the brass # on the first run', () => {
+    let tree: any;
+    act(() => { tree = create(<ChatName name="#amazing-adventure" testID="chat-title" />); });
+    const row = tree.root.find((node: any) => node.type === 'XStack' && node.props.testID === 'chat-title');
+    expect(row.props.flexWrap).toBe('wrap');
+    expect(row.props.accessibilityLabel).toBe('#amazing-adventure');
+    const runs = row.children.map((run: any) => [run.props.children].flat(2).map((c: any) => typeof c === 'string' ? c : c?.props?.children).join(''));
+    expect(runs).toEqual(['#amazing-', 'adventure']);
+});
+
 const at = (textSize: TextSize, node: React.ReactElement) => {
     let tree: any;
     act(() => { tree = create(<TextSizeContext.Provider value={textSize}>{node}</TextSizeContext.Provider>); });

@@ -4,12 +4,13 @@ import { CornerDownRight, Users } from 'lucide-react-native';
 import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import { WorkAvatar } from '@/ui/screens/tags/WorkAssigneePicker';
 import { Btn, Glyph, T, typeStyle, useStep, useTextSize } from '@/ui/grammar';
+import { hyphenRuns } from '@/utils/hyphen-runs';
 
 /** Wrap at hyphens and keep the state mark with the final run. */
 export function ThreadName({ title, v, regular = false, testID, trail }: {
     title: string; v: 'title' | 'heading' | 'meta' | 'metaStrong'; regular?: boolean; testID?: string; trail?: React.ReactNode;
 }) {
-    const parts = title.match(/[^-]*-|[^-]+$/g) ?? [''];
+    const parts = hyphenRuns(title);
     const last = parts.pop();
     const line = typeStyle(v, useTextSize()).lineHeight;
     return (
