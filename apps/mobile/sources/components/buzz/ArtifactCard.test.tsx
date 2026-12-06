@@ -448,6 +448,11 @@ describe('stacked card and Option A grouped card for a message with several file
       attachment: game,
       groupAttachments: five,
     }));
+
+    // Prototype property names as MIME strings must hit the fallback rather than Object.prototype.
+    const protoMime = { ...zip, url: `${zip.url}-proto`, name: 'odd.dat', mimeType: 'constructor' };
+    const protoTree = await stack([zip, protoMime]);
+    expect(byId(protoTree, 'artifact-group-row-1').findByProps({ testID: 'artifact-kind-line' }).props.children).toBe('CONSTRUCTOR · 9 B');
   });
 
   it('starts a mixed bundle on the first previewable file even when a compact file comes first', async () => {

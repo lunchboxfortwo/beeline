@@ -31,21 +31,21 @@ export function artifactKindWord(mimeType: string, format: ReturnType<typeof art
 }
 
 /** Short kind word for compact grouped rows (“ZIP”, “MP4”, “PDF”, “Interactive”). */
-const COMPACT_DOCUMENT_KIND: Readonly<Record<string, string>> = {
-  'application/zip': 'ZIP',
-  'video/mp4': 'MP4',
-  'video/quicktime': 'MOV',
-  'video/webm': 'WEBM',
-  'audio/mpeg': 'MP3',
-  'audio/wav': 'WAV',
-  'audio/mp4': 'M4A',
-};
+const COMPACT_DOCUMENT_KIND: ReadonlyMap<string, string> = new Map([
+  ['application/zip', 'ZIP'],
+  ['video/mp4', 'MP4'],
+  ['video/quicktime', 'MOV'],
+  ['video/webm', 'WEBM'],
+  ['audio/mpeg', 'MP3'],
+  ['audio/wav', 'WAV'],
+  ['audio/mp4', 'M4A'],
+]);
 
 function compactKindWord(attachment: AttachmentReference): string {
   const format = artifactFormat(attachment.mimeType);
   if (format !== 'document') return artifactKindWord(attachment.mimeType, format);
   const mime = attachment.mimeType.toLowerCase().split(';')[0]!.trim();
-  const known = COMPACT_DOCUMENT_KIND[mime];
+  const known = COMPACT_DOCUMENT_KIND.get(mime);
   if (known) return known;
   if (mime === 'application/octet-stream') {
     const ext = /\.([a-z0-9]{1,8})$/i.exec(attachment.name.trim())?.[1];
