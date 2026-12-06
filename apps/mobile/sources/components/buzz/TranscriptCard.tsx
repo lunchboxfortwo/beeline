@@ -255,8 +255,16 @@ export function TranscriptCard({
       {lead}
       {foldDetails ? media : null}
       {foldDetails && tier === 'ask' && hasDetails ? (
+        // ListItem renders a list item and drops accessibilityRole on web; the role,
+        // tab stop and Enter/Space make the fold a button keyboard users can reach and press.
         <ListItem padding="0" gap="2" minHeight={HEIGHT.control} backgroundColor="transparent"
           onPress={() => setDetailsOpen((open) => !open)} accessibilityRole="button"
+          role="button" tabIndex={0}
+          onKeyDown={(event: { key: string; preventDefault: () => void }) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            setDetailsOpen((open) => !open);
+          }}
           aria-label="Details" aria-expanded={detailsOpen}
           testID={testID ? `${testID}-details-toggle` : undefined}>
           <Glyph icon={detailsOpen ? ChevronDown : ChevronRight} size={16} />

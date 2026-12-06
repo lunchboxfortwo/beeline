@@ -207,8 +207,8 @@ function SettledGrantLine({ grantId, line, failed, opens, details }: {
       </YStack>
       <YStack flex={1} minWidth={0}>
         {failed
-          ? <T v="meta" color="removed" numberOfLines={1} testID={`grant-${grantId}-outcome`}>{line}</T>
-          : <Copy small quiet numberOfLines={1} testID={`grant-${grantId}-outcome`}>{line}</Copy>}
+          ? <T v="meta" color="removed" numberOfLines={opens ? 1 : undefined} testID={`grant-${grantId}-outcome`}>{line}</T>
+          : <Copy small quiet numberOfLines={opens ? 1 : undefined} testID={`grant-${grantId}-outcome`}>{line}</Copy>}
       </YStack>
       {opens ? (
         <YStack height={metaLine} justifyContent="center">
@@ -217,6 +217,7 @@ function SettledGrantLine({ grantId, line, failed, opens, details }: {
       ) : null}
     </XStack>
   );
+  // With nothing to open, the line wraps so the whole action stays readable.
   if (!opens) {
     return (
       <XStack minHeight={HEIGHT.control} alignItems="center" testID={`grant-${grantId}-settled`}>{content}</XStack>

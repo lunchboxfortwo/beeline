@@ -109,10 +109,10 @@ describe('grant request card', () => {
         const texts = tree.root.findAll((node: any) => node.type === 'Text').map((node: any) => node.props.children);
         expect(texts.filter((text: unknown) => text === 'Rewrites the installed skill files')).toHaveLength(2);
 
-        const settled = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+        const settled = { ...(message as any), grantRequest: { ...(message as any).grantRequest, sourceRoomId: 'room-2', sourceMessageId: 'f'.repeat(64),
             grants: [{ ...grant, action: 'SSH to chad as firstmate to inspect worker logs', status: 'approved',
                 decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
-        const settledTree = render({ message: settled as any });
+        const settledTree = render({ message: settled as any, onOpenSource: () => undefined });
         const settledLine = settledTree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
         expect(settledLine.props.numberOfLines).toBe(1);
     });
@@ -218,6 +218,8 @@ describe('grant request card', () => {
         expect(tree.root.findAll((node: any) => node.props?.testID === 'grant-grant-1-details-toggle')).toHaveLength(0);
         expect(tree.root.findAll((node: any) => typeof node.props?.onPress === 'function')).toHaveLength(0);
         expect(tree.root.findAll((node: any) => node.type === 'Icon.ChevronRight')).toHaveLength(0);
+        // Nothing opens the details here, so the line wraps instead of cutting the action.
+        expect(tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome').props.numberOfLines).toBeUndefined();
     });
 
     it('renders each grant of a mixed request in its own state', () => {
@@ -243,8 +245,16 @@ describe('grant request card', () => {
         expect(texts.some((text: string) => text.includes('squire'))).toBe(false);
         expect(tree.root.findAll((node: any) => node.props?.testID === 'grant-grant-1-source')).toHaveLength(0);
         expect(tree.root.findAll((node: any) => node.type === 'Button').map((node: any) => node.props['aria-label'])).toEqual(['Always', 'Once', 'Deny']);
-        // The machine and the original request stay in Details.
-        act(() => { tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function').props.onPress(); });
+        // The machine and the original request stay in Details, which a keyboard reaches and opens.
+        const fold = tree.root.find((node: any) => node.type === 'ListItem' && node.props.testID === 'grant-grant-1-details-toggle');
+        expect(fold.props.role).toBe('button');
+        expect(fold.props.tabIndex).toBe(0);
+        const key = (k: string) => act(() => { fold.props.onKeyDown({ key: k, preventDefault: () => undefined }); });
+        key('Enter');
+        expect(fold.props['aria-expanded']).toBe(true);
+        key(' ');
+        expect(fold.props['aria-expanded']).toBe(false);
+        key(' ');
         expect(visibleText(tree)).toContain('squire');
         act(() => { button(tree, 'grant-grant-1-source').props.onPress(); });
         expect(onOpenSource).toHaveBeenCalledWith('room-2', 'f'.repeat(64));
