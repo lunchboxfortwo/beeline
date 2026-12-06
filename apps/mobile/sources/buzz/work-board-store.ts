@@ -11,6 +11,7 @@ type Slot = {
   dirty: boolean;
   unavailable: boolean;
   readers: number;
+  stopLive?: () => void;
   listeners: Set<() => void>;
 };
 const slots = new Map<string, Slot>();
@@ -74,26 +75,11 @@ export function loadWorkBoard(workspaceId: string, invalidate = false): Promise<
   return reading;
 }
 
-export function useWorkBoard(workspaceId: string) {
-  const generation = useSyncExternalStore(
-    subscribeClientReset,
-    clientResetGeneration,
-    clientResetGeneration,
-  );
+/** One read and one live listener per Workspace, shared by every mounted reader. */
+function holdLiveBoard(workspaceId: string): () => void {
   const held = slot(workspaceId);
-  const value = useSyncExternalStore(
-    (listener) => {
-      held.listeners.add(listener);
-      return () => {
-        held.listeners.delete(listener);
-      };
-    },
-    () => held.value,
-    () => null,
-  );
-  useEffect(() => {
-    if (!workspaceId) return;
-    held.readers++;
+  held.readers++;
+  if (held.readers === 1) {
     let stopped = false;
     let release: (() => void) | undefined;
     const connection = sharedLiveConnection();
@@ -116,18 +102,50 @@ export function useWorkBoard(workspaceId: string) {
         else release = stop;
       });
     const connected = connection.subscribeConnected(refresh);
-    refresh();
-    return () => {
-      held.readers--;
+    held.stopLive = () => {
       stopped = true;
       release?.();
       connected();
     };
+    refresh();
+  } else if (!held.value && !held.reading) {
+    // A later reader retries a failed load; held and in-flight reads are shared.
+    void loadWorkBoard(workspaceId).catch(() => undefined);
+  }
+  return () => {
+    held.readers--;
+    if (held.readers === 0) {
+      held.stopLive?.();
+      held.stopLive = undefined;
+    }
+  };
+}
+
+export function useWorkBoard(workspaceId: string) {
+  const generation = useSyncExternalStore(
+    subscribeClientReset,
+    clientResetGeneration,
+    clientResetGeneration,
+  );
+  const held = slot(workspaceId);
+  const value = useSyncExternalStore(
+    (listener) => {
+      held.listeners.add(listener);
+      return () => {
+        held.listeners.delete(listener);
+      };
+    },
+    () => held.value,
+    () => null,
+  );
+  useEffect(() => {
+    if (!workspaceId) return;
+    return holdLiveBoard(workspaceId);
   }, [workspaceId, generation]);
   return value;
 }
 
-/** Observe the Tasks screen's held board only; badges never start a read or connection. */
+/** Observe the held board; the workspace shell's useWorkBoard keeps it loaded and live. */
 export function useWorkBoardNeedsYouCount(workspaceId: string | null | undefined): number {
   const held = slot(workspaceId ?? '');
   return useSyncExternalStore(
