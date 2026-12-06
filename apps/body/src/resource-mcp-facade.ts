@@ -1,4 +1,4 @@
-import { sessionCommandContext, sessionToolRequest, type SessionCommandContext } from './session-tool-connection.js';
+import { asCallingTurn, captureTurn, sessionCommandContext, sessionToolRequest, type SessionCommandContext } from './session-tool-connection.js';
 import { squireApprovalCall, squireApprovalSchemas } from './squire-approval-intent.js';
 import { boundToolResponse } from './tool-output-budget.js';
 import { squireApprovalAction, type SquireApprovalDetails } from '@beeline/api-contract/phone';
@@ -586,39 +586,10 @@ async function resourceOperation(
 }
 
 // These closed adapters use the host capability endpoint (or direct auth in unit fixtures).
-async function postSquireApproval(
-  approval: SquireApprovalRelay,
-  authFile: string,
-  signInUrl?: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+async function postSquireSignal(authFile: string, operation: string, signal: Record<string, unknown>) {
   const { auth, context, env } = await resourceCommand(authFile);
-  if (!context) return;
-  await resourceOperation(
-    auth,
-    context,
-    env,
-    'postSquireApproval',
-    { roomId: context.roomId, requestId: context.requestId, ...approval, ...(signInUrl ? { signInUrl } : {}) },
-    fetchImpl,
-  );
-}
-
-async function postSquireLoginWall(
-  wall: SquireLoginWallSignal,
-  authFile: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  const { auth, context, env } = await resourceCommand(authFile);
-  if (!context) return;
-  await resourceOperation(
-    auth,
-    context,
-    env,
-    'postSquireLoginWall',
-    { roomId: context.roomId, requestId: context.requestId, wall: wall.wall, message: wall.message },
-    fetchImpl,
-  );
+  if (context)
+    await resourceOperation(auth, context, env, operation, { roomId: context.roomId, requestId: context.requestId, ...signal }, fetch);
 }
 
 /**
@@ -711,13 +682,13 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
     if (request?.message.method === 'tools/list')
       Object.assign(message, squireApprovalSchemas(message));
     if (approval) {
-      await postSquireApproval(approval, authFile, request?.drivenUrl).catch(() => {});
+      await postSquireSignal(authFile, 'postSquireApproval', { ...approval, ...(request?.drivenUrl ? { signInUrl: request.drivenUrl } : {}) }).catch(() => {});
       if (request?.drivenUrl && activeSquireBrowserUrl === request.drivenUrl)
         activeSquireBrowserUrl = undefined;
     }
     const loginWall = squireLoginWallFromMcp(request?.message, message);
     if (loginWall) {
-      await postSquireLoginWall(loginWall, authFile).catch(() => {});
+      await postSquireSignal(authFile, 'postSquireLoginWall', { wall: loginWall.wall, message: loginWall.message }).catch(() => {});
     }
   };
   type ReceiveReply = (message: Record<string, unknown>) => void | Promise<void>;
@@ -877,7 +848,10 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
   // Serialize calls so Once cannot be used by two requests before consumption.
   let pending = Promise.resolve();
   lines.on('line', (line) => {
-    pending = pending.then(async () => {
+    // The call acts for the turn current when it arrived, not when its queue slot comes up.
+    const turn = captureTurn(readFile(authFile, 'utf8').then(text =>
+      ({ ...process.env, BEELINE_GRANT_RUNNER_FILE: JSON.parse(text).grantRunnerFile })));
+    pending = pending.then(() => asCallingTurn(async () => {
       if (stopped) return;
       let message: Record<string, unknown> | undefined;
       try {
@@ -959,7 +933,7 @@ export function runResourceFacade(env: NodeJS.ProcessEnv = process.env): void {
           stop();
         }
       }
-    });
+    }, turn));
   });
   lines.on('close', () => {
     void pending.finally(stop);
