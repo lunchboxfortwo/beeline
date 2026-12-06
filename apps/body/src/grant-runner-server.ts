@@ -151,7 +151,7 @@ export class GrantRunnerServer {
       });
     }
     if (
-      method !== 'POST' || !['/run', '/workspace', '/session'].includes(url ?? '')
+      method !== 'POST' || !['/run', '/workspace', '/session', '/secrets'].includes(url ?? '')
     ) {
       return send(404, { error: 'not found' });
     }
@@ -168,8 +168,16 @@ export class GrantRunnerServer {
     try {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      const requestedPlaceId = url === '/run' ? body.roomId : body.placeId;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        throw new Error('invalid JSON request body');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw new Error('invalid JSON request body');
+      const body = parsed as Record<string, any>;
+      const requestedPlaceId = url === '/run' || url === '/secrets' ? body.roomId : body.placeId;
       if (capability) {
         // Capability-bound endpoint: never trust a caller-supplied place, invocation,
         // reset generation, or agent identity to cross boundaries.
@@ -216,6 +224,15 @@ export class GrantRunnerServer {
         }
         const text = await this.workspace(placeId, capability?.parentRoomId ?? suppliedParent);
         return finish(200, { text });
+      }
+      if (url === '/secrets') {
+        if (body.action === 'store') {
+          await this.runner.storeSecret({ roomId: placeId, name: body.name, value: body.value });
+          return finish(200, { ok: true });
+        }
+        if (body.action === 'has')
+          return finish(200, { present: await this.runner.hasSecret({ roomId: placeId, name: body.name }) });
+        throw new Error('secrets action must be store or has');
       }
       const { argv, stdin, secrets } = body;
       finish(200, await this.runner.run({ roomId: placeId, argv, stdin, secrets },

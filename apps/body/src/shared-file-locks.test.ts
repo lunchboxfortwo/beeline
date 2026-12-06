@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { storeOperatorSecret } from './grant-runner.js';
+import { storeOperatorSecret } from './grant-secret.js';
 import { withKernelLockWhenFree } from './kernel-lock.js';
 import { readState, updateState, withLock } from './session-join/store.js';
 
