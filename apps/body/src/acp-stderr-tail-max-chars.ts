@@ -546,25 +546,20 @@ export type AgentTurnStep =
   | { kind: 'note'; text: string }
   | { kind: 'tool'; call: ToolCallEntry };
 
+type PlanItem = { step: string; status: 'pending' | 'in_progress' | 'completed' };
 
-function normalizePlanEntries(update: Record<string, unknown>): Array<{ step: string; status: 'pending' | 'in_progress' | 'completed' }> {
-  const raw = Array.isArray(update.entries)
-    ? update.entries
-    : Array.isArray(update.items)
-      ? update.items
-      : [];
-  const items: Array<{ step: string; status: 'pending' | 'in_progress' | 'completed' }> = [];
-  for (const entry of raw) {
+export function normalizePlanItems(
+  entries: readonly unknown[],
+  label: (entry: Record<string, unknown>) => string,
+): PlanItem[] {
+  const items: PlanItem[] = [];
+  for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
-    const rec = entry as Record<string, unknown>;
-    const step =
-      (typeof rec.content === 'string' && rec.content.trim()) ||
-      (typeof rec.step === 'string' && rec.step.trim()) ||
-      (typeof rec.title === 'string' && rec.title.trim()) ||
-      '';
+    const record = entry as Record<string, unknown>;
+    const step = label(record);
     if (!step) continue;
-    const rawStatus = typeof rec.status === 'string' ? rec.status.toLowerCase() : '';
-    const status: 'pending' | 'in_progress' | 'completed' =
+    const rawStatus = typeof record.status === 'string' ? record.status.toLowerCase() : '';
+    const status =
       rawStatus === 'completed' || rawStatus === 'done'
         ? 'completed'
         : rawStatus === 'in_progress' || rawStatus === 'in-progress' || rawStatus === 'working'
@@ -579,7 +574,13 @@ function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolC
   let latest: { at: number; call: ToolCallEntry } | undefined;
   for (const [index, { update }] of updates.entries()) {
     if (update.sessionUpdate !== 'plan') continue;
-    const items = normalizePlanEntries(update);
+    const entries = Array.isArray(update.entries) ? update.entries : update.items;
+    const items = normalizePlanItems(Array.isArray(entries) ? entries : [], (entry) =>
+      (typeof entry.content === 'string' && entry.content.trim()) ||
+      (typeof entry.step === 'string' && entry.step.trim()) ||
+      (typeof entry.title === 'string' && entry.title.trim()) ||
+      '',
+    );
     if (!items.length) continue;
     const objective =
       typeof update.objective === 'string' && update.objective.trim()
@@ -593,8 +594,7 @@ function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolC
       status: 'completed',
       rawInput: { ...(objective ? { objective } : {}), items },
     };
-    if (latest) latest.call = call;
-    else latest = { at: index, call };
+    latest = { at: latest?.at ?? index, call };
   }
   return latest ? [latest] : [];
 }
