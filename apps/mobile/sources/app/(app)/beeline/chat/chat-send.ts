@@ -385,6 +385,7 @@ export async function sendChatMessage(
     }
     if (!activeOutbox) throw new Error('Message outbox is unavailable');
     if (dictationCancelled()) return;
+    viewer?.onPrepared?.(preparedEvent.id);
     if (dictated) {
       trackDictatedMessage(preparedEvent.id, dictated.timing);
       dictated.committed = true;

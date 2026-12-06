@@ -5,22 +5,34 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
-vi.mock('@/components/buzz/MonoMarkdown', () => ({ MonoMarkdown: ({ markdown }: any) => React.createElement('Text', null, markdown) }));
+vi.mock('@/components/buzz/MonoMarkdown', () => ({
+    MonoMarkdown: ({ markdown, textStyle }: any) => React.createElement('MonoMarkdown', { markdown, textStyle }, React.createElement('Text', null, markdown)),
+}));
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
-import { TalkDock } from './TalkDock';
+import { TalkDock, type TalkDockEntry } from './TalkDock';
 
 const texts = (node: any): string[] => node.findAllByType('Text').flatMap((text: any) =>
     [text.props.children].flat().filter((child: unknown) => typeof child === 'string'));
 
-function render(open: boolean, onToggle = vi.fn(), compact = false) {
+function render(
+    open: boolean,
+    onToggle = vi.fn(),
+    compact = false,
+    entries: readonly TalkDockEntry[] = [
+        { id: 'a', speaker: 'You', text: 'Make it thinner.', mine: true },
+        { id: 'b', speaker: '@alan', text: '**Recommendation:** ship it.', mine: false },
+    ],
+) {
     let tree: any;
     act(() => {
         tree = create(
             <TalkDock compact={compact} open={open} onToggle={onToggle} bottom={12} maxTranscriptHeight={300}
-                heading="Recent conversation · alan" showTranscript error={null} contextLabel="Viewing chart.png"
-                entries={[{ id: 'a', speaker: 'You', text: 'Make it thinner.', mine: true }, { id: 'b', speaker: '@alan', text: 'Done.', mine: false }]}
+                heading={compact ? 'Recent conversation · alan' : 'Ruby'}
+                scopeLabel={compact ? undefined : 'This artifact'}
+                showTranscript error={null}
+                entries={entries}
                 composer={<React.Fragment><Composer /></React.Fragment>} />,
         );
     });
@@ -57,16 +69,54 @@ describe('Talk to agent', () => {
         expect(around.filter((node) => node.props.shadowRadius === 10)).toHaveLength(1);
     });
 
-    it.each([false, true])('open: keeps the conversation with a compact glyph: %s', (compact) => {
+    it.each([false, true])('open: keeps the conversation with a compact glyph and renders Markdown entries: %s', (compact) => {
         const tree = render(true, vi.fn(), compact);
         const toggle = tree.root.findByProps({ testID: 'viewer-conversation-toggle' });
         expect(toggle.props.label).toBe('Collapse conversation');
         expect(toggle.props.kind).toBe(compact ? 'icon' : 'primary');
         if (compact) expect(texts(toggle)).toEqual([]);
         const card = tree.root.findByProps({ testID: 'viewer-conversation-transcript' });
-        expect(texts(card)).toEqual(expect.arrayContaining(compact ? ['Recent conversation · alan', 'You', 'Make it thinner.', '@alan', 'Done.'] : ['Recent conversation · alan', 'You: ', 'Make it thinner.', '@alan: ', 'Done.', 'Viewing chart.png']));
+        const expected = compact
+            ? ['Recent conversation · alan', 'You', 'Make it thinner.', '@alan', '**Recommendation:** ship it.']
+            : ['Ruby', 'This artifact', 'You', 'Make it thinner.', '@alan', '**Recommendation:** ship it.'];
+        expect(texts(card)).toEqual(expect.arrayContaining(expected));
+        // Both open branches render entries through MonoMarkdown rather than raw inline text.
+        expect(card.findAllByType('MonoMarkdown' as any).map((node: any) => node.props.markdown)).toEqual([
+            'Make it thinner.',
+            '**Recommendation:** ship it.',
+        ]);
+        // No inline "speaker: " prefix or duplicate Viewing pill in open artifact dock.
+        expect(texts(card).some((t) => t.startsWith('You: ') || t.startsWith('@alan: ') || t.startsWith('Viewing '))).toBe(false);
         expect(tree.root.findAllByType(Composer)).toHaveLength(1);
         expect(card.findAllByType(Composer)).toHaveLength(compact ? 0 : 1);
+    });
+
+    it('renders a quiet inline context divider only when an entry switches files', () => {
+        const tree = render(true, vi.fn(), false, [
+            { id: 'a', speaker: 'You', text: 'First file question', mine: true },
+            { id: 'b', speaker: 'You', text: 'Second file question', mine: true, contextChange: 'Switched to adapter-audit.md' },
+        ]);
+        const dividers = tree.root.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'viewer-conversation-context-divider');
+        expect(dividers).toHaveLength(1);
+        expect(texts(dividers[0])).toEqual(['Switched to adapter-audit.md']);
+    });
+
+    it('compact: preserves original entry spacing and browser context line', () => {
+        const tree = render(true, vi.fn(), true, [
+            { id: 'a', speaker: 'You', text: 'Click continue', mine: true, context: 'Viewing shared browser' },
+            { id: 'b', speaker: '@alan', text: 'Done.', mine: false },
+        ]);
+        const scroll = tree.root.find((node: any) => typeof node.type === 'string' && node.props.testID === 'viewer-conversation-scroll');
+        const entries = scroll.findAll((node: any) => typeof node.type === 'string' && node.props.testID === 'viewer-conversation-entry');
+        expect(entries).toHaveLength(2);
+        // Each entry is a direct child of the compact ScrollView (no extra wrapper stack with gap).
+        expect(scroll.children.map((child: any) => child.props.testID)).toEqual([
+            'viewer-conversation-entry',
+            'viewer-conversation-entry',
+        ]);
+        expect(entries[0].props.marginTop).toBe('1');
+        expect(entries[0].props.gap).toBeUndefined();
+        expect(texts(entries[0])).toEqual(['You', 'Click continue', 'Viewing shared browser']);
     });
 
     it('compact: the transcript and pill share one bottom-aligned column with no measured offset', () => {
