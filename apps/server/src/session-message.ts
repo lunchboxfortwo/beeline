@@ -8,7 +8,7 @@ import { messageLinkSql } from './daemon/values.js';
 import { assignmentBeforeBlock, commanderReportAddress } from './commander.js';
 import type { SqlDatabase } from './database.js';
 import { openBlocksSql, supersedeOpenBlocks } from './implementer-blocks.js';
-import { recordedMessageRoute, replyableWake } from './message-route.js';
+import { recordedMessageRoute, replyableWake, visibleSourceForHiddenWake } from './message-route.js';
 
 type SessionMessage = {
   type: 'normal' | 'blocked' | 'reply';
@@ -131,7 +131,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       validateAskInput(input.ask);
     }
     let to: MessageAddress;
-    let quote: string | undefined;
+    let quote: string | null | undefined;
     let attachments: CommandRow['answer_attachments'];
     let openBlockIds: string[] = [];
     let existed = false;
@@ -183,10 +183,11 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         'SELECT id,parent_id,created_by,workspace_id FROM rooms WHERE id=$1 FOR UPDATE', [input.roomId])).rows[0];
       const escalating = parent?.private_payload?.reportStatus === 'blocked';
       const assignment = escalating ? await assignmentBeforeBlock(db,parent) : parent;
+      const resumedSource = parent && await visibleSourceForHiddenWake(db,parent);
       const isSchedule = assignment?.reason === 'schedule';
       const order = assignment?.private_payload;
       let taskSender:MessageAddress | undefined;
-      if (order?.kind === 'order' && order.fromRoomId) {
+      if (order?.kind === 'order' && order.fromRoomId && (assignment !== parent || resumedSource === undefined)) {
         taskSender = {agent:order.authorId,place:order.fromRoomId};
       } else if (assignment?.reason === 'message' || isSchedule) {
         taskSender = (assignment.message?.route ?? order?.route)?.from;
@@ -215,7 +216,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         place === input.roomId
         || isSchedule
         || !route?.recipient
-        || (Boolean(room?.parent_id) && room?.created_by === agent && !useTaskSender && !activeSelfAssignment)
+        || (Boolean(room?.parent_id) && room?.created_by === agent && !useTaskSender && !activeSelfAssignment && resumedSource === undefined)
       );
       if (selfLoop || !await isLiveCommander(db, recipient, place)) {
         const humanCommander = room ? await resolveHumanCommander(db, room, agent, assignment) : undefined;
@@ -225,6 +226,8 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       if (!recipient || !place || recipient === agent && place === input.roomId)
         throw new CommandRefusalError('No commander is recorded for this session.', 400);
       to = {agent: recipient, place};
+      if (resumedSource !== undefined)
+        quote = resumedSource?.address.place === place && resumedSource.address.agent === recipient ? resumedSource.id : null;
       if (room?.parent_id) {
         if (id) existed = (await db.query('SELECT 1 FROM messages WHERE id=$1', [id])).rowCount > 0;
         openBlockIds = (await db.query<{id:string}>(`SELECT id FROM (${openBlocksSql('$1')}) block WHERE author_id=$2 ORDER BY created_at,id`, [input.roomId,agent]))

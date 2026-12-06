@@ -9,7 +9,6 @@ import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { cornerWaitingReportSql } from './corner-waiting-report.js';
 import { createHash } from 'node:crypto';
 import { threadDisplayState, threadState, type DerivedCornerState } from '@beeline/api-contract/phone';
-import { cornerOwedLookupSql } from './corner-owed.js';
 import { followsCornerSql } from './corner-follow.js';
 import { visibleChatMessageSql } from './read-cursor.js';
 import type {
@@ -20,6 +19,25 @@ import type {
 
 /** Additional open-corner preview; every Mine and Needs you corner is always included. */
 export const OPEN_CORNER_PREVIEW = 8;
+
+/** Project active obligations and unread attention for a Room viewer. */
+export function cornerOwedLookupSql(corner: string, viewerExpr: string): string {
+  return `LEFT JOIN LATERAL (
+    SELECT COALESCE(bool_or(true),false) owed,
+      COALESCE(bool_or(owed_item.blocking),false) blocking,
+      COALESCE(bool_or(owed_item.person_id=${viewerExpr}),false) owed_viewer,
+      COALESCE(bool_or(owed_item.person_id=${viewerExpr} AND NOT EXISTS (
+        SELECT 1 FROM room_read_marks seen
+        WHERE seen.room_id=${corner}.id AND seen.identity_id=${viewerExpr}
+          AND (seen.message_created_at,seen.message_id)>=(owed_item.created_at,owed_item.message_id)
+      )),false) attention
+    FROM corner_owed owed_item
+    JOIN memberships current_member ON current_member.room_id=${corner}.parent_id
+      AND current_member.identity_id=owed_item.person_id AND current_member.removed_at IS NULL
+    WHERE owed_item.corner_id=${corner}.id
+      AND (owed_item.expires_at IS NULL OR owed_item.expires_at>now())
+  ) owed ON true`;
+}
 
 /** The facts every corner row derives its state and Mine flag from. */
 export type CornerStateRow = {

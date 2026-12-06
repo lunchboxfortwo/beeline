@@ -4,6 +4,7 @@ import { commanderReportAddress,reportToCommander } from './commander.js';
 import { closeBlock } from './implementer-blocks.js';
 import { advanceCorner } from './corner-lifecycle.js';
 import { readWorkThread } from './work-board.js';
+import { cornerWaitingReportSql } from './corner-waiting-report.js';
 import {
 authority,claim,commands,
 createAgentCommand,
@@ -16,9 +17,68 @@ randomBytes,
 ROOM,
 rootFixture,
 RUBY,WORKER,
-worker,
+worker,WS,
 type CommandRow
 } from './test-support-commander.integration.test-support.js';
+
+it.each(['assigned thread', 'self-opened thread', 'visible human tag'] as const)(
+  'grant-resume-block-2: routes a blocker after approval (%s)', async source => {
+    const implementer = source === 'self-opened thread' ? RUBY : WORKER;
+    await rootFixture.db.query('UPDATE agents SET yolo_mode=false WHERE agent_id=$1', [implementer]);
+    const orderMessage = randomBytes(32).toString('hex');
+    await rootFixture.phone.execute('sendRoomMessage', { roomId: ROOM, messageId: orderMessage, text: '@ruby Build the widget' }, HUMAN);
+    const order = (await commands(ROOM, RUBY)).find(command => command.sourceMessageId === orderMessage)!;
+    await claim(order);
+    const { cornerId } = await rootFixture.daemon.execute('createCorner', { ...authority(order), targetRoomId: ROOM,
+      name: 'Grant blocker', objective: 'Build the widget', implementer: implementer === RUBY ? 'ruby' : 'worker',
+      brief: { spec: 'Build the widget', repositoryWork: false, approval: { sourceMessageId: orderMessage } },
+    }, RUBY);
+    let turn = (await commands(cornerId, implementer)).find(command => command.reason === 'corner_objective')!;
+    let receiver = RUBY;
+    let returnRoom = ROOM;
+    let quote: string | null = null;
+    if (source === 'visible human tag') {
+      receiver = 'f'.repeat(64);
+      returnRoom = cornerId;
+      quote = randomBytes(32).toString('hex');
+      await rootFixture.db.query(`INSERT INTO identities(id,kind,name) VALUES($1,'human','Requester')`, [receiver]);
+      await rootFixture.db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+        VALUES($1,NULL,$2,'member'),($1,$3,$2,'member')`, [WS, receiver, ROOM]);
+      await rootFixture.phone.execute('sendRoomMessage', { roomId: cornerId, messageId: quote, text: '@worker Check the endpoint' }, receiver);
+      turn = (await commands(cornerId, implementer)).find(command => command.sourceMessageId === quote)!;
+    }
+    for (const target of source === 'visible human tag' ? ['git status', 'git log'] : ['git status']) {
+      await claim(turn);
+      const grant = await rootFixture.daemon.execute('requestAgentGrant', { ...authority(turn), kind: 'command', target,
+        action: 'Inspect the working tree', reason: 'Check the work', purpose: 'Check the work',
+      }, implementer);
+      expect(grant.status).toBe('pending');
+      expect(await rootFixture.phone.execute('decideAgentGrant', { grantId: grant.grantId, decision: 'once' }, HUMAN))
+        .toMatchObject({ status: 'once' });
+      const resumed = (await commands(cornerId, implementer)).find(command => command.parentCommandId === turn.id && command.reason === 'resume');
+      expect(resumed).toBeDefined();
+      turn = resumed!;
+    }
+    await claim(turn);
+    const report = await rootFixture.daemon.execute('message', {
+      ...authority(turn), type: 'blocked', text: 'An endpoint decision is needed after approval.',
+    }, implementer);
+    const stored = (await rootFixture.db.query(`SELECT room_id,card->>'reportToId' recipient,reply_to_message_id
+      FROM messages WHERE id=$1`, [report.messageId])).rows[0];
+    const waiting = (await rootFixture.db.query(`SELECT waiting.person_id FROM rooms room
+      CROSS JOIN LATERAL (${cornerWaitingReportSql('room')}) waiting
+      WHERE room.id=$1 AND waiting.message_id=$2 AND waiting.person_id=$3`, [cornerId, report.messageId, HUMAN])).rows;
+    expect({ destination: report.destination, stored, waiting }).toEqual({
+      destination: { agent: receiver, place: returnRoom },
+      stored: { room_id: returnRoom, recipient: receiver, reply_to_message_id: quote },
+      waiting: [],
+    });
+    if (receiver === RUBY) {
+      expect((await commands(ROOM, RUBY)).find(command => command.id === report.commandId))
+        .toMatchObject({ private: true, source: { authorId: implementer, body: 'An endpoint decision is needed after approval.' } });
+    }
+  },
+);
 
 it.each((['Room', 'DM'] as const).flatMap(surface => (['blocked', 'needs_decision', 'failed', 'done'] as const).map(status => ({ surface, status }))))('opening commander $status escalation returns to the original $surface even from inside the corner', async ({ surface, status }) => {
   if (surface === 'Room') {

@@ -99,6 +99,20 @@ describe('push sensitivity service path', () => {
 });
 
 describe('sensitivity boundaries and replacement slots', () => {
+  it.each(['grant-decision', 'connector-offer-decision', 'squire-approval-decision'])(
+    'does not deliver an Attention push for a stored reply to a hidden %s', async (cardType) => {
+      await db.query(`UPDATE identities SET push_level='attention' WHERE id=$1`, [person]);
+      const decision = (++sequence).toString(16).padStart(64, '0');
+      const reply = (++sequence).toString(16).padStart(64, '0');
+      await db.query(`INSERT INTO messages(id,room_id,author_id,text,presentation,card_type)
+        VALUES($1,$2,$3,'Approved','system',$4)`, [decision, corner, person, cardType]);
+      await db.query(`INSERT INTO messages(id,room_id,author_id,text,reply_to_message_id)
+        VALUES($1,$2,$3,'Finished the work.',$4)`, [reply, corner, agent, decision]);
+      expect(await loop.runOnce()).toBe(0);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['attention', 'full'] as const)(
     'delivers human messages at %s through the phone API',
     async (level) => {
