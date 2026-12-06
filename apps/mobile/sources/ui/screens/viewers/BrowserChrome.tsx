@@ -5,7 +5,7 @@ import { Btn, Copy, Glyph, SafeBottom, T } from '@/ui/grammar';
 import { ViewerAction, ViewerHeader } from './ViewerChrome';
 
 /** Pre-redesign browser card geometry, with Stone grammar surfaces and type. */
-export function BrowserCard({ status, title, live, frame, onOpen, onOpenInBrowser, onRecheck, checking = false, testID }: {
+export function BrowserCard({ status, title, live, frame, onOpen, onOpenInBrowser, onRecheck, checking = false, inGutter = false, testID }: {
     status: 'live' | 'ended' | 'unavailable' | string;
     title: string;
     /** Streaming access exists: the frame and Open are offered. */
@@ -16,14 +16,16 @@ export function BrowserCard({ status, title, live, frame, onOpen, onOpenInBrowse
     onOpenInBrowser?: () => void;
     onRecheck?: () => void;
     checking?: boolean;
+    /** Inside a transcript gutter row, LedgerEntryFrame already owns the top spacing. */
+    inGutter?: boolean;
     testID: string;
 }) {
     const ended = status === 'ended';
     const unavailable = status === 'unavailable';
     return (
-        <Card backgroundColor="canvas" borderWidth={1} borderColor="strongStroke" borderRadius="transcript" overflow="hidden" width="100%" marginTop="2" testID={testID}>
+        <Card backgroundColor="canvas" borderWidth={1} borderColor="strongStroke" borderRadius="transcript" overflow="hidden" width="100%" {...(inGutter ? {} : { marginTop: '2' as const })} testID={testID}>
             <ListItem padding="0" backgroundColor="canvas" onPress={live ? onOpen : undefined} accessibilityRole={live ? "button" : undefined} accessibilityLabel={live ? `Open ${title} browser` : title}>
-                <YStack flex={1}>
+                <YStack flex={1} minWidth={0}>
                     {frame ? <YStack height={live ? 218 : 1} width={live ? "100%" : 1} opacity={live ? 1 : 0} position={live ? "relative" : "absolute"} overflow="hidden" backgroundColor="canvas" pointerEvents="none" testID={live ? "computer-session-preview" : "computer-session-probe"}>{frame}</YStack> : null}
                     <YStack paddingHorizontal="4" paddingVertical="2" gap="1"><Copy strong numberOfLines={1}>{title}</Copy><Copy small quiet>{ended ? 'Session ended' : unavailable ? 'Browser unavailable' : 'Live browser'}</Copy></YStack>
                 </YStack>
