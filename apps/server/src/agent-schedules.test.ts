@@ -1,6 +1,7 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createAgentCommand } from './agent-command.js';
+import type { QueryResultRow } from 'pg';
 import type { SqlDatabase } from './database.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { RoomScheduleCadence } from '@beeline/api-contract/phone';
@@ -404,42 +405,72 @@ describe('agent schedule background posting', () => {
     },
   );
 
-  it('does not arm a past deadline for an ineligible schedule and admits restored membership', async () => {
+  it.each([
+    { place: 'Room', roomId: ROOM, member: 'agent' },
+    { place: 'corner', roomId: CORNER, member: 'creator' },
+    { place: 'corner', roomId: CORNER, member: 'agent' },
+  ])('rechecks an archived $place and revoked $member at claim time', async ({ roomId, member }) => {
     const database = await fixture();
-    const id = '44444444-4444-4444-8444-444444444444', due = new Date('2026-09-01T12:00:00Z');
+    const due = new Date('2026-09-01T12:00:00Z');
+    const revoke = (removedAt: Date | null) => database.query(
+      'UPDATE memberships SET removed_at=$3 WHERE room_id=$1 AND identity_id=$2',
+      [ROOM, member === 'creator' ? OWNER : AGENT, removedAt]);
+    const archive = (archivedAt: Date | null) => database.query('UPDATE rooms SET archived_at=$2 WHERE id=$1', [roomId, archivedAt]);
     try {
+      if (roomId === CORNER) await database.query(
+        `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'Scheduled corner')`,
+        [CORNER, WORKSPACE, ROOM, OWNER]);
       await database.query(`INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,cadence,message,next_run_at)
-        VALUES($1,$2,$3,$4,$5,'{"kind":"interval","everyMinutes":5}','Synthetic',$6)`, [id,WORKSPACE,ROOM,AGENT,OWNER,due]);
-      const loop = new AgentScheduleLoop(database);
-      await database.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [ROOM,AGENT]);
-      await expect(loop.nextDelayMs()).resolves.toBeUndefined();
+        VALUES($1,$2,$3,$4,$5,'{"kind":"interval","everyMinutes":5}','Scheduled prompt',$6)`,
+        [randomUUID(), WORKSPACE, roomId, AGENT, OWNER, due]);
+      let beforeClaim: (() => Promise<unknown>) | undefined = () => revoke(due);
+      let claimPlan: string[] = [];
+      const loop = new AgentScheduleLoop({
+        query: database.query.bind(database),
+        async transaction(work) {
+          await beforeClaim?.(); // Change access after the due list was read.
+          return database.transaction(tx => work({
+            ...tx,
+            async query<Row extends QueryResultRow>(sql: string, values?: unknown[]) {
+              if (sql.includes('FOR UPDATE OF schedule')) {
+                const plan = await tx.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, values);
+                claimPlan = plan.rows.map(row => row['QUERY PLAN']);
+              }
+              return tx.query<Row>(sql, values);
+            },
+          }));
+        },
+      });
+      await expect(loop.nextDelayMs()).resolves.toBe(0);
       await expect(loop.runOnce(due)).resolves.toBe(0);
-      await database.query('UPDATE memberships SET removed_at=NULL WHERE room_id=$1 AND identity_id=$2', [ROOM,AGENT]);
+      await expect(loop.nextDelayMs()).resolves.toBeUndefined();
+      await revoke(null);
+      beforeClaim = () => archive(due);
+      await expect(loop.runOnce(due)).resolves.toBe(0);
+      await expect(loop.nextDelayMs()).resolves.toBeUndefined();
+      expect((await database.query('SELECT 1 FROM agent_schedule_occurrences')).rowCount).toBe(0);
+      await archive(null);
+      beforeClaim = undefined;
       await expect(loop.nextDelayMs()).resolves.toBe(0);
       await expect(loop.runOnce(due)).resolves.toBe(1);
-      await database.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [ROOM]);
-      await expect(loop.nextDelayMs()).resolves.toBeUndefined();
+      expect(claimPlan[0]).toContain('LockRows');
+      expect(claimPlan.join('\n')).not.toMatch(/\b(?:Append|corner_person_state)\b/);
+      expect((await database.query('SELECT room_id,text FROM messages')).rows)
+        .toEqual([{ room_id: roomId, text: 'Scheduled prompt' }]);
     } finally { await database.close(); }
   });
 
-  it('atomically claims one occurrence across competing server loops', async () => {
+  it('atomically claims one corner occurrence across competing server loops', async () => {
     const database = await fixture();
     try {
       const due = new Date('2026-09-01T12:00:00Z');
       await database.query(
-        `INSERT INTO agent_schedules(
-          id,workspace_id,room_id,agent_id,creator_id,cadence,message,next_run_at
-        ) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`,
-        [
-          '33333333-3333-4333-8333-333333333333',
-          WORKSPACE,
-          ROOM,
-          AGENT,
-          OWNER,
-          JSON.stringify({ kind: 'interval', everyMinutes: 1 }),
-          'Post the status update.',
-          due,
-        ],
+        `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'Scheduled corner')`,
+        [CORNER, WORKSPACE, ROOM, OWNER]);
+      await database.query(
+        `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,cadence,message,next_run_at)
+         VALUES($1,$2,$3,$4,$5,'{"kind":"interval","everyMinutes":1}','Post the status update.',$6)`,
+        [randomUUID(), WORKSPACE, CORNER, AGENT, OWNER, due],
       );
       const postedRooms: string[] = [];
       const first = new AgentScheduleLoop(database, (roomId) => postedRooms.push(roomId));
@@ -449,19 +480,11 @@ describe('agent schedule background posting', () => {
         second.runOnce(new Date('2026-09-01T12:00:30Z')),
       ]);
       expect(results.reduce((sum, value) => sum + value, 0)).toBe(1);
-      expect(postedRooms).toEqual([ROOM]);
-      expect(
-        (
-          await database.query<{
-            author_id: string;
-            text: string;
-            woke: string[];
-          }>(`SELECT author_id,text,
-                ARRAY(SELECT agent_id FROM agent_commands
-                      WHERE source_message_id=messages.id) woke
-              FROM messages`)
-        ).rows,
-      ).toEqual([{ author_id: OWNER, text: 'Post the status update.', woke: [AGENT] }]);
+      expect(postedRooms).toEqual([CORNER]);
+      const messages = await database.query(`SELECT author_id,text,
+        ARRAY(SELECT agent_id FROM agent_commands WHERE source_message_id=messages.id) woke
+        FROM messages`);
+      expect(messages.rows).toEqual([{ author_id: OWNER, text: 'Post the status update.', woke: [AGENT] }]);
       expect((await database.query(`SELECT 1 FROM agent_schedule_occurrences`)).rowCount).toBe(1);
     } finally {
       await database.close();

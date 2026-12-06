@@ -171,10 +171,10 @@ export class AgentScheduleLoop {
                JOIN identities creator ON creator.id=schedule.creator_id
                  AND (creator.kind='human' OR creator.id=schedule.agent_id)
                JOIN identities agent ON agent.id=schedule.agent_id AND agent.kind='agent'
-               JOIN memberships creator_membership ON creator_membership.room_id=schedule.room_id
+               JOIN memberships creator_membership ON creator_membership.room_id=COALESCE(room.parent_id,room.id)
                  AND creator_membership.identity_id=schedule.creator_id
                  AND creator_membership.removed_at IS NULL
-               JOIN memberships agent_membership ON agent_membership.room_id=schedule.room_id
+               JOIN memberships agent_membership ON agent_membership.room_id=COALESCE(room.parent_id,room.id)
                  AND agent_membership.identity_id=schedule.agent_id
                  AND agent_membership.removed_at IS NULL
                WHERE schedule.paused_at IS NULL AND schedule.id=$1 AND schedule.next_run_at <= $2
