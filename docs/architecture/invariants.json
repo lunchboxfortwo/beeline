@@ -631,16 +631,16 @@
           "maxTokens": 765060
         },
         "apps/server": {
-          "maxFiles": 534,
-          "maxTokens": 756556
+          "maxFiles": 535,
+          "maxTokens": 756959
         },
         "apps/body": {
           "maxFiles": 235,
-          "maxTokens": 388946
+          "maxTokens": 388849
         },
         "packages/api-contract": {
-          "maxFiles": 98,
-          "maxTokens": 115267
+          "maxFiles": 99,
+          "maxTokens": 115528
         },
         "packages/scripts": {
           "maxFiles": 249,

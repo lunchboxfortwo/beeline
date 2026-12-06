@@ -4,7 +4,7 @@ import { YStack } from 'tamagui';
 import { T } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
-import { THREAD_GRANT_SETTLED_LABEL, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-thread';
+import { THREAD_GRANT_SETTLED_LABEL, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { AgentApprovalCard, approvalAudience, approvalDecisionNote } from './AgentApprovalCard';

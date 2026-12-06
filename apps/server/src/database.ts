@@ -8,7 +8,6 @@ import { DATABASE_SCHEMA_WORKFLOW_BACKFILLS } from './database-schema-workflow-b
 import { DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS } from './database-schema-institutional-memory-items.js';
 import { DATABASE_SCHEMA_CORNER_FACTS } from './database-schema-corner-facts.js';
 import { DATABASE_SCHEMA_AGENT_GRANTS } from './database-schema-agent-grants.js';
-import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from './database-schema-agent-grant-scope.js';
 import { DATABASE_SCHEMA_TABLES } from './database-schema-tables.js';
 import { postgresPoolConfig } from './postgres-pool-config.js';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
@@ -23,6 +22,23 @@ import { backfillSquireApprovalExpiry, keywordsFromBody, MESSAGE_SEARCH_BACKFILL
 
 
 
+/** Runs after DATABASE_SCHEMA_AGENT_GRANTS creates the table. */
+const DATABASE_SCHEMA_AGENT_GRANT_SCOPE = `-- A "This thread" approval: 'thread' rows cover any command in their room
+-- for the same agent, requester and machine until the thread closes.
+-- machine_id is the agent's machine when it asked; display names can change.
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'exact';
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_id text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='agent_grants'::regclass
+      AND conname='agent_grants_scope_check') THEN
+    ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_scope_check
+      CHECK (scope IN ('exact','thread') AND (scope='exact' OR (kind='command' AND machine_id IS NOT NULL))) NOT VALID;
+  END IF;
+END $$;
+ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
+CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id)
+  WHERE scope='thread' AND status='approved';
+`;
 export const SCHEMA = DATABASE_SCHEMA_WORKFLOW_BACKFILLS + ROOM_COVERAGE_SCHEMA + DATABASE_SCHEMA_INSTITUTIONAL_MEMORY_ITEMS + DATABASE_SCHEMA_CORNER_FACTS + DATABASE_SCHEMA_AGENT_GRANTS + DATABASE_SCHEMA_AGENT_GRANT_SCOPE + DATABASE_SCHEMA_TABLES + DIAGNOSTICS_SCHEMA;
 
 

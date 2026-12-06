@@ -9,7 +9,7 @@ import { CHOICE_LETTERS } from './room-choices.js';
 export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
 export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
 export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';
-export { readAgentGrantView, readWorkspaceMemberGrantView, readGrantRequest } from './phone-guards-read-agent-grant.js';
+export { readAgentGrantView, readWorkspaceMemberGrantView, readGrantRequest } from './agent-grant-views.js';
 
 
 

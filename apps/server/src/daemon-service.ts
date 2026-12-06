@@ -16,7 +16,8 @@ import { daemonApproveCornerMerge,daemonCheckReviewerAuthors,daemonCornerRestore
 import { daemonBriefAttachmentRooms,daemonCornerPlan,daemonCornerRemote,daemonRenameCorner,daemonTargetProposal,daemonWatchCorner } from './daemon/corner-reports.js';
 import { daemonArchiveCorner,daemonCreateCorner,daemonEnsureMembership,daemonReviseCornerBrief } from './daemon/corner-writes.js';
 import { daemonExecute } from './daemon/execute.js';
-import { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonListAgentGrants,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './daemon/grants.js';
+import { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './daemon/grants.js';
+import { daemonListAgentGrants } from './daemon/grant-lists.js';
 import { daemonBootstrap,daemonInbox,daemonWorkspaceRoster } from './daemon/inbox-roster.js';
 import { daemonExpiredMediaIds,daemonRoomAttachment,daemonRoomMessage,daemonWithStoredDigests } from './daemon/message-reads.js';
 import { daemonCompletion,daemonLiveOutput,daemonPersistTurnTrace,daemonPostAgentAttachment,daemonPostRoomMessage,daemonRetract } from './daemon/messages.js';

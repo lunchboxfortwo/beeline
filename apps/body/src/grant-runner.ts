@@ -1,4 +1,5 @@
 import { runOwned } from './wait.js';
+import { matchCommandGrant, matchThreadCommandGrant } from './grant-command-match.js';
 import { grantOutputLines, scrubSecrets, type GrantOutputLine } from './grant-runner-output.js';
 import {
   installedGrantExecutable,
@@ -54,10 +55,8 @@ import {
  * from its output; they never reach the transcript, the ledger, or the model.
  */
 import {
-  commandGrantMatches,
   grantScriptKey,
   interpreterScriptArgument,
-  commandGrantEscalations,
   parseCommandGrantTarget,
   type CommandGrantRule,
   hostGrantSshArgv,
@@ -186,25 +185,6 @@ export function validateGrantArgv(value: unknown): string[] {
   });
 }
 
-/** Pick the rule that matches: the approved argv equals the request, word for word. */
-export function matchCommandGrant(
-  grants: readonly LiveGrant[],
-  workspaceId: string,
-  argv: readonly string[],
-): { grant: LiveGrant; rule: CommandGrantRule } | undefined {
-  for (const grant of grants) {
-    if (grant.kind !== 'command' || grant.workspaceId !== workspaceId) continue;
-    let rule: CommandGrantRule;
-    try {
-      rule = parseCommandGrantTarget(grant.target);
-    } catch {
-      continue;
-    }
-    if (commandGrantMatches(rule, argv)) return { grant, rule };
-  }
-  return undefined;
-}
-
 function capOutput(value: string, cap: number): string {
   if (Buffer.byteLength(value) <= cap) return value;
   const half = Math.floor(cap / 2);
@@ -212,31 +192,6 @@ function capOutput(value: string, cap: number): string {
   return `${bytes.subarray(0, half).toString('utf8')}\n…[${bytes.length - cap} bytes omitted]…\n${bytes
     .subarray(bytes.length - half)
     .toString('utf8')}`;
-}
-
-/**
- * A "This thread" approval: any argv and any script in its own thread. The
- * server lists the row only for a turn in that open thread, for the same
- * requester and machine; the runner re-checks the room. It never names a
- * secret, and a credential file still needs its own approval.
- */
-export function matchThreadCommandGrant(
-  grants: readonly LiveGrant[],
-  workspaceId: string,
-  roomId: string,
-  argv: readonly string[],
-  stdin?: string,
-): { grant: LiveGrant; rule: CommandGrantRule } | undefined {
-  if (commandGrantEscalations(argv).includes('credential')) return undefined;
-  const grant = grants.find(
-    (candidate) =>
-      candidate.kind === 'command' &&
-      candidate.scope === 'thread' &&
-      candidate.status === 'approved' &&
-      candidate.workspaceId === workspaceId &&
-      candidate.roomId === roomId,
-  );
-  return grant ? { grant, rule: { argv, ...(stdin !== undefined ? { stdin } : {}), secrets: [] } } : undefined;
 }
 
 /** Name a rule and mismatch positions without echoing argument or secret values. */
@@ -398,8 +353,7 @@ export class GrantCommandRunner {
       match = possible;
       break;
     }
-    // An exact grant wins. Otherwise a "This thread" approval covers this argv
-    // and its script bytes, with no binding to what a card showed.
+    // Otherwise a "This thread" approval covers any argv and script bytes.
     const threadMatch = match
       ? undefined
       : matchThreadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin);
@@ -407,8 +361,7 @@ export class GrantCommandRunner {
       match = threadMatch;
       bindingFailure = undefined;
     }
-    // Otherwise `ssh user@host <command>` may run under an approved host grant
-    // for exactly that login.
+    // Otherwise `ssh user@host <command>` may run under that login's host grant.
     const hostMatch =
       match || bindingFailure ? undefined : matchHostGrant(live.grants, room.workspaceId, argv);
     if (!match && !hostMatch) {

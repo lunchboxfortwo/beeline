@@ -16,7 +16,7 @@ import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './valu
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { daemonListAgentGrants } from './grant-lists.js';
-export { daemonListAgentGrants };
+export { daemonListAgentGrants } from './grant-lists.js';
 
 
 
