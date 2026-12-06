@@ -366,17 +366,6 @@ export function ChatMark({ size = 36 }: { size?: 36 | 28 }) {
     );
 }
 
-/** A chat's name in a title style, its leading # in brass. */
-export function ChatName({ name, v = 'title', numberOfLines, testID }: { name: string; v?: 'title' | 'listTitle'; numberOfLines?: number; testID?: string }) {
-    const hash = name.startsWith('#');
-    return (
-        <T v={v} numberOfLines={numberOfLines} testID={testID}>
-            {hash ? <T v={v} color="needsYou">#</T> : null}
-            {hash ? name.slice(1) : name}
-        </T>
-    );
-}
-
 /** A nested list level: 16 a level at Medium, at any depth, following Text size. */
 export function Indent({ depth, children }: { depth: number; children: React.ReactNode }) {
     const step = useStep();

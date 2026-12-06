@@ -4,7 +4,8 @@ import type { View } from 'react-native';
 import { ListItem, XStack, YStack } from 'tamagui';
 import { ArrowLeft, MoreHorizontal, Settings } from 'lucide-react-native';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
-import { Btn, ChatMark, ChatName, Glyph, PlaceHeader, SafeTop, T, typeStyle, useTextSize } from '@/ui/grammar';
+import { Btn, ChatMark, Glyph, PlaceHeader, SafeTop, T, typeStyle, useTextSize } from '@/ui/grammar';
+import { ChatName } from '@/ui/screens/thread/WorkTitleRow';
 import { ThreadBar, type ThreadHeaderData } from '@/ui/screens/thread/ThreadHeader';
 
 export type DirectMessagePeerMark = {

@@ -13,7 +13,8 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 const insets = vi.hoisted(() => ({ top: 24, bottom: 48, left: 0, right: 0 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 import { CornerDownRight, Hash } from 'lucide-react-native';
-import { Btn, ChatName, CodeLineSlot, codeSlotColumns, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
+import { Btn, CodeLineSlot, codeSlotColumns, Glyph, HEIGHT, Indent, Inked, opticalCenterOffset, OverlaySheet, PlaceHeader, ScreenHeader, SheetFrame, STEP_PRESETS, T, TextSizeContext, ThreadGlyph, TYPE_SCALE, useStep, type TextSize, type Variant } from './grammar';
+import { ChatName } from '@/ui/screens/thread/WorkTitleRow';
 
 beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,6 +97,16 @@ it("draws a chat name's # in brass", () => {
     expect(texts[1].props.color).toBe('needsYou');
     expect(texts[1].props.children).toBe('#');
     expect(texts[0].props.children).toContain('beeline');
+});
+
+it('wraps a chat name only at hyphens, keeping the brass # on the first run', () => {
+    let tree: any;
+    act(() => { tree = create(<ChatName name="#amazing-adventure" testID="chat-title" />); });
+    const row = tree.root.find((node: any) => node.type === 'XStack' && node.props.testID === 'chat-title');
+    expect(row.props.flexWrap).toBe('wrap');
+    expect(row.props.accessibilityLabel).toBe('#amazing-adventure');
+    const runs = row.children.map((run: any) => [run.props.children].flat(2).map((c: any) => typeof c === 'string' ? c : c?.props?.children).join(''));
+    expect(runs).toEqual(['#amazing-', 'adventure']);
 });
 
 const at = (textSize: TextSize, node: React.ReactElement) => {
