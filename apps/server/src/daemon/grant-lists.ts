@@ -22,17 +22,24 @@ CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id
 -- The machine a live helper connection reported over itself. A reconnect
 -- clears it until the new connection reports, so it names that session only.
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_id text;
+-- The machine recorded when the owner paired the agent. Only pairing writes it;
+-- a later machine report cannot move thread authority to another machine.
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS registered_machine_id text;
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_name text;
 `;
 
 export type HelperConnection = { connectionId: string; epoch: number };
 
-/** The machine the calling helper connection reported over itself, while it is live. */
+/**
+ * The machine the calling helper connection reported over itself, while it is
+ * live and only when it is the machine recorded at pairing.
+ */
 export async function connectionMachine(database: SqlDatabase, agentId: string, connection?: HelperConnection) {
   if (!connection) return undefined;
   return (await database.query<{ machine_id: string; machine_name: string | null }>(
-    `SELECT machine_id,machine_name FROM agent_connections WHERE agent_id=$1 AND connection_id=$2
-       AND epoch=$3 AND released_at IS NULL AND machine_id IS NOT NULL`,
+    `SELECT c.machine_id,c.machine_name FROM agent_connections c
+     JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id=c.machine_id
+     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
     [agentId, connection.connectionId, connection.epoch],
   )).rows[0];
 }
@@ -80,6 +87,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
          AND g.room_id=$4::uuid AND g.requested_by=$5
          AND g.machine_id=(SELECT machine_id FROM agent_connections c WHERE c.agent_id=g.agent_id
            AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL)
+         AND g.machine_id=(SELECT registered_machine_id FROM agents WHERE agent_id=g.agent_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
        AND (g.expires_at IS NULL OR g.expires_at>now())

@@ -46,6 +46,10 @@ describe.skipIf(!url)('"This thread" decision racing the thread close', () => {
     await createCornerFacts(database, thread);
     await database.query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,machine_id)
       VALUES($1,$2,$3,'command','python3 smoke.py','smoke test',$4,$5,'pending','machine')`, [grant, agent, workspace, owner, thread]);
+    // The card offered the choice, naming the machine, as the request path writes it.
+    await database.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card) VALUES($1,$2,$3,'card','grant-request',$4::jsonb)`,
+      [randomUUID().replaceAll('-', '').padEnd(64, '0'), thread, agent,
+        JSON.stringify({ grants: [{ grantId: grant, kind: 'command', status: 'pending', thread: 'smoke', machine: 'squire' }] })]);
     return { thread, grant };
   }
 

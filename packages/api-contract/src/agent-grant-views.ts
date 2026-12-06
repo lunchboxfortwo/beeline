@@ -99,8 +99,6 @@ export type AgentGrantRequestView = {
   /** Absolute Unix seconds when the request was raised. */
   readonly createdAt: number;
   readonly expiresAt?: number;
-  /** 'thread': listed only from its own thread. */
-  readonly scope?: 'thread';
 };
 
 /** Every grant this agent raised, pending and live, for inspection. */

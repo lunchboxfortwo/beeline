@@ -31,7 +31,7 @@ describe('monolith integration: "This thread" command approvals', () => {
   };
   const setup = async () => {
     await fixture.database.query(
-      `UPDATE agents SET yolo_mode=false,machine_id='machine-a',machine_name='squire' WHERE agent_id=$1`, [AGENT]);
+      `UPDATE agents SET yolo_mode=false,machine_id='machine-a',machine_name='squire',registered_machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
     await connect(CONN, 'machine-a', 'squire');
     await openThread(THREAD, 'appimage-smoke');
     await openThread(SIBLING, 'other-work');
@@ -185,6 +185,12 @@ describe('monolith integration: "This thread" command approvals', () => {
       expect(await ask(askFor(retries[0]!), undefined, connection)).toMatchObject({ status: 'pending', auto: false });
       expect((await turnGrants(THREAD, 'thread-turn', undefined, connection)).map(grant => grant.grantId)).not.toContain(first.grantId);
     }
+    // A report over this connection cannot move authority off the machine the owner paired.
+    await connect(CONN_B, 'machine-a', 'squire');
+    expect(await ask(askFor(retries[0]!), undefined, CONN_B)).toMatchObject({ grantId: first.grantId, auto: true });
+    await fixture.database.query(`UPDATE agents SET registered_machine_id='machine-b' WHERE agent_id=$1`, [AGENT]);
+    expect(await ask(askFor(retries[0]!), undefined, CONN_B)).toMatchObject({ status: 'pending', auto: false });
+    await fixture.database.query(`UPDATE agents SET registered_machine_id='machine-a' WHERE agent_id=$1`, [AGENT]);
     // A call that arrives without a live connection never matches.
     await connect(CONN, 'machine-a', 'squire');
     expect((await turnGrants(THREAD, 'thread-turn', undefined, null)).map(grant => grant.grantId)).not.toContain(first.grantId);
@@ -203,6 +209,10 @@ describe('monolith integration: "This thread" command approvals', () => {
       `SELECT card FROM messages WHERE card_type='grant-request' AND room_id=$1`, [THREAD])).rows[0]!.card;
     expect(card.grants.map(grant => grant.thread)).toEqual([undefined, undefined]);
     expect(card.grants.map(grant => grant.grantId)).toEqual([noName.grantId, noMachine.grantId]);
+    // The server holds the same line as the card: no named machine, no thread approval.
+    const refusedName = await decide(noName.grantId, 'thread');
+    expect(refusedName.status).not.toBe(200);
+    expect(JSON.stringify(await refusedName.json())).toContain('needs the machine');
     const refusedMachine = await decide(noMachine.grantId, 'thread');
     expect(refusedMachine.status).not.toBe(200);
     expect(JSON.stringify(await refusedMachine.json())).toContain('needs the machine');
@@ -261,13 +271,13 @@ describe('monolith integration: "This thread" command approvals', () => {
     expect(await ask(askFor(retries[2]!))).toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
   });
 
-  it('keeps thread approvals out of the general grant history, but lists them in their own thread', async () => {
+  it('keeps thread approvals out of the general grant history, even in their own thread', async () => {
     await setup();
     const first = await approveThread();
     const history = async (roomId: string) => ((await (await fixture.daemonOperation('listAgentGrantRequests', { roomId })).json()) as {
       grants: Array<{ grantId: string; scope?: string }> }).grants;
-    expect((await history(ROOM)).map(grant => grant.grantId)).not.toContain(first.grantId);
-    expect(await history(THREAD)).toEqual(expect.arrayContaining([expect.objectContaining({ grantId: first.grantId, scope: 'thread' })]));
+    for (const roomId of [ROOM, THREAD, SIBLING])
+      expect((await history(roomId)).map(grant => grant.grantId)).not.toContain(first.grantId);
     // The owner's revoke still reaches it.
     expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
   });

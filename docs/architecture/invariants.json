@@ -1050,6 +1050,7 @@
         "module": "Agent types",
         "reason": "existing before the registry; weekly audit reviews",
         "columns": {
+          "registered_machine_id": "The machine recorded when the owner paired the agent; only pairing writes it, so later reports cannot move thread approvals.",
           "agent_id": "existing before the registry; weekly audit reviews",
           "owner_id": "existing before the registry; weekly audit reviews",
           "access_policy": "existing before the registry; weekly audit reviews",

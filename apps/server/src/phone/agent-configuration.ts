@@ -314,10 +314,15 @@ import { effortCatalogAxis } from './read-projection.js';
         )).rows[0];
         if (!thread?.parent_id) throw new Error('grant decision is invalid: "This thread" needs a request from a thread');
         if (thread.archived_at) throw new Error('grant decision conflict: this thread is closed');
-        const machine = (await database.query<{ machine_id: string | null }>(
-          `SELECT machine_id FROM agent_grants WHERE id::text=$1`, [input.grantId],
+        // The same eligibility the card used: a bound machine, and a card that
+        // offered the choice because it could name that machine.
+        const offered = (await database.query<{ machine_id: string | null; offered: boolean }>(
+          `SELECT g.machine_id,EXISTS (SELECT 1 FROM messages card, jsonb_array_elements(card.card->'grants') entry
+             WHERE card.card_type='grant-request' AND entry->>'grantId'=$1
+               AND entry->>'thread' IS NOT NULL AND entry->>'machine' IS NOT NULL) offered
+           FROM agent_grants g WHERE g.id::text=$1`, [input.grantId],
         )).rows[0];
-        if (!machine?.machine_id)
+        if (!offered?.machine_id || !offered.offered)
           throw new Error('grant decision is invalid: "This thread" needs the machine the request came from');
       }
       const updated = await database.query<{ decided_at: Date }>(

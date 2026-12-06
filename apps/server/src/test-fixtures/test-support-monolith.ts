@@ -473,6 +473,7 @@ get origin(){ return origin; }, set origin(value: typeof origin) { origin=value;
 get server(){ return server; }, set server(value: typeof server) { server=value; },
 get accessToken(){ return accessToken; }, set accessToken(value: typeof accessToken) { accessToken=value; },
 get daemonToken(){ return daemonToken; }, set daemonToken(value: typeof daemonToken) { daemonToken=value; },
+get daemonService(){ return daemonService; },
 get sendPushTest(){ return sendPushTest; }, set sendPushTest(value: typeof sendPushTest) { sendPushTest=value; },
 get mountedAuth(){ return mountedAuth; }, set mountedAuth(value: typeof mountedAuth) { mountedAuth=value; },
 get completeInstallation(){ return completeInstallation; }, set completeInstallation(value: typeof completeInstallation) { completeInstallation=value; },

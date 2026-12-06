@@ -367,9 +367,9 @@ export class DaemonAgentSession {
             status: this.deps.operationErrorStatus?.(error) ?? 500 };
         }
       };
-      // Queue/message IDs own conversational replay. The optional-tool RPC ledger
-      // cannot claim, expire, or refuse an answer before its native write.
-      if (item.operation === 'postRoomMessage')
+      // Queue/message IDs own conversational replay, and grant checks never replay a stored
+      // answer: each delivery reauthorizes against the live connection. The RPC ledger cannot claim them.
+      if (['postRoomMessage', 'requestAgentGrant', 'listTurnAgentGrants'].includes(String(item.operation)))
         reply(await execute());
       else reply(await results.execute(this.agentId, requestId, {operation:item.operation,input:item.input}, execute));
     } catch(error) {

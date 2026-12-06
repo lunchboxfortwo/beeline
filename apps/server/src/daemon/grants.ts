@@ -481,10 +481,9 @@ export { daemonListAgentGrants } from './grant-lists.js';
       requester_name: string | null;
       created_at: Date;
       expires_at: Date | null;
-      scope: 'exact' | 'thread';
     }>(
       `SELECT g.agent_id,g.id,g.workspace_id,g.room_id,g.kind,g.target,g.reason,g.status,g.auto,
-              g.requested_by,requester.name requester_name,g.created_at,g.expires_at,g.scope
+              g.requested_by,requester.name requester_name,g.created_at,g.expires_at
        FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
        WHERE (g.agent_id=$1 OR EXISTS (
          SELECT 1 FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
@@ -492,7 +491,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
          WHERE corner.id=$2 AND g.room_id=corner.id
            AND g.agent_id=${cornerImplementerSql('fact', 'corner')}
            AND ${cornerReviewerSql()}=$1
-       )) AND g.superseded_at IS NULL AND (g.scope='exact' OR g.room_id=$2::uuid)
+       )) AND g.superseded_at IS NULL AND g.scope='exact'
          AND ((g.status IN ('pending','approved','once') AND (g.expires_at IS NULL OR g.expires_at>now()))
            OR (g.kind='command' AND g.agent_id=$1 AND g.status IN ('approved','once','revoked','denied'))
            OR (g.kind='host' AND g.status IN ('denied','revoked')))
@@ -515,7 +514,6 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...(row.requester_name ? { requestedByName: row.requester_name } : {}),
         createdAt: seconds(row.created_at),
         ...(row.expires_at ? { expiresAt: seconds(row.expires_at) } : {}),
-        ...(row.scope === 'thread' ? { scope: 'thread' as const } : {}),
       })),
     };
   }
