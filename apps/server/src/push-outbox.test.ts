@@ -33,35 +33,44 @@ async function post(db: SqlDatabase, id: string) {
   await db.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@owner hello')`, [id, room, author]);
 }
 
-it('updates the iOS badge after reading a Room that never produced a push claim', async () => {
+it('includes a muted corner in due and read-clear badges on both iOS devices', async () => {
   const db = new PgliteDatabase();
   const quiet = '33333333-3333-4333-8333-333333333333';
   try {
     await setup(db);
     await db.query("UPDATE push_devices SET platform='ios'");
-    await db.query("UPDATE identities SET push_level='attention' WHERE id=$1", [person]);
-    await db.query("INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Quiet')", [quiet, workspace]);
-    await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')",
-      [workspace, quiet, person]);
+    await db.query(`INSERT INTO memberships(workspace_id,identity_id,role) VALUES($1,$2,'owner')`, [workspace, person]);
+    await db.query(`UPDATE memberships SET push_muted=true WHERE room_id=$1 AND identity_id=$2`, [room, person]);
+    await db.query(`INSERT INTO push_devices(token,identity_id,platform,environment,registered_at)
+      VALUES('second-device',$1,'ios','physical',now()-interval '1 day')`, [person]);
+    await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Quiet')", [quiet, workspace, room]);
+    await db.query('INSERT INTO corner_person_state(corner_id,identity_id,push_muted) VALUES($1,$2,true)', [quiet, person]);
     await db.query("INSERT INTO messages(id,room_id,author_id,text) VALUES('quiet',$1,$2,'Ordinary update')", [quiet, author]);
     await post(db, 'mention');
     const send = vi.fn().mockResolvedValue(undefined);
     const clearRead = vi.fn().mockResolvedValue(undefined);
     const loop = new PushDeliveryLoop(db, undefined, { send, clearRead });
-    const markRead = (id: string) => db.query(`INSERT INTO room_read_marks(room_id,identity_id,message_created_at,message_id)
-      SELECT room_id,$1,created_at,id FROM messages WHERE id=$2`, [person, id]);
-    expect(await loop.runOnce()).toBe(1);
-    expect(send).toHaveBeenCalledWith('proof-device', expect.objectContaining({ messageId: 'mention', unreadCount: 2 }));
+    const phone = new PhoneService(db, 'http://local.test');
+    const devices = ['proof-device', 'second-device'];
+    expect(await loop.runOnce()).toBe(devices.length);
+    for (const token of devices) {
+      expect(send).toHaveBeenCalledWith(token, expect.objectContaining({ messageId: 'mention', unreadCount: 2 }));
+    }
     expect(clearRead).not.toHaveBeenCalled();
-    await markRead('mention');
+    await phone.markRead(room, 'mention', person);
     await loop.runOnce();
-    expect(clearRead).toHaveBeenLastCalledWith('proof-device', [expect.objectContaining({ messageId: 'mention' })], 1);
-    expect((await db.query("SELECT message_id FROM push_delivery_claims WHERE read_cleared_at IS NULL")).rows).toEqual([]);
-    await markRead('quiet');
+    for (const token of devices) {
+      expect(clearRead).toHaveBeenCalledWith(token, [{ channelId: room, messageId: 'mention', readMessageIds: [] }], 1);
+    }
+    expect((await db.query("SELECT message_id FROM push_delivery_claims WHERE status='delivered' AND read_cleared_at IS NULL")).rows)
+      .toEqual([]);
+    await phone.markRead(quiet, 'quiet', person);
     await loop.runOnce();
-    expect(clearRead).toHaveBeenLastCalledWith('proof-device', [], 0);
+    for (const token of devices) {
+      expect(clearRead).toHaveBeenCalledWith(token, [], 0);
+    }
     await loop.runOnce();
-    expect(clearRead).toHaveBeenCalledTimes(2);
+    expect(clearRead).toHaveBeenCalledTimes(2 * devices.length);
   } finally { await db.close(); }
 });
 
@@ -132,11 +141,12 @@ it.skipIf(!postgresUrl)('uses the read timestamp in the Room index when clearing
     connectionString: postgresUrl, max: 1, options: `-c search_path=${schema},public -c jit=off`,
   }) });
   const archived = '33333333-3333-4333-8333-333333333333';
+  const active = '44444444-4444-4444-8444-444444444444';
   try {
     await setup(db);
     await db.query(`INSERT INTO memberships(workspace_id,identity_id,role) VALUES($1,$2,'owner')`, [workspace, person]);
     await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,archived_at)
-      VALUES($1,$2,$3,'Archived',now())`, [archived, workspace, room]);
+      VALUES($1,$2,$3,'Archived',now()),($4,$2,$3,'Active',NULL)`, [archived, workspace, room, active]);
     await db.query(`INSERT INTO push_devices(token,identity_id,platform,environment,registered_at)
       VALUES('ios-device',$1,'ios','physical',now()-interval '1 day')`, [person]);
     // Old history predates push registration. Seed it without running write-time fanout.
@@ -149,7 +159,8 @@ it.skipIf(!postgresUrl)('uses the read timestamp in the Room index when clearing
       ('b',$1,$3,'Read cursor',now()-interval '1 minute'),
       ('c',$1,$3,'Later tie',now()-interval '1 minute'),
       ('d',$1,$3,'Still unread',now()),
-      ('archived',$2,$3,'Archived notification',now()-interval '2 minutes')`, [room, archived, author]);
+      ('archived',$2,$3,'Archived notification',now()-interval '2 minutes'),
+      ('active',$4,$3,'Unread corner message',now())`, [room, archived, author, active]);
     await db.query(`ALTER TABLE messages ENABLE TRIGGER USER`);
     await db.query(`INSERT INTO push_delivery_claims(message_id,device_token,status)
       SELECT message.id,device.token,'delivered' FROM messages message CROSS JOIN push_devices device
@@ -168,7 +179,7 @@ it.skipIf(!postgresUrl)('uses the read timestamp in the Room index when clearing
       { channelId: room, messageId: 'b', readMessageIds: ['a'] },
       { channelId: archived, messageId: 'archived', readMessageIds: [] },
     ];
-    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 2]]);
+    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 3]]);
     expect(androidClear.mock.calls).toEqual([['proof-device', reads]]);
 
     const [sql, values] = query.mock.calls.find(([sql]) => sql.includes('WITH ios_badges AS MATERIALIZED'))!;
@@ -182,9 +193,10 @@ it.skipIf(!postgresUrl)('uses the read timestamp in the Room index when clearing
     await phone.markRead(room, 'c', person);
     await loop.runOnce();
     const nextRead = [{ channelId: room, messageId: 'c', readMessageIds: [] }];
-    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 2], ['ios-device', nextRead, 0]]);
+    expect(iosClear.mock.calls).toEqual([['ios-device', reads, 3], ['ios-device', nextRead, 0]]);
     expect(androidClear.mock.calls).toEqual([['proof-device', reads], ['proof-device', nextRead]]);
     expect(plan).toMatch(/Index Cond: .*room_id.*created_at >=/);
+    expect(plan.match(/\bon memberships\b/g)).toHaveLength(1);
   } finally {
     await db.close();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);

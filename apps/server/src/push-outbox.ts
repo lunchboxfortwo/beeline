@@ -138,12 +138,25 @@ CREATE TRIGGER turn_push_outbox AFTER UPDATE OF status ON agent_turns
 /* Count unread messages across the recipient's accessible conversations, using the Room cursor rule. */
 export function pushUnreadCountSql(viewer: string): string {
   return `(
+    WITH active_memberships AS MATERIALIZED (
+      SELECT room_id FROM memberships
+      WHERE identity_id=${viewer} AND removed_at IS NULL AND room_id IS NOT NULL
+    ), conversations AS (
+      SELECT room.id AS room_id
+      FROM active_memberships member
+      JOIN rooms room ON room.id=member.room_id
+      WHERE room.parent_id IS NULL
+      UNION ALL
+      SELECT corner.id AS room_id
+      FROM active_memberships member
+      JOIN rooms corner ON corner.parent_id=member.room_id
+      WHERE corner.archived_at IS NULL
+    )
     SELECT count(*)::int badge
-    FROM room_access access
-    LEFT JOIN room_read_marks mark ON mark.room_id=access.room_id AND mark.identity_id=access.identity_id
-    JOIN messages message ON message.room_id=access.room_id
-    WHERE access.identity_id=${viewer} AND access.removed_at IS NULL
-      AND message.created_at >= COALESCE(mark.message_created_at,'-infinity'::timestamptz)
+    FROM conversations conversation
+    LEFT JOIN room_read_marks mark ON mark.room_id=conversation.room_id AND mark.identity_id=${viewer}
+    JOIN messages message ON message.room_id=conversation.room_id
+    WHERE message.created_at >= COALESCE(mark.message_created_at,'-infinity'::timestamptz)
       AND (message.created_at,message.id)>(COALESCE(mark.message_created_at,'-infinity'::timestamptz),COALESCE(mark.message_id,''))
       AND ${unreadMessageSql('message', viewer)})`;
 }
