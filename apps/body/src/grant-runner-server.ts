@@ -1,6 +1,9 @@
+import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { GrantCommandRunner } from './grant-runner.js';
 import { HostMcpAuthError } from './host-mcp-authority.js';
 import { compactPreparationText } from './tool-output-budget.js';
@@ -79,20 +82,45 @@ export class GrantRunnerServer {
   bindCapability(
     scope: Omit<HostMcpCapability, 'token'>,
     session?: object,
-  ): GrantRunnerEndpoint & { capability: HostMcpCapability } {
+  ): GrantRunnerEndpoint {
     if (!this.endpoint) throw new Error('Grant runner server is not listening');
     if (this.keySessions.get(scope.placeId) !== session) this.revokeCapability(scope.placeId);
     this.keySessions.set(scope.placeId, session);
     const token = this.activePlaceToken.get(scope.placeId) ?? randomBytes(32).toString('base64url');
-    const capability: HostMcpCapability = { ...scope, token };
-    this.capabilities.set(token, capability);
+    this.capabilities.set(token, { ...scope, token });
     this.activePlaceToken.set(scope.placeId, token);
-    return {
-      url: this.endpoint.url,
-      token,
-      invocationId: capability.invocationId,
-      capability,
-    };
+    return { url: this.endpoint.url, token, invocationId: scope.invocationId };
+  }
+
+  /**
+   * Bind the place's session key to one turn and hand it to the harness through
+   * the place's capability file. `current` says whether the turn should still be
+   * served (not stopped, reset or archived); it is checked before binding and after
+   * the write, and a turn that ended meanwhile releases only its own binding and file.
+   */
+  async publishTurn(
+    place: { capabilityFile: string; resetId?: string; session: { client?: object } },
+    agentId: string,
+    item: AgentCommand,
+    invocationId: string,
+    current: () => boolean,
+  ): Promise<void> {
+    if (!current()) return;
+    const { parentRoomId, operatorAgent } = item;
+    const key = this.bindCapability({
+      agentId,
+      placeId: item.roomId,
+      ...(parentRoomId ? { parentRoomId } : {}),
+      role: !parentRoomId ? 'room' : item.threadRole?.role === 'reviewer' ? 'reviewer' : 'corner',
+      invocationId,
+      requestId: item.turnRequestId,
+      ...(place.resetId ? { resetId: place.resetId } : {}),
+      ...(operatorAgent ? { operatorAgent } : {}),
+    }, place.session.client);
+    await writePrivateFileAtomically(place.capabilityFile, JSON.stringify(key));
+    if (current()) return;
+    this.unbindCapability(item.roomId, invocationId);
+    await rm(place.capabilityFile, { force: true }).catch(() => undefined);
   }
 
   /** End or stop a turn: the place keeps its key, but the key acts for no
@@ -140,7 +168,6 @@ export class GrantRunnerServer {
     this.endpoint = undefined;
     this.capabilities.clear();
     this.activePlaceToken.clear();
-    this.keySessions.clear();
     await server?.close();
   }
 
@@ -197,7 +224,8 @@ export class GrantRunnerServer {
         if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
           return finish(403, { error: 'capability is bound to another place' });
         }
-        if (typeof body.invocationId === 'string' && body.invocationId !== capability.invocationId) {
+        // The key lasts the whole session; each call must name the turn it acts for.
+        if (body.invocationId !== capability.invocationId) {
           return finish(403, { error: 'capability invocation mismatch' });
         }
         const resetHeader = headers['x-beeline-place-reset'];

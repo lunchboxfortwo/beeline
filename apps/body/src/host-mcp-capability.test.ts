@@ -182,7 +182,7 @@ describe('capability-bound host MCP endpoint', () => {
     await expect(
       sessionToolRequest(
         '/session',
-        { placeId: 'place-a', action: 'operation', operation: 'listRooms', input: { agentId: 'agent-other' } },
+        { placeId: 'place-a', invocationId: 'inv-1', action: 'operation', operation: 'listRooms', input: { agentId: 'agent-other' } },
         undefined,
         env1,
       ),
@@ -192,7 +192,7 @@ describe('capability-bound host MCP endpoint', () => {
     await expect(
       sessionToolRequest(
         '/session',
-        { placeId: 'place-a', action: 'operation', operation: 'listRooms', input: {} },
+        { placeId: 'place-a', invocationId: 'inv-1', action: 'operation', operation: 'listRooms', input: {} },
         undefined,
         { ...env1, BEELINE_PLACE_RESET_ID: 'reset-2' },
       ),
@@ -206,9 +206,12 @@ describe('capability-bound host MCP endpoint', () => {
         env,
       );
 
+    // Every call must name its turn, even under the right key.
+    await expect(call(env1)).rejects.toThrow('capability invocation mismatch');
+
     // Between turns the place keeps its key, but the key acts for no turn.
     server.unbindCapability('place-a', 'inv-1');
-    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
+    await expect(call(env1, { invocationId: 'inv-1' })).rejects.toThrow('capability expired or revoked');
 
     // The next turn rebinds the same key to its own invocation.
     const cap2 = server.bindCapability({
@@ -220,9 +223,10 @@ describe('capability-bound host MCP endpoint', () => {
       resetId: 'reset-1',
     });
     expect(cap2.token).toBe(cap1.token);
-    await expect(call(env1)).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-2' });
-    // The replaced turn cannot act under the shared key.
+    await expect(call(env1, { invocationId: 'inv-2' })).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-2' });
+    // A delayed call from the replaced turn cannot act under the shared key, nor can one naming no turn.
     await expect(call(env1, { invocationId: 'inv-1' })).rejects.toThrow('capability invocation mismatch');
+    await expect(call(env1)).rejects.toThrow('capability invocation mismatch');
     // Unbinding a turn that is no longer current leaves the current turn bound.
     server.unbindCapability('place-a', 'inv-1');
     await expect(call(env1, { invocationId: 'inv-2' })).resolves.toMatchObject({ invocationId: 'inv-2' });
@@ -238,12 +242,12 @@ describe('capability-bound host MCP endpoint', () => {
     });
     expect(other.token).not.toBe(cap1.token);
     await expect(
-      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: other.token }),
+      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: other.token }, { invocationId: 'inv-b' }),
     ).rejects.toThrow('capability is bound to another place');
 
     // A session restart revokes the key; the next turn gets a new one.
     server.revokeCapability('place-a');
-    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
+    await expect(call(env1, { invocationId: 'inv-2' })).rejects.toThrow('capability expired or revoked');
     const cap3 = server.bindCapability({
       agentId: 'agent-1',
       placeId: 'place-a',
@@ -253,9 +257,9 @@ describe('capability-bound host MCP endpoint', () => {
       resetId: 'reset-1',
     });
     expect(cap3.token).not.toBe(cap1.token);
-    await expect(call(env1)).rejects.toThrow('capability expired or revoked');
+    await expect(call(env1, { invocationId: 'inv-3' })).rejects.toThrow('capability expired or revoked');
     await expect(
-      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: cap3.token }),
+      call({ ...env1, BEELINE_GRANT_RUNNER_TOKEN: cap3.token }, { invocationId: 'inv-3' }),
     ).resolves.toMatchObject({ invocationId: 'inv-3' });
   });
 
