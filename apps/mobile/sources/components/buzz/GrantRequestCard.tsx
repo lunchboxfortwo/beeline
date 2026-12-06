@@ -84,6 +84,8 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
               key={grant.grantId}
               grantId={grant.grantId}
               line={grantOutcomeLine(grant.status, title, grant.decidedBy, viewerPubkey)}
+              // Without the request's source there is nothing to open: the line is plain text.
+              opens={Boolean(openSource)}
               failed={approvalDecisionTone(grant.status) === 'failed'}
               details={
                 <TranscriptCard
@@ -134,6 +136,10 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
                 },
               ]
             : [];
+        if (openSource) {
+          actions.push({ label: 'View request', accessibilityRole: 'link', inDetails: true, onPress: openSource,
+            testID: `grant-${grant.grantId}-source` });
+        }
         return (
           <AgentApprovalCard
             key={grant.grantId}
@@ -148,8 +154,8 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             }
             lead={risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
             stamp={ledgerStamp(message.timestamp)}
-            // The decider needs no "for you", and the waiting line already names whose ask it is.
-            subline={canDecide && request.owner.pubkey !== viewerPubkey ? approvalAudience(request.owner, viewerPubkey) : undefined}
+            // The person who decides needs no "for you"; anyone else sees whose ask it is.
+            subline={canDecide && request.owner.pubkey === viewerPubkey ? undefined : approvalAudience(request.owner, viewerPubkey)}
             cardBody={details}
             quietBody
             foldDetails
@@ -180,35 +186,56 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
 });
 
 /**
- * A settled grant: one line with its outcome and what was asked. Tapping it
- * opens the request's details (machine, time, purpose, facts, script) under it.
+ * A settled grant: one line with its outcome and what was asked. When the
+ * request's source is known, tapping it (or Enter / Space) opens the details
+ * under it: machine, time, purpose, facts, script and the source link.
  */
-function SettledGrantLine({ grantId, line, failed, details }: {
+function SettledGrantLine({ grantId, line, failed, opens, details }: {
   grantId: string;
   line: string;
   failed: boolean;
+  opens: boolean;
   details: React.ReactNode;
 }) {
   const [open, setOpen] = useTranscriptRowState(false);
   const metaLine = typeStyle('meta', useTextSize()).lineHeight;
+  const toggle = () => setOpen((value) => !value);
+  const content = (
+    <XStack gap="2" alignItems="flex-start" flex={1} minWidth={0}>
+      <YStack height={metaLine} justifyContent="center">
+        {failed ? <Glyph icon={X} size={16} color="removed" /> : <Glyph icon={Check} size={16} />}
+      </YStack>
+      <YStack flex={1} minWidth={0}>
+        {failed
+          ? <T v="meta" color="removed" numberOfLines={1} testID={`grant-${grantId}-outcome`}>{line}</T>
+          : <Copy small quiet numberOfLines={1} testID={`grant-${grantId}-outcome`}>{line}</Copy>}
+      </YStack>
+      {opens ? (
+        <YStack height={metaLine} justifyContent="center">
+          <Glyph icon={open ? ChevronDown : ChevronRight} size={16} />
+        </YStack>
+      ) : null}
+    </XStack>
+  );
+  if (!opens) {
+    return (
+      <XStack minHeight={HEIGHT.control} alignItems="center" testID={`grant-${grantId}-settled`}>{content}</XStack>
+    );
+  }
   return (
     <YStack gap="2" testID={`grant-${grantId}-settled`}>
+      {/* ListItem renders a list item and drops accessibilityRole on web; the role,
+          tab stop and Enter/Space make the line a button keyboard users can reach and press. */}
       <ListItem padding="0" minHeight={HEIGHT.control} backgroundColor="transparent"
-        onPress={() => setOpen((value) => !value)} accessibilityRole="button" aria-expanded={open}
-        aria-label={line} testID={`grant-${grantId}-details-toggle`}>
-        <XStack gap="2" alignItems="flex-start" flex={1} minWidth={0}>
-          <YStack height={metaLine} justifyContent="center">
-            {failed ? <Glyph icon={X} size={16} color="removed" /> : <Glyph icon={Check} size={16} />}
-          </YStack>
-          <YStack flex={1} minWidth={0}>
-            {failed
-              ? <T v="meta" color="removed" testID={`grant-${grantId}-outcome`}>{line}</T>
-              : <Copy small quiet testID={`grant-${grantId}-outcome`}>{line}</Copy>}
-          </YStack>
-          <YStack height={metaLine} justifyContent="center">
-            <Glyph icon={open ? ChevronDown : ChevronRight} size={16} />
-          </YStack>
-        </XStack>
+        role="button" tabIndex={0} aria-expanded={open} aria-label={line}
+        onPress={toggle}
+        onKeyDown={(event: { key: string; preventDefault: () => void }) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          toggle();
+        }}
+        testID={`grant-${grantId}-details-toggle`}>
+        {content}
       </ListItem>
       {open ? details : null}
     </YStack>
