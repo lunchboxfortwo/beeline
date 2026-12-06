@@ -18,6 +18,7 @@ vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn().mockResol
 import { Lexer } from 'marked';
 import { STEP } from '@/ui/grammar';
 import { MonoMarkdown } from './MonoMarkdown';
+import { TalkDock } from '@/ui/screens/viewers/TalkDock';
 import * as markdownTokens from '@/components/markdown/markdown-tokens';
 import { markdownFences } from '@/components/markdown/markdown-tokens';
 import { CodeBlock } from './CodeBlock';
@@ -352,20 +353,59 @@ it('renders bold wrapping inline code and trailing punctuation even when marked 
         expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'strong')).toBe(false);
         expect((unclosed[0] as any).tokens.some((t: any) => t.type === 'codespan' && t.text === 'lightweight-charts')).toBe(true);
 
-        // Cache stays isolated between main transcript (boldCodespans) and other callers (e.g. TalkDock).
+        // Default MonoMarkdown and TalkDock do not activate the lexer override or boldCodespans
+        // normalization, so rendered dock output matches the base branch under the Babel blockSkip rewrite.
         const sameText = '**Graphs (`lightweight-charts`):** ok';
-        expect((await read(sameText, false)).text).toBe('Graphs (`lightweight-charts`): ok');
+        expect((await read(sameText, false)).text).toBe('**Graphs (lightweight-charts):** ok');
         expect((await read(sameText, true)).text).toBe('Graphs (lightweight-charts): ok');
+
+        let dockTree: any;
+        try {
+            act(() => {
+                dockTree = create(
+                    <TalkDock open onToggle={() => {}} bottom={12} maxTranscriptHeight={300} heading="Doc"
+                        showTranscript error={null} composer={null}
+                        entries={[{ id: '1', speaker: '@agent', text: sameText, mine: false }]} />,
+                );
+            });
+            const dockRendered = collectText(dockTree.toJSON());
+            expect(dockRendered).toContain('**Graphs (lightweight-charts):** ok');
+            expect(dockRendered).not.toContain('`lightweight-charts`');
+        } finally {
+            act(() => dockTree?.unmount());
+        }
     } finally {
         Lexer.rules.inline.gfm.blockSkip = originalBlockSkip;
         act(() => tree?.unmount());
+    }
+    // Outside the Babel rewrite (web), rendered TalkDock output also stays on the base branch behavior,
+    // while cache stays isolated from main transcript (boldCodespans).
+    const webDockText = '**Graphs (`lightweight-charts`):** web';
+    expect((await read(webDockText, false)).text).toBe('Graphs (`lightweight-charts`): web');
+    expect((await read(webDockText, true)).text).toBe('Graphs (lightweight-charts): web');
+    let dockTree: any;
+    try {
+        act(() => {
+            dockTree = create(
+                <TalkDock open onToggle={() => {}} bottom={12} maxTranscriptHeight={300} heading="Doc"
+                    showTranscript error={null} composer={null}
+                    entries={[{ id: '1', speaker: '@agent', text: webDockText, mine: false }]} />,
+            );
+        });
+        const dockRendered = collectText(dockTree.toJSON());
+        expect(dockRendered).toContain('Graphs (`lightweight-charts`): web');
+    } finally {
+        act(() => dockTree?.unmount());
     }
 });
 
 it.each([
     ['**`const x = 1`**', 'const x = 1', []],
+    ['***Graphs (`lightweight-charts`):***', 'Graphs (lightweight-charts):', []],
     ['*`const x = 1`*', '`const x = 1`', []],
     ['**`curl https://a.com`**', 'curl https://a.com', [['https://a.com', 'https://a.com']]],
+    ['**`open https://a.com/x).`**', 'open https://a.com/x).', [['https://a.com/x', 'https://a.com/x']]],
+    ['***`curl https://a.com`***', 'curl https://a.com', [['https://a.com', 'https://a.com']]],
     ['*`open https://a.com/x).`*', '`open https://a.com/x).`', [['https://a.com/x', 'https://a.com/x']]],
     ['[**`see https://a.com`**](https://b.com)', 'see https://a.com', [['see https://a.com', 'https://b.com']]],
     ['[*`https://a.com`*](https://b.com)', 'https://a.com', [['https://a.com', 'https://b.com']]],
@@ -373,4 +413,39 @@ it.each([
     const shown = await read(markdown, true);
     expect(shown.text).toBe(text);
     expect(shown.links).toEqual(links);
+});
+
+it('keeps inline code styling across bold+italic overlap and embedded URLs inside bold code spans', async () => {
+    const { openExternalUrl } = await import('@/utils/open-external-url');
+    const hasMono = (node: any) => [node.props.style].flat(Infinity).some((s: any) => s?.fontFamily === 'IBMPlexMono-Regular');
+    let tree: any;
+    act(() => {
+        tree = create(
+            <MonoMarkdown
+                textStyle={{}}
+                boldCodespans
+                markdown={'***Graphs (`lightweight-charts`):*** and **`curl https://a.com`**'}
+            />,
+        );
+    });
+    const rendered = collectText(tree.toJSON());
+    expect(rendered).toBe('Graphs (lightweight-charts): and curl https://a.com');
+    expect(rendered).not.toContain('`');
+
+    const texts = tree.root.findAll((node: any) => node.type === 'Text');
+    const codeSpanOverlap = texts.find((node: any) => node.props.children === 'lightweight-charts');
+    expect(codeSpanOverlap).toBeDefined();
+    expect(hasMono(codeSpanOverlap)).toBe(true);
+
+    const embeddedCodeRun = texts.find((node: any) => Array.isArray(node.props.children) && node.props.children.includes('curl '));
+    expect(embeddedCodeRun).toBeDefined();
+    expect(hasMono(embeddedCodeRun)).toBe(true);
+
+    const embeddedUrlLink = texts.find((node: any) => node.props.accessibilityRole === 'link' && node.props.children === 'https://a.com');
+    expect(embeddedUrlLink).toBeDefined();
+    expect(hasMono(embeddedUrlLink)).toBe(true);
+    vi.mocked(openExternalUrl).mockClear();
+    act(() => embeddedUrlLink.props.onPress());
+    expect(openExternalUrl).toHaveBeenCalledWith('https://a.com');
+    act(() => tree.unmount());
 });

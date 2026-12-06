@@ -31,7 +31,6 @@ export function inlineCodeUrl(text: string): string | null {
 const BARE_URL = /^https?:\/\/(?:(?!\[[^\]]+\]\([^)]+\)|\*\*[^\n]*?\*\*|(?<!\*)\*(?!\*)[^\n]*?\*(?!\*))[^\s<`])+/i;
 /** A web address inside literal text, where Markdown no longer applies. */
 const LITERAL_URL = /https?:\/\/[^\s<`]+/gi;
-const HAS_LITERAL_URL = /https?:\/\/[^\s<`]+/i;
 
 function supportsLookbehind(): boolean {
   try {
@@ -68,20 +67,25 @@ function linkToken(url: string): Tokens.Link {
   return { type: 'link', raw: url, href: url, text: url, tokens: [textToken(url)] };
 }
 
-/** Literal text with its web addresses linked, as the old reader linked them. */
-function literalTokens(text: string): Token[] {
-  const tokens: Token[] = [];
+/** Splits code or literal text into plain runs and bare HTTP(S) web addresses. */
+export function splitCodeUrls(text: string): { text: string; url?: string }[] {
+  const parts: { text: string; url?: string }[] = [];
   let last = 0;
   for (const match of text.matchAll(LITERAL_URL)) {
     const url = bareUrl(match[0]);
     const at = match.index ?? 0;
     if (!url) continue;
-    if (at > last) tokens.push(textToken(text.slice(last, at)));
-    tokens.push(linkToken(url));
+    if (at > last) parts.push({ text: text.slice(last, at) });
+    parts.push({ text: url, url });
     last = at + url.length;
   }
-  if (last < text.length) tokens.push(textToken(text.slice(last)));
-  return tokens;
+  if (last < text.length) parts.push({ text: text.slice(last) });
+  return parts;
+}
+
+/** Literal text with its web addresses linked, as the old reader linked them. */
+function literalTokens(text: string): Token[] {
+  return splitCodeUrls(text).map((part) => (part.url ? linkToken(part.url) : textToken(part.text)));
 }
 
 function textToken(text: string): Tokens.Text {
@@ -142,8 +146,8 @@ class ChatTokenizer extends Tokenizer {
  * Italic-only spans (and callers outside the main transcript) keep non-URL
  * backticked words literal, linking embedded web addresses outside explicit
  * links. When `boldCodespans` is enabled for the main transcript, bold spans
- * keep inline code without raw backticks while still preserving embedded URLs
- * as tappable links (and keeping explicit link labels on one destination).
+ * (including bold+italic) keep inline code without raw backticks; embedded URLs
+ * inside bold code spans are linked inside the code run by the renderer.
  */
 function normalizeInline(
   tokens: Token[],
@@ -155,14 +159,10 @@ function normalizeInline(
   return tokens.flatMap((token): Token[] => {
     if (token.type === 'codespan') {
       const span = token as Tokens.Codespan;
-      if (!inlineCodeUrl(span.text)) {
-        if (inEm || (inStrong && !boldCodespans)) {
-          // A link label has one destination: its own words never link again.
-          return inLink ? [textToken(span.raw)] : literalTokens(span.raw);
-        }
-        if (inStrong && !inLink && HAS_LITERAL_URL.test(span.text)) {
-          return literalTokens(span.text);
-        }
+      const keepLiteral = (inEm || inStrong) && !(inStrong && boldCodespans);
+      if (keepLiteral && !inlineCodeUrl(span.text)) {
+        // A link label has one destination: its own words never link again.
+        return inLink ? [textToken(span.raw)] : literalTokens(span.raw);
       }
       // The parser decodes entities in code; keep a typed `&amp;` as typed.
       return [{ ...span, text: span.text.replace(/&/g, '&amp;') }];
@@ -255,13 +255,16 @@ export type MarkdownTokenOptions = {
 
 /** The chat dialect of GitHub Markdown, as the transcript renderer reads it. */
 export function markdownTokens(markdown: string, options: MarkdownTokenOptions = {}): Token[] {
+  const boldCodespans = options.boldCodespans === true;
   const tokenizer = new ChatTokenizer();
   const lexer = new Lexer({ gfm: true, tokenizer });
-  tokenizer.rules = {
-    ...tokenizer.rules,
-    inline: { ...tokenizer.rules.inline, blockSkip: BLOCK_SKIP },
-  };
-  const tokens = normalize(lexer.lex(markdown), options.boldCodespans === true);
+  if (boldCodespans) {
+    tokenizer.rules = {
+      ...tokenizer.rules,
+      inline: { ...tokenizer.rules.inline, blockSkip: BLOCK_SKIP },
+    };
+  }
+  const tokens = normalize(lexer.lex(markdown), boldCodespans);
   keepLinkTargets(tokens);
   return tokens;
 }

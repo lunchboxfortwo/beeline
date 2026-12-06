@@ -13,6 +13,7 @@ import {
   glossProse,
   inlineCodeUrl,
   joinCommands,
+  splitCodeUrls,
   TASK_DONE,
   TASK_OPEN,
 } from '@/components/markdown/markdown-tokens';
@@ -78,6 +79,7 @@ type Level = 1 | 2 | 3 | 4 | 5 | 6;
 type RenderOptions = {
   base: StyleProp<TextStyle>;
   document: boolean;
+  boldCodespans: boolean;
   select: 'none' | 'text';
   taskLine: number;
   handles: ReadonlySet<string>;
@@ -436,9 +438,20 @@ class TranscriptRenderer implements RendererInterface {
     const at = (style ?? {}) as Context;
     const marks = this.marks(style);
     const cell = at.textAlign !== undefined;
+    const codeMarks: ProseMark[] = cell ? marks : [...marks, 'code'];
     const url = at.mdLink ? null : inlineCodeUrl(text);
-    if (url) return this.linkRun(text, url, cell ? marks : [...marks, 'code']);
-    return <ProseRun key={this.next()} marks={cell ? marks : [...marks, 'code']}>{text}</ProseRun>;
+    if (url) return this.linkRun(text, url, codeMarks);
+    if (!at.mdLink && at.mdStrong && this.options.boldCodespans) {
+      const parts = splitCodeUrls(text);
+      if (parts.some((part) => part.url)) {
+        return (
+          <ProseRun key={this.next()} marks={codeMarks}>
+            {parts.map((part) => (part.url ? this.linkRun(part.text, part.url, codeMarks) : part.text))}
+          </ProseRun>
+        );
+      }
+    }
+    return <ProseRun key={this.next()} marks={codeMarks}>{text}</ProseRun>;
   }
 
   br() {
@@ -602,6 +615,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
     const renderer = new TranscriptRenderer({
       base: textStyle,
       document,
+      boldCodespans,
       select,
       taskLine,
       handles,
@@ -621,7 +635,7 @@ export const MonoMarkdown = React.memo(function MonoMarkdown({
         ? node
         : <Paragraph key={`inline-${index}`} parts={[node]} {...slot} />,
     );
-  }, [tokens, fences, textStyle, document, select, taskLine, handles, viewer, onLink, onMention, channelIndex, onChannelReference, roomId, messageId, onOpenCode]);
+  }, [tokens, fences, textStyle, document, boldCodespans, select, taskLine, handles, viewer, onLink, onMention, channelIndex, onChannelReference, roomId, messageId, onOpenCode]);
 
   const hosted = Boolean(leadingInline) && blocks.length > 0 && INLINE_HOSTS.has(blocks[0]!.type);
   return (
