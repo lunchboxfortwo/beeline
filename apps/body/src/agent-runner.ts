@@ -403,11 +403,13 @@ export class AgentRunner {
     for (const id of this.answered)
       if (!listed.has(id) && !this.stored.has(id)) this.answered.delete(id);
     void this.resendStoredAnswers(listed);
-    for (const [placeId, place] of this.places) {
+    for (const place of this.places.values()) {
       // A reply tool completes the queue item while its harness is still
-      // running. Check otherwise-unexplained removals for an archive first.
+      // running. Any other removal is a cancel (Stop, stale review, thread
+      // close): end that harness now instead of letting it call tools the
+      // server will refuse.
       if (
-        !this.archived.has(placeId) && place.running &&
+        place.running &&
         !listed.has(place.running.id) &&
         !this.answered.has(place.running.id) &&
         !this.completed.has(place.running.id)
@@ -433,12 +435,12 @@ export class AgentRunner {
     place.checkingRemoval = item;
     try {
       // The queue removal can arrive before the archive notification, including
-      // on reconnect. Both a close and an explicit Stop remove a pending item.
+      // on reconnect. Record the archive so local cleanup follows the cancel.
       const bootstrap = await this.readBootstrap().catch(() => undefined);
       const state = bootstrap?.storageRooms?.find(state => state.roomId === item.roomId && state.archived === true);
       if (state) this.archivePlace(state);
       if (this.places.get(item.roomId) === place && place.running === item &&
-          !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
+          !this.answered.has(item.id) &&
           !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
         place.stop?.abort(STOPPED);
         this.grantRunnerServer.unbindCapability(item.roomId);

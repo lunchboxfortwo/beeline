@@ -8,6 +8,7 @@ import { LiveHub } from './live.js';
 import { owedMentions } from './owed-mentions.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { migratedDatabase,type PgliteDatabase } from './test-support.js';
+import { requestErrorStatus } from './server-request-error-status.js';
 
 const H = 'a'.repeat(64), A = 'b'.repeat(64);
 const W = '11111111-1111-4111-8111-111111111111';
@@ -116,7 +117,29 @@ it('Stop cancels the item: it leaves the queue and its answer is refused', async
   const phone = new (await import('./phone-service.js')).PhoneService(db, 'http://test');
   await phone.cancelAgentTurn({ roomId: R1, agentId: A, requestId: item.turn_request_id }, H);
   expect(await queue()).toEqual([]);
-  await expect(answer(R1, item.turn_request_id, 'too late')).rejects.toThrow('command turn cancelled');
+  await expect(answer(R1, item.turn_request_id, 'too late')).rejects.toThrow(
+    'command turn cancelled: a person or agent stopped this turn. End this turn now; do not retry.');
+});
+
+it.each([
+  ['stop', 'a person or agent stopped this turn'],
+  ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work'],
+  ['corner_close', 'this thread was closed'],
+  [null, 'the server ended this turn'],
+])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why) => {
+  const item = await ask(R1, 'long job');
+  await daemon.execute('startAgentTurn', { roomId: R1, requestId: item.turn_request_id }, A);
+  // The stored terminal state every cancel path writes (stale_review_head only applies to review notices).
+  await db.query(`UPDATE agent_commands SET state='cancelled',cancellation_reason=$2,completed_at=now() WHERE id=$1`, [item.id, reason]);
+  const refusal = `command turn cancelled: ${why}. End this turn now; do not retry.`;
+  const error = await answer(R1, item.turn_request_id, 'too late').catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ message: refusal });
+  expect(requestErrorStatus(error)).toBe(403);
+  // The agent's bug report about that refusal gets the same answer and is not stored.
+  await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
+    category: 'bug', summary: 'claim_thread refused', errorExcerpt: 'command turn cancelled' }, A)).rejects.toThrow(refusal);
+  expect((await db.query(`SELECT count(*)::int n FROM feedback_items WHERE request_id=$1`, [item.turn_request_id])).rows[0])
+    .toEqual({ n: 0 });
 });
 
 it('empty output and silence acknowledgements leave an unanswered request queued', async () => {

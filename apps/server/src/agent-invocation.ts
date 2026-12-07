@@ -28,7 +28,7 @@ export async function beginAgentInvocation(database: SqlDatabase, agent: string,
 
 /** Lock the invocation before any target command locks. Both reply and final use this order. */
 export async function lockAgentInvocation(db: SqlDatabase, agent: string, room: string, invocation: AgentInvocation) {
-  const row = (await db.query<{command_id:string;state:string;reset_id:string|null}>(`SELECT receipt.command_id,command.state,receipt.reset_id
+  const row = (await db.query<{command_id:string;state:string;reset_id:string|null;cancellation_reason:string|null}>(`SELECT receipt.command_id,command.state,receipt.reset_id,command.cancellation_reason
     FROM agent_invocations receipt JOIN agent_commands command ON command.id=receipt.command_id
     WHERE command.agent_id=$1 AND command.room_id=$2 AND command.turn_request_id=$3 AND receipt.invocation_id=$4
     FOR UPDATE OF receipt`,[agent,room,invocation.requestId,invocation.id])).rows[0];

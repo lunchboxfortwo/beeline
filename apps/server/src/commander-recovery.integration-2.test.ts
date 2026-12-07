@@ -528,3 +528,12 @@ it('Reproduction files-2: explicit post binds uploaded media before the turn fin
   expect((await rootFixture.db.query('SELECT 1 FROM agent_pending_attachments WHERE request_id=$1', [rootFixture.order.turnRequestId])).rowCount).toBe(0);
   await expect(rootFixture.daemon.execute('getRoomMessage', { roomId: DM, messageId: posted.id }, WORKER)).rejects.toThrow();
 });
+
+it('Reproduction cancelled-close: a tool call after the thread closes mid-turn says the thread was closed', async () => {
+  const opened = await open('Cancelled close');
+  const turn = await worker(opened.cornerId);
+  await rootFixture.daemon.execute('archiveCorner', { ...authority(rootFixture.order), cornerId: opened.cornerId }, RUBY);
+  // The worker's turn is still running in its harness and calls claim_thread.
+  await expect(rootFixture.daemon.execute('becomeImplementer', authority(turn), WORKER)).rejects.toThrow(
+    'command turn cancelled: this thread was closed. End this turn now; do not retry.');
+});

@@ -4,7 +4,7 @@ import { ComposioRequestError } from './composio-apps.js';
 import { WallRefusal } from '@beeline/api-contract/daemon';
 import { PhoneOperationError } from "./phone-operations.js";
 import { WorkflowAuthorizationError } from "./workflow-admin.js";
-import { ClientAbortError, CommandRefusalError, ExpectedRefusalError } from "./command-refusal.js";
+import { CANCELLED_TURN_PREFIX, ClientAbortError, CommandRefusalError, ExpectedRefusalError } from "./command-refusal.js";
 import { WorkspaceSkillNotFoundError } from "./institutional-skills.js";
 import { institutionalMemoryErrorStatus } from "./institutional-memory-shadow.js";
 import { AGENT_OWNER_AUTHORITY_MESSAGE, WORKSPACE_ADMIN_AUTHORITY_MESSAGE, SPENDING_OWNER_AUTHORITY_MESSAGE, YOLO_AUTHORITY_MESSAGE, CONNECTOR_OFFER_AUTHORITY_MESSAGE, CONNECTOR_OFFER_WALLET_AUTHORITY_MESSAGE } from "./phone-service.js";
@@ -40,7 +40,7 @@ export function requestErrorStatus(error: unknown): number {
           ? 409
           : message.includes('access denied') ||
               message.includes('command output authority rejected') ||
-              message.includes('command turn cancelled') ||
+              message.includes(CANCELLED_TURN_PREFIX) ||
               message.includes('command already completed') ||
               message.includes('manager') ||
               message.includes(AGENT_OWNER_AUTHORITY_MESSAGE) ||

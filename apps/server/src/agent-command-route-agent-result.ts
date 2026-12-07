@@ -2,7 +2,7 @@ import { REQUEST_REASONS } from '@beeline/api-contract/daemon';
 import { lockAgentCommandQueue } from './agent-command-queue.js';
 import { refuseMessageMembership, type CommandRow } from './agent-command.js';
 import { commandAddress } from './commander.js';
-import { CommandRefusalError, ExpectedRefusalError } from './command-refusal.js';
+import { CommandRefusalError, ExpectedRefusalError, cancelledTurnMessage } from './command-refusal.js';
 import type { SqlDatabase } from './database.js';
 
 
@@ -89,7 +89,7 @@ export async function authorizeCommandOutput(
         [roomId, agentId, requestId])).rows[0]
     : undefined;
   if (!row) throw new ExpectedRefusalError('command output authority rejected: no command row');
-  if (row.state === 'cancelled') throw new ExpectedRefusalError('command turn cancelled');
+  if (row.state === 'cancelled') throw new ExpectedRefusalError(cancelledTurnMessage(row.cancellation_reason));
   return row;
 }
 export { squireDecisionDetail,type WorkflowWakeCard,workflowWakeDetail } from './agent-input-context.js';

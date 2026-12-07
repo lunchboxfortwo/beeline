@@ -20,6 +20,7 @@ import {
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
+import { ExpectedRefusalError, cancelledTurnMessage } from './command-refusal.js';
 import { PROHIBITED_SECRET_PATTERNS } from './institutional-memory-shadow.js';
 import { hasSystemReportMention } from './message-mentions.js';
 import { reconcileFeedbackShipped } from './feedback-shipped.js';
@@ -291,15 +292,19 @@ export async function reportAgentFeedback(
   ).rows[0]?.owner_id;
   const workspaceId = await roomWorkspace(database, input.roomId);
   const requestId = input.requestId ?? null;
-  const triggerMessageId =
-    (
-      await database.query<{ source_message_id: string | null }>(
-        `SELECT source_message_id FROM agent_commands
+  const command = (
+    await database.query<{ source_message_id: string | null; state: string; cancellation_reason: string | null }>(
+      `SELECT source_message_id,state,cancellation_reason FROM agent_commands
      WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3
      ORDER BY created_at DESC,id DESC LIMIT 1`,
-        [input.roomId, agentId, requestId],
-      )
-    ).rows[0]?.source_message_id ?? null;
+      [input.roomId, agentId, requestId],
+    )
+  ).rows[0];
+  // A cancelled turn's tool refusals are expected, not Beeline faults: answer a report about one
+  // with the reason and stop. Other reports from the turn are still stored.
+  if (command?.state === 'cancelled' && /turn cancell?ed/i.test([summary, detail, errorExcerpt].join('\n')))
+    throw new ExpectedRefusalError(cancelledTurnMessage(command.cancellation_reason));
+  const triggerMessageId = command?.source_message_id ?? null;
   const messageIds = await evidenceMessageIds(database, input.roomId, triggerMessageId);
   const occurrence = {
     agentId,

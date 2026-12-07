@@ -119,7 +119,7 @@ it.each(['codegraph', 'beeline', 'signed-host'])('connects %s before a prompt an
   }
 });
 
-it.each(['command output authority rejected', 'command turn cancelled', 'command already completed'])(
+it.each(['command output authority rejected', 'command turn cancelled: this thread was closed. End this turn now; do not retry.', 'command already completed'])(
   'ends a stale MCP generation on %s instead of authorizing queued tool calls', async error => {
     const root = await mkdtemp(join(process.cwd(), '.resource-facade-'));
     const calls: unknown[] = [];

@@ -33,6 +33,7 @@ import { cleanVoiceReply } from './voice-reply.js';
 import { assertMemberTranscript,modelText,systemText,type AgentVoice,type Composed,type MemberText,type SystemAuthorId } from './message-origin.js';
 import { peerReplyBatchFlags,peerReplyWakeInput,peerReplyPublication,type PeerReplyWakeOutput } from './peer-reply-wake.js';
 import { pgJsonText, pgText } from './postgres-text.js';
+import { cancelledTurnMessage } from './command-refusal.js';
 type Attachment = NonNullable<PrivateCommandPayload['attachments']>[number];
 const json=(value:unknown)=>pgJsonText(JSON.stringify(value));
 /**
@@ -259,6 +260,8 @@ export type CommandRow = {
   root_source_message_id: string;
   agent_depth: number;
   state: 'pending' | 'complete' | 'cancelled';
+  /** Why a cancelled item was cancelled (stop, corner_close, ...); null on older rows. */
+  cancellation_reason?: string | null;
   /** Where the answer goes. */
   return_room_id: string | null;
   result_message_id: string | null;
@@ -611,14 +614,14 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
 async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, chat: Chat): Promise<CommandRow | undefined> {
   const sender = chat.members.find(member => member.id === (input.privatePayload?.authorId ?? chat.source?.author_id));
   const target = chat.members.find(member => member.id === input.agentId);
-  let cancelled = false; if (input.reason === 'mcp_call' && input.parent?.id) {
-    const claimed = (await db.query<{ state: string }>(`SELECT command.state FROM agent_commands command WHERE command.id=$1
+  let cancelled: { reason: string | null } | undefined; if (input.reason === 'mcp_call' && input.parent?.id) {
+    const claimed = (await db.query<{ state: string; cancellation_reason: string | null }>(`SELECT command.state,command.cancellation_reason FROM agent_commands command WHERE command.id=$1
       AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id) FOR UPDATE OF command`, [input.parent.id])).rows[0];
-    cancelled = claimed?.state === 'cancelled';
+    if (claimed?.state === 'cancelled') cancelled = { reason: claimed.cancellation_reason };
   }
   if (cancelled || sender?.kind === 'human' && input.reason !== 'tagged_lifecycle_restart' && input.reason !== 'tagged_lifecycle_retry' && target?.access_policy != null &&
     !senderMayAddressAgent(parseAgentAccessPolicy(target.access_policy), sender.id, target.owner_id ?? undefined))
-    throw wall('access', cancelled ? 'command turn cancelled' : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
+    throw wall('access', cancelled ? cancelledTurnMessage(cancelled.reason) : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
   if (input.avatarJob && sender?.kind === 'human' && target?.access_policy != null && target.owner_id !== sender.id)
     throw wall('membership', 'only the agent owner may generate its avatar (access denied)');
   const id = input.id ?? (input.sourceMessageId
@@ -752,8 +755,8 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   return saved;
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-function refuseStoppedMessage(archived: boolean): never {
-  throw wall('stop', archived ? {message:'address is archived',status:409} : 'command turn cancelled');
+function refuseStoppedMessage(archived: boolean, reason?: string | null): never {
+  throw wall('stop', archived ? {message:'address is archived',status:409} : cancelledTurnMessage(reason));
 }
 /** Every message adapter shares the queue owner's existing membership refusal. */
 export function refuseMessageMembership(message='address requires current membership'):never {
@@ -848,7 +851,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     const messageText = providerNotice
       ? item && !item.public_reply_id && !item.invocation_replied ? providerNotice : ''
       : agentPostText(item?.reason === 'voice_order' ? cleanVoiceReply(input.text,item.name) : input.text).trim();
-    if (item?.state === 'cancelled') refuseStoppedMessage(false);
+    if (item?.state === 'cancelled') refuseStoppedMessage(false, item.cancellation_reason);
     if (item) {
       const receipt = {commandId: item.id, completed: item.state === 'complete', published: Boolean(item.public_reply_id),
         ...(item.public_reply_id ? {id:item.public_reply_id,messageId:item.public_reply_id,createdAt:Math.floor(new Date(item.public_reply_at!).getTime()/1000),
