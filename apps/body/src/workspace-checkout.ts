@@ -174,13 +174,23 @@ export function linkedRoomCheckoutPath(
   return roomCheckoutPath({ roomId, supervisorRoot, remote: repository.remote, targetBranch: repository.targetBranch || 'main' });
 }
 
+export type WorkspaceCheckout = {
+  path: string;
+  branch?: string;
+  targetBranch?: string;
+  headSha?: string;
+  readOnly?: boolean;
+  indexReady?: boolean;
+  diagnostic?: string;
+};
+
 /** Describe an existing checkout without fetching or preparing it. */
-export async function readWorkspaceCheckout(path: string): Promise<string | undefined> {
+export async function readWorkspaceCheckout(path: string): Promise<WorkspaceCheckout | undefined> {
   if (!existsSync(resolve(path, '.git'))) return undefined;
   const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args])
     .then(({ stdout }) => stdout.trim(), () => undefined);
-  const [branch, head] = await Promise.all([git('symbolic-ref', '--quiet', '--short', 'HEAD'), git('rev-parse', '--verify', 'HEAD')]);
-  return `Checkout at ${path}${branch ? ` on branch ${branch}` : ''}.${head ? ` HEAD is ${head}.` : ''}`;
+  const [branch, headSha] = await Promise.all([git('symbolic-ref', '--quiet', '--short', 'HEAD'), git('rev-parse', '--verify', 'HEAD')]);
+  return { path, branch, headSha };
 }
 
 /** A read-only copy of a Room's repository at its target branch. */
@@ -399,10 +409,23 @@ interface WorkspaceInput {
   parentRoomId?: string;
 }
 
-const pendingCheckouts = new Map<string, Promise<string>>();
+export type PreparedCheckout = { checkout?: WorkspaceCheckout; failure?: { cause: unknown } };
+const pendingCheckouts = new Map<string, Promise<PreparedCheckout>>();
+
+export async function prepareWorkspace(input: WorkspaceInput): Promise<string> {
+  const { checkout, failure } = await prepareWorkspaceCheckout(input);
+  if (!checkout) return 'This place has no repository; there is nothing to check out.';
+  const { path, branch, targetBranch, headSha, readOnly, diagnostic, indexReady } = checkout;
+  const where = readOnly ? `${targetBranch} (read-only)` : `branch ${branch} (target ${targetBranch})`;
+  const revision = headSha ? `. HEAD is ${headSha}.` : ` (repository is empty; no commits on ${targetBranch} yet).`;
+  const location = diagnostic ? `Checkout at ${path} on ${where} is not ready${revision}` : `Checkout ready at ${path} on ${where}${revision}`;
+  if (failure) throw new CheckoutPreparationError(`${location}\n${diagnostic}`, failure);
+  const indexStatus = indexReady ? 'The code index is ready.' : 'The code index was not built; use the shell and file tools.';
+  return `${location}${diagnostic ? ` ${diagnostic}` : ''} ${indexStatus}`;
+}
 
 /** Session prepare and workspace share this agent's in-flight checkout result. */
-export function prepareWorkspace(input: WorkspaceInput, homeReady?: Promise<void>): Promise<string> {
+export function prepareWorkspaceCheckout(input: WorkspaceInput, homeReady?: Promise<void>): Promise<PreparedCheckout> {
   const key = JSON.stringify([
     resolve(input.supervisorRoot),
     input.agent.publicKey,
@@ -417,11 +440,11 @@ export function prepareWorkspace(input: WorkspaceInput, homeReady?: Promise<void
   return prepared;
 }
 
-async function prepareCheckout(input: WorkspaceInput): Promise<string> {
+async function prepareCheckout(input: WorkspaceInput): Promise<PreparedCheckout> {
   const repositoryRoom = input.parentRoomId ?? input.placeId;
   const repository = await input.api.execute('getRoomRepositoryState', { roomId: repositoryRoom });
   if (repository.resolution !== 'repository' || !repository.remote)
-    return 'This place has no repository; there is nothing to check out.';
+    return {};
   const { remote } = repository;
   const targetBranch = repository.targetBranch || 'main';
   const token = remote.startsWith('file://')
@@ -450,18 +473,17 @@ async function prepareCheckoutAtPath(
     targetBranch: string;
     token?: string;
   },
-): Promise<string> {
+): Promise<PreparedCheckout> {
   const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args]);
   const hasRef = (ref: string) => git('rev-parse', '--verify', ref).then(() => true, () => false);
   let gitCommonDir: string | undefined;
   let brief: string | undefined;
-  let where = `${targetBranch} (read-only)`;
+  let branch: string | undefined;
   if (input.parentRoomId) {
     const restore = await input.api.execute('getCornerRestoreState', { cornerId: input.placeId });
     brief = restore.brief?.spec;
-    const branch =
+    branch =
       restore.featureBranch ?? `feature/corner-${input.placeId.replaceAll('-', '').slice(0, 12)}`;
-    where = `branch ${branch} (target ${targetBranch})`;
     ({ gitCommonDir } = await materializeCornerWorktree({
       cornerId: input.placeId,
       remote,
@@ -517,21 +539,14 @@ async function prepareCheckoutAtPath(
       ...(token ? { token } : {}),
     });
   }
-  const location = `${path} on ${where}`;
-  const revision = () => git('rev-parse', '--verify', 'HEAD').then(
-    ({ stdout }) => `. HEAD is ${stdout.trim()}.`,
-    () => ` (repository is empty; no commits on ${targetBranch} yet).`,
-  );
-  const notReady = await readyCheckout(input, path, gitCommonDir, brief).catch(async (error) => {
-    throw new CheckoutPreparationError(`Checkout at ${location} is not ready${await revision()}\n${compactPreparationText(error, 512)}`, { cause: error });
+  let failure: PreparedCheckout['failure'];
+  const notReady = await readyCheckout(input, path, gitCommonDir, brief).catch((cause) => {
+    failure = { cause };
+    return compactPreparationText(cause, 512);
   });
-  const indexed = await prepareCodegraphIndex(input.config, path, {
-    readonly: !input.parentRoomId,
-  });
-  const indexStatus = indexed
-    ? 'The code index is ready.'
-    : 'The code index was not built; use the shell and file tools.';
-  return notReady
-    ? `Checkout at ${location} is not ready${await revision()} ${compactPreparationText(notReady, 512)} ${indexStatus}`
-    : `Checkout ready at ${location}${await revision()} ${indexStatus}`;
+  const readOnly = !input.parentRoomId;
+  const indexReady = failure ? undefined : await prepareCodegraphIndex(input.config, path, { readonly: readOnly });
+  const headSha = await git('rev-parse', '--verify', 'HEAD').then(({ stdout }) => stdout.trim(), () => undefined);
+  return { checkout: { path, branch, targetBranch, headSha, readOnly, indexReady,
+    diagnostic: notReady && compactPreparationText(notReady, 512) }, failure };
 }

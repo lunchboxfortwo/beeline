@@ -10,7 +10,7 @@ import type { DaemonApiClient } from './daemon-api-client.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { SessionResources } from './session-resources.js';
 import * as wait from './wait.js';
-import { prepareWorkspace } from './workspace-checkout.js';
+import { prepareWorkspace, prepareWorkspaceCheckout } from './workspace-checkout.js';
 import { wrapAgentCommand } from './bwrap-sandbox.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
 import { testTmpDir } from '../../../packages/test-helpers/helpers/helper.js';
@@ -74,17 +74,14 @@ async function threadCheckout(configured = async () => {}) {
   const placeId = 'thread';
   const agent = { name: 'Proof', publicKey: 'a'.repeat(64) };
   const location = { api, placeId, parentRoomId: 'room', workspaceId: 'workspace' };
-  const workspace = (homeReady?: Promise<void>) =>
-    prepareWorkspace(
-      { ...location, config: {} as BodyConfig, supervisorRoot: root, agent },
-      homeReady,
-    );
+  const input = { ...location, config: {} as BodyConfig, supervisorRoot: root, agent };
+  const workspace = () => prepareWorkspace(input);
   const session = new SessionResources({
     ...location,
     agentId: agent.publicKey,
     cachePath: join(root, 'session.json'),
     configured,
-    checkout: workspace,
+    checkout: (homeReady) => prepareWorkspaceCheckout(input, homeReady),
   });
   return {
     source,
@@ -120,7 +117,7 @@ it('workspace joins session prepare while agent home setup is pending', async ()
   expect(f.postWorking).toHaveBeenCalledTimes(1);
   const head = (await exec('git', ['-C', f.source, 'rev-parse', 'HEAD'])).stdout.trim();
   expect(ready).toContain(`HEAD is ${head}.`);
-  expect(ready).toBe(f.session.status.checkout);
+  expect(f.session.read()).toMatchObject({ checkout: { path: f.path, headSha: head }, status: { checkout: 'ready' } });
 });
 
 it('workspace joins session prepare for the same checkout and returns its prepared head', async () => {
@@ -154,7 +151,7 @@ it('workspace joins session prepare for the same checkout and returns its prepar
   expect(readsDuringPrepare).toBe(1);
   expect(f.postWorking).toHaveBeenCalledTimes(1);
   expect(ready).toContain(`Checkout ready at ${f.path}`);
-  expect(ready).toBe(f.session.status.checkout);
+  expect(f.session.read()).toMatchObject({ checkout: { path: f.path }, status: { checkout: 'ready' } });
   const head = (await exec('git', ['-C', f.source, 'rev-parse', 'HEAD'])).stdout.trim();
   expect(ready).toContain(`HEAD is ${head}.`);
   expect((await exec('git', ['-C', f.path, 'rev-parse', 'HEAD'])).stdout.trim()).toBe(head);
@@ -196,7 +193,7 @@ it('session prepare clears the previous ready status while the checkout is at th
     await prepare;
   }
   expect(f.session.status.setup).toBe('ready');
-  expect(f.session.status.checkout).toContain(`Checkout ready at ${f.path}`);
+  expect(f.session.read()).toMatchObject({ checkout: { path: f.path }, status: { checkout: 'ready' } });
   expect(await readFile(join(f.path, 'version.txt'), 'utf8')).toBe('v2\n');
 });
 

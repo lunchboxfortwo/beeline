@@ -78,7 +78,7 @@ import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { linkedRoomCheckoutPath, prepareWorkspace, readWorkspaceCheckout } from './workspace-checkout.js';
+import { linkedRoomCheckoutPath, prepareWorkspaceCheckout, readWorkspaceCheckout } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
 
 /** Results that did not reach an answer, so this turn's rule changes are sent again. */
@@ -174,7 +174,7 @@ export class PlaceSession {
       brokerSocket: config.registryMcpBrokerSocket,
       configured: () => prepareOptionalHome(this.homeInput()),
       checkout: (homeReady) =>
-        prepareWorkspace(
+        prepareWorkspaceCheckout(
           {
             api,
             config,

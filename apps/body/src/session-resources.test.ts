@@ -9,6 +9,7 @@ import { withToolResult } from './read-only-mcp.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
 import { boundToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
+import type { WorkspaceCheckout } from './workspace-checkout.js';
 
 vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, request) => {
   const rpc = JSON.parse(request.line);
@@ -17,7 +18,7 @@ vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, reque
 const roots: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function fixture(checkout?: () => Promise<string>, reviewer?: { checkout: string; headSha: string }) {
+async function fixture(reviewer?: { checkout: WorkspaceCheckout; headSha: string }) {
   const root = await mkdtemp(join(tmpdir(), 'session-resources-')); roots.push(root);
   const cachePath = join(root, 'context.json');
   const execute = vi.fn(() => new Promise(() => {}));
@@ -26,20 +27,23 @@ async function fixture(checkout?: () => Promise<string>, reviewer?: { checkout: 
     api: { execute } as unknown as DaemonApiClient,
     placeId: reviewer ? 'corner' : 'room', parentRoomId: reviewer ? 'room' : undefined,
     agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture',
-    configured, checkout,
-    checkoutStatus: reviewer && (async () => reviewer.checkout),
+    configured, checkout: reviewer && (async () => ({ checkout: reviewer.checkout })),
+    checkoutStatus: reviewer && (async () => ({
+      path: reviewer.checkout.path, branch: reviewer.checkout.branch, headSha: reviewer.checkout.headSha,
+    })),
     threadRole: reviewer && (() => ({ role: 'reviewer', review: { pullRequestNumber: 42, headSha: reviewer.headSha } })),
   });
   return { resources, execute, configured, cachePath, root };
 }
 
 it.each([
-  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example'), 24_576],
-  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example'), TOOL_OUTPUT_CAP_BYTES],
-] as const)('keeps full checkout fields in both preparation tools with a %s path', async (label, path, detailsBudget) => {
-  const checkout = `Checkout ready at ${path} on branch feature/corner-example (target main). HEAD is ${'a'.repeat(40)}.`;
+  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example'), 'release/current', 24_576],
+  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(213)), 'example'), ['release', ...Array(10).fill('x'.repeat(250))].join('/'), TOOL_OUTPUT_CAP_BYTES],
+] as const)('keeps full checkout fields in both preparation tools with a %s path', async (label, path, targetBranch, detailsBudget) => {
+  const checkout = { path, branch: 'feature/corner-example', headSha: 'a'.repeat(40), targetBranch };
+  const workspaceText = `Checkout ready at ${path} on branch ${checkout.branch} (target ${targetBranch}). HEAD is ${checkout.headSha}.`;
   const reviewHead = 'd'.repeat(40);
-  const f = await fixture(async () => checkout, { checkout, headSha: reviewHead });
+  const f = await fixture({ checkout, headSha: reviewHead });
   const description = 'Show session commands and options. '.repeat(1_000);
   f.resources.context.configuration = {
     commands: [{ name: 'help', description }], yoloMode: false, isReviewer: false,
@@ -60,14 +64,15 @@ it.each([
   })) } as never;
   f.resources.context.restore = {
     cornerId: 'corner', objective: 'Fix it', closeRequested: false, implementerAgentId: 'implementer', featureBranch: 'feature/corner-example',
-    lifecycle: { lifecycle: 'in-review', checks: 'passing', pr: { number: 42, url: 'https://github.com/o/r/pull/42', title: 'Fix', targetBranch: 'main', headSha: 'c'.repeat(40) } },
+    lifecycle: { lifecycle: 'in-review', checks: 'passing', pr: { number: 42, url: 'https://github.com/o/r/pull/42', title: 'Fix', targetBranch, headSha: 'c'.repeat(40) } },
   } as never;
+  f.resources.context.repository = { resolution: 'repository', targetBranch };
   f.resources.status.threads = 'Thread read failed. ' + '\u0001'.repeat(2_000);
   f.resources.status.roster = 'Roster read failed.' + (label === 'long JSON-escaped' ? '\u0001'.repeat(2_000) : '');
   for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
     f.resources.status[key] = 'Optional read failed. ' + '\u0001'.repeat(2_000);
   }
-  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout,
+  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => workspaceText,
     async (_place, input) => f.resources.readForTool(input.name, input.cursor, input.prepare === true));
   const endpoint = await server.start();
   vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
@@ -81,7 +86,7 @@ it.each([
     expect(Buffer.byteLength(JSON.stringify(cold))).toBeLessThanOrEqual(detailsBudget);
     expect(await boundToolResult(cold, f.root)).toBe(cold);
     expect(JSON.parse(cold.content[0]!.text)).toMatchObject({
-      status: { checkout }, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
+      checkout, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
     });
     const prepared = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'prepare' }, 'prepare'));
     const workspace = await withToolResult(() => callAgentTool('workspace', {}, 'workspace'));
@@ -90,11 +95,11 @@ it.each([
       expect(await boundToolResult(result, f.root)).toBe(result);
     }
     const output = prepared.content[0]!.text;
-    expect.soft(workspace.content[0]!.text === checkout, 'workspace preserves the full checkout message').toBe(true);
-    expect.soft(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`), 'session puts the full checkout message first').toBe(true);
+    expect(workspace.content[0]!.text === workspaceText).toBe(true);
     expect(JSON.parse(output)).toMatchObject({
-      status: { setup: 'ready', roster: expect.stringContaining('Roster read failed.'), threads: expect.stringContaining('Thread read failed.') },
-      counts: { grants: 300, resources: 4 },
+      checkout, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
+      status: { setup: 'ready' },
+      counts: { grants: 300, resources: 5 },
       details: 'read(facet:session,name:details)',
     });
     const status = await withToolResult(() => callAgentTool('read', { facet: 'session' }, 'status'));
@@ -105,13 +110,16 @@ it.each([
     expect(text).not.toContain('elsewhere');
     const body = JSON.parse(text);
     expect(body).toMatchObject({
-      thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: reviewHead } },
+      checkout, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
       otherGrants: { count: 60, read: 'request_grant(mode:list)' },
-      more: { 'grants.grants': { count: 300 } },
     });
-    expect(Object.keys(body).slice(0, 2)).toEqual(['status', 'thread']);
-    const seen = body.grants.grants.map((grant: { grantId: string }) => grant.grantId);
-    let link = body.more['grants.grants'].read;
+    for (const response of [text, output]) {
+      expect(Object.keys(JSON.parse(response)).slice(0, 2)).toEqual(['checkout', 'thread']);
+      for (const field of [checkout.branch, checkout.headSha, targetBranch, reviewHead])
+        expect(response.split(field)).toHaveLength(2);
+    }
+    const seen = body.grants?.grants.map((grant: { grantId: string }) => grant.grantId) ?? [];
+    let link = (body.more['grants.grants'] ?? body.more.grants).read;
     while (link && seen.length < 300) {
       const details = await withToolResult(() => callAgentTool('read', link, 'grants'));
       expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(24_576);
@@ -132,14 +140,25 @@ it.each([
     expect(Buffer.byteLength(JSON.stringify(largeCatalog))).toBeLessThanOrEqual(detailsBudget);
     expect(await boundToolResult(largeCatalog, f.root)).toBe(largeCatalog);
     const catalog = JSON.parse(largeCatalog.content[0]!.text);
-    expect(catalog.status.checkout === checkout).toBe(true);
-    expect(catalog.more.modelCatalog.count).toBe(1);
+    expect(catalog.checkout).toMatchObject(checkout);
+    expect(catalog.more.modelCatalog.count ?? catalog.more.modelCatalog.counts.modelCatalog).toBe(1);
     const entry = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details:modelCatalog.0.options' }, 'catalog-page'));
     expect(Buffer.byteLength(JSON.stringify(entry))).toBeLessThanOrEqual(24_576);
     expect(await boundToolResult(entry, f.root)).toBe(entry);
     expect(JSON.parse(entry.content[0]!.text)).toMatchObject({
       count: 40, items: expect.arrayContaining([expect.objectContaining({ id: 'model-0' })]),
     });
+    if (label === 'long JSON-escaped') {
+      checkout.targetBranch = ['release', ...Array(16).fill('x'.repeat(250))].join('/');
+      for (const name of ['prepare', 'details']) {
+        const response = await withToolResult(() => callAgentTool('read', { facet: 'session', name }, name));
+        expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThanOrEqual(TOOL_OUTPUT_CAP_BYTES);
+        const page = JSON.parse(response.content[0]!.text);
+        expect(page.checkout).toMatchObject({ path, headSha: checkout.headSha });
+        const target = await withToolResult(() => callAgentTool('read', page.more['checkout.targetBranch'].read, 'target'));
+        expect(JSON.parse(target.content[0]!.text)).toEqual({ value: checkout.targetBranch });
+      }
+    }
   } finally {
     await server.close();
   }
