@@ -214,19 +214,108 @@ export class SessionResources {
       .catch(error => console.warn('[body] optional context cache not written:', error));
   }
 
-  read(details = false): unknown {
-    const { checkout, setup, ...optional } = this.status;
-    const { roster } = this.context;
-    if (details) return {
-      status: { checkout, setup, ...optional },
-      ...this.context,
-      roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
+  /** Role, branches and pull request of this thread; listed right after the checkout line. */
+  private thread() {
+    const { restore, configuration, repository } = this.context;
+    const pr = restore?.lifecycle?.pr;
+    const role = restore?.implementerAgentId === this.options.agentId ? 'implementer'
+      : configuration?.isReviewer ? 'reviewer' : restore ? 'member' : undefined;
+    return {
+      role,
+      featureBranch: restore?.featureBranch,
+      targetBranch: pr?.targetBranch ?? repository?.targetBranch,
+      pullRequest: pr && { number: pr.number, headSha: pr.headSha, url: pr.url },
     };
+  }
+
+  /** Grants asked for in this thread or its chat. */
+  private localGrants() {
+    const { placeId, parentRoomId } = this.options;
+    return (this.context.grants?.grants ?? []).filter(grant => grant.roomId === placeId || grant.roomId === parentRoomId);
+  }
+
+  /**
+   * The full session context, bounded to the tool output cap. Grants from other
+   * chats and threads are left out (request_grant mode:list shows every grant),
+   * and each list keeps as many entries as fit, with a count and where to read the rest.
+   */
+  private details(offset: number): unknown {
+    const { checkout, setup, ...optional } = this.status;
+    const { roster, grants, configuration, threads, ...rest } = this.context;
+    const { agentId } = this.options;
+    const local = this.localGrants()
+      // The approval card shows the script; the hash and size identify it here.
+      .map(({ script, ...grant }) => script ? { ...grant, script: { path: script.path, bytes: script.bytes, sha256: script.sha256 } } : grant);
+    const start = Math.min(Math.max(0, Math.trunc(offset) || 0), local.length);
+    const lists = {
+      grants: local.slice(start),
+      members: roster?.members.filter(member => member.identityId !== agentId) ?? [],
+      threads: threads?.corners ?? [],
+      commands: configuration?.commands ?? [],
+    };
+    const shown = Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, list.length])) as Record<keyof typeof lists, number>;
+    const omitted: Record<string, unknown> = {};
+    const elsewhere = { members: 'read(facet:members)', threads: 'read(facet:threads)', commands: 'the chat composer / menu' };
+    const otherGrants = (grants?.grants.length ?? 0) - local.length;
+    // Read errors keep their full text unless they alone would overflow the cap.
+    let statusLimit: number | undefined;
+    const build = () => {
+      for (const key of Object.keys(lists) as (keyof typeof lists)[]) {
+        const hidden = lists[key].length - shown[key];
+        if (key === 'grants' && (hidden || start)) omitted.grants = {
+          shown: `${start}-${start + shown.grants} of ${local.length}`,
+          ...(hidden ? { next: `read(facet:session,name:details,cursor:{offset:${start + shown.grants}})` } : {}),
+        };
+        else if (hidden) omitted[key] = { shown: shown[key], total: lists[key].length, read: elsewhere[key as Exclude<keyof typeof lists, 'grants'>] };
+        else delete omitted[key];
+      }
+      return {
+        status: {
+          checkout,
+          ...Object.fromEntries(Object.entries({ setup, ...optional })
+            .map(([key, value]) => [key, value && statusLimit ? compactPreparationText(value, statusLimit) : value])),
+        },
+        thread: this.thread(),
+        ...(otherGrants > 0 ? { otherGrants: { count: otherGrants, read: 'request_grant(mode:list)' } } : {}),
+        ...(Object.keys(omitted).length ? { omitted } : {}),
+        ...rest,
+        configuration: configuration && { ...configuration, commands: lists.commands.slice(0, shown.commands) },
+        threads: threads && { ...threads, corners: lists.threads.slice(0, shown.threads) },
+        grants: grants && { grants: lists.grants.slice(0, shown.grants) },
+        roster: roster && { ...roster, members: lists.members.slice(0, shown.members) },
+      };
+    };
+    const fits = () => Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(build())))) <= TOOL_OUTPUT_CAP_BYTES;
+    // Shorten the least useful lists first; each keeps the longest prefix that fits.
+    const shorten = (key: keyof typeof lists) => {
+      if (fits()) return;
+      let low = 0;
+      let high = lists[key].length;
+      while (low < high) {
+        shown[key] = Math.ceil((low + high) / 2);
+        if (fits()) low = shown[key];
+        else high = shown[key] - 1;
+      }
+      shown[key] = low;
+    };
+    for (const key of ['commands', 'members', 'threads'] as const) shorten(key);
+    for (const limit of [512, 128, 32]) {
+      if (fits()) break;
+      statusLimit = limit;
+    }
+    shorten('grants');
+    return build();
+  }
+
+  read(details = false, offset = 0): unknown {
+    if (details) return this.details(offset);
+    const { checkout, setup, ...optional } = this.status;
     const status: Record<string, string | undefined> = { checkout };
     const summary = {
       status,
+      thread: this.thread(),
       counts: {
-        grants: this.context.grants?.grants.length,
+        grants: this.context.grants && this.localGrants().length,
         resources: Object.keys(this.context).length,
       },
       details: 'read(facet:session,name:details)',

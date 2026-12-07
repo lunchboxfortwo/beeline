@@ -38,14 +38,26 @@ it.each([
   const f = await fixture(async () => checkout);
   const description = 'Show session commands and options. '.repeat(1_000);
   f.resources.context.configuration = {
-    commands: [{ name: 'help', description }], yoloMode: false, isReviewer: false,
+    commands: [{ name: 'help', description }], yoloMode: false, isReviewer: true,
   };
   f.resources.context.grants = {
     grants: Array.from({ length: 300 }, (_, index) => ({
       grantId: `grant-${index}`, workspaceId: 'workspace', roomId: 'room', kind: 'path',
       target: `/work/shared/${index}`, status: 'approved', requestedBy: 'owner',
-    })),
+    })).concat(Array.from({ length: 60 }, (_, index) => ({
+      grantId: `elsewhere-${index}`, workspaceId: 'workspace', roomId: `other-room-${index % 7}`, kind: 'command',
+      target: `/work/scripts/elsewhere-${index}.sh`, status: 'approved', requestedBy: 'owner',
+      script: { path: `/work/scripts/elsewhere-${index}.sh`, sha256: 'b'.repeat(64), bytes: 1_400, contents: 'echo elsewhere\n'.repeat(100) },
+    }))),
   };
+  f.resources.context.roster = { members: Array.from({ length: 40 }, (_, index) => ({
+    identityId: `member-${index}`, kind: 'human' as const, name: `Member ${index}`, role: 'member' as const,
+    soul: { name: `Member ${index}`, instructions: 'Long persona text. '.repeat(60), avatarSeed: 'seed', authoredBy: 'owner', updatedAt: 1 },
+  })) } as never;
+  f.resources.context.restore = {
+    cornerId: 'corner', objective: 'Fix it', closeRequested: false, implementerAgentId: 'implementer', featureBranch: 'feature/corner-example',
+    lifecycle: { lifecycle: 'in-review', checks: 'passing', pr: { number: 42, url: 'https://github.com/o/r/pull/42', title: 'Fix', targetBranch: 'main', headSha: 'c'.repeat(40) } },
+  } as never;
   f.resources.status.threads = 'Thread read failed. ' + '\u0001'.repeat(2_000);
   f.resources.status.roster = 'Roster read failed.' + (label === 'long JSON-escaped' ? '\u0001'.repeat(2_000) : '');
   for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
@@ -53,7 +65,7 @@ it.each([
   }
   const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout, async (_place, input) => {
     if (input.prepare) await f.resources.prepare();
-    return f.resources.read(input.name === 'details');
+    return f.resources.read(input.name === 'details', Number((input.cursor as { offset?: number } | undefined)?.offset ?? 0));
   });
   const endpoint = await server.start();
   vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
@@ -74,21 +86,39 @@ it.each([
     expect.soft(output.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`), 'session puts the full checkout message first').toBe(true);
     expect(JSON.parse(output)).toMatchObject({
       status: { setup: 'ready', roster: expect.stringContaining('Roster read failed.'), threads: expect.stringContaining('Thread read failed.') },
-      counts: { grants: 300, resources: 2 },
+      counts: { grants: 300, resources: 4 },
       details: 'read(facet:session,name:details)',
     });
     const status = await withToolResult(() => callAgentTool('read', { facet: 'session' }, 'status'));
     expect(status).toEqual(prepared);
     expect(output).not.toContain('/work/shared/');
     expect(output).not.toContain(description);
+    // Details keep the checkout essentials first, leave out other chats' grants and page the rest.
+    const seen = new Set<string>();
+    let cursor: { offset: number } | undefined;
+    for (let page = 0; page < 300; page++) {
+      const details = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details', ...(cursor ? { cursor } : {}) }, 'details'));
+      expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(32_768);
+      expect(await boundToolResult(details, f.root)).toBe(details);
+      const text = details.content[0]!.text;
+      expect(text.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`)).toBe(true);
+      expect(text).not.toContain('elsewhere');
+      const body = JSON.parse(text);
+      expect(body).toMatchObject({
+        thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: 'c'.repeat(40) } },
+        otherGrants: { count: 60, read: 'request_grant(mode:list)' },
+      });
+      expect(Object.keys(body).slice(0, 2)).toEqual(['status', 'thread']);
+      for (const grant of body.grants.grants) seen.add(grant.grantId);
+      const next = /offset:(\d+)/.exec(body.omitted?.grants?.next ?? '');
+      if (!next) break;
+      expect(Number(next[1])).toBeGreaterThan(cursor?.offset ?? 0);
+      cursor = { offset: Number(next[1]) };
+    }
+    expect(seen.size).toBe(300);
   } finally {
     await server.close();
   }
-  expect(f.resources.read(true)).toMatchObject({
-    configuration: f.resources.context.configuration,
-    grants: f.resources.context.grants,
-    status: f.resources.status,
-  });
 });
 
 it('loads independent capabilities while another optional read hangs and never persists grants', async () => {

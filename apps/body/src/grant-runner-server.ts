@@ -32,6 +32,7 @@ export type SessionToolInput = {
   action?: unknown;
   prepare?: unknown;
   name?: unknown;
+  cursor?: unknown;
   app?: unknown;
   tool?: unknown;
   args?: unknown;
