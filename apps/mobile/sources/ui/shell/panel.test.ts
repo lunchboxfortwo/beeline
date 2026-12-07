@@ -8,7 +8,7 @@ describe('main-panel destinations', () => {
     { kind: 'brief', roomId: 'thread/1' },
     { kind: 'agent', agentId: 'agent/1', workspaceId: 'workspace/1' },
     { kind: 'person', memberId: 'person/1', workspaceId: 'workspace/1' },
-    { kind: 'routines', roomId: 'room/1', workspaceId: 'workspace/1', cornerId: 'thread/1' },
+    { kind: 'routines', roomId: 'room/1', workspaceId: 'workspace/1' },
   ];
   it.each(destinations)('pushes $kind to the main stack at every screen width', place => {
     for (const desktop of [true, false]) {
@@ -17,8 +17,7 @@ describe('main-panel destinations', () => {
     }
   });
 });
-it("opens a thread's routines on its chat's Routines page, and a chat's without a thread filter", () => {
-  expect(routeFor({ kind: 'routines', roomId: 'chat/1', workspaceId: 'ws', cornerId: 'thread/1' }))
-    .toBe('/beeline/settings/schedules?roomId=chat%2F1&workspaceId=ws&cornerId=thread%2F1');
+it('opens a chat\'s Routines page with its workspace', () => {
+  expect(routeFor({ kind: 'routines', roomId: 'chat/1', workspaceId: 'ws' })).toBe('/beeline/settings/schedules?roomId=chat%2F1&workspaceId=ws');
   expect(routeFor({ kind: 'routines', roomId: 'chat/1', workspaceId: null })).toBe('/beeline/settings/schedules?roomId=chat%2F1');
 });
