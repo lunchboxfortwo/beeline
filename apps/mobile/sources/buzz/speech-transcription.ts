@@ -1,11 +1,12 @@
-import type { DictationTiming } from './dictation-timing';
 /**
  * Sends a dictation's recorded pieces to the Beeline server as they close; the
  * server transcribes them with Groq Whisper. The Groq key stays on the server.
  * Any failure answers null so the caller keeps the on-device transcript.
  */
+import { Platform } from 'react-native';
 import { monolithSession } from '@/auth/monolith-session';
 import { readFileBytes } from '@/utils/readFileBytes';
+import type { DictationTiming } from './dictation-timing';
 import { getBuzzRuntimeConfig } from './runtime-config';
 import { joinSpeechPieces } from './speech-correction';
 import {
@@ -15,8 +16,8 @@ import {
   splitDictationWav,
 } from './wav-adpcm';
 
-// A fixed wait preserves the on-device fallback when a request is slow.
-// Audio length, queued pieces and retries never extend the deadline.
+// iOS and web keep their short stop deadline. Android waits for the queued
+// uploads to settle, with each request bounded by PIECE_TIMEOUT_MS.
 export const DICTATION_TRANSCRIPTION_TIMEOUT_MS = 1800;
 // Longer pieces go to Groq as chunks of this length, sent together, so each
 // request stays well inside PIECE_TIMEOUT_MS.
@@ -118,9 +119,8 @@ export type DictationUpload = {
   /** Queues one closed recording; it uploads after the pieces before it. */
   add(uri: string): void;
   /**
-   * Answers joined text once every piece is back, or null when a piece failed
-   * or the wait passed
-   * `timeoutMs`. The recordings are deleted.
+   * Answers joined text once every piece is back, or null when a piece fails
+   * or the stop deadline passes. The recordings are deleted.
    */
   finish(timeoutMs?: number): Promise<string | null>;
   /** Ends the take without a result and deletes its recordings. */
@@ -205,7 +205,7 @@ export function startDictationUpload(lexicon: readonly string[], locale: string,
         await send(wav);
       });
     },
-    async finish(timeoutMs = DICTATION_TRANSCRIPTION_TIMEOUT_MS) {
+    async finish(timeoutMs = Platform.OS === 'android' ? undefined : DICTATION_TRANSCRIPTION_TIMEOUT_MS) {
       step(async () => {
         if (!held) return;
         const wav = held;
@@ -213,14 +213,22 @@ export function startDictationUpload(lexicon: readonly string[], locale: string,
         await send(wav);
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<false>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-      });
       try {
-        const done = await Promise.race([queue.then(() => true as const), late]);
-        if (!done) console.warn('[dictation] server transcription missed the stop deadline');
-        else if (failed) console.warn('[dictation] a recording or upload failed');
-        if (!done || failed) return null;
+        if (timeoutMs === undefined) {
+          await queue;
+        } else {
+          const late = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), timeoutMs);
+          });
+          if (!await Promise.race([queue.then(() => true), late])) {
+            console.warn('[dictation] server transcription missed the stop deadline');
+            return null;
+          }
+        }
+        if (failed) {
+          console.warn('[dictation] a recording or upload failed');
+          return null;
+        }
         return joinSpeechPieces(texts(), lexicon, locale) || null;
       } finally {
         clearTimeout(timer);

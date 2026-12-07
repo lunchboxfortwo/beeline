@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const request = vi.hoisted(() => vi.fn());
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
+vi.mock('react-native', () => ({ Platform: platform }));
 vi.mock('@/auth/monolith-session', () => ({ monolithSession: { fetch: request } }));
 vi.mock('@/utils/readFileBytes', () => ({ readFileBytes: async () => new Uint8Array([1, 2]) }));
 vi.mock('./runtime-config', () => ({ getBuzzRuntimeConfig: () => ({ monolithUrl: 'http://fixture.invalid' }) }));
@@ -11,6 +13,7 @@ vi.mock('./wav-adpcm', () => ({
 import { DICTATION_TRANSCRIPTION_TIMEOUT_MS, startDictationUpload } from './speech-transcription';
 
 beforeEach(() => {
+  platform.OS = 'ios';
   request.mockReset();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -40,7 +43,11 @@ it('settles a failed piece without resending its audio when capture stops', asyn
   expect(console.warn).toHaveBeenCalledWith('[dictation] a recording or upload failed');
 });
 
-it('falls back at the unchanged 1800 ms deadline even if an upload later succeeds', async () => {
+it.each([
+  { os: 'ios', expected: null },
+  { os: 'android', expected: 'A late transcript.' },
+])('settles a successful upload past the short stop deadline on $os', async ({ os, expected }) => {
+  platform.OS = os;
   vi.useFakeTimers();
   expect(DICTATION_TRANSCRIPTION_TIMEOUT_MS).toBe(1800);
   let respond!: (response: Response) => void;
@@ -53,10 +60,10 @@ it('falls back at the unchanged 1800 ms deadline even if an upload later succeed
   expect(request).toHaveBeenCalledOnce();
   expect(settled).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(await finished).toBeNull();
-  expect(console.warn).toHaveBeenCalledWith('[dictation] server transcription missed the stop deadline');
+  expect(settled).toBe(os === 'ios');
+  await vi.advanceTimersByTimeAsync(700);
   respond(new Response(JSON.stringify({ text: 'A late transcript.' })));
   await vi.advanceTimersByTimeAsync(0);
   expect(request).toHaveBeenCalledOnce();
-  expect(await finished).toBeNull();
+  expect(await finished).toBe(expected);
 });
