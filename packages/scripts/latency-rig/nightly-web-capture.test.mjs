@@ -352,8 +352,12 @@ test('Room-open setup waits for the actual destination row before the action clo
   assert.equal(typeof prepared.act, 'function');
 });
 
-test('the attachment tap starts after file preparation and sends the same selected file', async () => {
+test('the attachment clock stays idle while the selected file still says Uploading', async () => {
   const actions = [];
+  let dismissPicker;
+  const pickerClosed = new Promise((resolve) => { dismissPicker = resolve; });
+  let showReady;
+  const ready = new Promise((resolve) => { showReady = resolve; });
   const chooser = {
     setFiles: async (file) => {
       assert.equal(file.name, 'selected-fixture.txt');
@@ -367,11 +371,27 @@ test('the attachment tap starts after file preparation and sends the same select
     first() {
       return this;
     },
-    getByText() {
-      return this;
+    getByLabel(label, options) {
+      assert.equal(id, 'pending-chat-attachment-0');
+      assert.equal(options.exact, true);
+      if (label === 'Remove selected-fixture.txt') return target('remove');
+      assert.equal(label, 'selected-fixture.txt, ready');
+      return target('selected-attachment');
     },
-    waitFor: async () => {
-      if (id === 'pending-chat-attachment-state-0') actions.push('ready');
+    waitFor: async ({ state }) => {
+      if (id === 'attachment-picker-dialog') {
+        assert.equal(state, 'detached');
+        await pickerClosed;
+      }
+      if (id === 'selected-attachment') {
+        assert.equal(state, 'visible');
+        await ready;
+        actions.push('ready');
+      }
+    },
+    focus: async () => {
+      assert.equal(id, 'chat-input');
+      actions.push('focus');
     },
     click: async () => {
       if (id === 'chat-send') actions.push('send');
@@ -381,15 +401,39 @@ test('the attachment tap starts after file preparation and sends the same select
     goto: async () => {},
     getByTestId: target,
     getByText: () => target('message'),
+    getByRole: (role, options) => {
+      assert.equal(role, 'dialog');
+      assert.equal(options.includeHidden, true);
+      return target('attachment-picker-dialog');
+    },
     waitForEvent: async () => chooser,
+    waitForResponse: async (matches) => {
+      const response = {
+        request: () => ({ method: () => 'POST' }),
+        url: () => 'http://127.0.0.1/v1/phone/media',
+        ok: () => true,
+        finished: async () => { actions.push('uploaded'); return null; },
+      };
+      assert.ok(matches(response));
+      assert.equal(matches({ ...response, ok: () => false }), false);
+      return response;
+    },
   };
-  const prepared = await steps['send-attachment'](
+  const complete = steps['send-attachment'](
     page,
     fixture('send-attachment'),
     'selected-fixture',
-  );
-  assert.deepEqual(actions, ['upload', 'ready']);
-  assert.ok(Number.isFinite(prepared.uploadMs));
-  await prepared.act();
-  assert.deepEqual(actions, ['upload', 'ready', 'send']);
+  ).then(async (prepared) => {
+    actions.push('clock');
+    assert.ok(Number.isFinite(prepared.uploadMs));
+    await prepared.act();
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['upload', 'uploaded']);
+  dismissPicker();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['upload', 'uploaded', 'focus']);
+  showReady();
+  await complete;
+  assert.deepEqual(actions, ['upload', 'uploaded', 'focus', 'ready', 'clock', 'send']);
 });

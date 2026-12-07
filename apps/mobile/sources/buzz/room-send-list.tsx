@@ -1,4 +1,4 @@
-import React, { forwardRef, memo, useCallback, useMemo, useRef } from 'react';
+import React, { forwardRef, memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { Platform, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import { useStore } from 'zustand';
@@ -7,6 +7,7 @@ import { ContainedList, STEP } from '@/ui/grammar';
 import { WebTranscriptCell } from '@/ui/grammar-root';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
+import { observeAttachmentRows } from './artifact-viewport';
 import { TranscriptRowIdentity } from './transcript-row-identity';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex } from './transcript-row-part';
@@ -66,6 +67,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   store, renderItem, initialRowId, tailPadding = STEP['4'], keyboardOffset, followThreshold,
   onScroll, onViewableItemsChanged, ...props
 }, ref) {
+  const { roomId } = store;
   const list = useRef<FlashListRef<string> | null>(null);
   const setList = useCallback((node: FlashListRef<string> | null) => {
     list.current = node;
@@ -82,25 +84,53 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   // The content and viewport heights while no keyboard covers the list.
   const tail = useRef({ content: 0, height: 0 });
   const viewable = useRef<ViewToken<string>[]>([]);
+  const attachmentViewable = useRef<ViewToken<string>[]>([]);
   const report = useRef(onViewableItemsChanged);
   report.current = onViewableItemsChanged;
 
-  const publishVisible = useCallback(() => {
-    if (!report.current) return;
+  const visibleBodyRows = useCallback((tokens: ViewToken<string>[]) => {
     const rows = store.getState().rowsById;
     const node = list.current;
     const bottom = offset.current + (node?.getWindowSize().height ?? 0) - inset.current;
     const top = node ? node.getFirstItemOffset() : 0;
-    const viewableItems: ViewToken<ChatDisplayMessage>[] = [];
-    for (const token of viewable.current) {
-      const row = rows.get(token.item);
-      if (!row) continue;
+    return tokens.filter(token => {
+      if (!rows.has(token.item)) return false;
       const box = inset.current > 0 && token.index != null ? node?.getLayout(token.index) : undefined;
-      if (box && top + box.y >= bottom) continue;
-      viewableItems.push({ ...token, item: row });
-    }
-    report.current({ viewableItems });
+      return !box || top + box.y < bottom;
+    });
   }, [store]);
+
+  const publishVisible = useCallback(() => {
+    if (!report.current) return;
+    const rows = store.getState().rowsById;
+    const viewableItems = visibleBodyRows(viewable.current).map(token => ({
+      ...token, item: rows.get(token.item)!,
+    }));
+    report.current({ viewableItems });
+  }, [store, visibleBodyRows]);
+
+  const publishAttachmentVisibility = useCallback(() => {
+    if (!roomId) return;
+    // A provisional send keeps its row key when the upload supplies its message ID.
+    observeAttachmentRows(roomId, visibleBodyRows(attachmentViewable.current).map(token => token.item));
+  }, [roomId, visibleBodyRows]);
+
+  useLayoutEffect(() => {
+    if (isEmpty || !roomId) return;
+    return () => {
+      attachmentViewable.current = [];
+      observeAttachmentRows(roomId, []);
+    };
+  }, [isEmpty, roomId]);
+
+  // Keep FlashList's default delay for the read and unread observers.
+  const attachmentViewability = useMemo(() => [{
+    viewabilityConfig: { minimumViewTime: 0 },
+    onViewableItemsChanged: ({ viewableItems }: { viewableItems: ViewToken<string>[] }) => {
+      attachmentViewable.current = viewableItems;
+      publishAttachmentVisibility();
+    },
+  }], [publishAttachmentVisibility]);
 
   const viewabilityChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken<string>[] }) => {
     viewable.current = viewableItems;
@@ -163,17 +193,22 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         const opening = value.bottom > inset.current;
         inset.current = value.bottom;
         publishVisible();
+        publishAttachmentVisibility();
         if (opening && atTail) list.current?.scrollToEnd({ animated: false });
       },
     })}
     onScroll={(event: ListScrollEvent) => {
       const native = event.nativeEvent;
+      const previousInset = inset.current;
       if (Platform.OS === 'ios' && native.contentInset) inset.current = native.contentInset.bottom;
       offset.current = native.contentOffset.y;
+      // FlashList reports viewability before forwarding the scroll event.
+      if (previousInset || inset.current) publishAttachmentVisibility();
       if (!inset.current) tail.current = { content: native.contentSize.height, height: native.layoutMeasurement.height };
       const height = Math.max(0, native.layoutMeasurement.height - inset.current);
       onScroll?.(!inset.current ? event : { ...event, nativeEvent: { ...native, layoutMeasurement: { ...native.layoutMeasurement, height } } });
     }}
     onViewableItemsChanged={viewabilityChanged}
+    {...(roomId && { viewabilityConfigCallbackPairs: attachmentViewability })}
   />;
 });

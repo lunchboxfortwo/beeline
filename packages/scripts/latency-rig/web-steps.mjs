@@ -131,15 +131,23 @@ export const steps = {
     // File selection and upload prepare the Send tap. Preserve their duration
     // separately rather than charging two user actions to one tap budget.
     const uploadStarted = performance.now();
-    await chooser.setFiles({
-      name: `${token}.txt`,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Local Beeline latency attachment\n'),
-    });
-    await p
-      .getByTestId('pending-chat-attachment-state-0')
-      .getByText('Ready', { exact: true })
-      .waitFor();
+    const fileName = `${token}.txt`;
+    const [upload] = await Promise.all([
+      p.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/phone/media' && response.ok(),
+      ),
+      chooser.setFiles({
+        name: fileName,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Local Beeline latency attachment\n'),
+      }),
+    ]);
+    const uploadFailure = await upload.finished();
+    if (uploadFailure) throw uploadFailure;
+    // Return focus after the picker's modal releases it.
+    await p.getByRole('dialog', { includeHidden: true }).waitFor({ state: 'detached' });
+    await id(p, 'chat-input').focus();
+    await visible(id(p, 'pending-chat-attachment-0').getByLabel(`${fileName}, ready`, { exact: true }));
     const uploadMs = performance.now() - uploadStarted;
     return {
       uploadMs,

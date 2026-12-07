@@ -105,7 +105,7 @@ export function useChatWindowOwner({
     [receipts, room.liveOverlays, turns],
   );
   const liveMessages = useStable(currentDrafts, sameDraftSlots);
-  const scope = useMemo(() => ({ store: createRoomTranscriptStore(), mounted: false }), [
+  const scope = useMemo(() => ({ store: createRoomTranscriptStore(decodedId), mounted: false }), [
     room.messageRecordScope, cacheViewerPubkey, decodedId,
   ]);
   const transcriptStore = scope.store;

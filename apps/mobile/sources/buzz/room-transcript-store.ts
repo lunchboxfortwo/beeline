@@ -24,7 +24,7 @@ const empty = (): State => ({
   orderedIds: [], rowsById: new Map(),
 });
 
-export function createRoomTranscriptStore() {
+export function createRoomTranscriptStore(roomId?: string) {
   const store = createStore<State>(() => empty());
   const projector = createRoomMessageProjector();
   let active = true;
@@ -141,7 +141,7 @@ export function createRoomTranscriptStore() {
     store.setState(empty());
   }
   return {
-    ...store, append, reconcile, remove, prepareMessages, publishEditedRows, projectTranscriptRows, clear, key,
+    ...store, roomId, append, reconcile, remove, prepareMessages, publishEditedRows, projectTranscriptRows, clear, key,
     activate() { active = true; },
     dispose() {
       active = false;
