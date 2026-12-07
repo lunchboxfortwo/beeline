@@ -45,6 +45,8 @@ const TURN_ENDED_REPORT = /turn (?:was )?cancell?ed|\b(?:my|this|the current) tu
 const CANCEL_REPORTS = new Map([
   ['corner_close', /\b(?:this|my|the|current) (?:thread|corner) (?:was |got |is |has been |had )?closed\b/i],
   ['stale_review_head', /newer commit.*\breview\b|\breview\b.*(?:newer commit|superseded)/i],
+  ['stop', /\bstopped (?:this|my|the current) turn\b/i],
+  ['person_stop', /\bstopped (?:this|my|the current) turn\b/i],
 ]);
 
 /** Whether a feedback report from a cancelled turn is about that cancellation, not an unrelated fault. */

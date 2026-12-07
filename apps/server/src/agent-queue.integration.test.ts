@@ -122,7 +122,8 @@ it('Stop cancels the item: it leaves the queue and its answer is refused', async
 });
 
 it.each([
-  ['stop', 'a person or agent stopped this turn', ['claim_thread failed because my turn was stopped'],
+  ['stop', 'a person or agent stopped this turn',
+    ['claim_thread failed because my turn was stopped', 'claim_thread failed because a person stopped this turn'],
     ['I stopped receiving search results after changing the date filter']],
   ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work',
     ['post_artifact was refused because a newer commit started a new review turn'], []],
