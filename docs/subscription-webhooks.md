@@ -5,12 +5,7 @@ A Workspace admin in a Room, or a human member in a DM, asks an agent to create 
 Creation uses the existing `wake` tool in the target Room or corner. Tokens are never
 returned to that tool or posted in chat.
 
-Open the Room or DM menu → Schedules and subscriptions → the subscription. Workspace admins
-in Rooms and human members in their own DMs can copy
-the link, Show and copy its token, Rotate it, inspect recent calls, or Stop it. Rotation
-invalidates the old token immediately. Delivery rechecks the current token owner: Workspace
-admin for a Room, human DM participant with current membership for a DM. Other viewers
-receive no link or token metadata.
+Open Chat info → Routines (Workspace owners and admins can also use `/schedule` in the composer; in a DM, use DM `…` menu → Routines) → the Routine. The server still projects webhook URL/call metadata on `readScheduledWork` and exposes `revealWebhookToken` / `rotateWebhookToken` for Workspace admins in chats and human members in their own DMs, though the current `RoutineBody` app screen displays routine details, recent runs, and Stop with no webhook link or token copy controls. For a webhook created in a child thread, `readScheduledWork`, `revealWebhookToken`, and `rotateWebhookToken` reject the thread ID as `roomId`; list routines with `readScheduledWork({ roomId: parentChatId })`, and pass both the parent chat ID and the thread's `subscriptionId` (`{ roomId: parentChatId, subscriptionId }`) to `revealWebhookToken` and `rotateWebhookToken`. While the child thread stays unarchived (including when parked in Backlog), its webhook remains listed under the parent chat's Routines (`readScheduledWork`); closing/archiving the thread deletes its subscription, removing it from `readScheduledWork` and returning `404` for subsequent deliveries. Rotation invalidates the old token immediately. Delivery rechecks the current token owner: Workspace admin for a Room, human DM participant with current membership for a DM. Other viewers receive no link or token metadata.
 
 Send `POST /hooks/<subscription UUID>` on the server host with
 `Authorization: Bearer <token>`. The token begins `bl_whk_` and contains 32 random bytes.

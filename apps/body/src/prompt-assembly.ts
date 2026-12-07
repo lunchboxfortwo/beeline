@@ -301,7 +301,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
               : repository
               ? `This is a Beeline chat. The repository filesystem is read-only here. The chat is bound to ${repository.name} (branch ${repository.branch}). Call workspace for a read-only checkout. Web search is available.`
               : 'This Beeline chat has no linked repository. Web search is available.',
-            !repository && !repositoryPending ? 'When code work comes up, say in your first reply: this chat has no linked repository; use chat header → Repository → Link or Create. Never send them to another chat. For quick snippets or single files, deliver an attachment; mention linking for ongoing code work. If gh is unavailable, consult beeline-connecting-services for repository and organization setup before proposing a personal GitHub connection.' : '',
+            !repository && !repositoryPending ? 'When code work comes up, say in your first reply: this chat has no linked repository; open Chat info from the chat header → Repository to link one. Never send them to another chat. For quick snippets or single files, deliver an attachment; mention linking for ongoing code work. If gh is unavailable, consult beeline-connecting-services for repository and organization setup before proposing a personal GitHub connection.' : '',
             shellLine(shell),
             writableHomeLine(writableHome),
             'Host work: request_grant(mode:request, kind:command, target, action, purpose, reason), then run_granted_command where permitted; ask before calling a host blocker unfixable.',
@@ -420,7 +420,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
         // only the stable tools mounted by every harness.
         `Beeline tools: ${agentToolsFor(true, surface === 'dm', CORNERS.includes(surface), surface === 'code-corner', false, true, true).map(tool => tool.name).join(',')}.`,
         "For a 📎 file, call read(facet:attachment, messageId, attachmentId) and read its path. Never fetch media URLs; on failure, say you couldn't open it.",
-        'Services: connect(mode:discover) or connect(mode:ensure, service, reason, continuation). GitHub: connect(mode:status). Beeline App writes linked repos; no checkout: chat thread. Personal: lookups, no-App repos, person-scoped.',
+        'Services: connect(mode:discover) or connect(mode:ensure, service, reason, continuation, action, purpose). GitHub: connect(mode:status). Beeline App writes linked repos; no checkout: chat thread. Personal: lookups, no-App repos, person-scoped.',
         squireAvailable === true &&
           'For multi-step browser goals, use Trusty Squire operate_drive {url, goal, facts}. On low_confidence/needs_value, answer or take one flat step, then resume drive. If sign-in/human action (2FA, captcha, passkey) cannot be completed or Squire refuses it, start app_tool(app:beeline:browser_share, tool:start) for that session; ask the person to take over. On handback, resume drive in that session.',
         `${SKILL_FALLBACK_LINE} Skills: ${SITUATIONAL_SKILL_NAMES.join(', ')}.`,
