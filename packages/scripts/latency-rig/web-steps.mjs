@@ -144,6 +144,9 @@ export const steps = {
     ]);
     const uploadFailure = await upload.finished();
     if (uploadFailure) throw uploadFailure;
+    // Return focus after the picker's modal releases it.
+    await p.getByRole('dialog', { includeHidden: true }).waitFor({ state: 'detached' });
+    await id(p, 'chat-input').focus();
     await visible(id(p, 'pending-chat-attachment-0').getByLabel(`${fileName}, ready`, { exact: true }));
     const uploadMs = performance.now() - uploadStarted;
     return {

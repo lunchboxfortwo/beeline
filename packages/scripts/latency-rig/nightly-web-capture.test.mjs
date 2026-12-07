@@ -354,6 +354,8 @@ test('Room-open setup waits for the actual destination row before the action clo
 
 test('the attachment clock stays idle while the selected file still says Uploading', async () => {
   const actions = [];
+  let dismissPicker;
+  const pickerClosed = new Promise((resolve) => { dismissPicker = resolve; });
   let showReady;
   const ready = new Promise((resolve) => { showReady = resolve; });
   const chooser = {
@@ -376,11 +378,20 @@ test('the attachment clock stays idle while the selected file still says Uploadi
       assert.equal(label, 'selected-fixture.txt, ready');
       return target('selected-attachment');
     },
-    waitFor: async () => {
+    waitFor: async ({ state }) => {
+      if (id === 'attachment-picker-dialog') {
+        assert.equal(state, 'detached');
+        await pickerClosed;
+      }
       if (id === 'selected-attachment') {
+        assert.equal(state, 'visible');
         await ready;
         actions.push('ready');
       }
+    },
+    focus: async () => {
+      assert.equal(id, 'chat-input');
+      actions.push('focus');
     },
     click: async () => {
       if (id === 'chat-send') actions.push('send');
@@ -390,6 +401,11 @@ test('the attachment clock stays idle while the selected file still says Uploadi
     goto: async () => {},
     getByTestId: target,
     getByText: () => target('message'),
+    getByRole: (role, options) => {
+      assert.equal(role, 'dialog');
+      assert.equal(options.includeHidden, true);
+      return target('attachment-picker-dialog');
+    },
     waitForEvent: async () => chooser,
     waitForResponse: async (matches) => {
       const response = {
@@ -402,7 +418,6 @@ test('the attachment clock stays idle while the selected file still says Uploadi
       assert.equal(matches({ ...response, ok: () => false }), false);
       return response;
     },
-    evaluate: async () => {},
   };
   const complete = steps['send-attachment'](
     page,
@@ -415,7 +430,10 @@ test('the attachment clock stays idle while the selected file still says Uploadi
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(actions, ['upload', 'uploaded']);
+  dismissPicker();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['upload', 'uploaded', 'focus']);
   showReady();
   await complete;
-  assert.deepEqual(actions, ['upload', 'uploaded', 'ready', 'clock', 'send']);
+  assert.deepEqual(actions, ['upload', 'uploaded', 'focus', 'ready', 'clock', 'send']);
 });
