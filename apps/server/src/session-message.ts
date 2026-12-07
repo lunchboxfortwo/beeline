@@ -114,7 +114,7 @@ async function resolveHumanCommander(
  * else the person message the schedule answered. The wake keeps that target,
  * so editing or deleting the schedule cannot move the reply. Quoting the
  * scheduler's message means the same target. A person is answered only in the
- * schedule's chat; a deleted target posts there without a quote.
+ * schedule's chat; a deleted target (now a tombstone line) posts there without a quote.
  */
 async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: string, quoteMsgId: string | undefined) {
   const wake = replyableWake(parent);
@@ -126,7 +126,7 @@ async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: 
   const row = (await db.query<{ chat: string; agent: string | null; place: string; elsewhere: boolean; live: boolean }>(
     `SELECT COALESCE('#'||NULLIF(room.name,''),'this chat') chat,COALESCE($3,target.author_id) agent,COALESCE($4,target.room_id::text) place,
        COALESCE($4,target.room_id::text)<>room.id::text AND (author.kind='human' OR $3 IS NULL) elsewhere,target.deleted_at IS NULL live
-     FROM rooms room LEFT JOIN messages target ON target.id=$2 AND target.system_event IS NULL
+     FROM rooms room LEFT JOIN messages target ON target.id=$2 AND (target.system_event IS NULL OR target.deleted_by IS NOT NULL)
      LEFT JOIN identities author ON author.id=COALESCE($3,target.author_id)
      WHERE room.id=$1`, [roomId, quote, saved?.agent ?? null, saved?.place ?? null])).rows[0]!;
   if (!row.agent || row.elsewhere) throw new CommandRefusalError(`${row.agent ? 'The message this schedule answers is in another chat'

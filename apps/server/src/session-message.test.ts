@@ -506,7 +506,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
     const { asked, wake, reply } = await scheduledTurn(1);
     // The final run deletes the schedule; the wake still knows its target.
     expect((await db.query('SELECT 1 FROM agent_schedules')).rowCount).toBe(0);
-    if (deleted) await db.query('UPDATE messages SET deleted_at=now() WHERE id=$1', [asked.id]);
+    if (deleted) await phone.execute('deleteRoomMessage', { roomId: CHAT, messageId: asked.id }, OWNER);
     const other = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: 'Unrelated' });
     await expect(reply(other.id)).rejects.toThrow('Quote a message that woke this turn');
 
