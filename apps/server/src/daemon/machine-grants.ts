@@ -3,6 +3,7 @@ import type { AgentGrantListResult } from '@beeline/api-contract/agent-grant-vie
 import type { SqlDatabase } from '../database.js';
 import { resourceRequester } from '../resource-requester.js';
 import type { DaemonContext } from './context.js';
+import type { CommandRow } from '../agent-command.js';
 
 /**
  * A command a broad approval may cover: it names no secret and no credential
@@ -51,14 +52,21 @@ export async function prepareMachineGrantDecision(database: SqlDatabase, grantId
      LIMIT 1`, [grantId],
   );
   if (!offered.rowCount) throw new Error('grant decision is invalid: "Allow on this machine" was not offered for this request');
-  // One approval, one revoke: an earlier machine approval for the same tuple,
-  // including one bound to a replaced key, ends as this one starts.
+  // One approval, one revoke: an earlier approval for the same tuple bound to
+  // a replaced key ends here. One on the current key stays the active row, so
+  // its ID (and any Revoke already showing it) stays valid; this request
+  // converges onto it and is recorded as superseded.
   await database.query(
     `UPDATE agent_grants SET status='revoked',decided_by=$5,decided_at=now()
      WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3 AND workspace_id=$4
-       AND scope='machine' AND status='approved' AND id::text<>$6`,
-    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, viewerId, grantId],
+       AND scope='machine' AND status='approved' AND id::text<>$6 AND machine_key IS DISTINCT FROM $7`,
+    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, viewerId, grantId, grant.machine_key],
   );
+  return (await database.query<{ id: string }>(
+    `SELECT id::text FROM agent_grants WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3 AND workspace_id=$4
+       AND scope='machine' AND status='approved' AND superseded_at IS NULL AND id::text<>$5 LIMIT 1`,
+    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, grantId],
+  )).rows[0]?.id;
 }
 
 /** Pairing replaced the machine, its key or the owner: earlier machine approvals end. */
@@ -87,7 +95,7 @@ export async function revokeReplacedMachineGrants(database: SqlDatabase, agentId
  */
 export async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, roomId: string,
   grantRequesterId: string): Promise<string | undefined> {
-  const command = ctx.authorizedCommand;
+  const command = ctx.authorizedCommand && await wakeSavedCommand(ctx.database, ctx.authorizedCommand);
   if (!command) return undefined;
   const resolved = await resourceRequester(ctx.database, command, { includeDeletedMessage: true });
   if (!resolved || !resolved.source.message_backed || resolved.source.agent_order) return undefined;
@@ -98,6 +106,37 @@ export async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: s
     [agentId, roomId, resolved.source.workspace_id],
   )).rows[0];
   return owner?.owner_id === grantRequesterId ? grantRequesterId : undefined;
+}
+
+const WAKE_REASONS = ['schedule', 'subscribed_event'];
+
+/**
+ * The command whose author a turn's machine authority rests on. A schedule or
+ * subscription wake (or work it led to) rests only on the saved command its
+ * definition recorded: the wake's parent must be that saved command. A wake
+ * with no saved command, which otherwise inherits a thread's opening order,
+ * rests on nothing and gets no machine match.
+ */
+async function wakeSavedCommand(database: SqlDatabase, command: CommandRow): Promise<CommandRow | undefined> {
+  const wakes = (await database.query<{ saved: boolean }>(
+    `WITH RECURSIVE chain AS (
+       SELECT c.*,0 depth FROM agent_commands c WHERE c.id=$1
+       UNION ALL
+       SELECT c.*,chain.depth+1 FROM agent_commands c JOIN chain ON c.id=chain.parent_command_id WHERE chain.depth<64
+     )
+     SELECT EXISTS (SELECT 1 FROM agent_commands saved WHERE saved.id=wake.parent_command_id
+       AND saved.agent_id=wake.agent_id AND (
+         EXISTS (SELECT 1 FROM messages source JOIN agent_subscriptions s ON s.id::text=source.system_event->>'subscriptionId'
+           WHERE source.id=wake.source_message_id AND s.agent_id=wake.agent_id AND s.requester_command_id=saved.id)
+         OR EXISTS (SELECT 1 FROM messages source JOIN agent_schedules s ON s.id::text=source.card->'trigger'->>'scheduleId'
+           WHERE source.id=wake.source_message_id AND s.agent_id=wake.agent_id AND s.requester_command_id=saved.id)
+         OR (wake.source_message_id IS NULL
+           AND EXISTS (SELECT 1 FROM sentry_wake_state s WHERE s.requester_command_id=saved.id)))) saved
+     FROM chain wake WHERE wake.reason=ANY($2::text[]) ORDER BY wake.depth`,
+    [command.id, WAKE_REASONS],
+  )).rows;
+  if (!wakes.length) return command;
+  return wakes.every(wake => wake.saved) ? command : undefined;
 }
 
 /** The authenticated turn lookup both the request and the runner use. */

@@ -68,7 +68,7 @@ it('prefers the thread approval over an exact approval whose script changed', as
 it('never passes a secret, reads a credential file, or crosses rooms on a thread approval alone', async () => {
   const { runner } = await setup([threadRow()]);
   await expect(runner.run({ roomId: 'room', argv: ['node', '-v'], secrets: ['FLY_TOKEN'] }))
-    .rejects.toThrow(/FLY_TOKEN/);
+    .rejects.toThrow('no approved command grant matches');
   await expect(runner.run({ roomId: 'room', argv: ['cat', '.env'] }))
     .rejects.toThrow('no approved command grant matches');
   const elsewhere = await setup([threadRow('other-room')]);
@@ -91,7 +91,13 @@ it('runs edited scripts and new commands in another room under an "Allow on <mac
 it('never passes a secret, reads a credential file, or crosses workspaces on a machine approval alone', async () => {
   const { runner } = await setup([machineRow()]);
   await expect(runner.run({ roomId: 'room', argv: ['node', '-v'], secrets: ['FLY_TOKEN'] }))
-    .rejects.toThrow(/FLY_TOKEN/);
+    .rejects.toThrow('no approved command grant matches');
+  // Even with the secret itself already approved, a new command that asks for it needs its own exact approval.
+  const secretGrant = { grantId: 'secret-1', workspaceId: 'workspace', roomId: 'room', kind: 'secret', target: 'FLY_TOKEN',
+    status: 'approved', requestedBy: 'owner' };
+  const withSecret = await setup([machineRow(), secretGrant]);
+  await expect(withSecret.runner.run({ roomId: 'room', argv: ['node', '-v'], secrets: ['FLY_TOKEN'] }))
+    .rejects.toThrow('no approved command grant matches');
   await expect(runner.run({ roomId: 'room', argv: ['cat', '.env'] }))
     .rejects.toThrow('no approved command grant matches');
   const elsewhere = await setup([machineRow('other-workspace')]);

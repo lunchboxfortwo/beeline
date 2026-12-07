@@ -353,8 +353,8 @@ export class GrantCommandRunner {
       match = possible;
       break;
     }
-    // Otherwise a "This thread" or "Allow on <machine>" approval covers any argv and script bytes.
-    const broadMatch = match
+    // Otherwise a thread or machine approval covers any argv and script bytes, never a named-secret run.
+    const broadMatch = match || requestedSecrets.length
       ? undefined
       : matchBroadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin);
     if (broadMatch) {

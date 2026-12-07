@@ -330,13 +330,15 @@ import { effortCatalogAxis } from './read-projection.js';
       }
       // "Allow on <machine>": owner only, on the paired machine and key, and
       // the one active approval for that tuple. It stands until revoked.
-      if (decision === 'machine') await prepareMachineGrantDecision(database, input.grantId, viewerId);
+      // A duplicate tap converges onto the active approval (`converged`).
+      const converged = decision === 'machine' ? await prepareMachineGrantDecision(database, input.grantId, viewerId) : undefined;
       const scope = broad ? decision : 'exact';
       const updated = await database.query<{ decided_at: Date }>(
         `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4,
-           expires_at=CASE WHEN $4='machine' THEN NULL ELSE expires_at END
+           expires_at=CASE WHEN $4='machine' THEN NULL ELSE expires_at END,
+           superseded_at=CASE WHEN $5::boolean THEN now() END
          WHERE id::text=$1 AND status='pending' AND superseded_at IS NULL RETURNING decided_at`,
-        [input.grantId, status, viewerId, scope],
+        [input.grantId, status, viewerId, scope, Boolean(converged)],
       );
       const decidedAt = updated.rows[0]?.decided_at;
       if (!decidedAt) throw new Error('grant decision conflict: already decided or superseded; open the current card');

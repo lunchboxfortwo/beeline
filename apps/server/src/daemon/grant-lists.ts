@@ -39,7 +39,7 @@ END $$;
 ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
 -- One active machine approval per agent, requester, machine and workspace, so one revoke ends it.
 CREATE UNIQUE INDEX IF NOT EXISTS agent_grants_machine_scope_one ON agent_grants(agent_id,requested_by,machine_id,workspace_id)
-  WHERE scope='machine' AND status='approved';
+  WHERE scope='machine' AND status='approved' AND superseded_at IS NULL;
 -- The machine a live helper connection reported over itself. A reconnect
 -- clears it until the new connection reports, so it names that session only.
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_id text;
@@ -166,7 +166,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
        -- A machine row reaches any room of its workspace, only for the owner's
        -- own turn, from a live connection proving the paired ID and key it was approved for.
-       OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL
+       OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
          AND g.requested_by=$8 AND g.decided_by=$8
          AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id

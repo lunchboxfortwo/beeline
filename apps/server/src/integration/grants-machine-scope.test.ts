@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GrantCommandRunner } from '../../../body/src/grant-runner.js';
 import { createAgentCommand, type CommandRow } from '../agent-command.js';
+import { createAgentSubscription } from '../agent-subscriptions.js';
+import { GitHubOperations } from '../github-operations.js';
+import type { GitHubAppClient, GitHubOAuthClient } from '../auth/github.js';
 import { archiveCorner } from '../corner-lifecycle.js';
 import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from '../daemon/grant-lists.js';
 import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
@@ -17,6 +21,8 @@ const OTHER_THREAD = '44444444-4444-4444-8444-444444444412';
 // The helper's live machine socket: machine approvals trust only the paired machine it proved.
 const CONN = { connectionId: 'connection-a', epoch: 1 };
 const CONN_B = { connectionId: 'connection-b', epoch: 2 };
+// The chat's own sandboxed policy where bwrap is installed (the body suite's hosts), else the thread policy.
+const CHAT_POLICY = existsSync('/usr/bin/bwrap') ? { surface: 'room', bwrapPath: '/usr/bin/bwrap' } : { surface: 'corner' };
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function script(path: string, contents: string) {
@@ -74,7 +80,7 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
   const row = async (grantId: string) => (await db().query<{ status: string; scope: string; expires_at: Date | null }>(
     `SELECT status,scope,expires_at FROM agent_grants WHERE id::text=$1`, [grantId])).rows[0]!;
   const activeMachineRows = async () => (await db().query<{ id: string }>(
-    `SELECT id::text FROM agent_grants WHERE scope='machine' AND status='approved'`)).rows.map(entry => entry.id);
+    `SELECT id::text FROM agent_grants WHERE scope='machine' AND status='approved' AND superseded_at IS NULL`)).rows.map(entry => entry.id);
 
   const sweep = script('sweep.js', 'console.log("sweep v1")\n');
   const edits = [
@@ -119,17 +125,18 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
       });
       for (const [roomId, requestId] of [[OTHER_THREAD, 'other-thread-turn'], [THREAD, 'thread-turn'], [ROOM, 'later-chat-turn']] as const) {
         runner.register(roomId, {
-          workspaceId: WORKSPACE, cwd, turn: () => ({ requestId }), writePolicy: () => ({ surface: 'corner' }),
+          workspaceId: WORKSPACE, cwd, turn: () => ({ requestId }), writePolicy: () => roomId === ROOM ? CHAT_POLICY : { surface: 'corner' },
         } as never);
         for (const edit of edits) {
           expect(await ask({ target: edit.target, script: edit.script, roomId, requestId }))
             .toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
           await writeFile(join(cwd, edit.script.path), edit.script.contents);
-          expect(await runner.run({ roomId, argv: edit.argv }))
-            .toMatchObject({ exitCode: 0, output: edit.script.contents.match(/"(.*)"/)![1] + '\n' });
+          const ran = await runner.run({ roomId, argv: edit.argv });
+          expect([ran.exitCode, ran.output.trim()]).toEqual([0, edit.script.contents.match(/"(.*)"/)![1]]);
         }
         // A brand-new command the agent never asked for runs too.
-        expect(await runner.run({ roomId, argv: ['node', '-e', 'console.log("new")'] })).toMatchObject({ exitCode: 0, output: 'new\n' });
+        const fresh = await runner.run({ roomId, argv: ['node', '-e', 'console.log("new")'] });
+        expect([fresh.exitCode, fresh.output.trim()]).toEqual([0, 'new']);
       }
     } finally {
       await rm(cwd, { recursive: true, force: true });
@@ -166,6 +173,19 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     const source = sha(`${requestId}-tick`);
     await db().query(`INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'wake','activity')`,
       [source, ROOM, author]);
+    // The definition that fired records the saved command, as a schedule or subscription does.
+    const definition = randomUUID();
+    if (reason === 'schedule') {
+      await db().query(`INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,cadence,message,next_run_at,requester_command_id)
+        VALUES($1,$2,$3,$4,$5,'{"kind":"daily"}','sweep',now(),$6)`, [definition, WORKSPACE, ROOM, AGENT, HUMAN, parent?.id ?? null]);
+      await db().query(`UPDATE messages SET card=jsonb_build_object('trigger',jsonb_build_object('scheduleId',$2::text)) WHERE id=$1`,
+        [source, definition]);
+    } else if (reason === 'subscribed_event') {
+      await db().query(`INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,requester_command_id)
+        VALUES($1,$2,$3,$4,'room',$6,$5)`, [definition, WORKSPACE, ROOM, AGENT, parent?.id ?? null, `joined-${requestId}`]);
+      await db().query(`UPDATE messages SET system_event=jsonb_build_object('kind','subscription-fired','subscriptionId',$2::text) WHERE id=$1`,
+        [source, definition]);
+    }
     await db().transaction(async (tx) => {
       const command = await createAgentCommand(tx, { roomId: ROOM, agentId: AGENT, sourceMessageId: source, id: requestId, reason,
         ...(parent ? { parent, retainDepth: true, inheritPrivatePayload: false } : {}) });
@@ -191,6 +211,53 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     // Unbacked: no saved command; the wake's own message is not the owner's request.
     await wake(`${reason}-unbacked`, reason, undefined, AGENT);
     expect((await turnGrants(ROOM, `${reason}-unbacked`)).map(grant => grant.grantId)).not.toContain(first.grantId);
+  });
+
+  it('a GitHub subscription in an owner-opened thread rides it only on its own saved owner command', async () => {
+    await setup();
+    const first = await approveMachine();
+    // The owner opens the thread, so a wake with no saved command would otherwise inherit that opening order.
+    const opener = sha('owner-opening');
+    await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee sweep the release')`, [opener, THREAD, HUMAN]);
+    await db().transaction(async (tx) => {
+      const opening = await createAgentCommand(tx, { roomId: THREAD, agentId: AGENT, sourceMessageId: opener, id: 'thread-opening',
+        reason: 'corner_objective' });
+      await tx.query(`UPDATE agent_commands SET state='complete' WHERE id=$1`, [opening!.id]);
+    });
+    await db().query(`INSERT INTO github_installations(installation_id,owner_id,account_login,account_type,status)
+      VALUES(77,$1,'owner','User','active') ON CONFLICT DO NOTHING`, [HUMAN]);
+    await db().query(`INSERT INTO github_repositories(repository_id,installation_id,full_name,default_branch)
+      VALUES(101,77,'owner/repo','main') ON CONFLICT DO NOTHING`);
+    // Owner-backed: the owner's own turn in the thread saved it.
+    await ask({ ...edits[1]!, roomId: THREAD, requestId: 'owner-thread-turn' });
+    // Foreign-backed: another member's turn in the thread saved it.
+    const foreign = await memberMessage(THREAD, 'subscription-member');
+    await ask({ ...edits[1]!, roomId: THREAD, requestId: foreign });
+    const subscribe = (event: string, requestId?: string) => createAgentSubscription(db(), AGENT, {
+      title: 'Watch events', when: 'On event received', prompt: 'Handle the event.', roomId: THREAD, source: 'repository', event,
+      repository: 'owner/repo', ...(requestId ? { requestId } : {}) });
+    await subscribe('star.created', 'owner-thread-turn');
+    await subscribe('issue.opened', foreign);
+    await subscribe('release.published');
+    const operations = new GitHubOperations(db(), {} as GitHubOAuthClient, {} as GitHubAppClient, 'secret');
+    const fire = async (event: string, action: string, extra: Record<string, unknown>) => {
+      await operations.processWebhook(event, { installation: { id: 77 }, action, repository: { full_name: 'owner/repo' },
+        sender: { login: 'outside' }, ...extra }, `${event}-delivery`);
+      const wake = (await db().query<{ id: string; turn_request_id: string }>(
+        `SELECT command.id,command.turn_request_id FROM agent_commands command JOIN messages source ON source.id=command.source_message_id
+         WHERE command.room_id=$1 AND command.reason='subscribed_event' AND source.system_event->'payload'->>'event'=$2`,
+        [THREAD, `${event === 'issues' ? 'issue' : event}.${action}`])).rows[0]!;
+      await db().query(`UPDATE agent_commands SET state='complete' WHERE room_id=$1 AND agent_id=$2 AND id<>$3 AND state<>'complete'`,
+        [THREAD, AGENT, wake.id]);
+      await db().query('DELETE FROM agent_turns WHERE room_id=$1', [THREAD]);
+      await db().transaction(tx => startQueuedTurn(tx, THREAD, AGENT, wake.id));
+      return (await turnGrants(THREAD, wake.turn_request_id)).map(grant => grant.grantId);
+    };
+    expect(await fire('star', 'created', {})).toContain(first.grantId);
+    expect(await fire('issues', 'opened', { issue: { number: 7, title: 'Bug', html_url: 'https://github.com/owner/repo/issues/7' } }))
+      .not.toContain(first.grantId);
+    expect(await fire('release', 'published', { release: { tag_name: 'v1', name: 'v1', html_url: 'https://github.com/owner/repo/releases/v1' } }))
+      .not.toContain(first.grantId);
   });
 
   it('an agent-only origin gets no match, even from an agent the same person owns', async () => {
@@ -281,6 +348,28 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     expect(active).toHaveLength(1);
     expect((await fixture.operation('revokeAgentGrant', { grantId: active[0]! })).status).toBe(200);
     expect(await activeMachineRows()).toEqual([]);
+    expect(await ask({ ...edits[0]!, requestId: 'fresh' })).toMatchObject({ status: 'pending', auto: false });
+  });
+
+  it('keeps the first approval active across a later tap, so Revoke from a profile loaded between them ends it', async () => {
+    await setup();
+    const first = await ask({ target: 'node sweep.js', script: sweep });
+    const second = await ask({ ...edits[1]!, requestId: 'second-turn' });
+    expect((await decide(first.grantId, 'machine')).status).toBe(200);
+    const profile = async () => ((await (await fixture.operation('readAgentProfile', { workspaceId: WORKSPACE, agentId: AGENT })).json()) as {
+      agent: { grants: Array<{ grantId: string; scope?: string; status: string }> } }).agent.grants
+      .filter(grant => grant.scope === 'machine' && grant.status === 'approved').map(grant => grant.grantId);
+    const between = await profile();
+    expect(between).toEqual([first.grantId]);
+    expect((await decide(second.grantId, 'machine')).status).toBe(200);
+    // Both cards read as allowed; the first row stays the one active approval and the only one listed.
+    expect(await cardEntry(second.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    expect(await activeMachineRows()).toEqual([first.grantId]);
+    expect(await profile()).toEqual([first.grantId]);
+    expect(await ask({ ...edits[0]!, requestId: 'covered' })).toMatchObject({ grantId: first.grantId, auto: true });
+    expect((await fixture.operation('revokeAgentGrant', { grantId: between[0]! })).status).toBe(200);
+    expect(await activeMachineRows()).toEqual([]);
+    expect((await turnGrants(ROOM, 'chat-turn')).filter(grant => grant.scope === 'machine')).toEqual([]);
     expect(await ask({ ...edits[0]!, requestId: 'fresh' })).toMatchObject({ status: 'pending', auto: false });
   });
 
