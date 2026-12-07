@@ -98,6 +98,7 @@ import {
   resolvePillIdentityFor,
 } from './message-row-presentation';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
+import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
 
 function useTestMessageActions(inputs: any) {
   const ref = React.useRef<ChatComposerActionState>(null as unknown as ChatComposerActionState);
@@ -574,40 +575,37 @@ it('renders the morning workflow approval as its question and choices only', () 
   }
 });
 
-it('hides failed, abandoned and done workflow handoffs while keeping closed-run cancellations visible', () => {
+it('hides failed, abandoned and done workflow handoffs while keeping closed-run cancellations and follow-up bylines', () => {
   const owner = '34cf4160723acd12d205dfbe292614bfec9489b78812d1cd9846c00346903334';
-  const system = { pubkey: 'e'.repeat(64), kind: 'agent', name: 'System', handle: 'system' };
-  const createdAtMs = Date.parse('2026-11-28T09:00:00Z');
-  const line = (id: string, text: string, patch: Record<string, unknown>) => ({
-    id, text, author: system, createdAt: Math.floor(createdAtMs / 1000), createdAtMs,
-    systemTranscript: { origin: 'system', visibility: patch.presentation === 'system' ? 'notice' : 'card' },
-    presentation: 'card', ...patch,
-  });
-  const failed = line('1'.repeat(64), 'Ruby handed off blocked · run 215b8d09 went to failed', {
-    workflowRunEnd: 'failed',
+  const ruby = { pubkey: 'c'.repeat(64), kind: 'agent' as const, name: 'Ruby', handle: 'ruby', face: 'owl' as const };
+  const system = { pubkey: 'e'.repeat(64), kind: 'agent' as const, name: 'System', handle: 'system' };
+  const t0 = Date.parse('2026-11-28T09:00:00Z');
+  const at = (i: number) => ({ createdAt: Math.floor((t0 + i * 60_000) / 1000), createdAtMs: t0 + i * 60_000 });
+  const say = (id: string, text: string, i: number) => ({ id, text, author: ruby, presentation: 'message', ...at(i) });
+  const handoff = (id: string, end: 'failed' | 'abandoned' | 'done', i: number) => ({
+    id, text: `Ruby handed off ${end}`, author: system, presentation: 'card', ...at(i), workflowRunEnd: end,
+    systemTranscript: { origin: 'system', visibility: 'card' },
     systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
   });
-  const abandoned = line('4'.repeat(64), 'Ruby handed off abandoned · run 215b8d09 went to abandoned', {
-    workflowRunEnd: 'abandoned',
-    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
-  });
-  // A cancellation is a closed-run record: no workflow-handoff event kind, ended `abandoned`.
-  const cancelled = line('2'.repeat(64), 'lunchboxfortwo cancelled run 215b8d09', {
-    presentation: 'system', workflowRunEnd: 'abandoned',
-    systemEvent: { verb: 'cancelled', subject: { kind: 'person', name: 'lunchboxfortwo' } },
-  });
-  const finished = line('3'.repeat(64), 'Ruby handed off done · run 215b8d09 went to done', {
-    workflowRunEnd: 'done',
-    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
-  });
-  const projected = [failed, abandoned, cancelled, finished].map(row => displayRoomMessage(readRoomViewMessage(row)!, owner));
-  expect(projected.map(row => row.workflowRunEnd)).toEqual(['failed', 'abandoned', 'abandoned', 'done']);
-  const folded = foldTranscriptRows(projected);
-  const shown = folded.rows.flatMap(row => [row.id, ...(row.pillRun?.map(item => item.id) ?? [])]);
-  expect(shown).not.toContain(failed.id);
-  expect(shown).not.toContain(abandoned.id);
-  expect(shown).toContain(cancelled.id);
-  expect(shown).not.toContain(finished.id);
+  const cancelled = { id: '2'.repeat(64), text: 'lunchboxfortwo cancelled run 215b8d09', author: system, presentation: 'system',
+    ...at(7), systemTranscript: { origin: 'system', visibility: 'notice' }, workflowRunEnd: 'abandoned',
+    systemEvent: { verb: 'cancelled', subject: { kind: 'person', name: 'lunchboxfortwo' } } };
+  const [open, failed, afterFailed, abandoned, afterAbandoned, finished, afterDone] = [
+    say('a'.repeat(64), 'Starting run', 0), handoff('1'.repeat(64), 'failed', 1), say('5'.repeat(64), 'Escalated', 2),
+    handoff('4'.repeat(64), 'abandoned', 3), say('6'.repeat(64), 'Stopped', 4), handoff('3'.repeat(64), 'done', 5), say('7'.repeat(64), 'Done', 6),
+  ];
+  const folded = foldTranscriptRows([open, failed, afterFailed, abandoned, afterAbandoned, finished, afterDone, cancelled]
+    .map(entry => displayRoomMessage(readRoomViewMessage(entry)!, owner)));
+  expect(folded.rows.flatMap(entry => [entry.id, ...(entry.pillRun?.map(item => item.id) ?? [])])).toEqual([open.id, afterFailed.id, afterAbandoned.id, afterDone.id, cancelled.id]);
+  const continued = continuedSpeakerIds(folded.rows.map(m => ({ id: m.id, speaker: ledgerSpeakerKey(m, new Set([ruby.pubkey])),
+    isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId), breaksSpeakerRun: folded.speakerBreakIds.has(m.id) })));
+  const props = ordinaryProps();
+  for (const [row, expectContinued] of [[folded.rows[1]!, false], [folded.rows[2]!, false], [folded.rows[3]!, true]] as const) {
+    vi.mocked(LedgerEntry).mockClear();
+    act(() => { renderer = create(<OrdinaryLedgerMessage {...props} continued={continued.has(row.id)} message={row} />); });
+    expect(vi.mocked(LedgerEntry).mock.calls.at(-1)?.[0]).toMatchObject(expectContinued ? { continued: true, byline: undefined }
+      : { continued: false, byline: { name: 'Ruby', mark: { seed: ruby.pubkey, kind: 'agent', face: 'owl' }, stamp: expect.stringMatching(/\S/) } });
+  }
 });
 
 let renderer: ReactTestRenderer;

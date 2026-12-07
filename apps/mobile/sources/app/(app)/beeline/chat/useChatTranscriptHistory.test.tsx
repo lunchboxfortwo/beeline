@@ -668,3 +668,45 @@ it('attaches preceding message to a projected active-turn stream row in useChatW
     act(() => tree.unmount());
   }
 });
+
+it('preserves speaker-group breaks across hidden failed and abandoned workflow handoffs in useChatWindowOwner', async () => {
+  const crayon = { pubkey: 'crayon', kind: 'agent' as const, name: 'Crayon', handle: 'crayon' };
+  const handoff = (n: number, end: 'failed' | 'abandoned' | 'done') => msg(n, {
+    id: `wf-${end}`, text: `Crayon handed off ${end}`, isSystemNotice: true, presentation: 'card',
+    workflowRunEnd: end, systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Crayon' } },
+  });
+  fixture.rows = [
+    msg(1, { id: 'open', text: 'Starting run', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(2, 'done'),
+    msg(3, { id: 'after-done', text: 'Done follow-up', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(4, 'failed'),
+    msg(5, { id: 'after-failed', text: 'Escalated after failure', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(6, 'abandoned'),
+    msg(7, { id: 'after-abandoned', text: 'Stopped after abandon', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+  ];
+  let room = makeRoom('wf-handoff-room');
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  function Harness() {
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return null;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Harness />); });
+  try {
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open', 'after-done', 'after-failed', 'after-abandoned']);
+    expect(win.continuedAttributionIds.has('after-done')).toBe(true);
+    expect(win.continuedAttributionIds.has('after-failed')).toBe(false);
+    expect(win.continuedAttributionIds.has('after-abandoned')).toBe(false);
+    // Appending a message directly after `after-abandoned` exercises localFold with `after-abandoned` as the left boundary.
+    const next = msg(8, { id: 'tail', text: 'Next message', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true });
+    fixture.rows = [...fixture.rows, next];
+    room = { ...room, serverTailRows: [] };
+    await act(async () => { tree.update(<Harness />); });
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open', 'after-done', 'after-failed', 'after-abandoned', 'tail']);
+    expect(win.continuedAttributionIds.has('after-failed')).toBe(false);
+    expect(win.continuedAttributionIds.has('after-abandoned')).toBe(false);
+    expect(win.continuedAttributionIds.has('tail')).toBe(true);
+  } finally {
+    act(() => tree.unmount());
+  }
+});

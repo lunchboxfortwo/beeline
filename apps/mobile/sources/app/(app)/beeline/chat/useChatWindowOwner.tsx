@@ -219,7 +219,8 @@ export function useChatWindowOwner({
     useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
       id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
       isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId),
-    })))), [knownAgents, visibleMessages]),
+      breaksSpeakerRun: foldedTranscript.speakerBreakIds.has(m.id),
+    })))), [foldedTranscript.speakerBreakIds, knownAgents, visibleMessages]),
     sameStringSet,
   );
   // An agent reply first shown at a page seam keeps its reference when the
