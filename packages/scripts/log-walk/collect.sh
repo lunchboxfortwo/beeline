@@ -97,7 +97,7 @@ watch_freshness() {
   local first_check=true idle=false last='' last_at="$started_at" timestamp age remaining running
   while true; do
     timestamp="$(latest_raw_timestamp)"
-    if [[ -n $timestamp && $timestamp != "$last" ]]; then
+    if [[ -n $timestamp && $timestamp > "$last" ]]; then
       last="$timestamp"
       last_at="$(date -u -d "$last" +%s)" || return 1
     fi
@@ -110,8 +110,9 @@ watch_freshness() {
       remaining="$(awk -v window="$window" 'BEGIN { print (window > 0 && window < 30 ? window : 30) }')"
     else
       running=$(running_machines) || running=unknown
-      # A log may have arrived while the machine inventory was loading.
-      if [[ $(latest_raw_timestamp) != "$last" ]]; then
+      # Retention may remove the newest log during the inventory check.
+      timestamp="$(latest_raw_timestamp)"
+      if [[ -n $timestamp && $timestamp > "$last" ]]; then
         continue
       fi
       case "$running" in

@@ -9,6 +9,9 @@ printf 'test token\n' > "$scratch/credentials/fly-api-token"
 cat > "$scratch/flyctl" <<'FLYCTL'
 #!/usr/bin/env bash
 if [[ $1 == machine && $2 == list ]]; then
+  if [[ -f ${TEST_FLY_RETIRE_LOG:-} ]]; then
+    mv -- "$TEST_FLY_RETIRE_LOG" "$TEST_FLY_RETIRE_LOG.retired"
+  fi
   if [[ -n ${TEST_FLY_MACHINES:-} ]]; then
     printf '%s\n' "$TEST_FLY_MACHINES"
     exit 0
@@ -84,6 +87,21 @@ TEST_FLY_LINE="$old seed line" expect_exit 1 3 0.2 "$scratch/stale"
 grep -Fq "Raw logs for $app are stale:" "$scratch/stale/$app/collector.err"
 grep -Fq "last timestamp: $old" "$scratch/stale/$app/collector.err"
 test "$(wc -l < "$scratch/stale/$app/${old:0:10}.log")" -eq 2
+
+older="$(date -u -d '2 days ago' +%FT%TZ)"
+for retained in none older; do
+  root="$scratch/retention-$retained"
+  if [[ $retained == older ]]; then
+    seed_log "$root" "$older"
+  fi
+  seed_log "$root" "$old"
+  retired_log="$root/$app/${old:0:10}.log"
+  # Retire the newest file during the running-machine inventory check.
+  TEST_FLY_RETIRE_LOG="$retired_log" expect_exit 1 3 0.2 "$root"
+  test -f "$retired_log.retired"
+  grep -Fq "while Fly Machines are running" "$root/$app/collector.err"
+  grep -Fq "last timestamp: $old" "$root/$app/collector.err"
+done
 
 seed_log "$scratch/fresh" "$fresh"
 expect_exit 124 1 0.2 "$scratch/fresh"
