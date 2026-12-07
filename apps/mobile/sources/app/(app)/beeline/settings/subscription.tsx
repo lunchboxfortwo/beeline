@@ -11,6 +11,7 @@ import {
 import { ErrorBanner } from '@/components/buzz/ErrorBanner';
 import { StopScheduledWork } from '@/components/buzz/ScheduledWorkDetail';
 import { Copy, SafeBottom, SafeTop, ScreenHeader } from '@/ui/grammar';
+import { useRoomView } from '@/ui/screens/members/use-room-view';
 
 function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -27,6 +28,9 @@ export default function Subscription() {
   const [working, setWorking] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
   const subscription = work?.subscriptions.find((candidate) => candidate.id === subscriptionId);
+  // The token follows the server's rule: a DM's participants, or a chat's Workspace owners and admins.
+  const { room } = useRoomView(subscription?.webhook && !work?.isDirectMessage ? roomId : undefined);
+  const canManageWebhook = work?.isDirectMessage === true || room?.viewer.permissions.manage === true;
 
   const stop = async () => {
     if (!roomId || !subscription) return;
@@ -66,7 +70,8 @@ export default function Subscription() {
       ) : subscription ? (
         <ScrollView testID="subscription-page">
           <RoutineBody kind="subscription" routine={subscription} work={work!} stop={<StopScheduledWork
-            label="Stop subscription" onStop={() => void stop()} testID="stop-subscription" working={working} />} />
+            label="Stop subscription" onStop={() => void stop()} testID="stop-subscription" working={working} />}
+            webhook={roomId ? { chatId: roomId, canManage: canManageWebhook, onRotated: retry } : undefined} />
           <YStack paddingBottom="6" />
           <SafeBottom />
         </ScrollView>

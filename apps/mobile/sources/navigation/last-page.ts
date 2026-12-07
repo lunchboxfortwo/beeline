@@ -21,7 +21,7 @@ const pages: Record<string, readonly string[]> = {
   '/beeline/settings': [],
   '/beeline/settings/identity': [],
   '/beeline/settings/workspace': ['communityId'],
-  '/beeline/settings/schedules': ['roomId', 'workspaceId'],
+  '/beeline/settings/schedules': ['roomId', 'workspaceId', 'cornerId'],
   '/beeline/settings/schedule': ['scheduleId', 'roomId'],
   '/beeline/settings/subscription': ['roomId', 'subscriptionId'],
   '/beeline/settings/workflows': ['roomId'],

@@ -35,6 +35,11 @@ vi.mock('@/components/buzz/WorkflowRunLine', () => ({ WorkflowRunLine: () => nul
 vi.mock('@/components/buzz/SurfaceGlyphLoader', () => ({ SurfaceGlyphLoader: () => null }));
 vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: async () => ({ publicKey: 'viewer' }), getEffectiveRelayUrl: async () => 'http://local' }));
 vi.mock('@/sync/transport/room-view-client', () => ({ RoomViewClient: class { room = room; } }));
+const roomView = vi.hoisted(() => ({ manage: true, reads: [] as (string | undefined)[] }));
+vi.mock('@/ui/screens/members/use-room-view', () => ({ useRoomView: (roomId: string | undefined) => {
+  roomView.reads.push(roomId);
+  return { room: roomId ? { viewer: { permissions: { manage: roomView.manage } } } : null };
+} }));
 const PhoneError = vi.hoisted(() => class MonolithPhoneOperationError extends Error {
   constructor(readonly operation: string, readonly status: number, readonly code: string) {
     super(`Monolith ${operation} failed (${status}): ${code}`);
@@ -76,6 +81,7 @@ import { mobileSurfaceCache } from '@/buzz/surface-storage';
 import { ThreadGlyph, typeStyle } from '@/ui/grammar';
 import { resetClientState } from '@/sync/client-reset';
 import { scheduleTrigger, scheduleWhere, subscriptionWhere, subscriptionTitle, subscriptionWhen } from '@/buzz/scheduled-work';
+import * as Clipboard from 'expo-clipboard';
 import ScheduledWork, { orderScheduledWork } from './schedules';
 import PromptSchedule from './schedule';
 import Subscription from './subscription';
@@ -339,4 +345,132 @@ it('retains the routines list during blur and restores focus without an empty fi
     await act(async () => tree.update(<ScheduledWork />));
     expect(words(tree)).toContain('Morning summary');
   } finally { await act(async () => tree.unmount()); }
+});
+
+const HOOK = { id: 'hook', roomId: 'corner-1', agentId: 'agent-1', source: 'webhook', event: 'webhook.called', prompt: 'Answer the live prompt.',
+  corner: { id: 'corner-1', name: 'live' },
+  webhook: { url: 'https://api.example/hooks/hook', tokenSuffix: 'a7f2', tokenCreatedAt: 1790000000 } };
+
+/** Serves a thread's webhook routine from the chat, and answers token reads with `token`. */
+function serveWebhook(token: (name: string, input: any) => Promise<{ token: string }>, isDirectMessage = false) {
+  const original = operation.getMockImplementation()!;
+  operation.mockImplementation(async (name: string, input?: any): Promise<any> => {
+    if (name === 'revealWebhookToken' || name === 'rotateWebhookToken') return token(name, input);
+    const value: any = await original(name, input);
+    return name === 'readScheduledWork' ? { ...value, isDirectMessage, subscriptions: [...value.subscriptions, HOOK] } : value;
+  });
+  return () => operation.mockImplementation(original);
+}
+const tokenText = (tree: any) => tree.root.findByProps({ testID: 'routine-webhook-token-value' }).props.children;
+const has = (tree: any, testID: string) => tree.root.findAll((node: any) => node.props?.testID === testID).length > 0;
+
+it('shows no Webhook section on a routine that is not a webhook', async () => {
+  params.value = { roomId: 'room', subscriptionId: 'sub' };
+  const restore = serveWebhook(async () => ({ token: 'never' }));
+  const tree = await render(<Subscription />);
+  try {
+    expect(words(tree)).toContain('Recent runs');
+    expect(has(tree, 'routine-webhook')).toBe(false);
+  } finally { restore(); await act(async () => tree.unmount()); }
+});
+
+it('copies the URL, shows, copies and hides the token of a thread webhook using the chat ID, and drops it on leaving', async () => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = true;
+  const restore = serveWebhook(async () => ({ token: 'bl_whk_secret_a7f2' }));
+  let tree = await render(<Subscription />);
+  try {
+    // Webhook comes last, after Recent runs.
+    const text = words(tree);
+    expect(text.indexOf('Webhook')).toBeGreaterThan(text.indexOf('Recent runs'));
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    await act(async () => press(tree, 'routine-webhook-copy-url'));
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith('https://api.example/hooks/hook');
+    await act(async () => press(tree, 'routine-webhook-show'));
+    // The thread's routine is read through its parent chat, not the thread ID.
+    expect(operation).toHaveBeenCalledWith('revealWebhookToken', { roomId: 'room', subscriptionId: 'hook' });
+    expect(tokenText(tree)).toBe('bl_whk_secret_a7f2');
+    await act(async () => press(tree, 'routine-webhook-copy-token'));
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith('bl_whk_secret_a7f2');
+    expect(words(tree)).toContain('Copied');
+    await act(async () => press(tree, 'routine-webhook-hide'));
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    await act(async () => press(tree, 'routine-webhook-show'));
+    expect(tokenText(tree)).toBe('bl_whk_secret_a7f2');
+    await act(async () => tree.unmount());
+    const reveals = operation.mock.calls.filter(([name]) => name === 'revealWebhookToken').length;
+    tree = await render(<Subscription />);
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    expect(operation.mock.calls.filter(([name]) => name === 'revealWebhookToken')).toHaveLength(reveals);
+  } finally { restore(); await act(async () => tree.unmount()); }
+});
+
+it('resets the token only after the inline confirmation, then shows the new one', async () => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = true;
+  const restore = serveWebhook(async () => ({ token: 'bl_whk_fresh_9b1c' }));
+  const tree = await render(<Subscription />);
+  try {
+    await act(async () => press(tree, 'routine-webhook-reset'));
+    expect(words(tree)).toContain('The current token stops working right away.');
+    expect(operation.mock.calls.some(([name]) => name === 'rotateWebhookToken')).toBe(false);
+    await act(async () => press(tree, 'routine-webhook-reset-cancel'));
+    expect(has(tree, 'routine-webhook-reset-confirm')).toBe(false);
+    expect(operation.mock.calls.some(([name]) => name === 'rotateWebhookToken')).toBe(false);
+    await act(async () => press(tree, 'routine-webhook-reset'));
+    const reads = operation.mock.calls.filter(([name]) => name === 'readScheduledWork').length;
+    await act(async () => press(tree, 'routine-webhook-reset-confirm-button'));
+    expect(operation).toHaveBeenCalledWith('rotateWebhookToken', { roomId: 'room', subscriptionId: 'hook' });
+    expect(tokenText(tree)).toBe('bl_whk_fresh_9b1c');
+    // The new suffix is read back from the server.
+    expect(operation.mock.calls.filter(([name]) => name === 'readScheduledWork').length).toBeGreaterThan(reads);
+  } finally { restore(); await act(async () => tree.unmount()); }
+});
+
+it.each([
+  ['show', 'routine-webhook-show', undefined, "Couldn't show the token."],
+  ['reset', 'routine-webhook-reset', 'routine-webhook-reset-confirm-button', "Couldn't reset the token."],
+] as const)('says a refused %s inline and keeps the token hidden', async (_kind, first, second, message) => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = true;
+  const restore = serveWebhook(async (name) => { throw new PhoneError(name, 403, 'Workspace admin required'); });
+  const tree = await render(<Subscription />);
+  try {
+    await act(async () => press(tree, first));
+    if (second) await act(async () => press(tree, second));
+    expect(words(tree)).toContain(message);
+    expect(words(tree)).not.toMatch(/Workspace admin required|403/);
+    if (!second) expect(tokenText(tree)).toBe('••••••••••••a7f2');
+  } finally { restore(); await act(async () => tree.unmount()); }
+});
+
+it.each([
+  ['a chat member who is not a Workspace admin', false, false, false],
+  ['a Workspace admin', false, true, true],
+  ['a DM participant', true, false, true],
+] as const)('offers Show and Reset to %s only when the server allows it', async (_who, isDirectMessage, manage, offered) => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = manage;
+  const restore = serveWebhook(async () => ({ token: 'x' }), isDirectMessage);
+  const tree = await render(<Subscription />);
+  try {
+    expect(has(tree, 'routine-webhook-copy-url')).toBe(true);
+    expect(has(tree, 'routine-webhook-show')).toBe(offered);
+    expect(has(tree, 'routine-webhook-reset')).toBe(offered);
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+  } finally { restore(); roomView.manage = true; await act(async () => tree.unmount()); }
+});
+
+it('lists only one thread\'s routines when opened from that thread', async () => {
+  params.value = { roomId: 'room', workspaceId: 'ws', cornerId: 'corner-1' };
+  const restore = serveWebhook(async () => ({ token: 'x' }));
+  const tree = await render(<ScheduledWork />);
+  try {
+    expect(has(tree, 'scheduled-work-video')).toBe(true);
+    expect(has(tree, 'subscription-hook')).toBe(true);
+    expect(has(tree, 'scheduled-work-daily')).toBe(false);
+    expect(has(tree, 'subscription-sub')).toBe(false);
+    act(() => tree.root.findByProps({ testID: 'subscription-hook' }).props.onPress());
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/beeline/settings/subscription', params: { roomId: 'room', subscriptionId: 'hook' } });
+  } finally { restore(); await act(async () => tree.unmount()); }
 });

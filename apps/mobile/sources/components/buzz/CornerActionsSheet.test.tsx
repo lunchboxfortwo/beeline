@@ -7,7 +7,7 @@ vi.mock('tamagui', () => ({
   ListItem: 'ListItem', Separator: 'Separator', XStack: 'XStack', YStack: 'YStack',
   Switch: Object.assign((props: any) => React.createElement('Switch', props, props.children), { Thumb: 'Thumb' }),
 }));
-vi.mock('lucide-react-native', () => ({ Archive: 'Archive', Lock: 'Lock' }));
+vi.mock('lucide-react-native', () => ({ Archive: 'Archive', ChevronRight: 'ChevronRight', Lock: 'Lock', Workflow: 'Workflow' }));
 vi.mock('@/ui/grammar', () => ({
   Btn: 'Btn', Copy: 'Copy', Glyph: 'Glyph', T: 'T', HEIGHT: { primary: 48, sheetRow: 56 },
   useTextSize: () => 'medium',
@@ -94,5 +94,18 @@ it('aligns Lock and Close row icons and switch to computed line-1 slots without 
   expect(lockRow.findAll((n: any) => n.type === 'YStack' && n.props.height === 2.5)).toHaveLength(1);
   const closeSlots = closeRow.findAll((n: any) => n.type === 'YStack' && n.props.height === 23 && n.props.justifyContent === 'center');
   expect(closeSlots).toHaveLength(1);
+  act(() => tree.unmount());
+});
+
+it('offers Routines only when given a way to open them, and closes the sheet first', () => {
+  let tree: any;
+  act(() => { tree = create(<CornerActionsSheet {...props()} />); });
+  expect(tree.root.findAll((node: any) => node.props.testID === 'corner-routines-action')).toHaveLength(0);
+  const order: string[] = [];
+  const p = props({ onClose: vi.fn(() => order.push('close')), onRoutines: vi.fn(() => order.push('routines')) });
+  act(() => tree.update(<CornerActionsSheet {...p} />));
+  expect(byTestID(tree, 'corner-routines-action').props['aria-label']).toBe('View thread routines');
+  act(() => byTestID(tree, 'corner-routines-action').props.onPress());
+  expect(order).toEqual(['close', 'routines']);
   act(() => tree.unmount());
 });

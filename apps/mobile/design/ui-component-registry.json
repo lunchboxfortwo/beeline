@@ -851,6 +851,11 @@
     "ui/screens/profiles/RoutineBody.tsx": [
       "RoutineBody"
     ],
+    "ui/screens/profiles/RoutineWebhook.tsx": [
+      "Action",
+      "RoutineWebhook",
+      "Value"
+    ],
     "ui/screens/profiles/usage-cell.ts": [],
     "ui/screens/profiles/useAgentProfile.ts": [],
     "ui/screens/settings/ChoiceSheet.tsx": [

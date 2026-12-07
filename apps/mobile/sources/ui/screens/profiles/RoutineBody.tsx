@@ -8,13 +8,16 @@ import { Copy, Glyph, Row, Section } from '@/ui/grammar';
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
 import { ProfileHead } from './ProfileParts';
+import { RoutineWebhook } from './RoutineWebhook';
 
 /** The approved profile anatomy, shared by timers and event routines. */
-export function RoutineBody({ routine, kind, work, stop }: {
+export function RoutineBody({ routine, kind, work, stop, webhook }: {
     routine: RoomScheduleView | RoomSubscriptionView;
     kind: 'schedule' | 'subscription';
     work: ScheduledWork;
     stop: React.ReactNode;
+    /** For a webhook routine: the parent chat's ID and whether the viewer may read the token. */
+    webhook?: { chatId: string; canManage: boolean; onRotated: () => void };
 }) {
     const desktop = useIsDesktop();
     const schedule = kind === 'schedule' ? routine as RoomScheduleView : undefined;
@@ -61,5 +64,8 @@ export function RoutineBody({ routine, kind, work, stop }: {
                     params: { channelId: run.roomId, jumpTo: run.messageId } })} />)
                 : <Row label="No runs yet" last />}
         </Section>
+        {subscription?.webhook && webhook ? <RoutineWebhook key={subscription.id} webhook={subscription.webhook} chatId={webhook.chatId}
+            subscriptionId={subscription.id} canManage={webhook.canManage} onRotated={webhook.onRotated}
+            created={date(subscription.webhook.tokenCreatedAt)} /> : null}
     </YStack>;
 }

@@ -672,6 +672,12 @@ export function ChatSurfaceOverlays({
             handleBack();
           }}
           onSaved={() => readRoom()}
+          onRoutines={!viewerIsAgent && roomSurface?.room.parentId ? () => {
+            router.push({
+              pathname: '/beeline/settings/schedules',
+              params: { roomId: roomSurface.room.parentId!, workspaceId: activeCommunityId, cornerId: decodedId },
+            } as unknown as Href);
+          } : undefined}
           onError={(error) => {
             readRoom();
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
