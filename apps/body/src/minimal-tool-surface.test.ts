@@ -270,6 +270,9 @@ describe('Beeline tool surface across harnesses', () => {
     expect(surface).toContain('Chat info → Routines');
     expect(surface).toContain('Tasks → Backlog');
     expect(surface).toContain('Stone Light and Stone Dark');
+    expect(surface).toContain('wake(action:delete, trigger:event, subscriptionId)');
+    expect(surface).toContain('connect(mode:ensure, service, reason, continuation, action, purpose)');
+    expect(surface).not.toContain('Delete a subscription by subscriptionId');
   });
 
   it('also preserves the fallback repository and scratch tools under Claude schema rules', () => {

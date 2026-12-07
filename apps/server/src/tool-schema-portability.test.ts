@@ -14,6 +14,7 @@ describe('server MCP tool schemas compile in RE2 harnesses', () => {
     const wake = MCP_AGENT_TOOLS.find(tool => tool.name === 'wake')!;
     const updateWork = MCP_AGENT_TOOLS.find(tool => tool.name === 'update_work')!;
     expect(wake.description).toContain('Routines');
+    expect(wake.description).toContain('not listed under Routines');
     expect(wake.description).toContain('named by corner');
     expect(wake.description).not.toContain('named by thread');
     expect(wake.description).not.toContain('Schedules and subscriptions');

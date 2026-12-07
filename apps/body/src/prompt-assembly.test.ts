@@ -585,7 +585,7 @@ describe('prompt assembly guards', () => {
     for (const [name, context] of Object.entries(SESSION_VARIANTS)) {
       const text = assembleSessionPrompt(context).systemPrompt;
       expect(text, name).toContain('connect(mode:discover)');
-      expect(text, name).toContain('connect(mode:ensure, service, reason, continuation)');
+      expect(text, name).toContain('connect(mode:ensure, service, reason, continuation, action, purpose)');
     }
   });
 
