@@ -553,12 +553,13 @@ No step in a desktop release check asks a person to sign in. Google refuses
 sign-in from remotely controlled browsers, so release checks never open a
 browser share for Google.
 
-1. **Google sign-in path.** On squire, run the stand-in Google check against
-   the candidate AppImage:
+1. **Google sign-in path.** On squire, build a test AppImage from the release
+   commit and run the stand-in Google check against it:
 
    ```sh
+   (cd apps/mobile && npx tauri build --bundles appimage --features loopback-check)
    node --import tsx packages/scripts/desktop-google-signin-check.ts \
-     --appimage <path>/Beeline-x86_64.AppImage --out "$TMPDIR/google-check"
+     --appimage <target>/release/bundle/appimage/<name>.AppImage --out "$TMPDIR/google-check"
    ```
 
    It starts a private PostgreSQL and this checkout's server with Google's
@@ -573,10 +574,11 @@ browser share for Google.
    it exits 1 and names the last step reached; screenshots and logs stay in
    `--out`. `--break callback` sends the deep link to an unknown app route and
    `--break server-callback` returns to the server's Google callback with the
-   wrong state; both must fail. The AppImage must honour
-   `BEELINE_DESKTOP_LOOPBACK_SERVER`, which the desktop shell accepts only as
-   `http://127.0.0.1:<port>`; builds before this check was added ignore it, so
-   the check refuses them before launch.
+   wrong state; both must fail. Only `loopback-check` builds accept
+   `BEELINE_DESKTOP_LOOPBACK_SERVER`, and only as `http://127.0.0.1:<port>`.
+   Release builds never enable that feature, so the check refuses a published
+   AppImage before launch. The check needs the PostgreSQL server binaries
+   because the real server uses a PostgreSQL connection pool and LISTEN/NOTIFY.
 2. **Checks that need a signed-in app.** Notifications, the tray, artifact
    links, app sign-in links and any other check that needs an account sign in
    first as `play-review`. The reusable review link stays in the owner's Trusty

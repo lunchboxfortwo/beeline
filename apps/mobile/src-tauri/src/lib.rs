@@ -69,10 +69,13 @@ async fn desktop_notify_message(
 }
 
 /// A local sign-in check (`packages/scripts/desktop-google-signin-check.ts`)
-/// points the shell at a server on this machine. Only `http://127.0.0.1:<port>`
-/// is accepted, so no launch environment can send the app to another host.
+/// points a test build (`--features loopback-check`) at a server on this
+/// machine. Only `http://127.0.0.1:<port>` is accepted. Release builds never
+/// enable the feature, so they contain neither the variable nor the override.
+#[cfg(feature = "loopback-check")]
 const LOOPBACK_SERVER_ENV: &str = "BEELINE_DESKTOP_LOOPBACK_SERVER";
 
+#[cfg_attr(not(any(test, feature = "loopback-check")), allow(dead_code))]
 fn loopback_server(value: Option<std::ffi::OsString>) -> Option<String> {
     let value = value?.into_string().ok()?;
     let port = value.strip_prefix("http://127.0.0.1:")?;
@@ -87,7 +90,12 @@ fn loopback_server(value: Option<std::ffi::OsString>) -> Option<String> {
 fn launch_loopback_server() -> Option<&'static str> {
     static SERVER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     SERVER
-        .get_or_init(|| loopback_server(std::env::var_os(LOOPBACK_SERVER_ENV)))
+        .get_or_init(|| {
+            #[cfg(feature = "loopback-check")]
+            return loopback_server(std::env::var_os(LOOPBACK_SERVER_ENV));
+            #[cfg(not(feature = "loopback-check"))]
+            None
+        })
         .as_deref()
 }
 
@@ -324,6 +332,13 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::loopback_server;
+
+    #[cfg(not(feature = "loopback-check"))]
+    #[test]
+    fn release_builds_ignore_the_loopback_server() {
+        std::env::set_var("BEELINE_DESKTOP_LOOPBACK_SERVER", "http://127.0.0.1:43123");
+        assert_eq!(super::launch_loopback_server(), None);
+    }
 
     #[test]
     fn accepts_only_a_loopback_server() {

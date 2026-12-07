@@ -18,8 +18,9 @@
  * callback. `--break callback` sends the deep link to an unknown app route and
  * `--break server-callback` returns to the server callback with the wrong
  * state; both must fail.
- * The AppImage must honour BEELINE_DESKTOP_LOOPBACK_SERVER (desktop builds
- * from this change on). Requires Xvfb, xdotool, ImageMagick,
+ * The AppImage must be a test build of the release commit made with
+ * `npx tauri build --bundles appimage --features loopback-check`; release
+ * builds ignore BEELINE_DESKTOP_LOOPBACK_SERVER and are refused before launch. Requires Xvfb, xdotool, ImageMagick,
  * tesseract, dbus-run-session, xdg-open and PostgreSQL server binaries.
  * Exit 0 on pass; 1 with the last step reached on failure; 2 on bad usage.
  */
@@ -217,8 +218,8 @@ async function main(): Promise<void> {
   try {
     const pgBin = requireTools();
 
-    // Older builds ignore the loopback server and would talk to production, so
-    // refuse them before launch: the shell must contain the variable's name.
+    // Release builds ignore the loopback server and would talk to production,
+    // so refuse them before launch: only loopback-check builds name the variable.
     const unpacked = join(work, 'unpacked');
     mkdirSync(unpacked);
     chmodSync(options.appimage, 0o755);
@@ -226,7 +227,7 @@ async function main(): Promise<void> {
     const shell = join(unpacked, 'squashfs-root/usr/bin/beeline-desktop');
     if (!existsSync(shell)) fail('could not unpack the desktop shell from the AppImage');
     if (!readFileSync(shell).includes('BEELINE_DESKTOP_LOOPBACK_SERVER')) {
-      fail('this AppImage predates BEELINE_DESKTOP_LOOPBACK_SERVER, so it cannot be pointed at a local server; nothing was launched');
+      fail('this AppImage was not built with the loopback-check feature, so it cannot be pointed at a local server; release builds never are. Build one with `npx tauri build --bundles appimage --features loopback-check` in apps/mobile. Nothing was launched');
     }
     rmSync(unpacked, { recursive: true, force: true });
     reach('AppImage accepts a loopback server');
