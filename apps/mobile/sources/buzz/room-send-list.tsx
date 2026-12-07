@@ -41,7 +41,6 @@ type RenderItemFn = (info: { item: ChatDisplayMessage }) => React.ReactElement |
 
 type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableItemsChanged' | 'onScroll' | 'contentContainerStyle'> & {
   store: RoomTranscriptStore;
-  roomId?: string;
   renderItem: RenderItemFn;
   /** Opens on this row instead of the newest one. */
   initialRowId?: string;
@@ -66,9 +65,10 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
 
 /** The transcript: one plain FlashList that owns landing, tail follow and older-page anchoring. */
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList({
-  store, roomId, renderItem, initialRowId, tailPadding = STEP['4'], keyboardOffset, followThreshold,
+  store, renderItem, initialRowId, tailPadding = STEP['4'], keyboardOffset, followThreshold,
   onScroll, onViewableItemsChanged, ...props
 }, ref) {
+  const { roomId } = store;
   const list = useRef<FlashListRef<string> | null>(null);
   const setList = useCallback((node: FlashListRef<string> | null) => {
     list.current = node;

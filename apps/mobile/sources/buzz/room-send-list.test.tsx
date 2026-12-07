@@ -318,7 +318,7 @@ it('shows the sent attachment on its first visible frame while the badge and rea
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   const roomId = 'attachment-preview-timing';
-  const store = createRoomTranscriptStore();
+  const store = createRoomTranscriptStore(roomId);
   const withAttachment = (id: string, timestamp: number): ChatDisplayMessage => ({
     ...message(id), timestamp,
     attachments: [{ name: `${id}.txt`, url: `https://example.test/${id}.txt`, mimeType: 'text/plain', size: 10 }],
@@ -350,7 +350,7 @@ it('shows the sent attachment on its first visible frame while the badge and rea
     });
     return <>
       <output>{unread.badgeCount}</output>
-      <RoomSendList roomId={roomId} store={store} followThreshold={0} renderItem={({ item }) => <Row item={item} />}
+      <RoomSendList store={store} followThreshold={0} renderItem={({ item }) => <Row item={item} />}
         onViewableItemsChanged={({ viewableItems }) => {
           const visible = viewableItems.map(token => token.item);
           unread.observeVisibleMessages(visible);

@@ -14,7 +14,6 @@ import { KeyboardChatControls, STEP } from '@/ui/grammar';
 import { TAIL_PIN_THRESHOLD } from './chat-surface-values';
 
 type Props = {
-  roomId: string;
   keyboardOffset?: number;
   navigation: ReturnType<typeof useTranscriptNavigation>;
   hasTranscriptMessages: boolean;
@@ -52,7 +51,6 @@ type TranscriptListProps = Omit<
 >;
 
 const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
-  roomId,
   keyboardOffset,
   navigation,
   hasTranscriptMessages,
@@ -112,7 +110,6 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
 
   return (
     <RoomSendList
-      roomId={roomId}
       keyboardOffset={keyboardOffset}
       followThreshold={viewportHeight > 0 ? Math.min(1, TAIL_PIN_THRESHOLD / viewportHeight) : 0}
       tailPadding={isArchived ? undefined : TRANSCRIPT_TAIL_PADDING}
