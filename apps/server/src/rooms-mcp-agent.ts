@@ -213,7 +213,7 @@ export const MCP_AGENT_TOOLS: Tool[] = [
     roomId:address(),title:{type:'string'},objective:{type:'string'},state:{enum:['needs-you','in-progress','in-review','backlog','done']},
     assigneeId:{type:['string','null']},
   }, ['roomId','title']),
-  tool('update_work', 'Update task state, assignee, notes or attachments in one call. Done on the thread task closes the thread, as close_thread does.', {
+  tool('update_work', 'Update task state, assignee, notes or attachments in one call. Done on the thread task closes the thread, as close_thread does; backlog parks it (removing it from the chat’s active Threads list into Tasks → Backlog and cancelling active turns, workflow runs, and open asks).', {
     roomId:address(),id:{type:'string'},title:{type:'string'},objective:{type:'string'},
     state:{enum:['needs-you','in-progress','in-review','backlog','done']},assigneeId:{type:['string','null']},
     note:{type:'string'},attachments:{type:'array',items:{type:'object',properties:{kind:{enum:['file','link']},name:{type:'string'},url:{type:'string'},objectId:{type:'string'}},required:['kind','name'],additionalProperties:false}},
@@ -258,7 +258,7 @@ export const MCP_AGENT_TOOLS: Tool[] = [
   tool('app_tool', `Discover an app's operations with app and no tool; run one with tool and args. app is a connected app id from connect status, or one of ${['vault', 'onboarding', 'workflow', 'wallet', 'avatar'].map(app => `beeline:${app}`).join(', ')}. The wallet is read-only here.`, {
     address: address(), app: { type: 'string' }, tool: { type: 'string' }, args: { type: 'object', additionalProperties: true }, query: { type: 'string' },
   }, ['address', 'app']),
-  tool('wake', 'Manage your own wake sources in a place: schedules, events and thread lifecycle watches. lifecycle watches the thread named by thread. A wake reaches you through list_mentions and your webhook. Schedules support create, list, update and delete (update and delete take scheduleId); events support create (source, event) and delete (subscriptionId); pause and resume take one scheduleId or subscriptionId and skip missed schedule runs; lifecycle watches support create and delete (thread).', {
+  tool('wake', 'Manage your own wake sources in a place (shown in the UI as Routines under Chat info → Routines or DM menu → Routines): schedules, events and thread lifecycle watches. lifecycle watches the thread named by corner. A wake reaches you through list_mentions and your webhook. Schedules support create, list, update and delete (update and delete take scheduleId); events support create (source, event) and delete (subscriptionId); pause and resume take one scheduleId or subscriptionId and skip missed schedule runs; lifecycle watches support create and delete (corner).', {
     address: address(), action: { type: 'string', enum: ['create', 'list', 'update', 'delete', 'pause', 'resume', 'events', 'replace_events'] },
     trigger: { type: 'string', enum: ['schedule', 'event', 'lifecycle'] }, corner: address('Thread to watch, for lifecycle.'),
     title: { type: 'string', maxLength: 80 }, when: { type: 'string' }, workflowName: { type: 'string' }, prompt: { type: 'string', maxLength: 2000 },

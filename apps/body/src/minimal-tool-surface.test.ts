@@ -263,10 +263,13 @@ describe('Beeline tool surface across harnesses', () => {
       drawAvatarSkillMarkdown('test'), ...beelineManagedSkills('test', { isReviewer: true }).map(skill => skill.content), JSON.stringify(tools),
       ...PROMPT_SURFACES.map(surface => assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp' }).systemPrompt),
     ].join('\n');
-    for (const stale of ['get_avatar', 'start_workflow', 'request_grant(action:', 'open_thread(chat', 'report_feedback(category:bug', 'the human intent quoted']) expect(surface).not.toContain(stale);
+    for (const stale of ['get_avatar', 'start_workflow', 'request_grant(action:', 'open_thread(chat', 'report_feedback(category:bug', 'the human intent quoted', 'Schedules and subscriptions', 'Workspace Members → Add agent', 'breathing chat']) expect(surface).not.toContain(stale);
     expect(surface).toContain('source-cited human decisions (message IDs)');
     expect(surface).toContain('app_tool(app:"beeline:avatar", tool:"read", args:{})');
     expect(surface).toContain('request_grant(mode:"request", kind, target, action, purpose, reason)');
+    expect(surface).toContain('Chat info → Routines');
+    expect(surface).toContain('Tasks → Backlog');
+    expect(surface).toContain('Stone Light and Stone Dark');
   });
 
   it('also preserves the fallback repository and scratch tools under Claude schema rules', () => {

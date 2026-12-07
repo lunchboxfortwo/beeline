@@ -34,7 +34,7 @@ describe('R2594 repository setup guidance', () => {
     expect(prompt).toContain('This Beeline chat has no linked repository.');
     expect(prompt).not.toContain('The repository filesystem is read-only here.');
     expect(prompt).toContain('in your first reply');
-    expect(prompt).toContain('chat header → Repository → Link or Create');
+    expect(prompt).toContain('open Chat info from the chat header → Repository to link one.');
     expect(prompt).toContain('Never send them to another chat.');
     expect(prompt).toContain('mention linking for ongoing code work');
     expect(prompt).toContain('organization setup before proposing a personal GitHub connection');

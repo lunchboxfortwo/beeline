@@ -301,7 +301,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
               : repository
               ? `This is a Beeline chat. The repository filesystem is read-only here. The chat is bound to ${repository.name} (branch ${repository.branch}). Call workspace for a read-only checkout. Web search is available.`
               : 'This Beeline chat has no linked repository. Web search is available.',
-            !repository && !repositoryPending ? 'When code work comes up, say in your first reply: this chat has no linked repository; use chat header → Repository → Link or Create. Never send them to another chat. For quick snippets or single files, deliver an attachment; mention linking for ongoing code work. If gh is unavailable, consult beeline-connecting-services for repository and organization setup before proposing a personal GitHub connection.' : '',
+            !repository && !repositoryPending ? 'When code work comes up, say in your first reply: this chat has no linked repository; open Chat info from the chat header → Repository to link one. Never send them to another chat. For quick snippets or single files, deliver an attachment; mention linking for ongoing code work. If gh is unavailable, consult beeline-connecting-services for repository and organization setup before proposing a personal GitHub connection.' : '',
             shellLine(shell),
             writableHomeLine(writableHome),
             'Host work: request_grant(mode:request, kind:command, target, action, purpose, reason), then run_granted_command where permitted; ask before calling a host blocker unfixable.',
