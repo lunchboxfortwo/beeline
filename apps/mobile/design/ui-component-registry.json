@@ -850,6 +850,7 @@
     ],
     "ui/screens/profiles/RoutineBody.tsx": [
       "Action",
+      "CopyNote",
       "RoutineBody",
       "RoutineWebhook",
       "Value"
