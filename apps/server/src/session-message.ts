@@ -109,6 +109,31 @@ async function resolveHumanCommander(
   return resolved ? { agent: resolved.id, place: room.id } : undefined;
 }
 
+/**
+ * A scheduled turn answers the message its wake recorded: the saved request,
+ * else the person message the schedule answered. The wake keeps that target,
+ * so editing or deleting the schedule cannot move the reply. Quoting the
+ * scheduler's message means the same target. A person is answered only in the
+ * schedule's chat; a deleted target (now a tombstone line) posts there without a quote.
+ */
+async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: string, quoteMsgId: string | undefined) {
+  const wake = replyableWake(parent);
+  const root = parent.root_source_message_id !== parent.source_message_id ? parent.root_source_message_id : null;
+  const quote = quoteMsgId === undefined || quoteMsgId === parent.source_message_id ? wake?.id ?? root : quoteMsgId;
+  if (quote && quote !== wake?.id && quote !== root)
+    throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
+  const saved = quote === wake?.id ? wake?.from : undefined;
+  const row = (await db.query<{ chat: string; agent: string | null; place: string; elsewhere: boolean; live: boolean }>(
+    `SELECT COALESCE('#'||NULLIF(room.name,''),'this chat') chat,COALESCE($3,target.author_id) agent,COALESCE($4,target.room_id::text) place,
+       COALESCE($4,target.room_id::text)<>room.id::text AND (author.kind='human' OR $3 IS NULL) elsewhere,target.deleted_at IS NULL live
+     FROM rooms room LEFT JOIN messages target ON target.id=$2 AND (target.system_event IS NULL OR target.deleted_by IS NOT NULL)
+     LEFT JOIN identities author ON author.id=COALESCE($3,target.author_id)
+     WHERE room.id=$1`, [roomId, quote, saved?.agent ?? null, saved?.place ?? null])).rows[0]!;
+  if (!row.agent || row.elsewhere) throw new CommandRefusalError(`${row.agent ? 'The message this schedule answers is in another chat'
+    : 'This scheduled turn has no message to reply to'}. End the turn with your text; it posts in ${row.chat}.`, 400);
+  return { to: { agent: row.agent, place: row.place }, quote: row.live ? quote : null };
+}
+
 export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
   return database.transaction(async db => {
     const saved = await saveSessionMessage(db, agent, input, parent, id);
@@ -148,20 +173,27 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
       const wake = replyableWake(parent);
-      // Besides the wake, a reply may quote the request that started this chain;
-      // it then goes to that request's author in that request's place.
-      quote = input.quoteMsgId ?? wake?.id;
-      const root = quote !== wake?.id && quote === parent?.root_source_message_id
-        ? (await db.query<MessageAddress>(
-          `SELECT source.author_id agent,source.room_id place FROM messages source
-           JOIN rooms source_room ON source_room.id=source.room_id
-           JOIN rooms here ON here.id=$2 AND here.workspace_id=source_room.workspace_id
-           WHERE source.id=$1 AND source.system_event IS NULL AND source.deleted_at IS NULL`,
-          [quote, input.roomId])).rows[0]
-        : undefined;
-      if (!wake || parent?.state !== 'pending' || quote !== wake.id && !root)
-        throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
-      to = root ?? (await recordedMessageRoute(db, parent)).from;
+      // A scheduled turn answers its recorded message; other system notices take no reply.
+      if (parent?.reason === 'schedule' && parent.state === 'pending') {
+        ({ to, quote } = await scheduleReplyTarget(db, parent, input.roomId, input.quoteMsgId));
+      } else if (!wake && parent?.state === 'pending') {
+        throw new CommandRefusalError('This turn was started by a system notice, which takes no reply. End the turn with your text instead.', 400);
+      } else {
+        // Besides the wake, a reply may quote the request that started this chain;
+        // it then goes to that request's author in that request's place.
+        quote = input.quoteMsgId ?? wake?.id;
+        const root = quote !== wake?.id && quote === parent?.root_source_message_id
+          ? (await db.query<MessageAddress>(
+            `SELECT source.author_id agent,source.room_id place FROM messages source
+             JOIN rooms source_room ON source_room.id=source.room_id
+             JOIN rooms here ON here.id=$2 AND here.workspace_id=source_room.workspace_id
+             WHERE source.id=$1 AND source.system_event IS NULL AND source.deleted_at IS NULL`,
+            [quote, input.roomId])).rows[0]
+          : undefined;
+        if (!wake || parent?.state !== 'pending' || quote !== wake.id && !root)
+          throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
+        to = root ?? (await recordedMessageRoute(db, parent)).from;
+      }
       // Files uploaded this turn go with a reply to a person in this place.
       // Elsewhere they stay with the closing text, so this place still gets them.
       // A retry of a saved reply to this request and destination sends the
@@ -248,7 +280,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
     }
     const saved = await sendMessage(db,{type:input.type,route:{from,to},text:input.text,ask:input.ask,replyTo:quote,parent,id,attachments});
     const replayed = existed && saved.messageId === id;
-    if (parent && saved.messageId && !replayed && (quote || input.type === 'blocked')) await db.query(
+    if (parent && saved.messageId && !replayed && (quote !== undefined || input.type === 'blocked')) await db.query(
       // Only the reply tool records reply_tool_message_id; a later closing text checks it.
       `UPDATE agent_commands SET posted_reply_id=$2${input.type === 'reply' ? ',reply_tool_message_id=$2' : ''} WHERE id=$1`, [parent.id,saved.messageId]);
     if (input.type === 'blocked' && saved.messageId && openBlockIds.length && !replayed) {

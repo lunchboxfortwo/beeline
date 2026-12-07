@@ -50,12 +50,12 @@ describe('session-message blocked commander fallback and structured ask', () => 
     );
   }
 
-  async function fireSchedule(roomId: string, creatorId: string, ownerId?: string) {
+  async function fireSchedule(roomId: string, creatorId: string, ownerId?: string, repliesTo?: string, maxRuns?: number) {
     const schedId = randomUUID();
     await db.query(
-      `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,next_run_at)
-       VALUES($1,$2,$3,$4,$5,$6,'{"kind":"interval","everyMinutes":60}','Run 06:00 triage',now()-interval '1 minute')`,
-      [schedId, WS, roomId, RUBY, creatorId, ownerId ?? null],
+      `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,next_run_at,human_command_message_id,max_runs)
+       VALUES($1,$2,$3,$4,$5,$6,'{"kind":"interval","everyMinutes":60}','Run 06:00 triage',now()-interval '1 minute',$7,$8)`,
+      [schedId, WS, roomId, RUBY, creatorId, ownerId ?? null, repliesTo ?? null, maxRuns ?? null],
     );
     expect(await new AgentScheduleLoop(db).runOnce()).toBe(1);
     const wakes = (await daemon.execute('getAgentCommands', { roomId }, RUBY)).commands.filter(
@@ -488,5 +488,66 @@ describe('session-message blocked commander fallback and structured ask', () => 
     const sent = await daemon.execute('message',
       { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', quoteMsgId: asked.id, text: 'Reviewer approved' }, RUBY);
     expect(sent.destination).toEqual({ agent: PEER_AGENT, place: CHAT });
+  });
+
+  async function scheduledTurn(maxRuns?: number) {
+    const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: OWNER, text: 'Check errors every morning' });
+    await db.query('DELETE FROM agent_commands');
+    const wake = await fireSchedule(CHAT, OWNER, OWNER, asked.id, maxRuns);
+    await startTurn(RUBY, (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [wake.id])).rows[0]!);
+    const reply = (quoteMsgId?: string) => daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: 'No new errors', ...(quoteMsgId && { quoteMsgId }) }, RUBY);
+    return { asked, wake, reply };
+  }
+  const quoted = async (messageId: string) =>
+    (await db.query('SELECT reply_to_message_id FROM messages WHERE id=$1', [messageId])).rows[0]?.reply_to_message_id;
+
+  it.each([false, true])('Reproduction schedule-reply: a one-shot scheduled turn replies once to the person message it answers (deleted: %s)', async deleted => {
+    const { asked, wake, reply } = await scheduledTurn(1);
+    // The final run deletes the schedule; the wake still knows its target.
+    expect((await db.query('SELECT 1 FROM agent_schedules')).rowCount).toBe(0);
+    if (deleted) await phone.execute('deleteRoomMessage', { roomId: CHAT, messageId: asked.id }, OWNER);
+    const other = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: 'Unrelated' });
+    await expect(reply(other.id)).rejects.toThrow('Quote a message that woke this turn');
+
+    // Quoting the scheduler's own message replies to the person message.
+    const sent = await reply(wake.sourceMessageId ?? wake.message!.id);
+    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(sent.messageId!)).toBe(deleted ? null : asked.id);
+    expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
+      .toBe(sent.messageId);
+
+    // The closing text does not post a second reply.
+    await daemon.execute('postRoomMessage', { roomId: CHAT, requestId: wake.turnRequestId, text: 'No new errors today.',
+      harnessEnded: true, invocation: { id: wake.id, requestId: wake.turnRequestId } }, RUBY);
+    expect((await db.query(`SELECT id FROM messages WHERE room_id=$1 AND author_id=$2 AND deleted_at IS NULL
+      AND presentation='message'`, [CHAT, RUBY])).rows)
+      .toEqual([{ id: sent.messageId }]);
+  });
+
+  it('a scheduled reply without a quote answers the person message, and only in the schedule\'s chat', async () => {
+    const { asked, reply } = await scheduledTurn();
+    const sent = await reply();
+    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(sent.messageId!)).toBe(asked.id);
+
+    await db.query('UPDATE messages SET room_id=$2 WHERE id=$1', [asked.id, PRIVATE_CHAT]);
+    for (const quote of [undefined, asked.id])
+      await expect(reply(quote)).rejects.toThrow('The message this schedule answers is in another chat. End the turn with your text; it posts in #beeline.');
+  });
+
+  it('refuses a reply on a scheduled turn with no message to answer, and on other system wakes', async () => {
+    const wake = await fireSchedule(CHAT, OWNER);
+    await startTurn(RUBY, (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [wake.id])).rows[0]!);
+    await expect(daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: 'Done' }, RUBY))
+      .rejects.toThrow('This scheduled turn has no message to reply to. End the turn with your text; it posts in #beeline.');
+
+    await db.query("UPDATE agent_commands SET reason='message' WHERE id=$1", [wake.id]);
+    await db.query(`UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
+      [wake.id, SYSTEM_IDENTITY_ID]);
+    await expect(daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: 'Done' }, RUBY))
+      .rejects.toThrow('This turn was started by a system notice, which takes no reply. End the turn with your text instead.');
   });
 });
