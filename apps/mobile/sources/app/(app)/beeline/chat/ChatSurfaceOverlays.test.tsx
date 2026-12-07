@@ -3,7 +3,11 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({}));
-vi.mock('tamagui', () => ({ YStack: 'YStack' }));
+vi.mock('tamagui', () => ({
+  YStack: 'YStack', XStack: 'XStack', ListItem: 'ListItem', Separator: 'Separator',
+  Switch: Object.assign((props: any) => React.createElement('Switch', props, props.children), { Thumb: 'Thumb' }),
+}));
+vi.mock('lucide-react-native', () => ({ Archive: 'Archive', Lock: 'Lock' }));
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
@@ -14,7 +18,6 @@ vi.mock('@/buzz/room-participants', () => ({ formatRoomParticipantTotal: vi.fn()
 vi.mock('@/buzz/message-reply', () => ({ agentActivityReplyExcerpt: vi.fn(), canBeginReply: () => false }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn() }));
 vi.mock('@/components/buzz/ErrorBanner', () => ({ ErrorBanner: 'ErrorBanner' }));
-vi.mock('@/components/buzz/CornerActionsSheet', () => ({ CornerActionsSheet: 'CornerActionsSheet' }));
 vi.mock('@/components/buzz/AttachmentPickerSheet', () => ({ AttachmentPickerSheet: 'AttachmentPickerSheet' }));
 vi.mock('@/components/buzz/ForwardMessagePickerSheet', () => ({ ForwardMessagePickerSheet: 'ForwardMessagePickerSheet' }));
 vi.mock('@/components/buzz/ForwardCornerSheet', () => ({ ForwardCornerSheet: 'ForwardCornerSheet' }));
@@ -26,7 +29,11 @@ vi.mock('@/components/buzz/HullDialog', () => ({ HullDialog: 'Dialog', HullDialo
 vi.mock('@/ui/screens/members/ChatAddSheets', () => ({ ChatAddSheet: 'ChatAddSheet', WorkspaceAddAgentSheet: 'WorkspaceAddAgentSheet' }));
 vi.mock('@/ui/shell/panel', () => ({ openPlace: vi.fn() }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
-vi.mock('@/ui/grammar', () => ({ T: 'T' }));
+vi.mock('@/ui/grammar', () => ({
+  T: 'T', Btn: 'Btn', Copy: 'Copy', Glyph: 'Glyph', HEIGHT: { primary: 48, sheetRow: 56 },
+  useTextSize: () => 'medium', typeStyle: () => ({ lineHeight: 23 }),
+  SheetFrame: (props: any) => (props.open ? React.createElement('SheetFrame', props, props.children) : null),
+}));
 const clipboard = vi.hoisted(() => ({ setStringAsync: vi.fn(async (_text: string) => true) }));
 vi.mock('expo-clipboard', () => clipboard);
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
@@ -160,13 +167,18 @@ it('saves a top-level chat message to Backlog with originMessageId and hides Sav
   act(() => tree.unmount());
 });
 
-it('offers no Routines row on a thread sheet; Chat info is the one place for routines', () => {
+it('shows only Lock thread, Close thread and Cancel on an unlocked thread sheet', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const props = { memberManagement: {}, outbox: { states: new Map() }, renameDraft: '', cornerActionsVisible: true,
     decodedId: 'corner-1', activeCommunityId: 'ws', setCornerActionsVisible: vi.fn(),
     roomSurface: { room: { parentId: 'chat-1' } } } as unknown as React.ComponentProps<typeof ChatSurfaceOverlays>;
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(<ChatSurfaceOverlays {...props} />); });
-  expect(tree.root.findByType('CornerActionsSheet').props).not.toHaveProperty('onRoutines');
+  const sheet = tree.root.find((node: any) => node.props.testID === 'corner-actions-sheet' && node.type === 'SheetFrame');
+  const actions = sheet
+    .findAll((node: any) => node.type === 'ListItem' || node.type === 'Btn')
+    .map((node: any) => node.props['aria-label'] ?? node.props.label);
+  expect(actions).toEqual(['Lock thread', 'Close thread', 'Cancel']);
+  expect(sheet.findAllByType('Separator')).toHaveLength(1);
   act(() => tree.unmount());
 });
