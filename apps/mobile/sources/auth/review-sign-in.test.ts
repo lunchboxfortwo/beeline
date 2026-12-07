@@ -16,7 +16,6 @@ const session = {
   identityId: vi.fn(async () => null as string | null),
   signOut: vi.fn(async () => undefined),
   exchangeReviewSecret: vi.fn(async () => 'review-identity'),
-  exchangeReviewCode: vi.fn(async () => 'review-identity'),
 };
 
 beforeEach(() => {
@@ -42,9 +41,8 @@ it('signs in from a single-use code the same way, after signing the previous ide
   session.identityId.mockResolvedValueOnce('someone-else');
   await expect(signInWithReviewCode('code', session as never)).resolves.toBe('review-identity');
   expect(session.reviewIdentityForSecret).toHaveBeenCalledWith('code');
-  expect(session.exchangeReviewCode).toHaveBeenCalledWith('code');
-  expect(session.exchangeReviewSecret).not.toHaveBeenCalled();
+  expect(session.exchangeReviewSecret).toHaveBeenCalledWith('code', 'code');
   expect(session.signOut.mock.invocationCallOrder[0]).toBeLessThan(
-    session.exchangeReviewCode.mock.invocationCallOrder[0],
+    session.exchangeReviewSecret.mock.invocationCallOrder[0],
   );
 });

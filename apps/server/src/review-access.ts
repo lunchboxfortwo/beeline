@@ -68,7 +68,7 @@ function secretMatches(candidate: string, expected: string): boolean {
 
 export interface ReviewAccessOptions {
   /** Absent (or blank) disables the link entirely; every request is then an ordinary refusal. */
-  readonly secret?: string;
+  readonly secret?: string | undefined;
   readonly mint: () => Promise<PhoneTokens>;
   readonly now?: () => number;
   readonly log?: (message: string, ...values: unknown[]) => void;

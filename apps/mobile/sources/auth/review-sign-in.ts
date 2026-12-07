@@ -29,7 +29,7 @@ export async function signInWithReviewCode(
   code: string,
   session: MonolithSession = monolithSession,
 ): Promise<string> {
-  return signInForReview(code, session, () => session.exchangeReviewCode(code));
+  return signInForReview(code, session, () => session.exchangeReviewSecret(code, 'code'));
 }
 
 async function signInForReview(
