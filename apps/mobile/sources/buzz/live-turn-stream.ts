@@ -108,6 +108,20 @@ function belongsToActiveTurn(message: ChatDisplayMessage, turn: RoomViewAgentTur
   return Boolean(message.isAgentActivity && !message.isAgentLiveTurn);
 }
 
+const EMPTY_SPEAKER_BREAK_IDS: ReadonlySet<string> = new Set();
+
+type OrderKey = { orderAtMs: number; id: string };
+
+function messageOrderKey(
+  message: Pick<ChatDisplayMessage, 'orderAtMs' | 'timestamp' | 'id'>,
+): OrderKey {
+  return { orderAtMs: message.orderAtMs ?? message.timestamp * 1_000, id: message.id };
+}
+
+function compareOrderKey(left: OrderKey, right: OrderKey): number {
+  return left.orderAtMs - right.orderAtMs || left.id.localeCompare(right.id);
+}
+
 /**
  * Join each active turn's verified content lanes for presentation only.
  *
@@ -122,8 +136,9 @@ export function projectActiveTurnStream(
   messages: readonly ChatDisplayMessage[],
   turns: readonly RoomViewAgentTurn[],
   archived: boolean,
-): readonly ChatDisplayMessage[] {
-  if (archived) return messages;
+  speakerBreakIds: ReadonlySet<string> = EMPTY_SPEAKER_BREAK_IDS,
+): { rows: readonly ChatDisplayMessage[]; speakerBreakIds: ReadonlySet<string> } {
+  if (archived) return { rows: messages, speakerBreakIds };
 
   const consumed = new Set<string>();
   const lanes: ChatDisplayMessage[] = [];
@@ -137,7 +152,7 @@ export function projectActiveTurnStream(
     const draftId = liveDraftRowId(turn.agentPubkey, turn.requestId);
     if (!byRequest.has(draftId)) byRequest.set(draftId, turn);
   }
-  if (!byAuthor.size) return messages;
+  if (!byAuthor.size) return { rows: messages, speakerBreakIds };
   const groups = new Map<RoomViewAgentTurn, ChatDisplayMessage[]>();
   for (const message of messages) {
     if (!message.pubkey) continue;
@@ -151,6 +166,7 @@ export function projectActiveTurnStream(
     if (group) group.push(message);
     else groups.set(turn, [message]);
   }
+  const laneOriginKeys = new Map<string, OrderKey>();
   for (const [turn, sources] of groups) {
     const overlay = sources.find((message) => message.id === liveDraftRowId(turn.agentPubkey, turn.requestId));
     const draftKey = overlay?.agentMessageDraftKey;
@@ -158,8 +174,15 @@ export function projectActiveTurnStream(
     const activity = sources.flatMap((message) => message.activity ?? []);
     if (!draftKey && !activity.length && !activeTool) continue;
 
+    let originKey = messageOrderKey(sources[0]!);
+    for (let i = 1; i < sources.length; i++) {
+      const candidate = messageOrderKey(sources[i]!);
+      if (compareOrderKey(candidate, originKey) < 0) originKey = candidate;
+    }
+    const laneId = joinedTurnRowId(turn.agentPubkey, turn.requestId);
+    laneOriginKeys.set(laneId, originKey);
     lanes.push({
-      id: joinedTurnRowId(turn.agentPubkey, turn.requestId),
+      id: laneId,
       text: '',
       isUser: false,
       // The lane holds the slot the turn started in — the earliest row it
@@ -167,9 +190,7 @@ export function projectActiveTurnStream(
       // stamp, which walked the lane to the tail on every beat and let a
       // second agent's lane leapfrog it.
       timestamp: Math.min(...sources.map((message) => message.timestamp)),
-      orderAtMs: Math.min(
-        ...sources.map((message) => message.orderAtMs ?? message.timestamp * 1_000),
-      ),
+      orderAtMs: originKey.orderAtMs,
       pubkey: turn.agentPubkey,
       isAgentAuthor: true,
       isAgentActivity: true,
@@ -179,11 +200,41 @@ export function projectActiveTurnStream(
       ...(activeTool ? { activeTool } : {}),
     });
   }
-  if (!consumed.size) return messages;
+  if (!consumed.size) return { rows: messages, speakerBreakIds };
 
-  return [...messages.filter((message) => !consumed.has(message.id)), ...lanes].sort(
+  const rows = [...messages.filter((message) => !consumed.has(message.id)), ...lanes].sort(
     (left, right) =>
       (left.orderAtMs ?? left.timestamp * 1_000) - (right.orderAtMs ?? right.timestamp * 1_000) ||
       left.id.localeCompare(right.id),
   );
+  if (!speakerBreakIds.size) return { rows, speakerBreakIds };
+
+  // Keep every speaker break at its chronological position and apply it to the
+  // first rendered row at or after that position — never moving a break onto a
+  // projected live lane that renders earlier in the transcript.
+  const breaks: OrderKey[] = [];
+  for (const message of messages) {
+    if (speakerBreakIds.has(message.id)) breaks.push(messageOrderKey(message));
+  }
+  if (!breaks.length) return { rows, speakerBreakIds };
+  breaks.sort(compareOrderKey);
+
+  const nextBreakIds = new Set<string>();
+  let cursor = 0;
+  for (const row of rows) {
+    const key = laneOriginKeys.get(row.id) ?? messageOrderKey(row);
+    let carriesBreak = false;
+    while (cursor < breaks.length && compareOrderKey(breaks[cursor]!, key) <= 0) {
+      carriesBreak = true;
+      cursor++;
+    }
+    if (carriesBreak) nextBreakIds.add(row.id);
+  }
+  if (
+    nextBreakIds.size === speakerBreakIds.size &&
+    [...nextBreakIds].every((id) => speakerBreakIds.has(id))
+  ) {
+    return { rows, speakerBreakIds };
+  }
+  return { rows, speakerBreakIds: nextBreakIds };
 }

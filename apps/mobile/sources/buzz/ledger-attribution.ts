@@ -36,6 +36,9 @@ export type LedgerSpeakerEntry = {
    *  ambiguity here resolves toward showing the byline, never suppressing it.
    */
   hasReplyReference?: boolean;
+  /** A hidden terminal workflow handoff sat directly before this row, so its
+   *  speaker re-announces instead of folding into the run above. */
+  breaksSpeakerRun?: boolean;
 };
 
 /** Ids of entries whose speaker already announced itself on the entry above. */
@@ -54,7 +57,8 @@ export function continuedSpeakerIds(entries: readonly LedgerSpeakerEntry[]): Set
       previous !== null &&
       entry.speaker === previous.speaker &&
       !(previous.isMachine === true && !entry.isMachine) &&
-      !entry.hasReplyReference;
+      !entry.hasReplyReference &&
+      !entry.breaksSpeakerRun;
     if (foldsIntoRun) continued.add(entry.id);
     previous = entry;
   }

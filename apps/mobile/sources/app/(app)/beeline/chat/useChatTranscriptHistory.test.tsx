@@ -668,3 +668,124 @@ it('attaches preceding message to a projected active-turn stream row in useChatW
     act(() => tree.unmount());
   }
 });
+
+it.each([
+  ['failed', false],
+  ['abandoned', false],
+  ['done', true],
+] as const)('keeps attribution on a same-agent live turn immediately after a hidden %s workflow handoff (continued=%s)', async (end, expectContinued) => {
+  const crayon = { pubkey: 'crayon', kind: 'agent' as const, name: 'Crayon', handle: 'crayon' };
+  const baseTs = Math.floor(new Date(2026, 11, 3, 15, 36, 0).getTime() / 1000);
+  const open = msg(1, {
+    id: 'open',
+    text: 'Starting run',
+    timestamp: baseTs,
+    orderAtMs: baseTs * 1_000,
+    pubkey: crayon.pubkey,
+    authorIdentity: crayon,
+    isAgentAuthor: true,
+  });
+  const hiddenHandoff = msg(2, {
+    id: `wf-${end}`,
+    text: `Crayon handed off ${end}`,
+    timestamp: baseTs + 30,
+    orderAtMs: (baseTs + 30) * 1_000,
+    isSystemNotice: true,
+    presentation: 'card',
+    workflowRunEnd: end,
+    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Crayon' } },
+  });
+  fixture.rows = [open, hiddenHandoff];
+  const turn = {
+    agentPubkey: crayon.pubkey,
+    requestId: 'req-live',
+    status: 'working' as const,
+    startedAt: baseTs + 60,
+    createdAt: baseTs + 60,
+  };
+  const draft = {
+    kind: 'draft' as const,
+    key: 'draft:crayon:req-live',
+    stableId: 'draft:crayon:req-live',
+    agentPubkey: crayon.pubkey,
+    requestId: 'req-live',
+    closed: false,
+    createdAt: baseTs + 60,
+    activeTool: { kind: 'read' as const, id: 'tool-1', label: 'Checked files' },
+  };
+  const baseRoom: ChatRoomOwner = {
+    ...makeRoom(`wf-live-${end}`),
+    liveOverlays: [],
+    roomSurface: {
+      room: { id: `wf-live-${end}`, name: 'beeline' },
+      messages: [],
+      members: [{ identity: crayon, role: 'member' }],
+      latestAgentTurns: [],
+      pendingAgentCommands: [],
+      viewer: { permissions: { send: true } },
+    } as unknown as ChatRoomOwner['roomSurface'],
+  };
+  let room = baseRoom;
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  function Harness() {
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return null;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Harness />); });
+  try {
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open']);
+    room = {
+      ...baseRoom,
+      liveOverlays: [draft],
+      roomSurface: { ...baseRoom.roomSurface!, latestAgentTurns: [turn] },
+    };
+    await act(async () => { tree.update(<Harness />); });
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open', 'active-turn-stream:crayon:req-live']);
+    expect(win.continuedAttributionIds.has('active-turn-stream:crayon:req-live')).toBe(expectContinued);
+  } finally {
+    act(() => tree.unmount());
+  }
+});
+
+it('preserves speaker-group breaks across hidden failed and abandoned workflow handoffs in useChatWindowOwner', async () => {
+  const crayon = { pubkey: 'crayon', kind: 'agent' as const, name: 'Crayon', handle: 'crayon' };
+  const handoff = (n: number, end: 'failed' | 'abandoned' | 'done') => msg(n, {
+    id: `wf-${end}`, text: `Crayon handed off ${end}`, isSystemNotice: true, presentation: 'card',
+    workflowRunEnd: end, systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Crayon' } },
+  });
+  fixture.rows = [
+    msg(1, { id: 'open', text: 'Starting run', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(2, 'done'),
+    msg(3, { id: 'after-done', text: 'Done follow-up', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(4, 'failed'),
+    msg(5, { id: 'after-failed', text: 'Escalated after failure', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+    handoff(6, 'abandoned'),
+    msg(7, { id: 'after-abandoned', text: 'Stopped after abandon', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true }),
+  ];
+  let room = makeRoom('wf-handoff-room');
+  let win!: ReturnType<typeof useChatWindowOwner>;
+  function Harness() {
+    win = useChatWindowOwner({ room, bindingsRef: React.useRef({} as any) });
+    return null;
+  }
+  let tree: any;
+  await act(async () => { tree = create(<Harness />); });
+  try {
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open', 'after-done', 'after-failed', 'after-abandoned']);
+    expect(win.continuedAttributionIds.has('after-done')).toBe(true);
+    expect(win.continuedAttributionIds.has('after-failed')).toBe(false);
+    expect(win.continuedAttributionIds.has('after-abandoned')).toBe(false);
+    // Appending a message directly after `after-abandoned` exercises localFold with `after-abandoned` as the left boundary.
+    const next = msg(8, { id: 'tail', text: 'Next message', pubkey: crayon.pubkey, authorIdentity: crayon, isAgentAuthor: true });
+    fixture.rows = [...fixture.rows, next];
+    room = { ...room, serverTailRows: [] };
+    await act(async () => { tree.update(<Harness />); });
+    expect(win.visibleMessages.map((row) => row.id)).toEqual(['open', 'after-done', 'after-failed', 'after-abandoned', 'tail']);
+    expect(win.continuedAttributionIds.has('after-failed')).toBe(false);
+    expect(win.continuedAttributionIds.has('after-abandoned')).toBe(false);
+    expect(win.continuedAttributionIds.has('tail')).toBe(true);
+  } finally {
+    act(() => tree.unmount());
+  }
+});

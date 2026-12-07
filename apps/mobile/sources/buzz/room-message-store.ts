@@ -7,6 +7,13 @@ import { messageBoundaryIds } from '@/buzz/room-new-message-boundary';
 import { foldSettledActivityRuns, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 
+/** A hidden failed or abandoned workflow handoff still starts a fresh speaker group after it. */
+function breaksSpeakerRunWhenHidden(message: ChatDisplayMessage): boolean {
+  return !message.deleted &&
+    message.systemEvent?.kind === 'workflow-handoff' &&
+    (message.workflowRunEnd === 'failed' || message.workflowRunEnd === 'abandoned');
+}
+
 /**
  * The transcript's folds, applied once: corner markers and relay reports move
  * under their anchors, settled activity runs, lifecycle runs and pill runs
@@ -15,9 +22,31 @@ import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
  */
 export function foldTranscriptRows(
   messages: readonly ChatDisplayMessage[],
-): { rows: ChatDisplayMessage[]; hostIds: ReadonlyMap<string, string> } {
+): { rows: ChatDisplayMessage[]; hostIds: ReadonlyMap<string, string>; speakerBreakIds: ReadonlySet<string> } {
+  const breakIndices: number[] = [];
+  const orderIndex = new Map<string, number>();
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i]!;
+    orderIndex.set(message.id, i);
+    if (breaksSpeakerRunWhenHidden(message)) breakIndices.push(i);
+  }
   const anchored = anchorCornerMarkers(messages.filter(message => !isHiddenSystemLine(message)));
   const rows = foldPillRuns(foldPrLifecycleRuns(foldSettledActivityRuns(anchored)));
+  const speakerBreakIds = new Set<string>();
+  if (breakIndices.length) {
+    let prevIndex = -1;
+    let cursor = 0;
+    for (const row of rows) {
+      if (!rendersTranscriptRow(row)) continue;
+      const idx = orderIndex.get(row.id) ?? -1;
+      if (idx < 0 || row.foldedReadBoundaries?.[0]?.anchored) continue;
+      while (cursor < breakIndices.length && breakIndices[cursor]! <= prevIndex) cursor++;
+      if (prevIndex >= 0 && cursor < breakIndices.length && breakIndices[cursor]! < idx) {
+        speakerBreakIds.add(row.id);
+      }
+      prevIndex = idx;
+    }
+  }
   const hostIds = new Map<string, string>();
   for (const row of rows) {
     if (!rendersTranscriptRow(row)) continue;
@@ -36,7 +65,7 @@ export function foldTranscriptRows(
     else if (previousHost) hostIds.set(message.id, previousHost);
     if (previousHost && message.relayId) hostIds.set(message.relayId, previousHost);
   }
-  return { rows, hostIds };
+  return { rows, hostIds, speakerBreakIds };
 }
 
 // These records can affect a distant row even when plain messages separate them.
@@ -87,14 +116,26 @@ function localFold(
   const part = foldTranscriptRows(after);
   const rows = [...result.rows.slice(0, left), ...part.rows, ...result.rows.slice(right)];
   const oldKeys = before.flatMap(row => [row.id, ...(row.foldedIds ?? []), ...(row.relayId ? [row.relayId] : [])]);
+  const leftBoundaryId = start > 0 ? previous[start]!.id : undefined;
+  const partBreakIds = leftBoundaryId && result.speakerBreakIds.has(leftBoundaryId)
+    ? new Set([leftBoundaryId, ...part.speakerBreakIds])
+    : part.speakerBreakIds;
+  const breaksSame = oldKeys.every(id => result.speakerBreakIds.has(id) === partBreakIds.has(id)) &&
+    [...partBreakIds].every(id => result.speakerBreakIds.has(id));
+  const speakerBreakIds = breaksSame ? result.speakerBreakIds : (() => {
+    const next = new Set(result.speakerBreakIds);
+    for (const id of oldKeys) next.delete(id);
+    for (const id of partBreakIds) next.add(id);
+    return next;
+  })();
   if (oldKeys.every(id => result.hostIds.get(id) === part.hostIds.get(id)) &&
       [...part.hostIds].every(([id, host]) => result.hostIds.get(id) === host)) {
-    return { rows, hostIds: result.hostIds };
+    return { rows, hostIds: result.hostIds, speakerBreakIds };
   }
   const hostIds = new Map(result.hostIds);
   for (const id of oldKeys) hostIds.delete(id);
   for (const [id, host] of part.hostIds) hostIds.set(id, host);
-  return { rows, hostIds };
+  return { rows, hostIds, speakerBreakIds };
 }
 
 /** A changed run includes its neighbours up to a visible separator. */

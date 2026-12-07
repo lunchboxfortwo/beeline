@@ -199,15 +199,17 @@ export function useChatWindowOwner({
   const activeAgentTurn = activeAgentTurns[0];
   const streamTurns = useStable(activeAgentTurns, sameStreamTurns);
 
-  const visibleMessages = useMemo(
-    () => projectActiveTurnStream(unprojectedMessages, streamTurns, isArchived).map((message) => {
+  const projectedTranscript = useMemo(() => {
+    const projected = projectActiveTurnStream(unprojectedMessages, streamTurns, isArchived, foldedTranscript.speakerBreakIds);
+    const rows = projected.rows.map((message) => {
       const id = message.relayId ?? message.id;
       if (optimisticDeletes[id]) return { ...message, text: 'Deleting message…', deleted: true, isSystemNotice: true, systemEvent: undefined };
       const reactions = optimisticReactions[id];
       return reactions ? { ...message, reactions } : message;
-    }),
-    [streamTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages],
-  );
+    });
+    return { rows, speakerBreakIds: projected.speakerBreakIds };
+  }, [streamTurns, optimisticDeletes, optimisticReactions, isArchived, unprojectedMessages, foldedTranscript.speakerBreakIds]);
+  const visibleMessages = projectedTranscript.rows;
   const transcriptMessages = visibleMessages;
   const transcriptMessagesRef = useRef(transcriptMessages);
   transcriptMessagesRef.current = transcriptMessages;
@@ -219,7 +221,8 @@ export function useChatWindowOwner({
     useMemo(() => new Set(continuedSpeakerIds(visibleMessages.map((m) => ({
       id: m.id, speaker: ledgerSpeakerKey(m, knownAgents),
       isMachine: m.isAgentActivity, hasReplyReference: Boolean(m.replyToId),
-    })))), [knownAgents, visibleMessages]),
+      breaksSpeakerRun: projectedTranscript.speakerBreakIds.has(m.id),
+    })))), [knownAgents, projectedTranscript.speakerBreakIds, visibleMessages]),
     sameStringSet,
   );
   // An agent reply first shown at a page seam keeps its reference when the

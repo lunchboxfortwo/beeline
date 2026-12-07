@@ -383,8 +383,10 @@ const voice = { id: ROOM, roomId: ROOM, startedAt: 1_800_000_000, participants: 
 const systemCases: { name: string; patch: Partial<RoomViewMessage>; opened: string; copy?: string; visibleOnArrival?: boolean }[] = [
   { name: 'plain workflow expiry', patch: { presentation: 'system', systemTranscript: notice, text: mockHeading },
     opened: bodyId, copy: mockHeading },
-  { name: 'failed workflow handoff', visibleOnArrival: true, patch: { presentation: 'card', systemTranscript: card, author: agent,
-    workflowRunEnd: 'failed', systemEvent: { kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Agent' }, verb: 'passed approval' } }, opened: bodyId },
+  { name: 'closed workflow cancellation', patch: { presentation: 'system', systemTranscript: notice,
+    text: 'Ada cancelled run 77c1e4aa', workflowRunEnd: 'abandoned',
+    systemEvent: { verb: 'cancelled', subject: { kind: 'person', name: 'Ada' }, object: { text: 'run 77c1e4aa' } } },
+    opened: bodyId, copy: 'Ada cancelled run 77c1e4aa' },
   { name: 'plain notice', patch: { presentation: 'system', text: 'Ada joined' }, opened: bodyId, copy: 'Ada joined' },
   { name: 'ended call', patch: { presentation: 'system', voiceCall: { ...voice, endedAt: 1_800_000_003 },
     text: 'Voice call ended' }, opened: bodyId, copy: 'Voice call ended' },
@@ -458,12 +460,20 @@ it.each([false, true])('resolves folded jumps across read boundaries and exclude
     origin: 'system', visibility: 'hidden',
   } });
   const active = display(6, { presentation: 'card', voiceCall: voice, text: 'Active call' });
+  const failedHandoff = display(9, { presentation: 'card', systemTranscript: card, author: agent,
+    text: 'Agent handed off escalate · run 6bcaac6e', workflowRunEnd: 'failed',
+    systemEvent: { kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Agent' }, verb: 'handed off' } });
+  const abandonedHandoff = display(10, { presentation: 'card', systemTranscript: card, author: agent,
+    text: 'Agent handed off abandoned · run 6bcaac6e', workflowRunEnd: 'abandoned',
+    systemEvent: { kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Agent' }, verb: 'handed off' } });
   const later = display(8, systemCases.at(-1)!.patch);
-  const folded = foldTranscriptRows([stop, lifecycle, hidden, active, later]);
+  const folded = foldTranscriptRows([stop, lifecycle, hidden, active, failedHandoff, abandonedHandoff, later]);
   expect(folded.rows.map(row => row.id)).toEqual([stop.id]);
   expect(folded.hostIds.get(lifecycle.id)).toBe(stop.id);
   expect(folded.hostIds.has(hidden.id)).toBe(false);
   expect(folded.hostIds.has(active.id)).toBe(false);
+  expect(folded.hostIds.has(failedHandoff.id)).toBe(false);
+  expect(folded.hostIds.has(abandonedHandoff.id)).toBe(false);
   let tree: any;
   act(() => { tree = create(<TranscriptFixture rows={folded.rows} desktop={desktop} />); });
   const pills = tree.root.findAllByType(PillRow);
@@ -475,6 +485,8 @@ it.each([false, true])('resolves folded jumps across read boundaries and exclude
   expect(ids).toContain(`system-line-${stop.id}`);
   expect(ids).toContain(`pill-event-text-${lifecycle.id}`);
   expect(ids).not.toContain(`system-line-${hidden.id}`);
+  expect(ids).not.toContain(`system-line-${failedHandoff.id}`);
+  expect(ids).not.toContain(`system-line-${abandonedHandoff.id}`);
   expect(ids).toContain(`pill-event-text-${later.id}`);
   act(() => tree.unmount());
 });
