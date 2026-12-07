@@ -2,6 +2,7 @@ import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import type { IncomingMessage } from 'node:http';
 import { DAEMON_OPERATION_NAMES } from './daemon/operation-names.js';
 import type { SqlDatabase } from './database.js';
+import { CANCELLED_TURN_PREFIX } from './command-refusal.js';
 
 export function helperLogPath(path: string): string {
   const operation = path.slice('/v1/daemon/operations/'.length);
@@ -51,4 +52,9 @@ export async function helperReadRetryAfter(db: SqlDatabase, agentId: string, ope
   if (blocked.size >= 4096) blocked.clear();
   blocked.set(agentId, now + window.remaining_ms);
   return Math.max(1, Math.ceil(window.remaining_ms / 1000));
+}
+
+/** Installed helpers match the bare code exactly, so the full refusal travels in `reason`. */
+export function refusalBody(message: string) {
+  return message.startsWith(CANCELLED_TURN_PREFIX) ? { error: CANCELLED_TURN_PREFIX, reason: message } : { error: message };
 }

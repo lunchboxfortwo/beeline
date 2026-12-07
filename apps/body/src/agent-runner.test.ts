@@ -132,6 +132,8 @@ it.each([
       ? read.promise : Promise.resolve({ id: 'posted', createdAt: 1 }));
     f.changed([]);
     await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('getDaemonBootstrap', { agentId: f.agentId }));
+    // The harness stops while the archive lookup is still pending.
+    expect(harness.cancel).toHaveBeenCalledOnce();
     read.resolve({ storageRooms: [archived] });
   } else {
     if (corner) f.cornerComplete(roomId);
@@ -858,7 +860,8 @@ it('keeps a hosted tag owed if the server fences its start before the reset snap
   const f = await fixture(undefined, true), tag = f.item('owed');
   f.execute.mockImplementation(async (name, input) => {
     if (name === 'startAgentTurn' && input.resetId === null)
-      throw new DaemonApiError('command turn cancelled', 409, false, 'command turn cancelled');
+      throw new DaemonApiError('command turn cancelled', 409, false,
+        'command turn cancelled: the server ended this turn. End this turn now; do not retry.');
     return { id: 'posted', createdAt: 1 };
   });
   f.changed([tag]);

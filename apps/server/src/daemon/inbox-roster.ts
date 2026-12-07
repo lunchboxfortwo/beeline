@@ -7,7 +7,6 @@ import { boundReplyExcerpt } from '@beeline/api-contract/daemon';
 import { MESSAGE_CURSOR_MS_SQL } from '../database.js';
 import type { DaemonContext } from './context.js';
 import { Input, seconds, AccessDeniedError, id, conversationColumnsSql, daemonTranscriptVisibilitySql, laterCursor, markExpiredAttachments } from './values.js';
-import { daemonAccess, daemonReviewSourceAccess } from './access.js';
 import { daemonReach } from './corner-messages.js';
 import { daemonExpiredMediaIds } from './message-reads.js';
 

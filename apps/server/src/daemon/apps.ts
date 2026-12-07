@@ -24,8 +24,6 @@ import { notifyConnectorAssignment } from '../postgres-live.js';
 import type { DaemonContext } from './context.js';
 import { Input, Output, id } from './values.js';
 import { daemonAccess } from './access.js';
-import { daemonOfferContext, daemonAppCardMark } from './workbench.js';
-import { daemonOfferConnector, daemonConnectMcpServer } from './connector-offers.js';
 import { daemonRequestAgentGrant, daemonGrantRequester, daemonConsumeAgentGrant } from './grants.js';
 
 

@@ -17,7 +17,7 @@ import {
   type LiveLinkTiming,
   type LiveSocketFactory,
 } from './live-link.js';
-import { MachineLink, type AgentChannel } from './machine-link.js';
+import { MachineLink, refusalCode, type AgentChannel } from './machine-link.js';
 import {
   readRuntimeRecord,
   runtimeDirectory,
@@ -100,8 +100,8 @@ async function responseError(response: Response): Promise<DaemonApiError> {
   let code = 'request_failed';
   let minVersion: string | undefined;
   try {
-    const value = (await response.json()) as { error?: unknown; minVersion?: unknown };
-    if (typeof value.error === 'string' && value.error) code = value.error;
+    const value = (await response.json()) as { error?: unknown; reason?: unknown; minVersion?: unknown };
+    if (typeof value.error === 'string' && value.error) code = refusalCode(value.error, value.reason);
     if (typeof value.minVersion === 'string') minVersion = value.minVersion;
   } catch {
     // Bodies are deliberately not reflected: they can contain operator data.

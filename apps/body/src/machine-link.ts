@@ -235,10 +235,10 @@ export class AgentChannel {
       const pending = this.#requests.get(event.requestId);
       if (!pending) return;
       this.#requests.delete(event.requestId);
-      if (typeof event.error === 'string')
-        pending.reject(
-          Object.assign(new Error(event.error), { status: event.status, code: event.error, retryAfter: event.retryAfter }),
-        );
+      if (typeof event.error === 'string') {
+        const code = refusalCode(event.error, event.reason);
+        pending.reject(Object.assign(new Error(code), { status: event.status, code, retryAfter: event.retryAfter }));
+      }
       else {
         const input = pending.frame.input as Record<string, unknown>;
         if (
@@ -535,4 +535,9 @@ export class MachineLink {
   #broadcast(event: Record<string, unknown>): void {
     for (const channel of this.#channels.values()) channel.broadcast(event);
   }
+}
+
+/** The server keeps the bare code for older helpers and puts the full refusal in `reason`. */
+export function refusalCode(error: string, reason: unknown): string {
+  return typeof reason === 'string' && reason.startsWith(error) ? reason : error;
 }

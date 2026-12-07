@@ -38,7 +38,7 @@ const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
 
 function isCancelledTurn(error: unknown): boolean {
-  return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
+  return error instanceof DaemonApiError && error.status === 409 && error.code.startsWith('command turn cancelled');
 }
 
 interface Place {
@@ -431,19 +431,14 @@ export class AgentRunner {
   private async cancelMissingItem(place: Place, item: AgentCommand): Promise<void> {
     if (place.checkingRemoval === item) return;
     place.checkingRemoval = item;
+    place.stop?.abort(STOPPED);
+    this.grantRunnerServer.unbindCapability(item.roomId);
+    place.session.cancel();
     try {
-      // The queue removal can arrive before the archive notification, including
-      // on reconnect. Record the archive so local cleanup follows the cancel.
+      // The removal can arrive before the archive notice, including on reconnect.
       const bootstrap = await this.readBootstrap().catch(() => undefined);
       const state = bootstrap?.storageRooms?.find(state => state.roomId === item.roomId && state.archived === true);
       if (state) this.archivePlace(state);
-      if (this.places.get(item.roomId) === place && place.running === item &&
-          !this.answered.has(item.id) &&
-          !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
-        place.stop?.abort(STOPPED);
-        this.grantRunnerServer.unbindCapability(item.roomId);
-        place.session.cancel();
-      }
     } finally {
       if (place.checkingRemoval === item) place.checkingRemoval = undefined;
     }

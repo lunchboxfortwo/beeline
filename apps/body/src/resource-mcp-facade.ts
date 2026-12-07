@@ -633,7 +633,7 @@ export async function authorizeResourceMessage(
   );
   if (
     status === 403 &&
-    // The server appends why the turn was cancelled after "command turn cancelled".
+    // `error` keeps the bare cancel code; the server sends why in `reason`.
     /^(command output authority rejected|command already completed)$|^command turn cancelled/.test(String(result.error ?? ''))
   )
     throw new TurnStoppedError(String(result.error));

@@ -133,7 +133,9 @@ it.each(['command output authority rejected', 'command turn cancelled: this thre
         }
         calls.push(JSON.parse(body));
         response.writeHead(403, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error }));
+        // The server keeps the bare cancel code for installed helpers and sends the full refusal as `reason`.
+        const cancelled = 'command turn cancelled';
+        response.end(JSON.stringify(error.startsWith(cancelled) ? { error: cancelled, reason: error } : { error }));
       });
     });
     server.listen(0, '127.0.0.1');

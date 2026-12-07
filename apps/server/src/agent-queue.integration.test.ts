@@ -126,6 +126,8 @@ it.each([
   ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work'],
   ['corner_close', 'this thread was closed'],
   [null, 'the server ended this turn'],
+  ['', 'the server ended this turn'],
+  ['constructor', 'the server ended this turn'],
 ])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why) => {
   const item = await ask(R1, 'long job');
   await daemon.execute('startAgentTurn', { roomId: R1, requestId: item.turn_request_id }, A);
@@ -138,8 +140,14 @@ it.each([
   // The agent's bug report about that refusal gets the same answer and is not stored.
   await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
     category: 'bug', summary: 'claim_thread refused', errorExcerpt: 'command turn cancelled' }, A)).rejects.toThrow(refusal);
-  expect((await db.query(`SELECT count(*)::int n FROM feedback_items WHERE request_id=$1`, [item.turn_request_id])).rows[0])
-    .toEqual({ n: 0 });
+  await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
+    category: 'bug', summary: 'claim_thread was refused because the thread was closed' }, A)).rejects.toThrow(refusal);
+  // An unrelated report from the same turn is still stored.
+  const kept = await daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
+    category: 'tooling_gap', summary: 'search has no date filter' }, A) as { itemId: string };
+  expect((await db.query(`SELECT id FROM feedback_items WHERE summary LIKE 'claim_thread%'`)).rows).toEqual([]);
+  expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows)
+    .toEqual([{ summary: 'search has no date filter' }]);
 });
 
 it('empty output and silence acknowledgements leave an unanswered request queued', async () => {

@@ -116,6 +116,7 @@ function feedbackItemId(): string {
 const RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 const HARNESS_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const APP_PLATFORM = /^(?:ios|android|web|macos|windows|linux)$/;
+const CANCEL_REPORT = /cancel|refus|reject|denied|forbidden|\b40[39]\b|closed|stopped/i;
 
 type ReportVersions = {
   helperVersion: string | null;
@@ -289,8 +290,8 @@ export async function reportAgentFeedback(
       [input.roomId, agentId, requestId],
     )
   ).rows[0];
-  // A cancelled turn's refusals are expected, not faults: refuse a report about one with the reason.
-  if (command?.state === 'cancelled' && /turn cancell?ed/i.test([summary, detail, errorExcerpt].join('\n')))
+  // A cancelled turn's refusals are expected, not faults: refuse a report about one, even paraphrased.
+  if (command?.state === 'cancelled' && CANCEL_REPORT.test([summary, detail, errorExcerpt].join('\n')))
     throw new ExpectedRefusalError(cancelledTurnMessage(command.cancellation_reason));
   const triggerMessageId = command?.source_message_id ?? null;
   const messageIds = await evidenceMessageIds(database, input.roomId, triggerMessageId);

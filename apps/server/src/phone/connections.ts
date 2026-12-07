@@ -22,7 +22,6 @@ import { armRegistryConnector, backfillRegistryApps, connectApp, disconnectApp, 
 import { APP_INPUT_MAX_LENGTH, CONNECTOR_ADAPTER_DENIED, connectorAdapter, connectorRequesterRole } from '@beeline/api-contract/workbench';
 import type { PhoneContext } from './context.js';
 import { Input, Output } from './types.js';
-import { phoneViewerWorkbenchWorkspace, phoneAssertWorkbenchViewer } from './workbench-catalog.js';
 import { phoneResolveViewerHelper } from './workbench-reads.js';
 import { phoneResolveDirectMessage } from './members-invites.js';
 import { phoneSendMessage } from './messages.js';

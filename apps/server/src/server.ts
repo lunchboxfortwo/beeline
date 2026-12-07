@@ -1,5 +1,5 @@
 import { ClientAbortError, CommandRefusalError } from './command-refusal.js';
-import { commandLogField, helperLogPath, helperRequestAgent, helperRequestCommand } from './helper-requests.js';
+import { commandLogField, helperLogPath, helperRequestAgent, helperRequestCommand, refusalBody } from './helper-requests.js';
 import { WallRefusal } from '@beeline/api-contract/daemon';
 import { finishLiveClose } from './shutdown.js';
 import { type Server, createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -638,7 +638,7 @@ export function createBeelineServer(options: ServerOptions): Server {
         ...(helper ? attribution() : [error instanceof Error ? error.stack || error.message : String(error)]),
       );
       if (response.destroyed || response.writableEnded) return;
-      json(response, status, error instanceof PhoneOperationError || error instanceof WallRefusal ? error.payload : { error: message });
+      json(response, status, error instanceof PhoneOperationError || error instanceof WallRefusal ? error.payload : refusalBody(message));
     });
   }));
   // Send a restart close frame; bound peers that never acknowledge it.

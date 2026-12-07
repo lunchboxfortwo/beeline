@@ -3,7 +3,6 @@ import { gitHubAppClientInstallationUrl, gitHubAppClientFetchApp, gitHubAppClien
 import { gitHubAppClientReadJobLog, gitHubAppClientReadRepositoryJson, gitHubAppClientBranchDeletionSafety, gitHubAppClientDeleteBranch, gitHubAppClientReadPullRequestQueue, gitHubAppClientQueueGraphql, gitHubAppClientDequeuePullRequest, gitHubAppClientMergePullRequest, gitHubAppClientClosePullRequest, gitHubAppClientIssuesRequest, gitHubAppClientInstallationAccountId, gitHubAppClientListRepositories, gitHubAppClientCreateRepository, gitHubAppClientBootstrapEmptyRepository, type BootstrapEmptyRepositoryResult, gitHubAppClientUserCanAccessInstallation, gitHubAppClientRepositoryByFullName, gitHubAppClientListUserInstallationIds, gitHubAppClientOrganizationAdmin, gitHubAppClientOrganizationMembership, gitHubAppClientRepositoryStarred, gitHubAppClientStarRepository, gitHubAppClientUserInstallationIds } from './github-read-job-log.js';
 import { ExternalServiceTimeoutError, githubFetch } from './external-fetch.js';
 import { createHash } from 'node:crypto';
-import { importPKCS8, SignJWT } from 'jose';
 
 const GITHUB_ISSUER = 'https://github.com';
 /** Stable logical audience shared by browser OAuth and monolith phone sign-in. */
