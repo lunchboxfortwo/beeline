@@ -131,8 +131,7 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       });
       const { turnPrefix } = assembleSessionPrompt({
         surface: 'room',
-        agentName: 'Bee',
-        agentCommand: agent.command,
+                agentCommand: agent.command,
       });
       const options = { agentCommand: agent.command, names: new Map<string, string>(), turnPrefix };
       const answer = await client.sessionPrompt(

@@ -1,4 +1,3 @@
-import { phoneIdentitySql } from '../phone-identity.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { assetUrl, phoneIdentity as identity, type PhoneIdentityRow as IdentityRow } from '../phone-identity.js';
 import { ROOM_VIEW_CHAT_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE } from '@beeline/api-contract/phone';
@@ -181,8 +180,8 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
               OR (room.parent_id IS NULL AND room.direct_participants IS NULL
                 AND room.archived_at IS NULL AND authorized.role IN ('owner','admin'))
               THEN room.name END room_name,g.script,
-            ${phoneIdentitySql('agent_identity','g.workspace_id')} agent,${phoneIdentitySql('requester','g.workspace_id')} requester,
-            ${phoneIdentitySql('decider','g.workspace_id')} decider
+            beeline_identity_profile(agent_identity.id,g.workspace_id) agent,beeline_identity_profile(requester.id,g.workspace_id) requester,
+            beeline_identity_profile(decider.id,g.workspace_id) decider
           FROM agent_grants g JOIN rooms room ON room.id=g.room_id
           JOIN agents a ON a.agent_id=g.agent_id AND a.owner_id=$3
           JOIN identities agent_identity ON agent_identity.id=g.agent_id

@@ -6,7 +6,7 @@ import { FREE_AGENT_ACCOUNTING_SCHEMA } from './free-agent-accounting.js';
 import { setRoomEventSubscriptions } from './agent-subscriptions.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createCipheriv, createDecipheriv, createECDH, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { assignSeededAgentIdentity, resolveFace, agentHandleFromName } from '@beeline/api-contract/phone';
+import { assignSeededAgentIdentity, resolveFace } from '@beeline/api-contract/phone';
 import { createAgentCommand } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import type { FreeAgentMachines } from './fly-machines.js';
@@ -342,7 +342,6 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
       tokenHash(modelToken),
     ],
   );
-  await database.query('SELECT beeline_allocate_workspace_handle($1,$2,$3)', [agent.publicKey, input.workspaceId, agentHandleFromName(name)]);
   await createInvitedWorkspaceMembership(database, [input.workspaceId, agent.publicKey, input.creatorId]);
   await joinRooms(database, {
     workspaceId: input.workspaceId,

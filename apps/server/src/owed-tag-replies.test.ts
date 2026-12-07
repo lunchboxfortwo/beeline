@@ -5,7 +5,7 @@ import { createHash,randomBytes } from 'node:crypto';
 import { afterAll,beforeAll,describe,expect,it,vi } from 'vitest';
 import { TokenAuth } from './auth.js';
 import { BACKGROUND_DUE_SOURCE_SCHEMA } from './background-due-source.js';
-import { migrate } from './database.js';
+
 import { LiveHub } from './live.js';
 import { clearOwedMention,owedMentions,recordOwedMention } from './owed-mentions.js';
 import { PhoneService } from './phone-service.js';
@@ -17,7 +17,7 @@ import { ensureSystemIdentity, systemLine } from './system-line.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { routeHumanMessage } from './test-fixtures/queue-routing.test-support.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 
 
 import { externalAgentRules } from '@beeline/api-contract/phone';
@@ -39,7 +39,7 @@ describe('owed chat tags', () => {
     return message;
   }
   beforeAll(async () => {
-    db = new PgliteDatabase(); await migrate(db);
+    db = new PgliteDatabase(); await migrateFixture(db);
     await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Owner','owner'),($2,'agent','Muse','muse'),($3,'agent','Pidoong','pidoong'),($4,'agent','Helper','helper')`, [owner, member, other, helper]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$4),($2,$4),($3,$4)', [member, other, helper, owner]);
     await db.query(`INSERT INTO workspaces(id,name) VALUES($1,'Local')`, [workspace]);
@@ -78,7 +78,7 @@ describe('owed chat tags', () => {
   });
   it('C4 private member/message record survives a handle rename and includes helper agents', async () => {
     const message = await tag();
-    await db.query(`UPDATE identities SET handle='renamed_muse' WHERE id=$1`, [member]);
+    await db.query(`UPDATE workspace_handles SET handle='renamed_muse' WHERE identity_id=$1`, [member]);
     expect((await owedMentions(db, member)).some(m => m.messageId === message)).toBe(true);
     const source = id();
     await db.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@helper please answer')`, [source, room, owner]);

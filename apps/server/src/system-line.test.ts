@@ -149,8 +149,8 @@ describe('who an event line mentions', () => {
     ).rows[0]!.woke;
 
   it('uses a plain self-subject only for workflow cards and keeps other subjects as mentions', async () => {
-    await database.query(`UPDATE identities SET handle='owl' WHERE id=$1`, [GREETER]);
-    await database.query(`UPDATE identities SET handle='ada' WHERE id=$1`, [HUMAN]);
+    await database.query(`UPDATE workspace_handles SET handle='owl' WHERE identity_id=$1`, [GREETER]);
+    await database.query(`UPDATE identities SET person_handle='ada' WHERE id=$1`, [HUMAN]);
     for (const [subjectId, authorId, cardType, expectedName] of [
       [GREETER, GREETER, 'workflow-handoff', 'Owl'],
       [GREETER, undefined, 'workflow-handoff', 'Owl'],

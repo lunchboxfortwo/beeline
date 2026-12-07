@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { migrate } from './database.js';
-import { PgliteDatabase } from './test-support.js';
+
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { gitHubOperationsDispatchProductionRelease } from './github-operations-begin-identity.js';
 import type { GitHubOperations } from './github-operations.js';
 import { productionReleaseDispatch } from './production-release-dispatch.js';
@@ -18,7 +18,7 @@ const agent = 'a'.repeat(64);
 const human = 'b'.repeat(64);
 const input = { roomId: room, requestId: 'request', inputs: { release_version: 'v0.1.94', selection: 'server' } };
 beforeAll(async () => {
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Jellybean','jellybean'),($2,'human','Owner','owner')`, [agent, human]);
   await db.query(`INSERT INTO workspaces(id,name) VALUES('11111111-1111-4111-8111-111111111111','Hive')`);
   await db.query(`INSERT INTO memberships(workspace_id,identity_id,role) VALUES('11111111-1111-4111-8111-111111111111',$1,'owner')`, [human]);

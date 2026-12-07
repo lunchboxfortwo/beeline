@@ -12,10 +12,10 @@ import type { TokenAuth } from '../../server/src/auth.js';
 import { PgliteListenClient } from '../../server/src/test-support-postgres-live.test-support.js';
 import { insertCornerFacts, migratedDatabase } from '../../server/src/test-support.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { installPiSystemPrompt, retireStoredPiProfileLabels } from './pi-session-instructions.js';
+import { installPiSystemPrompt } from './pi-session-instructions.js';
 import { itemPrompt, memberThreads } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
-import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
+import { identityFromKey, retireStoredPiProfileLabels, type AgentRuntimeRecord } from './runtime.js';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -39,8 +39,7 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   mkdirSync(checkout, { recursive: true });
   const session = assembleSessionPrompt({
     surface: 'room',
-    agentName: 'Grunt',
-    agentCommand: '/opt/adapters/pi/node_modules/.bin/pi-acp',
+        agentCommand: '/opt/adapters/pi/node_modules/.bin/pi-acp',
     repositoryPending: true,
     shell: { available: true },
     writableHome: join(root, 'agent-home', 'user'),

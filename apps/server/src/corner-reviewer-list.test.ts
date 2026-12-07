@@ -1,10 +1,10 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cornerRunOutcomeSql, cornerRunStateSql } from './corner-run.js';
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { PgliteDatabase, assignCornerWorker, insertCornerFacts } from './test-support.js';
+import { PgliteDatabase, assignCornerWorker, insertCornerFacts, migrateFixture } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { LiveHub } from './live.js';
@@ -80,7 +80,7 @@ beforeEach(async () => {
   } else {
     const lite = new PgliteDatabase(); db = lite; closeDatabase = () => lite.close();
   }
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(
     `INSERT INTO identities(id,kind,name,handle) VALUES
        ($1,'human','Human','human'),($2,'agent','Owner','owner'),

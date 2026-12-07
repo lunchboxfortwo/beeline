@@ -1,8 +1,8 @@
-import { withoutStoredAgentProfiles } from './stored-agent-profiles';
+import { withoutStoredAgentProfiles } from './identity-records';
 import { isRoomView, readRoomView } from '@beeline/api-contract/phone';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 
-export const CONTRACT_VERSION = 'room-surfaces-2';
+export const CONTRACT_VERSION = 'room-surfaces-1';
 
 type SurfaceCacheStorage = {
   readonly get: (key: string) => Promise<string | null>;

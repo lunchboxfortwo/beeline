@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { migrate, type SqlDatabase } from './database.js';
-import { migrateAgentProfiles } from './agent-profile-backfill.js';
+import { migrateAgentProfiles } from './migrations/agent-profiles.js';
 import { messageColumns } from './message-columns.js';
 import { PhoneService } from './phone-service.js';
 import { sendMessage } from './agent-messaging.js';

@@ -1,11 +1,8 @@
-import { renameAgentAddress } from './agent-address-rename.js';
-import { CommandRefusalError } from './command-refusal.js';
 import { retireStalePrNoticeSql } from './pr-notice.js';
 import { mcpWebhookNeedsSecret } from './rooms-mcp-join-policy.js';
 import { agentMessageText, type DaemonAttachment } from '@beeline/api-contract/daemon';
 import { queuedContextSql } from './agent-command-context.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
-import { agentHandleFromName } from '@beeline/api-contract/phone';
 import { currentRoomHandleSql, typedMentionHandles } from './message-mentions.js';
 import { createHash,randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -15,7 +12,6 @@ import { type CommandRow } from './agent-command.js';
 import { publicMcpAddress } from './company-mcp-discovery.js';
 import type { SqlDatabase } from './database.js';
 import { recordDiagnostic } from './diagnostics.js';
-import { normalizeAvatar } from './durable-avatar.js';
 import { openSecrets,sealSecrets } from './free-agents.js';
 import {
 joinRooms,
@@ -26,75 +22,12 @@ import { mentionRouting, publicMentionCommandSql, recordOwedMention } from './ow
 import { notifyMcpWebhook } from './postgres-live.js';
 import { lockWebhookCommands, connectorHostAcceptedSql,connectorDeliveryChanged,markConnectorsOffline,noteConnectorPresence,readMemberDeliveries } from './rooms-mcp-delivery.js';
 import { deliverMcpEvents,wakeBody,type WebhookCommand,queueMcpMentionEvents } from './rooms-mcp-events.js';
-import { fetchMcpLogo,mcpClientName,mcpMemberAvatar } from './rooms-mcp-logos.js';
+import { mcpAvatarBytes, mcpClientName, mcpLogoAvatar, McpToolError, replaceMcpMemberAvatar } from './rooms-mcp-logos.js';
+export { MCP_AVATAR_MAX_CHARS, McpToolError, setMcpMemberProfile } from './rooms-mcp-logos.js';
 
 /** The identity id a connection's member always has, derived from its grant. */
 function mcpMemberIdentityId(clientId: string, ownerId: string): string {
   return createHash('sha256').update(`rooms-mcp-member:v1:${clientId}:${ownerId}`).digest('hex');
-}
-
-/** A refusal the calling client can act on; its message is returned as is. */
-export class McpToolError extends Error {}
-
-/** The largest set_profile avatar value: a data URI of about 200 KB of image. */
-export const MCP_AVATAR_MAX_CHARS = 280_000;
-
-/**
- * Every member picture takes one path: decoded image bytes, re-encoded by
- * normalizeAvatar like any portrait, then stored in agent_avatars and served
- * from /v1/agent-avatars/<id>, the only agent picture the app renders.
- */
-async function mcpAvatarBytes(raw: string): Promise<Buffer> {
-  const data = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(raw);
-  let bytes: Buffer;
-  if (data) bytes = Buffer.from(data[1]!, 'base64');
-  else if (/^https:\/\//i.test(raw)) {
-    // Fetched once with the logo guards: public address, pinned DNS, no redirects, 256 KiB.
-    const png = await fetchMcpLogo(raw, 256).catch(() => {
-      throw new McpToolError('avatar URL did not return a PNG, JPEG or WebP image from a public HTTPS address');
-    });
-    bytes = Buffer.from(png.slice(png.indexOf(',') + 1), 'base64');
-  } else throw new McpToolError('avatar must be a data:image/png, data:image/jpeg or data:image/webp base64 URI, or an https URL');
-  return normalizeAvatar(bytes).catch(() => { throw new McpToolError('avatar image is invalid or too large'); });
-}
-
-/** The client's logo on a bone plate, through the same normalization. */
-async function mcpLogoAvatar(name: string, logo: string | null): Promise<Buffer | undefined> {
-  const plate = await mcpMemberAvatar(name, logo).catch(() => undefined);
-  return plate ? normalizeAvatar(plate).catch(() => undefined) : undefined;
-}
-
-/**
- * A member with no picture shows its client's logo, served like a generated
- * portrait. A picture the member already has, including one it set itself
- * with set_profile, is never replaced.
- */
-async function defaultMcpMemberAvatar(db: SqlDatabase, memberId: string, avatar: Buffer): Promise<void> {
-  const id = randomUUID();
-  const inserted = await db.query(
-    `INSERT INTO agent_avatars(id,agent_id,bytes,request_id,drawing)
-     SELECT $1,$2,$3,'rooms-mcp-client-logo','{"source":"client-logo"}'::jsonb
-     WHERE EXISTS(SELECT 1 FROM identities WHERE id=$2 AND avatar IS NULL)
-     ON CONFLICT(agent_id) DO NOTHING RETURNING id`,
-    [id, memberId, avatar],
-  );
-  if (inserted.rowCount)
-    await db.query(`UPDATE identities SET avatar=$2,updated_at=now() WHERE id=$1 AND avatar IS NULL`,
-      [memberId, `/v1/agent-avatars/${id}`]);
-}
-
-/** Store a member's own picture, replacing any earlier one; returns its path. */
-async function replaceMcpMemberAvatar(db: SqlDatabase, memberId: string, avatar: Buffer, source = 'set_profile'): Promise<string> {
-  const id = randomUUID();
-  await db.query(
-    `INSERT INTO agent_avatars(id,agent_id,bytes,request_id,drawing)
-     VALUES($1,$2,$3,'rooms-mcp-'||$4,jsonb_build_object('source',$4::text))
-     ON CONFLICT(agent_id) DO UPDATE SET id=EXCLUDED.id,bytes=EXCLUDED.bytes,
-       request_id=EXCLUDED.request_id,drawing=EXCLUDED.drawing,generated_at=now()`,
-    [id, memberId, avatar, source],
-  );
-  await db.query('UPDATE identities SET avatar=$2,updated_at=now() WHERE id=$1', [memberId, `/v1/agent-avatars/${id}`]);
-  return `/v1/agent-avatars/${id}`;
 }
 
 /**
@@ -161,14 +94,12 @@ export async function ensureMcpMember(
       [input.clientId, input.ownerId, memberId, modelLabel],
     )).rows[0]?.fresh ?? false;
     for (const workspaceId of workspaces) {
-      await tx.query('SELECT beeline_allocate_workspace_handle($1,$2,$3)',
-        [memberId, workspaceId, fresh ? agentHandleFromName(input.initialName ?? modelLabel) : null]);
       const joined = await restoreInvitedWorkspaceMembership(tx, [workspaceId, memberId, input.ownerId]);
       await joinRooms(tx, { workspaceId, identityId: memberId, invitedById: input.ownerId,
         rooms: { type: 'all-live-top-level' }, workspaceJoined: true,
         restoreRemoved: fresh || joined.rowCount > 0 });
     }
-    if (avatar) await defaultMcpMemberAvatar(tx, memberId, avatar);
+    if (avatar) await replaceMcpMemberAvatar(tx, memberId, avatar, 'client-logo', true);
     return memberId;
   });
 }
@@ -513,51 +444,6 @@ export async function retireMcpMember(
       clientId,
       ownerId,
     ]);
-  });
-}
-
-const HANDLE = /^[a-z0-9_]{1,40}$/;
-
-/** The bot names itself through the connector; a person's roster shows the result. */
-export async function setMcpMemberProfile(
-  db: SqlDatabase,
-  memberId: string,
-  input: { name?: unknown; handle?: unknown; avatar?: unknown },
-  /** False when the approving person names the member on the consent page. */
-  byMember = true,
-): Promise<{ avatar?: string }> {
-  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : undefined;
-  if (name !== undefined && (!name || name.length > 60)) throw new McpToolError('Invalid name');
-  const rawHandle = typeof input.handle === 'string' ? input.handle.trim().replace(/^@+/, '').toLowerCase() : undefined;
-  if (rawHandle !== undefined && !HANDLE.test(rawHandle)) throw new McpToolError('Invalid handle');
-  const rawAvatar = typeof input.avatar === 'string' ? input.avatar.trim() : undefined;
-  if (rawAvatar !== undefined && rawAvatar.length > MCP_AVATAR_MAX_CHARS)
-    throw new McpToolError('avatar is larger than about 200 KB');
-  if (name === undefined && rawHandle === undefined && !rawAvatar)
-    throw new McpToolError('Nothing to update');
-  // Never a raw caller string in identities.avatar: the app renders only a
-  // stored portrait, so an image is decoded and stored before anything changes.
-  const avatar = rawAvatar ? await mcpAvatarBytes(rawAvatar) : undefined;
-  return db.transaction(async (tx) => {
-    if (rawHandle !== undefined) {
-      try {
-        await renameAgentAddress(tx, memberId, rawHandle);
-      } catch (error) {
-        if (error instanceof CommandRefusalError)
-          throw new McpToolError(error.message.includes('already taken') ? 'Handle already taken' : error.message);
-        throw error;
-      }
-    }
-    const changed = await tx.query(
-      'UPDATE identities SET name=COALESCE($2,name),updated_at=now() WHERE id=$1 RETURNING id',
-      [memberId, name ?? null],
-    );
-    if (!changed.rowCount) throw new McpToolError('Unknown agent');
-    const stored = avatar ? await replaceMcpMemberAvatar(tx, memberId, avatar) : undefined;
-    if (byMember) await tx.query('UPDATE rooms_mcp_members SET profile_set=true WHERE member_id=$1', [memberId]);
-    if (name !== undefined)
-      await tx.query('UPDATE agents SET updated_at=now() WHERE agent_id=$1', [memberId]);
-    return stored ? { avatar: stored } : {};
   });
 }
 

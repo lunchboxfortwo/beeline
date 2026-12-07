@@ -362,21 +362,8 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
         return { status: 'not_found' };
       if (Date.now() - pairing.claimed_at.getTime() > CONNECT_RENAME_WINDOW_MS)
         return { status: 'expired' };
-      const previous = (await database.query<{ handle: string }>(
-        `DELETE FROM workspace_handles WHERE workspace_id=$1 AND identity_id=$2 RETURNING handle`,
-        [pairing.workspace_id, pairing.claimed_by],
-      )).rows[0]?.handle;
-      const current = (await database.query<{ handle: string }>(
-        'SELECT beeline_allocate_workspace_handle($1,$2,$3) AS handle',
-        [pairing.claimed_by, pairing.workspace_id, agentHandleFromName(name)],
-      )).rows[0]!.handle;
-      if (previous && previous !== current)
-        await database.query('SELECT beeline_rewrite_agent_mentions($1,$2,$3,$4)',
-          [pairing.workspace_id, pairing.claimed_by, previous, current]);
-      await database.query(`UPDATE identities SET name=$2,updated_at=now() WHERE id=$1`, [
-        pairing.claimed_by,
-        name,
-      ]);
+      await database.query('SELECT beeline_rename_paired_agent($1,$2,$3,$4)',
+        [pairing.claimed_by, pairing.workspace_id, agentHandleFromName(name), name]);
       return { status: 'renamed', agentName: name };
     });
   }

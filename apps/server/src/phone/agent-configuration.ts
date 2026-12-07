@@ -21,7 +21,7 @@ import { Input } from './types.js';
 import { phoneRequireWorkspaceMember, phoneRequireWorkspaceAgent, phoneRequireGrantAuthority, phoneRequireIdentity } from './access.js';
 import { hash, messageId } from './values.js';
 
-import { renameAgentAddress } from '../agent-address-rename.js';
+import { renameAgentAddress } from '../workspace-handles.js';
 import { effortCatalogAxis } from './read-projection.js';
 
 
@@ -44,12 +44,13 @@ import { effortCatalogAxis } from './read-projection.js';
     const refusal = handle === undefined ? null : agentHandleRefusal(handle);
     if (refusal) throw new CommandRefusalError(refusal, 400);
     await ctx.database.transaction(async (database) => {
-      if (handle !== undefined) await renameAgentAddress(database, input.agentId, handle, input.workspaceId);
-      await database.query(`UPDATE agents SET soul=$2::jsonb,updated_at=now() WHERE agent_id=$1`, [
+      if (handle !== undefined) {
+        const refusal = await renameAgentAddress(database, input.agentId, handle, input.workspaceId);
+        if (refusal) throw new CommandRefusalError(refusal, 409);
+      }
+      await database.query(`UPDATE agents SET soul=jsonb_build_object('instructions',$2::text,'avatarSeed',$3::text),updated_at=now() WHERE agent_id=$1`, [
         input.agentId,
-        JSON.stringify({
-          instructions: input.instructions,
-        }),
+        input.instructions, input.avatarSeed,
       ]);
       await database.query(
         `UPDATE identities SET name=COALESCE($2,name),avatar=COALESCE((SELECT '/v1/agent-avatars/'||id::text FROM agent_avatars WHERE agent_id=$1),$3,avatar),updated_at=now() WHERE id=$1`,

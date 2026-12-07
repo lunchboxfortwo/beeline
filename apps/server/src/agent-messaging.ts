@@ -52,7 +52,7 @@ async function messageAddress(db: SqlDatabase, to: MessageAddress, sender: strin
       ELSE identity.id=$2 OR lower(beeline_workspace_handle(identity.id,room.workspace_id))=lower(ltrim($2,'@')) END`,
     [place.id,to.agent,place.worker])).rows[0];
   if (!target && !/^(?:[0-9a-f]{64}|implementer|reviewer)$/i.test(to.agent))
-    throw new CommandRefusalError('unknown agent', 404);
+    refuseMessageMembership('unknown agent', 404);
   if (fromThread) {
     if (!target) refuseMessageMembership();
     if (!place.parent_id || target.kind !== 'agent')

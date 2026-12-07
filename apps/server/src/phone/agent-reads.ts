@@ -1,4 +1,3 @@
-import { phoneIdentitySql } from '../phone-identity.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { cornerOwnerSql } from '../corner-worker.js';
@@ -61,7 +60,10 @@ import { reviveDates, roomSchedule } from './read-projection.js';
         ${mcpClientIdentitySql('a.agent_id')} mcp_client,agent_identity.name member_name,
         beeline_workspace_handle(agent_identity.id,$2) member_handle,agent_identity.avatar member_avatar,
         agent_identity.face_id member_face,agent_membership.role member_role,
-        a.harness,a.soul,a.model_catalog,a.commands,a.selected_model,a.selected_effort,
+        a.harness,CASE WHEN a.soul IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
+          'name',agent_identity.name,'instructions',a.soul->>'instructions',
+          'avatarSeed',COALESCE(NULLIF(a.soul->>'avatarSeed',''),agent_identity.id),'avatar',agent_identity.avatar)) END soul,
+        a.model_catalog,a.commands,a.selected_model,a.selected_effort,
         a.fast_mode,a.model_unavailable,a.running_model,a.running_model_selected,a.running_model_reason,
         floor(extract(epoch FROM a.updated_at)*1000000)::bigint::text config_version,
         (SELECT id::text FROM agent_avatars WHERE agent_id=a.agent_id) avatar_generation_id,
@@ -92,7 +94,7 @@ import { reviveDates, roomSchedule } from './read-projection.js';
         COALESCE((SELECT jsonb_agg(to_jsonb(grant_row)) FROM (
           SELECT g.id,g.kind,g.target,g.reason,g.status,g.room_id,g.auto,
             g.created_at,g.decided_at,g.expires_at,g.script,g.scope,g.machine_name,
-            ${phoneIdentitySql('requester','$2')} requester,${phoneIdentitySql('decider','$2')} decider
+            beeline_identity_profile(requester.id,$2) requester,beeline_identity_profile(decider.id,$2) decider
           FROM agent_grants g
           JOIN identities requester ON requester.id=g.requested_by
           LEFT JOIN identities decider ON decider.id=g.decided_by
@@ -201,18 +203,7 @@ import { reviveDates, roomSchedule } from './read-projection.js';
         ? { recentWorkCursor: JSON.stringify([lastWork.merged_at, lastWork.url]) }
         : {}),
       agent: member,
-      ...(config?.soul
-        ? {
-            soul: {
-              name: member.identity.name,
-              instructions: config.soul.instructions,
-              ...(member.identity.avatar ? { avatar: member.identity.avatar } : {}),
-              // Souls stored before the avatar-seed rule (e.g. connect-wizard
-              // souls) default the seed to the agent pubkey, matching display.
-              avatarSeed: config.soul.avatarSeed || agentId,
-            },
-          }
-        : {}),
+      ...(config.soul ? { soul: config.soul } : {}),
       // The soul this agent's animal carries: what an edited soul restores to.
       // Derived from the face it wears, so name, avatar and soul stay one animal.
       seededSoul: mcpClient

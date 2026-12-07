@@ -10,14 +10,14 @@ import WebSocket from 'ws';
 import { phoneFetch } from '../../../packages/test-helpers/helpers/phone-operation.js';
 import { type CommandRow } from './agent-command.js';
 import { TokenAuth } from './auth.js';
-import { migrate } from './database.js';
+
 import { LiveHub } from './live.js';
 import { PhoneService } from './phone-service.js';
 import { createBeelineServer } from './server.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { routeAgentResult } from './test-fixtures/queue-routing.test-support.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { readVoiceContext } from './voice-context.js';
 import { VoiceRoomRuntime } from './voice-room-runtime.js';
 import { VoiceService } from './voice-service.js';
@@ -36,7 +36,7 @@ const humanCount = async (callId: string) => (await db.query<{ count: number }>(
 const service = new VoiceService(db, live, { url: 'ws://localhost:7880', apiKey: 'devkey', apiSecret: 'secret', publicOrigin: 'http://proof',
   brain: { answer: vi.fn() }, speech: { synthesize: vi.fn() }, stt: vi.fn() });
 beforeAll(async () => {
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','System','system') ON CONFLICT DO NOTHING`, [SYSTEM_IDENTITY_ID]);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Human','human'),($2,'agent','Ruby','ruby'),
     ($3,'agent','Sol','sol'),($4,'human','Second','second')`, [H, A, B, SECOND]);

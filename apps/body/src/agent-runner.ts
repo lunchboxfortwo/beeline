@@ -120,7 +120,7 @@ export class AgentRunner {
     },
   ) {
     const runtimeDir = dirname(configPath);
-    this.agent = { publicKey: runtime.agent.publicKey, name: runtime.agent.name };
+    this.agent = { publicKey: runtime.agent.publicKey, name: 'Beeline agent' };
     this.answers = new AnswerStore(resolve(runtimeDir, 'answers'));
     this.restored = this.answers.all();
     this.grantRunner = new GrantCommandRunner({
@@ -377,7 +377,7 @@ export class AgentRunner {
         continue;
       }
       // Retire generated notices left in an older helper's durable outbox.
-      const retiredNotice = saved.text.startsWith(`${this.agent.name} stopped while answering this: `);
+      const retiredNotice = /^.+ stopped while answering this: /.test(saved.text);
       const answer = retiredNotice ? { ...saved, text: '', harnessEnded: true, steps: undefined } : saved;
       this.stored.set(answer.itemId, answer);
       if (!retiredNotice) this.durable.add(answer);

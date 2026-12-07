@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS identities (
   kind text NOT NULL CHECK (kind IN ('human', 'agent')),
   name text NOT NULL,
   handle text,
+  workspace_handle_base text,
   person_handle text,
   avatar text,
   hidden_from_roster boolean NOT NULL DEFAULT false,
@@ -65,11 +66,6 @@ CREATE TABLE IF NOT EXISTS identity_external_links (
   PRIMARY KEY (provider, subject)
 );
 ALTER TABLE identity_external_links ADD COLUMN IF NOT EXISTS provider_login text;
-UPDATE identity_external_links AS link SET provider_login=COALESCE(identity.person_handle,to_jsonb(identity)->>'handle')
-FROM identities AS identity
-WHERE link.provider='github' AND link.identity_id=identity.id
-  AND link.provider_login IS NULL AND identity.kind='human'
-  AND COALESCE(identity.person_handle,to_jsonb(identity)->>'handle') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS identity_external_links_identity_idx ON identity_external_links(identity_id);
 UPDATE identity_external_links SET audience='github'
 WHERE provider='github' AND audience<>'github';

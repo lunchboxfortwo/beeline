@@ -127,6 +127,12 @@ async function loadMigratedSnapshot(): Promise<Blob> {
   }
 }
 
+/** Seed pre-cutover identity fixture inputs through the current profile stores. */
+export async function migrateFixture(database: SqlDatabase): Promise<void> {
+  await migrate(database);
+  await database.query(LEGACY_PROFILE_SEEDS);
+}
+
 /** A new database with the current schema; each call is an independent copy. */
 export async function migratedDatabase(): Promise<PgliteDatabase> {
   migratedSnapshot ??= loadMigratedSnapshot();

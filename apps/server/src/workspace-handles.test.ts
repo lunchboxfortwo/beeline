@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { migratedDatabase, type PgliteDatabase } from './test-support.js';
 import { removeWorkspaceMemberships } from './membership-join.js';
-import { migrateAgentProfiles } from './agent-profile-backfill.js';
+import { migrateAgentProfiles } from './migrations/agent-profiles.js';
 import { WORKSPACE_HANDLE_SCHEMA } from './workspace-handles.js';
 import { resolveCurrentMemberMentions, taggedIdentityIdsSql, tagsKnownIdentitySql } from './message-mentions.js';
 import { PhoneService } from './phone-service.js';

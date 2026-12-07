@@ -13,7 +13,7 @@ import * as promptRules from "./prompt-assembly.js";
 describe('native prompt tool guidance', () => {
 
   it.each(PROMPT_SURFACES)('keeps skill lookup guidance without exhaustive retry instructions on %s', (surface) => {
-    const context = { surface, agentName: 'Bee', soul, agentCommand: 'claude-agent-acp' };
+    const context = { surface, soul, agentCommand: 'claude-agent-acp' };
     const { systemPrompt } = assembleSessionPrompt(context);
     expect(systemPrompt).not.toContain('Never say you cannot act before trying every available tool');
     expect(systemPrompt).toContain("If you don't know how to do something here, load the matching beeline-* skill before retrying.");
@@ -21,7 +21,7 @@ describe('native prompt tool guidance', () => {
 
   it.each(['room', 'dm'] as const)('keeps missing-shell guidance compatible on %s', (surface) => {
     const { systemPrompt } = assembleSessionPrompt({
-      surface, agentName: 'Bee', shell: { available: false },
+      surface, shell: { available: false },
     });
     expect(systemPrompt).toContain('This session has no native shell tool');
     expect(systemPrompt).not.toContain('a request that needs one cannot be run');
@@ -29,8 +29,7 @@ describe('native prompt tool guidance', () => {
 });
 describe('R2594 repository setup guidance', () => {
   it('guides repository setup in a chat with no repository and unavailable shell', () => {
-    const prompt = assembleSessionPrompt({ surface: 'room', agentName: 'Bee',
-      agentCommand: 'claude-agent-acp', shell: { available: false } }).systemPrompt;
+    const prompt = assembleSessionPrompt({ surface: 'room',       agentCommand: 'claude-agent-acp', shell: { available: false } }).systemPrompt;
     expect(prompt).toContain('This Beeline chat has no linked repository.');
     expect(prompt).not.toContain('The repository filesystem is read-only here.');
     expect(prompt).toContain('in your first reply');
@@ -45,8 +44,7 @@ describe('R2594 repository setup guidance', () => {
   });
 
   it('does not ask a repository-backed chat to link its repository again', () => {
-    const prompt = assembleSessionPrompt({ surface: 'room', agentName: 'Bee',
-      agentCommand: 'claude-agent-acp', repository: { name: 'owner/widgets', branch: 'main' } }).systemPrompt;
+    const prompt = assembleSessionPrompt({ surface: 'room',       agentCommand: 'claude-agent-acp', repository: { name: 'owner/widgets', branch: 'main' } }).systemPrompt;
     expect(prompt).toContain('The chat is bound to owner/widgets (branch main). Call workspace for a read-only checkout.');
     expect(prompt).not.toContain('checkout is at the session root');
     expect(prompt).not.toContain('chat header → Repository');
@@ -55,8 +53,7 @@ describe('R2594 repository setup guidance', () => {
 });
 describe('R-PROMPT-GRANTS recovery and outside context', () => {
   it('shows grant recovery in the assembled chat prompt', () => {
-    const prompt = assembleSessionPrompt({ surface: 'room', agentName: 'Bee',
-      agentCommand: 'claude-agent-acp', shell: { available: true } }).systemPrompt;
+    const prompt = assembleSessionPrompt({ surface: 'room',       agentCommand: 'claude-agent-acp', shell: { available: true } }).systemPrompt;
     expect(prompt).toContain('request_grant(mode:request, kind:command, target, action, purpose, reason)');
     expect(prompt).toContain('run_granted_command where permitted');
     expect(prompt).toContain('ask before calling a host blocker unfixable');
@@ -64,8 +61,7 @@ describe('R-PROMPT-GRANTS recovery and outside context', () => {
 
   it('does not suggest posting blockers outside the thread as plain messages', () => {
     for (const surface of ['code-corner', 'repo-less-corner'] as const) {
-      const prompt = assembleSessionPrompt({ surface, agentName: 'Bee',
-        agentCommand: 'claude-agent-acp' }).systemPrompt;
+      const prompt = assembleSessionPrompt({ surface,         agentCommand: 'claude-agent-acp' }).systemPrompt;
       expect(prompt).not.toContain('Outside this thread, tell people');
     }
   });
@@ -75,11 +71,11 @@ const scope4 = fixtureScope4();
 
   it('names the sandbox home and post_artifact only when the sandbox wraps the session', () => {
     for (const surface of ['room', 'dm'] as const) {
-      const prompt = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp',
+      const prompt = assembleSessionPrompt({ surface, agentCommand: 'claude-agent-acp',
         shell: { available: true }, writableHome: scope4.home }).systemPrompt;
       expect(prompt).toContain(`post_artifact posts files saved in your home, ${scope4.home}.`);
       expect(prompt).not.toContain('write/edit tools');
-      const unwrapped = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp',
+      const unwrapped = assembleSessionPrompt({ surface, agentCommand: 'claude-agent-acp',
         shell: { available: true } }).systemPrompt;
       expect(unwrapped).not.toContain('post_artifact posts files saved in your home');
     }
@@ -91,7 +87,7 @@ const scope5 = fixtureScope5();
   it('never asks an agent for silence its harness cannot honor (Reproduction claude-silent-wake-29nov)', () => {
     const silence = /end silently|do not print|do not reply|say nothing|no_reply_needed/i;
     for (const surface of PROMPT_SURFACES) {
-      const session = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp' });
+      const session = assembleSessionPrompt({ surface, agentCommand: 'claude-agent-acp' });
       expect(session.systemPrompt, surface).not.toMatch(silence);
       for (const commandReason of ['corner_closed', 'schedule', 'subscribed_event', 'corner_check', 'report'])
         expect(assembleTurnPrompt({ surface, sessionPrefix: session.turnPrefix, task: { body: 'Wake', commandReason } }).text, `${surface} ${commandReason}`).not.toMatch(silence);
@@ -148,7 +144,7 @@ const scope5 = fixtureScope5();
 
 
   it.each(['claude-agent-acp', 'codex-acp'])('keeps silence out of the persistent %s session', (agentCommand) => {
-    const persistent = assembleSessionPrompt({ surface: 'code-corner', agentName: 'Bee', agentCommand });
+    const persistent = assembleSessionPrompt({ surface: 'code-corner', agentCommand });
     expect(persistent.systemPrompt).not.toContain(scope5.silence);
     expect(assembleTurnPrompt({ surface: 'code-corner', sessionPrefix: persistent.turnPrefix,
       task: { body: 'CI or merge gate in a human message is not wake provenance', commandReason: 'human_tag' },
@@ -221,7 +217,7 @@ const scope6 = fixtureScope6();
 describe('local machine identity', () => {
   it.each(PROMPT_SURFACES)('tells an agent on %s to use its current host locally', (surface) => {
     const session = assembleSessionPrompt({
-      surface, agentName: 'Bee', agentCommand: 'codex-acp',
+      surface, agentCommand: 'codex-acp',
       machineHost: { hostname: 'chad', tailscaleName: 'chad.tailnet.ts.net' },
     });
     const line = 'Already running on machine "chad" (MagicDNS: "chad.tailnet.ts.net"). Run commands locally; do not SSH to this machine.';
@@ -231,8 +227,7 @@ describe('local machine identity', () => {
 
 
   it('still names the local host when Tailscale is unavailable', () => {
-    const session = assembleSessionPrompt({ surface: 'code-corner', agentName: 'Bee',
-      machineHost: { hostname: 'chad' } });
+    const session = assembleSessionPrompt({ surface: 'code-corner',       machineHost: { hostname: 'chad' } });
     expect(session.systemPrompt).toContain('Already running on machine "chad". Run commands locally; do not SSH to this machine.');
     expect(session.systemPrompt).not.toContain('MagicDNS:');
   });
@@ -298,14 +293,14 @@ describe('prompt assembly guards', () => {
 
   it('includes browser driving guidance only with a mounted Squire route', () => {
     expect(assembleSessionPrompt({ surface: 'room', agentName: 'Bee' }).systemPrompt).not.toContain('operate_drive');
-    expect(assembleSessionPrompt({ surface: 'room', agentName: 'Bee', squireAvailable: true }).systemPrompt).toContain('operate_drive');
+    expect(assembleSessionPrompt({ surface: 'room', squireAvailable: true }).systemPrompt).toContain('operate_drive');
   });
 
 
   it('Reproduction browser-handoff-1: shares human-only browser steps only with Squire', () => {
     for (const surface of PROMPT_SURFACES) {
       for (const squireAvailable of [true, false, undefined]) {
-        const { systemPrompt } = assembleSessionPrompt({ surface, agentName: 'Bee', squireAvailable });
+        const { systemPrompt } = assembleSessionPrompt({ surface, squireAvailable });
         for (const rule of [
           'If sign-in/human action (2FA, captcha, passkey) cannot be completed or Squire refuses it',
           'app_tool(app:beeline:browser_share, tool:start) for that session',
@@ -392,8 +387,7 @@ describe('prompt assembly guards', () => {
   it('uses prepared branch names when repository details are pending at startup', () => {
     const sections = sessionSections({
       surface: 'code-corner',
-      agentName: 'Bee',
-      agentCommand: 'codex-acp',
+            agentCommand: 'codex-acp',
       brief: repositoryBrief,
       repositoryPending: true,
     });
@@ -746,7 +740,7 @@ describe('prompt assembly guards', () => {
 
 
   it.each(PROMPT_SURFACES)('has one coordination rule and no chain-skipping escalation on %s', (surface) => {
-    const context = { surface, agentName: 'Bee', agentCommand: 'codex-acp' };
+    const context = { surface, agentCommand: 'codex-acp' };
     const entries = sessionSections(context);
     const coordination = entries.filter(({ text }) => text.includes('Ask an agent with message.'));
     expect(coordination.length).toBeLessThanOrEqual(1);
@@ -963,7 +957,7 @@ describe('backlog tasks in turn context and proactive rules', () => {
   });
 
   it('includes the three narrow backlog rules in room session prompt and triage skill within budget', () => {
-    const { systemPrompt, report } = assembleSessionPrompt({ surface: 'room', agentName: 'Bee', agentCommand: 'claude-agent-acp' });
+    const { systemPrompt, report } = assembleSessionPrompt({ surface: 'room', agentCommand: 'claude-agent-acp' });
     expect(report.reduce((sum, item) => sum + item.bytes, 0)).toBeLessThanOrEqual(SESSION_BUDGET_BYTES);
     expect(systemPrompt).toContain('Promote any matching backlog task by passing its id in open_thread workItems.');
     expect(systemPrompt).toContain('Call create_work_item only when a human explicitly defers or splits scope; never invent speculative tasks.');

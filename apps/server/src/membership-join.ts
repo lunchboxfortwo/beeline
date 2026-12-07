@@ -536,3 +536,7 @@ ALTER TABLE memberships ADD CONSTRAINT memberships_role_check CHECK(role IN ('ow
 UPDATE memberships SET role='member' WHERE role='spectator';
 ALTER TABLE memberships VALIDATE CONSTRAINT memberships_role_check;
 `;
+
+export const clearAgentMembershipProfiles = (db: SqlDatabase) =>
+  db.query(`UPDATE memberships member SET identity_profile=NULL
+    FROM identities person WHERE person.id=member.identity_id AND person.kind='agent' AND member.identity_profile IS NOT NULL`);

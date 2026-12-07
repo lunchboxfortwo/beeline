@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { migrate } from './database.js';
-import { PgliteDatabase } from './test-support.js';
+
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { createFreeAgentInWorkspace, freeAgentConfigFromEnv, LUNA_BACKFILL_HELLO } from './free-agents.js';
 import { backfillLuna, LUNA_BACKFILL_SKIP, LUNA_BACKFILL_EXTRA_ROOM } from './luna-backfill.js';
 
 let db: PgliteDatabase;
 const config = freeAgentConfigFromEnv({ BEELINE_FREE_AGENT_SEAL_KEY: 'test', FLY_FREE_AGENT_IMAGE: 'test' }, 'https://test.invalid')!;
 const intro = (owner: string) => LUNA_BACKFILL_HELLO.replace('{name}', `@${owner}`);
-beforeAll(async () => { db = new PgliteDatabase(); await migrate(db); }, 30_000);
+beforeAll(async () => { db = new PgliteDatabase(); await migrateFixture(db); }, 30_000);
 afterAll(async () => { await db?.close(); });
 
 async function seed(workspaceId: string, name: string, roomId = randomUUID()) {

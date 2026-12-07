@@ -66,11 +66,10 @@ export const repositoryBrief: CornerBrief = {
 
 /** Every session variant a turn loop can build, named for its snapshot file. */
 const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
-  'room-squire': { surface: 'room', agentName: 'Bee', agentCommand: 'claude-agent-acp', squireAvailable: true },
+  'room-squire': { surface: 'room', agentCommand: 'claude-agent-acp', squireAvailable: true },
   room: {
     surface: 'room',
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
     repository: { name: 'lunchboxfortwo/beeline', branch: 'main' },
     shell: { available: true },
@@ -78,16 +77,14 @@ const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
   },
   dm: {
     surface: 'dm',
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
     shell: { available: false, detail: 'Install bubblewrap on this machine to allow it.' },
   },
   'code-corner-reviewed': {
     surface: 'code-corner',
     brief: repositoryBrief,
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
     worktree: { featureBranch: 'feature/corner-abc', targetBranch: 'main' },
     cornerPrepareScript: true,
@@ -96,8 +93,7 @@ const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
   'code-corner-rest': {
     surface: 'code-corner',
     brief: repositoryBrief,
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
     worktree: { featureBranch: 'feature/corner-abc', targetBranch: 'main' },
     cornerPrepareScript: true,
@@ -107,8 +103,7 @@ const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
   'code-corner-no-reviewer': {
     surface: 'code-corner',
     brief: repositoryBrief,
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
     worktree: { featureBranch: 'feature/corner-abc', targetBranch: 'main' },
     cornerPrepareScript: true,
@@ -116,15 +111,14 @@ const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
   'code-corner-reviewer': {
     surface: 'code-corner',
     brief: repositoryBrief,
-    agentName: 'Sol',
-    agentCommand: 'claude-agent-acp',
+        agentCommand: 'claude-agent-acp',
     worktree: { featureBranch: 'feature/corner-abc', targetBranch: 'main' },
     cornerPrepareScript: true,
     reviewerHandle: 'sol',
     reviewer: true,
   },
   'code-corner-runtime': {
-    surface: 'code-corner', agentName: 'Bee', soul, agentCommand: 'claude-agent-acp',
+    surface: 'code-corner', soul, agentCommand: 'claude-agent-acp',
     worktree: { featureBranch: 'feature/corner-abc', targetBranch: 'main' },
     cornerPrepareScript: true,
     reviewerHandle: 'sol',
@@ -132,8 +126,7 @@ const SESSION_VARIANTS_BASE: Record<string, SessionPromptContext> = {
   },
   'repo-less-corner': {
     surface: 'repo-less-corner',
-    agentName: 'Bee',
-    soul,
+        soul,
     agentCommand: 'claude-agent-acp',
   },
 };
@@ -223,7 +216,7 @@ export function fixtureScope5() {
   const silence = 'the fix you pushed, checks="unknown", or that no action is needed';
 
   const session = assembleSessionPrompt({
-    surface: 'code-corner', agentName: 'Bee', agentCommand: 'codex-acp', brief: repositoryBrief,
+    surface: 'code-corner', agentCommand: 'codex-acp', brief: repositoryBrief,
   });
 
   const turn = (reason: string) => assembleTurnPrompt({

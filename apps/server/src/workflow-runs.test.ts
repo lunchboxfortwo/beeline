@@ -246,7 +246,7 @@ describe('save_workflow error reasons', () => {
 
 describe('start_workflow', () => {
   it('Reproduction workflow-notice-1: reads compact workflow cards through the phone service, retaining text and wakes (workflow-line-1)', async () => {
-    await database.query(`UPDATE identities SET handle='impy' WHERE id=$1`, [IMPLEMENTER]);
+    await database.query(`UPDATE workspace_handles SET handle='impy' WHERE identity_id=$1`, [IMPLEMENTER]);
     const command = await commandFor(IMPLEMENTER);
     await saveWorkflow(database, command, { contract: describedWorkflow(CONTRACT) });
     const { runId } = await startWorkflow(database, command, {
@@ -306,7 +306,7 @@ describe('start_workflow', () => {
 
   it('Reproduction TOKEN-WORKFLOW: reports every invalid and missing binding in one input refusal', async () => {
     const command = await commandFor(IMPLEMENTER);
-    await database.query(`UPDATE identities SET handle='impy' WHERE id=$1`, [IMPLEMENTER]);
+    await database.query(`UPDATE workspace_handles SET handle='impy' WHERE identity_id=$1`, [IMPLEMENTER]);
     await saveWorkflow(database, command, { contract: describedWorkflow(CONTRACT) });
     const error = await startWorkflow(database, command, {
       name: 'corner', roleBindings: { implementer: '@absent', reviewer: OWNER },
@@ -321,7 +321,7 @@ describe('start_workflow', () => {
 
   it.each(['@impy', 'impy', IMPLEMENTER])('TOKEN-WORKFLOW race: refuses a binding removed after prevalidation (%s)', async (binding) => {
     const command = await commandFor(REVIEWER);
-    await database.query(`UPDATE identities SET handle='impy' WHERE id=$1`, [IMPLEMENTER]);
+    await database.query(`UPDATE workspace_handles SET handle='impy' WHERE identity_id=$1`, [IMPLEMENTER]);
     await saveWorkflow(database, command, { contract: describedWorkflow(CONTRACT) });
     let removed = false;
     const wrap = (inner: SqlDatabase): SqlDatabase => ({
@@ -369,7 +369,7 @@ describe('start_workflow', () => {
   });
 
   it('binds an @handle role to the current chat member with that handle', async () => {
-    await database.query(`UPDATE identities SET handle='ravi' WHERE id=$1`, [REVIEWER]);
+    await database.query(`UPDATE workspace_handles SET handle='ravi' WHERE identity_id=$1`, [REVIEWER]);
     const command = await commandFor(IMPLEMENTER);
     await saveWorkflow(database, command, { contract: describedWorkflow(CONTRACT)});
     await expect(

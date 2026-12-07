@@ -5,7 +5,7 @@ import { vector } from '@electric-sql/pglite/vector';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { QueryResultRow } from 'pg';
 import { PushDeliveryLoop } from './background.js';
-import { migrate, type QueryResult, type SqlDatabase } from './database.js';
+import { type QueryResult, type SqlDatabase } from './database.js';
 import { PhoneService } from './phone-service.js';
 import { searchInstitutionalHistory } from './institutional-history.js';
 import { INSTITUTIONAL_HISTORY_MATCH_SCAN_MAX } from '@beeline/api-contract/daemon';
@@ -20,7 +20,7 @@ import {
   type HotReadName,
   type HotReadResult,
 } from './production-corpus-performance.js';
-import { PgliteDatabase, seedCornerOpening } from './test-support.js';
+import { PgliteDatabase, seedCornerOpening, migrateFixture } from './test-support.js';
 
 const WORKSPACE = '10000000-0000-4000-8000-000000000001';
 const ROOM = '20000000-0000-4000-8000-000000000001';
@@ -88,7 +88,7 @@ class HotReadDatabase implements SqlDatabase {
 }
 
 async function seedCorpus(database: PgliteDatabase): Promise<void> {
-  await migrate(database);
+  await migrateFixture(database);
   await database.query(
     `CREATE TABLE IF NOT EXISTS production_corpus_meta(signature text PRIMARY KEY)`,
   );

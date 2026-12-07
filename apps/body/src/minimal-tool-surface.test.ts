@@ -42,7 +42,7 @@ describe('Beeline tool surface across harnesses', () => {
         expect(facets.facet.enum).toContain('addresses');
         expect(tools.find(tool => tool.name === 'open_thread')?.inputSchema.required).not.toContain('room');
       }
-      const prompt = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand }).systemPrompt;
+      const prompt = assembleSessionPrompt({ surface, agentCommand }).systemPrompt;
       const inventory = prompt.match(/^Beeline tools: (.+)\.$/m)?.[1]?.replaceAll('`', '').split(/,\s*/);
       const core = agentToolsFor(true, surface === 'dm', corner, surface === 'code-corner', false, true, true);
       expect(inventory).toEqual(core.map(tool => tool.name));
@@ -261,7 +261,7 @@ describe('Beeline tool surface across harnesses', () => {
     const tools = agentToolsFor(true, false, true, true, true, true, false);
     const surface = [
       drawAvatarSkillMarkdown('test'), ...beelineManagedSkills('test', { isReviewer: true }).map(skill => skill.content), JSON.stringify(tools),
-      ...PROMPT_SURFACES.map(surface => assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'claude-agent-acp' }).systemPrompt),
+      ...PROMPT_SURFACES.map(surface => assembleSessionPrompt({ surface, agentCommand: 'claude-agent-acp' }).systemPrompt),
     ].join('\n');
     for (const stale of ['get_avatar', 'start_workflow', 'request_grant(action:', 'open_thread(chat', 'report_feedback(category:bug', 'the human intent quoted', 'Schedules and subscriptions', 'Workspace Members → Add agent', 'breathing chat']) expect(surface).not.toContain(stale);
     expect(surface).toContain('source-cited human decisions (message IDs)');

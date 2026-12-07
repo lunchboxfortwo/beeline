@@ -1,5 +1,10 @@
+import type { SqlDatabase } from '../database.js';
+import { workflowBackfillOnce } from '../workflow-cleanup.js';
+
+import { clearAgentMembershipProfiles } from '../membership-join.js';
+
 /** Store message identity references by id and resolve profile fields on each read. */
-export const AGENT_PROFILE_SCHEMA = String.raw`
+export const AGENT_PROFILE_SCHEMA = `
 CREATE OR REPLACE FUNCTION beeline_message_profiles(value jsonb, place uuid, reading boolean)
 RETURNS jsonb LANGUAGE plpgsql STABLE AS $profile$
 DECLARE result jsonb; person identities%ROWTYPE; profile_id text;
@@ -80,7 +85,7 @@ RETURNS text LANGUAGE plpgsql STABLE STRICT AS $label$
 DECLARE label text[]; address text; display_name text;
 BEGIN
   IF position('[[beeline-agent:' IN value)=0 THEN RETURN value; END IF;
-  FOR label IN SELECT regexp_matches(value,'\[\[beeline-agent:([a-f0-9]{64}):(name|handle|roster)\]\]','g')
+  FOR label IN SELECT regexp_matches(value,'\\[\\[beeline-agent:([a-f0-9]{64}):(name|handle|roster)\\]\\]','g')
   LOOP
     SELECT person.name,beeline_room_handle(person.id,place) INTO display_name,address
     FROM identities person JOIN room_access member ON member.identity_id=person.id
@@ -186,4 +191,154 @@ BEGIN
   PERFORM set_config('beeline.profile_rewrite',COALESCE(previous_setting,''),true);
 END;
 $mention$;
+
+CREATE OR REPLACE FUNCTION beeline_rename_agent_handle(who text, desired text, place uuid)
+RETURNS TABLE (changed boolean, denial text) LANGUAGE plpgsql AS $rename$
+DECLARE places uuid[]; locked uuid[]; address record; modified boolean := false;
+BEGIN
+  IF desired IN ('channel','system','review','play-review','scheduler') THEN RETURN QUERY SELECT false, '@'||desired||' is reserved by Beeline.'; RETURN; END IF;
+  -- Arrivals take a Workspace lock before locking the agent.
+  SELECT array_agg(id) INTO locked FROM (
+    SELECT id FROM workspaces WHERE id=place OR id IN (
+      SELECT workspace_id FROM workspace_handles WHERE identity_id=who
+    ) ORDER BY id FOR UPDATE
+  ) workspaces_to_lock;
+  PERFORM agent_id FROM agents WHERE agent_id=who FOR UPDATE;
+  PERFORM id FROM identities WHERE id=who FOR UPDATE;
+  SELECT array_agg(workspace_id) INTO places FROM (
+    SELECT workspace_id FROM workspace_handles WHERE identity_id=who
+    UNION SELECT place WHERE place IS NOT NULL
+  ) active;
+  IF places IS NULL THEN RETURN QUERY SELECT false, 'Agent has no current Workspace.'::text; RETURN; END IF;
+  IF NOT places <@ COALESCE(locked,'{}') THEN RETURN QUERY SELECT false, 'Agent Workspaces changed. Try again.'::text; RETURN; END IF;
+  INSERT INTO identity_handle_counters(name,n)
+    VALUES(regexp_replace(desired,'_[0-9]+$',''),
+      CASE WHEN desired ~ '_[0-9]+$' THEN substring(desired FROM '([0-9]+)$')::numeric ELSE 1 END)
+    ON CONFLICT(name) DO UPDATE SET n=greatest(identity_handle_counters.n,excluded.n);
+  IF EXISTS(SELECT 1 FROM workspace_handles competing
+      WHERE competing.workspace_id=ANY(places) AND competing.handle=desired AND competing.identity_id<>who
+    UNION ALL SELECT 1 FROM identities WHERE kind='human' AND lower(person_handle)=desired)
+  THEN RETURN QUERY SELECT false, '@'||desired||' is already taken in this Workspace.'; RETURN; END IF;
+  FOR address IN
+    SELECT reservation.workspace_id,reservation.handle FROM workspace_handles reservation
+    WHERE reservation.identity_id=who AND reservation.handle<>desired ORDER BY reservation.workspace_id
+  LOOP
+    UPDATE workspace_handles SET handle=desired WHERE workspace_id=address.workspace_id AND identity_id=who;
+    PERFORM beeline_rewrite_agent_mentions(address.workspace_id,who,address.handle,desired);
+    modified := true;
+  END LOOP;
+  IF place IS NOT NULL THEN
+    INSERT INTO workspace_handles(workspace_id,identity_id,handle) VALUES(place,who,desired)
+      ON CONFLICT(workspace_id,identity_id) DO NOTHING;
+  END IF;
+  RETURN QUERY SELECT modified,NULL::text;
+END;
+$rename$;
+
+CREATE OR REPLACE FUNCTION beeline_rename_paired_agent(who text, place uuid, desired text, label text)
+RETURNS void LANGUAGE plpgsql AS $rename$
+DECLARE previous text; current_address text;
+BEGIN
+  DELETE FROM workspace_handles WHERE workspace_id=place AND identity_id=who RETURNING handle INTO previous;
+  current_address := beeline_allocate_workspace_handle(who,place,desired);
+  IF previous<>current_address THEN PERFORM beeline_rewrite_agent_mentions(place,who,previous,current_address); END IF;
+  UPDATE identities SET name=label,updated_at=now() WHERE id=who;
+END;
+$rename$;
+
+CREATE OR REPLACE FUNCTION beeline_legacy_agent_mentions(place uuid)
+RETURNS void LANGUAGE plpgsql AS $legacy$
+DECLARE address record; staged jsonb := '[]'; temporary text;
+BEGIN
+  -- Claim and rewrite within one transaction per Workspace, including retries.
+  INSERT INTO workflow_backfills(name) VALUES('current-agent-profile-mentions-v1:'||place::text)
+    ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN RETURN; END IF;
+  FOR address IN
+    SELECT reservation.identity_id,to_jsonb(person)->>'handle' previous,reservation.handle current
+    FROM workspace_handles reservation JOIN identities person ON person.id=reservation.identity_id AND person.kind='agent'
+    WHERE reservation.workspace_id=place AND lower(to_jsonb(person)->>'handle')<>lower(reservation.handle)
+    ORDER BY reservation.identity_id
+  LOOP
+    -- A new address can also be another agent's old address. Keep the
+    -- intermediate token private until every original tag has been consumed.
+    IF EXISTS(SELECT 1 FROM workspace_handles other
+      JOIN identities person ON person.id=other.identity_id AND person.kind='agent'
+      WHERE other.workspace_id=place AND lower(to_jsonb(person)->>'handle')=lower(address.current)
+        AND lower(other.handle)<>lower(address.current)) THEN
+      temporary := 'beeline_profile_'||replace(gen_random_uuid()::text,'-','');
+      PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,temporary);
+      staged := staged || jsonb_build_object('identity_id',address.identity_id,'previous',temporary,'current',address.current);
+    ELSE
+      PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,address.current);
+    END IF;
+  END LOOP;
+  FOR address IN SELECT * FROM jsonb_to_recordset(staged)
+    AS row(identity_id text,previous text,current text)
+  LOOP
+    PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,address.current);
+  END LOOP;
+END;
+$legacy$;
+CREATE OR REPLACE FUNCTION beeline_copy_current_agent_profiles()
+RETURNS void LANGUAGE plpgsql AS $backfill$
+BEGIN
+  UPDATE identities person SET person_handle=to_jsonb(person)->>'handle'
+      WHERE person.kind='human' AND person.person_handle IS NULL AND to_jsonb(person)->>'handle' IS NOT NULL;
+  UPDATE identity_external_links link SET provider_login=person.person_handle
+      FROM identities person WHERE link.identity_id=person.id AND link.provider='github'
+        AND link.provider_login IS NULL AND person.kind='human' AND person.person_handle IS NOT NULL;
+  PERFORM beeline_allocate_workspace_handle(candidate.id,candidate.workspace_id,candidate.seed)
+      FROM (
+        SELECT DISTINCT person.id,member.workspace_id,
+          COALESCE(to_jsonb(person)->>'workspace_handle_base', to_jsonb(person)->>'handle') seed
+        FROM memberships member JOIN identities person ON person.id=member.identity_id
+        WHERE person.kind='agent' AND member.removed_at IS NULL AND NOT EXISTS(
+          SELECT 1 FROM workspace_handles address
+          WHERE address.workspace_id=member.workspace_id AND address.identity_id=person.id)
+        ORDER BY member.workspace_id,person.id
+      ) candidate;
+  UPDATE agents SET soul=soul-ARRAY['name','handle','avatar','face','face_id']
+      WHERE soul ?| ARRAY['name','handle','avatar','face','face_id'];
+  UPDATE agents agent SET soul=jsonb_set(agent.soul,'{instructions}',to_jsonb(regexp_replace(
+      agent.soul->>'instructions','You are [^,]+, the free starter agent of this Beeline Workspace[.] Beeline gave you',
+      'You are the free starter agent of this Beeline Workspace. Beeline gave you')))
+      FROM free_agents starter WHERE agent.agent_id=starter.agent_id AND
+        agent.soul->>'instructions' ~ 'You are [^,]+, the free starter agent of this Beeline Workspace[.] Beeline gave you';
+  UPDATE corner_person_state state SET identity_profile=NULL
+      FROM identities person WHERE person.id=state.identity_id AND person.kind='agent' AND state.identity_profile IS NOT NULL;
+  UPDATE messages SET card=beeline_message_profiles(card,room_id,false)
+      WHERE card IS NOT NULL AND card IS DISTINCT FROM beeline_message_profiles(card,room_id,false);
+  UPDATE rooms_mcp_event_deliveries delivery
+      SET body=(delivery.body::jsonb #- '{data,author,handle}' #- '{data,author,name}' #- '{data,author,avatar}'
+        #- '{data,replyRule}')::text
+      WHERE delivery.message_id IS NOT NULL AND (delivery.body::jsonb->'data') ?| ARRAY['author','replyRule'];
+  UPDATE rooms_mcp_event_deliveries delivery SET body=jsonb_set(delivery.body::jsonb,
+      '{data,next}',to_jsonb('From:'||substring(delivery.body::jsonb#>>'{data,next}'
+        FROM strpos(delivery.body::jsonb#>>'{data,next}',chr(10)))))::text
+      WHERE delivery.command_id IS NOT NULL AND delivery.body::jsonb#>>'{data,next}' LIKE 'From: %';
+  BEGIN
+      IF to_regclass('beeline_identity_handles') IS NOT NULL THEN
+        DELETE FROM beeline_identity_handles legacy USING identities person
+        WHERE legacy.pubkey=person.id AND person.kind='agent';
+      END IF;
+    END;
+END;
+$backfill$;
 `;
+
+export function migrateAgentProfiles(database: SqlDatabase) {
+  return workflowBackfillOnce(database, 'current-agent-profiles-v1', async db => {
+    // Whole-row JSON allows the same migration to replay after the old columns
+    // have been physically dropped. Only human usernames are copied forward.
+    await db.query('SELECT beeline_copy_current_agent_profiles()');
+    await clearAgentMembershipProfiles(db);
+    const places = await db.query<{ workspace_id: string }>(`
+      SELECT DISTINCT address.workspace_id
+      FROM workspace_handles address JOIN identities person ON person.id=address.identity_id AND person.kind='agent'
+      WHERE lower(to_jsonb(person)->>'handle')<>lower(address.handle)
+      ORDER BY address.workspace_id`);
+    for (const { workspace_id } of places.rows)
+      await db.query('SELECT beeline_legacy_agent_mentions($1)', [workspace_id]);
+  });
+}

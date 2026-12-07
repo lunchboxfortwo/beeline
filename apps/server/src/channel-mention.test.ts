@@ -293,7 +293,7 @@ describe('quoted mention TS/SQL agreement', () => {
         { handle: 'a.b-c', text: '@a.b-c hello', expected: true },
       ];
       for (const { handle, text, expected } of cases) {
-        await database.query('UPDATE identities SET handle=$2 WHERE id=$1', [BEE, handle]);
+        await database.query('UPDATE workspace_handles SET handle=$2 WHERE identity_id=$1', [BEE, handle]);
         const handles = typedMentionHandles(text);
         expect(handles.has(handle), `${handle} vs ${text} (TS)`).toBe(expected);
         const resolved = await resolveCurrentMemberMentions(database, ROOM, text, AUTHOR);

@@ -277,8 +277,8 @@ describe('attempts: stale and repeated handoffs never advance a run twice', () =
 
 describe('blocked: an agent that cannot do its step hands it on', () => {
   it('moves the step to the next eligible agent with one line naming from, to and why', async () => {
-    await database.query(`UPDATE identities SET handle='wa' WHERE id=$1`, [WORKER_A]);
-    await database.query(`UPDATE identities SET handle='wb' WHERE id=$1`, [WORKER_B]);
+    await database.query(`UPDATE workspace_handles SET handle='wa' WHERE identity_id=$1`, [WORKER_A]);
+    await database.query(`UPDATE workspace_handles SET handle='wb' WHERE identity_id=$1`, [WORKER_B]);
     const { runId } = await startedListRun();
     // `work` requires `note`; blocked needs only its reason.
     const result = await handoff(database, await commandFor(WORKER_A), {
@@ -440,7 +440,7 @@ describe('gates with a timeout and a default', () => {
   });
 
   it('records the default on a person\'s Skip without a duplicate DM, and refuses Skip without a default', async () => {
-    await database.query(`UPDATE identities SET handle='owner' WHERE id=$1`, [OWNER]);
+    await database.query(`UPDATE identities SET person_handle='owner' WHERE id=$1`, [OWNER]);
     const runId = await startedGatedRun({ room_id: ROOM, agent_id: OWNER });
     await reachGate(runId);
     await expect(answerGate(runId)).resolves.toMatchObject({ status: 'skipped' });

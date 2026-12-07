@@ -450,7 +450,7 @@ const scope1 = fixtureScope1();
     const flow = new URL(start.headers.get('location')!, scope1.origin).searchParams.get('flow')!;
     await phoneFetch(`${scope1.origin}/mcp/oauth/login?flow=${flow}&provider=google`, { headers: { cookie }, redirect: 'manual' });
     await phoneFetch(`${scope1.origin}/mcp/oauth/callback/google?state=${flow}&ticket=local-demo-ticket`, { headers: { cookie }, redirect: 'manual' });
-    await scope1.db.query(`UPDATE identities SET handle=$2 WHERE id=$1`, [AGENT, memberHandle]); await migrate(scope1.db);
+    await scope1.db.query(`UPDATE workspace_handles SET handle=$2 WHERE identity_id=$1`, [AGENT, memberHandle]); await migrate(scope1.db);
     const page = await (await phoneFetch(`${scope1.origin}/mcp/oauth/consent?flow=${flow}`, { headers: { cookie } })).text();
     expect(page).toContain(`Join Beeline with ${app}`);
     expect(page.includes('Would you like to run the following command?')).toBe(app === 'Codex');
@@ -460,7 +460,7 @@ const scope1 = fixtureScope1();
     expect(page.includes('user-level "crossSessionInbound": "accept" setting')).toBe(fallback);
     // Another member in the Workspace holds the plain handle already.
     expect(page).toContain(`@${memberHandle}_2`);
-    await scope1.db.query(`UPDATE identities SET handle='demo-agent' WHERE id=$1`, [AGENT]);
+    await scope1.db.query(`UPDATE workspace_handles SET handle='demo-agent' WHERE identity_id=$1`, [AGENT]);
     const allowed = await scope1.post('/mcp/oauth/consent', { flow, decision: 'allow', trust_app: '1', workspace_selection: '1', workspace_ids: [WORKSPACE] }, { cookie, origin:scope1.origin });
     const target = new URL(allowed.headers.get('location')!);
     expect(target.origin + target.pathname).toBe(handoff);

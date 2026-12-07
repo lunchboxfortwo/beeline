@@ -1,3 +1,4 @@
+import { withoutStoredAgentProfiles } from './identity-records';
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import { selectIdentities } from './identity-records';
@@ -9,7 +10,7 @@ import {
 } from './message-outbox-storage';
 import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
 import {
-  clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved, ROOM_PERSIST_BUSTER,
+  adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved,
 } from './room-query';
 import { identityScope } from './identity-records';
 import { CONTRACT_VERSION, parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
@@ -37,28 +38,43 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-// Old device snapshots contain profile copies and pre-rename message text.
+const avatarCacheVersion = 'agent-profile-cache-version';
+const profileCacheUpgrade = responses.getString(avatarCacheVersion) !== '1';
+
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
-  if (decoded === null && !key.startsWith('room-')) continue;
+  if (decoded === null && !(profileCacheUpgrade && key.startsWith('room-'))) continue;
   try {
     if (decoded !== null) {
-      const address = JSON.parse(decoded);
-      if (address[0] !== CONTRACT_VERSION || address[3] === '/workspace/:id/needs-you') responses.delete(key);
-    } else {
-      const saved = JSON.parse(responses.getString(key) ?? 'null');
-      if (saved?.buster !== ROOM_PERSIST_BUSTER) responses.delete(key);
+      const address = JSON.parse(decoded) as unknown;
+      if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
+      if (address[3] === '/workspace/:id/needs-you') {
+        responses.delete(key);
+        continue;
+      }
+      const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
+      if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
+        adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
+        responses.delete(key);
+        continue;
+      }
+    }
+    if (profileCacheUpgrade) {
+      const raw = responses.getString(key);
+      if (!raw) continue;
+      const stored: unknown = JSON.parse(raw);
+      const scrubbed = withoutStoredAgentProfiles(stored);
+      if (scrubbed !== stored) responses.set(key, JSON.stringify(scrubbed));
     }
   } catch {
-    responses.delete(key);
+    // Restore already evicts invalid responses under a known address.
   }
 }
 
-const avatarCacheVersion = 'agent-profile-cache-version';
-if (responses.getString(avatarCacheVersion) !== CONTRACT_VERSION) {
+if (profileCacheUpgrade) {
   void import('expo-image').then(async ({ Image }) => {
     await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-    responses.set(avatarCacheVersion, CONTRACT_VERSION);
+    responses.set(avatarCacheVersion, '1');
   }).catch(() => undefined);
 }
 

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { expect, it } from 'vitest';
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
 import { PhoneService } from './phone-service.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 
 // Optional production-sized proof uses only a disposable loopback database.
 const postgresUrl = process.env.BEELINE_INVITE_TEST_POSTGRES_URL;
@@ -24,7 +24,7 @@ it('redeems an invite with historical corners without scanning unrelated message
       })
     : new PgliteDatabase();
   try {
-    await migrate(db);
+    await migrateFixture(db);
     const workspace = randomUUID(),
       room = randomUUID(),
       unrelated = randomUUID();

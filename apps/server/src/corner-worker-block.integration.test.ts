@@ -4,8 +4,8 @@ import { blockReminder } from './implementer-blocks.js';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
-import { migrate, type SqlDatabase } from './database.js';
-import { PgliteDatabase, insertCornerFacts } from './test-support.js';
+import { type SqlDatabase } from './database.js';
+import { PgliteDatabase, insertCornerFacts, migrateFixture } from './test-support.js';
 import { HelperDaemonService } from './test-fixtures/helper-daemon.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { createAgentCommand, readAgentCommands } from './agent-command.js';
@@ -21,7 +21,7 @@ const C = '33333333-3333-4333-8333-333333333333';
 const HUMAN = 'a'.repeat(64), COMMANDER = 'b'.repeat(64), WORKER = 'c'.repeat(64), REVIEWER = 'd'.repeat(64);
 let db: SqlDatabase, pg: PgliteDatabase, daemon: HelperDaemonService, phone: PhoneService;
 beforeAll(async () => {
-  pg = new PgliteDatabase(); db = pg; await migrate(db);
+  pg = new PgliteDatabase(); db = pg; await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES
     ($1,'human','Owner','owner'),($2,'agent','Commander','commander'),
     ($3,'agent','Worker','worker'),($4,'agent','Reviewer','reviewer')`, [HUMAN, COMMANDER, WORKER, REVIEWER]);

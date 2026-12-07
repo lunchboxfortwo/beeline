@@ -116,7 +116,7 @@ describe('authorized institutional history search', () => {
       BEELINE_DAEMON_BASE_URL: `http://127.0.0.1:${port}`, BEELINE_DAEMON_TOKEN: 'test',
     })) vi.stubEnv(key, value);
     try {
-      await database.query(`UPDATE identities SET handle='requester' WHERE id=$1`, [REQUESTER]);
+      await database.query(`UPDATE identities SET person_handle='requester' WHERE id=$1`, [REQUESTER]);
       const schema = agentToolsFor(true, false).find(tool => tool.name === 'search')!.inputSchema;
       for (const query of ['"release marker"', 'é'.repeat(500), '🙂'.repeat(500)]) {
         const args = { scope: 'history', query, limit: 10 };

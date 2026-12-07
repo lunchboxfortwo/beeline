@@ -6,21 +6,18 @@ import { activateDaemonTransport, type DaemonFetch } from './daemon-api-client.j
 import { validateAgentModelSelection } from './model-catalog.js';
 import { selectPairAgentCommand } from './pair-agent-selection.js';
 import { convergeMachine } from './recovery.js';
-import { pairingIdentity, stageMonolithAgentRuntime } from './runtime.js';
+import { pairingIdentity, stageMonolithAgentRuntime, type AgentRuntimeRecord } from './runtime.js';
 
 export interface DevicePairingGrant {
   agentPubkey?: string;
   agentSecretKey?: string;
   bodySecretKey?: string;
   bodyPubkey?: string;
-  agentName: string;
   harness: Exclude<AgentKind, 'reference' | 'custom'>;
   model: string;
   /** The wizard's reasoning-effort pick; absent for a harness with no such axis. */
   effort?: string;
-  soul: string;
   workspaceId: string;
-  workspaceName: string;
   pairedBy: string;
   monolithBaseUrl: string;
   daemonExchangeToken: string;
@@ -30,7 +27,7 @@ export interface DevicePairingGrant {
 }
 
 export interface DeviceConnectionResult {
-  runtime: Awaited<ReturnType<typeof stageMonolithAgentRuntime>>['runtime'];
+  runtime: AgentRuntimeRecord;
   configPath: string;
   pid: number;
 }
@@ -109,7 +106,7 @@ async function pairDevice(
       signal,
     );
     signal.throwIfAborted();
-    const agentIdentity = pairingIdentity(grant.agentSecretKey, grant.agentPubkey, grant.agentName || 'beeline-agent');
+    const agentIdentity = pairingIdentity(grant.agentSecretKey, grant.agentPubkey);
     const staged = await stageMonolithAgentRuntime({
       workspaceId: grant.workspaceId,
       pairedBy: grant.pairedBy,
@@ -124,7 +121,7 @@ async function pairDevice(
       ...(grant.accessPolicy ? { accessPolicy: grant.accessPolicy } : {}),
       mcpBinary: localConfig.mcpBinary,
       agentIdentity,
-      bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.bodyPubkey, 'beeline-body'),
+      bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.bodyPubkey),
       ...(options.supervisorRoot ? { supervisorRoot: options.supervisorRoot } : {}),
     });
     const activated = await activateDaemonTransport(staged.configPath, options.fetchImpl);

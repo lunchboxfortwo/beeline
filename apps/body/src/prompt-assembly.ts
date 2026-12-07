@@ -68,7 +68,6 @@ export type RoomShellState =
 export interface SessionPromptContext {
   readonly surface: PromptSurface;
   readonly brief?: CornerBrief;
-  readonly agentName: string;
   readonly machineHost?: MachineHost;
   readonly soul?: { readonly name: string; readonly instructions: string };
   /** The ACP command; decides whether session text must also ride every turn. */

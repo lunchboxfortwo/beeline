@@ -21,7 +21,7 @@ it('sender-tag delivers the current handle and publishes the reply to the sender
   await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Tester','tester')", [sender]);
   await db.query("INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')", [W,CHAT,sender]);
   const ping = await queueMessage(db,{kind:'post',roomId:CHAT,authorId:sender,text:'@jellybean testing'});
-  await db.query("UPDATE identities SET handle='lunchboxfortwo' WHERE id=$1", [sender]);
+  await db.query("UPDATE identities SET person_handle='lunchboxfortwo' WHERE id=$1", [sender]);
   const { commands } = await daemon.execute('getAgentCommands',{roomId:CHAT},B);
   expect(commands.map(command => command.sourceMessageId)).toEqual([ping.id]);
   const posted = await output(CHAT,commands[0]!.id,'@34cf4160723a — received.');
