@@ -4,7 +4,7 @@
 const calls: Record<string, string> = {
   workbench_status: 'connect(mode:status)',
   connectors_status: 'connect(mode:status)',
-  connect_app: 'connect(mode:ensure,service,reason,continuation)',
+  connect_app: 'connect(mode:ensure,service,reason,continuation,action,purpose)',
   list_app_tools: 'app_tool(app)',
   execute_app_tool: 'app_tool(app,tool,args)',
   save_skill: 'remember(kind:procedure,action:save,slug,description,markdown)',

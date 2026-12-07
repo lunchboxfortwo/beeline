@@ -5,12 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonService } from './daemon-service.js';
 import { type CommandRow } from './agent-command.js';
 import { saveWorkflow, startWorkflow } from './workflow-runs.js';
-import { describedWorkflow, migratedDatabase } from './test-support.js';
+import { describedWorkflow, insertCornerFacts, migratedDatabase } from './test-support.js';
 import { AGENT_SUBSCRIPTIONS_SCHEMA, subscriptionPromptBody } from './agent-subscriptions.js';
 import { webhookToken, webhookDetails, ingestSubscriptionWebhook, WEBHOOK_BODY_LIMIT } from './subscription-webhooks.js';
 import { createBeelineServer, type ServerOptions } from './server.js';
 import { PhoneService } from './phone-service.js';
 import { LiveHub } from './live.js';
+import { closeCornerState } from './corner-close.js';
 
 const OWNER = 'a'.repeat(64), AGENT = 'b'.repeat(64), MEMBER = 'c'.repeat(64);
 const WORKSPACE = '11111111-1111-4111-8111-111111111111', ROOM = '22222222-2222-4222-8222-222222222222';
@@ -34,7 +35,7 @@ async function fixture() {
   const daemon = new DaemonService(db, new LiveHub());
   const create = () => daemon.execute('createAgentSubscription', { roomId: ROOM, source: 'webhook', event: 'webhook.called', workflowName: 'feedback-triage', title: 'Cursor automation', when: 'On webhook call', prompt: 'Run the saved feedback triage.', requestId: 'create-hook' }, AGENT);
   const phone = new PhoneService(db, 'https://beeline.test');
-  return { db, create, phone, root };
+  return { db, daemon, create, phone, root };
 }
 
 describe('agent-created webhook subscription', () => {
@@ -273,4 +274,79 @@ it('review reproduction: DM human can rotate and the resulting webhook still fir
   const result=await ingestSubscriptionWebhook(db, hook.id, Buffer.from('{}'), {authorization:`Bearer ${token}`});
   expect(result).toEqual({status:200,outcome:'woke'});
  } finally {await db.close();}
+});
+
+it('Reproduction beeline-skills-drift-01: thread webhook uses parent chat ID, stays listed while parked in Backlog, and disappears on close', async () => {
+  const { db, daemon, phone } = await fixture();
+  const CORNER = '44444444-4444-4444-8444-444444444444';
+  const cornerRoot = 'e'.repeat(64);
+  try {
+    await db.query(
+      `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'child-thread')`,
+      [CORNER, WORKSPACE, ROOM, OWNER],
+    );
+    await insertCornerFacts(db, { cornerId: CORNER, workerAgentId: AGENT });
+    await db.query(
+      `INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'Make a thread webhook')`,
+      [cornerRoot, CORNER, OWNER],
+    );
+    await db.query(
+      `INSERT INTO agent_commands(id,room_id,agent_id,source_message_id,turn_request_id,
+        action,reason,root_command_id,root_source_message_id,agent_depth)
+       VALUES('create-corner-hook',$1,$2,$3,'create-corner-hook','input','human_message','create-corner-hook',$3,0)`,
+      [CORNER, AGENT, cornerRoot],
+    );
+    await startQueuedTurn(db, CORNER, AGENT, 'create-corner-hook');
+
+    const hook = await daemon.execute(
+      'createAgentSubscription',
+      {
+        roomId: CORNER,
+        source: 'webhook',
+        event: 'webhook.called',
+        title: 'Thread hook',
+        when: 'On webhook call',
+        prompt: 'Handle thread webhook.',
+        requestId: 'create-corner-hook',
+      },
+      AGENT,
+    );
+
+    // Thread IDs are rejected for reading/revealing/rotating; callers must use the parent chat ID.
+    await expect(phone.execute('readScheduledWork', { roomId: CORNER }, OWNER)).rejects.toThrow();
+    await expect(phone.execute('revealWebhookToken', { roomId: CORNER, subscriptionId: hook.id }, OWNER)).rejects.toThrow('room lifecycle cannot target a corner');
+    await expect(phone.execute('rotateWebhookToken', { roomId: CORNER, subscriptionId: hook.id }, OWNER)).rejects.toThrow('room lifecycle cannot target a corner');
+
+    const revealed = await phone.execute('revealWebhookToken', { roomId: ROOM, subscriptionId: hook.id }, OWNER);
+    expect(revealed.token).toMatch(/^bl_whk_/);
+    const rotated = await phone.execute('rotateWebhookToken', { roomId: ROOM, subscriptionId: hook.id }, OWNER);
+    expect(rotated.token).not.toBe(revealed.token);
+
+    const activeBeforePark = await phone.readCorners(ROOM, OWNER, false, false);
+    expect(activeBeforePark?.corners.map(c => c.corner.id)).toContain(CORNER);
+    const beforePark = await phone.execute('readScheduledWork', { roomId: ROOM }, OWNER);
+    expect(beforePark.subscriptions.map(s => s.id)).toContain(hook.id);
+
+    // Park the thread in Backlog: it leaves the active threads list while its webhook stays listed under the parent chat.
+    await phone.execute('updateWorkItem', { roomId: CORNER, state: 'backlog' }, OWNER);
+    const activeWhileParked = await phone.readCorners(ROOM, OWNER, false, false);
+    expect(activeWhileParked?.corners.map(c => c.corner.id)).not.toContain(CORNER);
+    const whileParked = await phone.execute('readScheduledWork', { roomId: ROOM }, OWNER);
+    expect(whileParked.subscriptions.map(s => s.id)).toContain(hook.id);
+    expect(await ingestSubscriptionWebhook(db, hook.id, Buffer.from('{"text":"while parked"}'), {
+      authorization: `Bearer ${rotated.token}`,
+      'x-beeline-delivery': 'parked-delivery',
+    })).toEqual({ status: 200, outcome: 'woke' });
+
+    // Closing/archiving the thread deletes its subscription, removing it from the parent chat's Routines and returning 404 for deliveries.
+    await closeCornerState(db, CORNER);
+    const afterClose = await phone.execute('readScheduledWork', { roomId: ROOM }, OWNER);
+    expect(afterClose.subscriptions.map(s => s.id)).not.toContain(hook.id);
+    expect(await ingestSubscriptionWebhook(db, hook.id, Buffer.from('{"text":"after close"}'), {
+      authorization: `Bearer ${rotated.token}`,
+      'x-beeline-delivery': 'closed-delivery',
+    })).toEqual({ status: 404, outcome: 'not_found' });
+  } finally {
+    await db.close();
+  }
 });
