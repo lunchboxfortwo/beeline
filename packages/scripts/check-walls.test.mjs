@@ -52,7 +52,7 @@ mutation('a refusal cannot bypass the fixed merge reasons', 'apps/server/src/cor
 mutation('a refusal cannot be appended after the fixed merge reasons', 'apps/server/src/corner-lifecycle-review-state.ts',
   '].filter(Boolean);', "].concat('more evidence');");
 mutation('a new live stage fails', 'apps/server/src/github-operations-read-pr-checks-status.ts',
-  "('checking' as const)", "('awaiting-consent' as const)");
+  ": 'checking') as", ": 'awaiting-consent') as");
 mutation('a new wire stage fails', 'packages/api-contract/src/daemon-operations-daemon-operation-map.ts',
   "stage: 'building'", "stage: 'awaiting-consent' | 'building'");
 mutation('a new machine state fails', 'packages/api-contract/src/thread-state.ts',
