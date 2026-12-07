@@ -116,7 +116,7 @@ function feedbackItemId(): string {
 const RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 const HARNESS_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const APP_PLATFORM = /^(?:ios|android|web|macos|windows|linux)$/;
-const CANCEL_REPORT = /turn cancell?ed|refus|reject|denied|forbidden|\b40[39]\b|was (?:closed|stopped)/i;
+const CANCEL_REPORT = /turn cancell?ed|\b(?:thread|turn) (?:was |is |got )?(?:closed|stopped|cancell?ed|ended)|newer commit/i;
 
 type ReportVersions = {
   helperVersion: string | null;

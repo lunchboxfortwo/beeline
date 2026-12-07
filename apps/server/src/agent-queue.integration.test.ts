@@ -142,12 +142,12 @@ it.each([
     category: 'bug', summary: 'claim_thread refused', errorExcerpt: 'command turn cancelled' }, A)).rejects.toThrow(refusal);
   await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
     category: 'bug', summary: 'claim_thread was refused because the thread was closed' }, A)).rejects.toThrow(refusal);
-  // An unrelated report from the same turn is still stored.
+  // An unrelated report from the same turn is still stored, even when it mentions a refusal.
   const kept = await daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
-    category: 'tooling_gap', summary: 'search has no date filter' }, A) as { itemId: string };
+    category: 'bug', summary: 'search rejects a valid date filter' }, A) as { itemId: string };
   expect((await db.query(`SELECT id FROM feedback_items WHERE summary LIKE 'claim_thread%'`)).rows).toEqual([]);
   expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows)
-    .toEqual([{ summary: 'search has no date filter' }]);
+    .toEqual([{ summary: 'search rejects a valid date filter' }]);
 });
 
 it('empty output and silence acknowledgements leave an unanswered request queued', async () => {
