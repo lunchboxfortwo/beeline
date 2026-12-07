@@ -170,7 +170,7 @@ const scope2 = fixtureScope2();
       expect(result.next).toBe(agentInvitationGuide(service));
       if (service !== 'codex') {
         expect(result.next).toContain(BEELINE_ROOMS_MCP_URL);
-        expect(result.next).toContain('Members sheet > +');
+        expect(result.next).toContain('open chat Members (tap the member count in the chat header or Chat info → Members) → Agents +');
       } else expect(result.next).not.toContain(BEELINE_ROOMS_MCP_URL);
       expect(result.next).not.toContain('directory listing');
     }
