@@ -1,4 +1,4 @@
-import { commandLogField, helperReadRetryAfter } from './helper-requests.js';
+import { commandLogField, helperReadRetryAfter, refusalBody } from './helper-requests.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { randomUUID } from 'node:crypto';
 import type { TokenAuth } from './auth.js';
@@ -363,7 +363,7 @@ export class DaemonAgentSession {
             : await this.deps.daemon.execute(operation, input as never, this.agentId);
           return { result };
         } catch (error) {
-          return { error: error instanceof Error ? error.message : String(error),
+          return { ...refusalBody(error instanceof Error ? error.message : String(error)),
             status: this.deps.operationErrorStatus?.(error) ?? 500 };
         }
       };

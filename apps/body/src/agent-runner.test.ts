@@ -102,7 +102,7 @@ it.each([
   { source: 'corner-complete', recorded: false },
   { source: 'deleted chat', recorded: false },
   { source: 'queue before deletion notice', recorded: false },
-])('drains an active turn and cleans up after $source (recorded owner $recorded)', async ({ source, recorded }) => {
+])('cancels the active turn and cleans up after it ends on $source (recorded owner $recorded)', async ({ source, recorded }) => {
   const f = await fixture();
   const corner = source === 'corner-complete';
   const roomId = corner ? 'closed-corner' : 'deleted-chat';
@@ -132,16 +132,19 @@ it.each([
       ? read.promise : Promise.resolve({ id: 'posted', createdAt: 1 }));
     f.changed([]);
     await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('getDaemonBootstrap', { agentId: f.agentId }));
+    // The harness stops while the archive lookup is still pending.
+    expect(harness.cancel).toHaveBeenCalledOnce();
     read.resolve({ storageRooms: [archived] });
   } else {
     if (corner) f.cornerComplete(roomId);
     else f.roomsChanged({ ...archived, removed: true });
     f.changed([]);
   }
+  // The close cancelled the running item: its harness stops before it calls more tools.
+  await vi.waitFor(() => expect(harness.cancel).toHaveBeenCalledOnce());
   await expect(lstat(roomDir)).resolves.toBeDefined();
-  expect(harness.cancel).not.toHaveBeenCalled();
   expect(harness.stop).not.toHaveBeenCalled();
-  answering.resolve({ text: 'Finished', steps: [], toolCalls: [], cleanup: async () => {} });
+  answering.resolve({ text: '', steps: [], toolCalls: [], stopReason: 'cancelled', cleanup: async () => {} });
   await vi.waitFor(async () => {
     expect(harness.stop).toHaveBeenCalledOnce();
     for (const path of [roomDir, ...(corner ? [paths.path, paths.gitCommonDir] : [])])
@@ -150,7 +153,7 @@ it.each([
   f.changed([queued]);
   await expect(lstat(unrelated.path)).resolves.toBeDefined();
   await expect(lstat(unrelated.gitCommonDir)).resolves.toBeDefined();
-  expect(harness.cancel).not.toHaveBeenCalled();
+  expect(harness.cancel).toHaveBeenCalledOnce();
   expect(harness.deliver).toHaveBeenCalledOnce();
 });
 
@@ -857,7 +860,8 @@ it('keeps a hosted tag owed if the server fences its start before the reset snap
   const f = await fixture(undefined, true), tag = f.item('owed');
   f.execute.mockImplementation(async (name, input) => {
     if (name === 'startAgentTurn' && input.resetId === null)
-      throw new DaemonApiError('command turn cancelled', 409, false, 'command turn cancelled');
+      throw new DaemonApiError('command turn cancelled', 409, false,
+        'command turn cancelled: the server ended this turn. End this turn now; do not retry.');
     return { id: 'posted', createdAt: 1 };
   });
   f.changed([tag]);

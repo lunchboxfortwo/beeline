@@ -15,8 +15,7 @@ import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import { queryFingerprint, QueryProfiler } from './query-profile.js';
 import { DatabaseBackgroundWork } from './database-background-work.js';
-import { migrate, migrateData } from './database-migrate.js';
-import { backfillSquireApprovalExpiry, keywordsFromBody, MESSAGE_SEARCH_BACKFILL_BATCH, backfillMessageSearchDocuments, backfillConnectorMachineId, compactPushClaims, backfillInstitutionalMemoryRollout, backfillPerItemEventSubscriptions, backfillCornerOwed, measureDatabase, measureDatabaseBreakdown } from './database-backfill-squire-approval-expiry.js';
+import { keywordsFromBody } from './database-backfill-squire-approval-expiry.js';
 
 
 

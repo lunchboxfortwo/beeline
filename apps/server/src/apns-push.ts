@@ -13,7 +13,6 @@ import { pushAlert, pushMessageData, readClearBatch, type PushDeliveryMessage } 
 const APNS_PRODUCTION_AUTHORITY = 'https://api.push.apple.com';
 const APNS_SANDBOX_AUTHORITY = 'https://api.sandbox.push.apple.com';
 const APNS_TOKEN_REFRESH_SECONDS = 50 * 60;
-const APNS_REQUEST_TIMEOUT_MS = 15_000;
 
 interface ApnsEnvironment {
   APNS_BUNDLE_ID?: string;

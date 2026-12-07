@@ -1,6 +1,6 @@
 import type { AgentPlaceReset } from '@beeline/api-contract/daemon';
 import { endAgentTurn } from './agent-turn-end.js';
-import { CommandRefusalError } from './command-refusal.js';
+import { CommandRefusalError, cancelledTurnMessage } from './command-refusal.js';
 import type { SqlDatabase } from './database.js';
 import { AGENT_PLACE_LOCK_SQL } from './database-advisory-locks.js';
 
@@ -24,7 +24,7 @@ export async function assertAgentPlaceReset(
   const [reset] = await readAgentPlaceResets(db, agentId, roomId);
   const id = reset?.id ?? null;
   if (observed !== undefined && observed !== id)
-    throw new CommandRefusalError('command turn cancelled', 409);
+    throw new CommandRefusalError(cancelledTurnMessage(), 409);
   return id;
 }
 

@@ -695,6 +695,19 @@ it('serves controls and subscriptions while 65 ordinary operations await externa
   expect(await client.next(frame => frame.requestId === 'held-64')).toMatchObject({result: {id: 'wake'}});
 });
 
+it('keeps the bare cancel code for installed helpers and sends why in reason', async () => {
+  const daemon = daemonStub();
+  const refusal = 'command turn cancelled: this thread was closed. End this turn now; do not retry.';
+  vi.mocked(daemon.execute).mockRejectedValue(new Error(refusal));
+  const {port} = await start({daemon});
+  const client = await machine(port);
+  client.send({type: 'register', agentId: AGENT_A, token: 'bdt_a', daemonOperationsV1: true});
+  await client.next(frame => frame.type === 'registered');
+  client.send({type: 'daemon-operation', agentId: AGENT_A, requestId: 'claim', operation: 'becomeImplementer', input: {roomId: 'room'}});
+  expect(await client.next(frame => frame.requestId === 'claim'))
+    .toMatchObject({type: 'daemon-operation-result', error: 'command turn cancelled', reason: refusal});
+});
+
 it('rejects unknown operations before effects', async () => {
   const daemon = daemonStub();
   const {port} = await start({daemon});

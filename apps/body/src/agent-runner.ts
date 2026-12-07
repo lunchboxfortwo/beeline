@@ -38,7 +38,7 @@ const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
 
 function isCancelledTurn(error: unknown): boolean {
-  return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
+  return error instanceof DaemonApiError && error.status === 409 && error.code.startsWith('command turn cancelled');
 }
 
 interface Place {
@@ -402,11 +402,11 @@ export class AgentRunner {
     for (const id of this.answered)
       if (!listed.has(id) && !this.stored.has(id)) this.answered.delete(id);
     void this.resendStoredAnswers(listed);
-    for (const [placeId, place] of this.places) {
-      // A reply tool completes the queue item while its harness is still
-      // running. Check otherwise-unexplained removals for an archive first.
+    for (const place of this.places.values()) {
+      // A reply tool completes the queue item while its harness is still running.
+      // Any other removal is a cancel (Stop, stale review, close): end the harness now.
       if (
-        !this.archived.has(placeId) && place.running &&
+        place.running &&
         !listed.has(place.running.id) &&
         !this.answered.has(place.running.id) &&
         !this.completed.has(place.running.id)
@@ -430,19 +430,14 @@ export class AgentRunner {
   private async cancelMissingItem(place: Place, item: AgentCommand): Promise<void> {
     if (place.checkingRemoval === item) return;
     place.checkingRemoval = item;
+    place.stop?.abort(STOPPED);
+    this.grantRunnerServer.unbindCapability(item.roomId);
+    place.session.cancel();
     try {
-      // The queue removal can arrive before the archive notification, including
-      // on reconnect. Both a close and an explicit Stop remove a pending item.
+      // The removal can arrive before the archive notice, including on reconnect.
       const bootstrap = await this.readBootstrap().catch(() => undefined);
       const state = bootstrap?.storageRooms?.find(state => state.roomId === item.roomId && state.archived === true);
       if (state) this.archivePlace(state);
-      if (this.places.get(item.roomId) === place && place.running === item &&
-          !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
-          !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
-        place.stop?.abort(STOPPED);
-        this.grantRunnerServer.unbindCapability(item.roomId);
-        place.session.cancel();
-      }
     } finally {
       if (place.checkingRemoval === item) place.checkingRemoval = undefined;
     }

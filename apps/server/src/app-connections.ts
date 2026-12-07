@@ -2,7 +2,7 @@ import { providerAdapter } from './providers/index.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { machineSquireReport } from './squire-machine.js';
 import { randomUUID } from 'node:crypto';
-import { appIdentity, appResourceTarget, appKeyForHost, registrableDomain, registryServerAppKey, type AppConnectionStatus, type AppRoute, type AppTransport, type ConnectAppStatus, type WorkbenchAppView } from '@beeline/api-contract/workbench';
+import { appIdentity, appResourceTarget, appKeyForHost, registryServerAppKey, type AppConnectionStatus, type AppRoute, type AppTransport, type ConnectAppStatus, type WorkbenchAppView } from '@beeline/api-contract/workbench';
 import type { ConnectorStatus, RegistryMcpManifest } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import { ComposioApps, composioToolkitForApp } from './composio-apps.js';
@@ -523,16 +523,6 @@ export function displayNameFor(input: string, key: string, manifest?: RegistryMc
   const typed = input.trim();
   if (appIdentity(typed)?.domain) return key.charAt(0).toUpperCase() + key.slice(1);
   return typed.slice(0, 80);
-}
-
-
-function domainOf(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    return registrableDomain(new URL(url).hostname);
-  } catch {
-    return undefined;
-  }
 }
 
 

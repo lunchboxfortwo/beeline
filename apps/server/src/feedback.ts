@@ -20,6 +20,7 @@ import {
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
+import { ExpectedRefusalError, cancelledTurnMessage, reportsCancellation } from './command-refusal.js';
 import { PROHIBITED_SECRET_PATTERNS } from './institutional-memory-shadow.js';
 import { hasSystemReportMention } from './message-mentions.js';
 import { reconcileFeedbackShipped } from './feedback-shipped.js';
@@ -74,7 +75,6 @@ const FEEDBACK_SECRET_PATTERNS: readonly RegExp[] = [
   ...PROHIBITED_SECRET_PATTERNS,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
 ];
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
 
 export function containsSecret(text: string): boolean {
   return FEEDBACK_SECRET_PATTERNS.some((pattern) => pattern.test(text));
@@ -115,7 +115,7 @@ function feedbackItemId(): string {
 /** The helper release and the phone's reported release share this shape. */
 const RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 const HARNESS_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
-const APP_PLATFORMS = new Set(['ios', 'android', 'web', 'macos', 'windows', 'linux']);
+const APP_PLATFORM = /^(?:ios|android|web|macos|windows|linux)$/;
 
 type ReportVersions = {
   helperVersion: string | null;
@@ -133,19 +133,9 @@ const UNKNOWN_VERSIONS: ReportVersions = {
   harnessVersion: null,
 };
 
-function releaseVersionOrNull(value: string | null | undefined): string | null {
+function matchingOrNull(value: string | null | undefined, pattern: RegExp): string | null {
   const trimmed = value?.trim();
-  return trimmed && RELEASE_VERSION.test(trimmed) ? trimmed : null;
-}
-
-function harnessOrNull(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed && HARNESS_NAME.test(trimmed) ? trimmed : null;
-}
-
-function platformOrNull(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed && APP_PLATFORMS.has(trimmed) ? trimmed : null;
+  return trimmed && pattern.test(trimmed) ? trimmed : null;
 }
 
 /**
@@ -173,8 +163,8 @@ async function agentReportVersions(
   ).rows[0];
   return {
     ...UNKNOWN_VERSIONS,
-    helperVersion: releaseVersionOrNull(row?.helper_version),
-    harness: harnessOrNull(row?.harness),
+    helperVersion: matchingOrNull(row?.helper_version, RELEASE_VERSION),
+    harness: matchingOrNull(row?.harness, HARNESS_NAME),
   };
 }
 
@@ -215,8 +205,8 @@ async function humanReportVersions(
   ).rows[0];
   return {
     ...UNKNOWN_VERSIONS,
-    appVersion: releaseVersionOrNull(row?.app_version),
-    appPlatform: platformOrNull(row?.app_platform),
+    appVersion: matchingOrNull(row?.app_version, RELEASE_VERSION),
+    appPlatform: matchingOrNull(row?.app_platform, APP_PLATFORM),
   };
 }
 
@@ -291,15 +281,18 @@ export async function reportAgentFeedback(
   ).rows[0]?.owner_id;
   const workspaceId = await roomWorkspace(database, input.roomId);
   const requestId = input.requestId ?? null;
-  const triggerMessageId =
-    (
-      await database.query<{ source_message_id: string | null }>(
-        `SELECT source_message_id FROM agent_commands
+  const command = (
+    await database.query<{ source_message_id: string | null; state: string; cancellation_reason: string | null }>(
+      `SELECT source_message_id,state,cancellation_reason FROM agent_commands
      WHERE room_id=$1 AND agent_id=$2 AND turn_request_id=$3
      ORDER BY created_at DESC,id DESC LIMIT 1`,
-        [input.roomId, agentId, requestId],
-      )
-    ).rows[0]?.source_message_id ?? null;
+      [input.roomId, agentId, requestId],
+    )
+  ).rows[0];
+  // A cancelled turn's refusals are expected, not faults: refuse a report about one, even paraphrased.
+  if (command?.state === 'cancelled' && reportsCancellation(command.cancellation_reason, [summary, detail, errorExcerpt].join('\n')))
+    throw new ExpectedRefusalError(cancelledTurnMessage(command.cancellation_reason));
+  const triggerMessageId = command?.source_message_id ?? null;
   const messageIds = await evidenceMessageIds(database, input.roomId, triggerMessageId);
   const occurrence = {
     agentId,

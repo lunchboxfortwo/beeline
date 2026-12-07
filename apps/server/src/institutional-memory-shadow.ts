@@ -6,7 +6,6 @@ import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import { createDefaultEmbedFn, pgvectorLiteral, precomputedEmbedFn, type EmbedFn } from './institutional-memory-embeddings.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
-import { saveInstitutionalMemory, updateInstitutionalMemory, deleteInstitutionalMemory, reportInstitutionalMemoryUsed, searchInstitutionalMemory, getInstitutionalMemoryTurnStats, tombstoneInstitutionalMemoryForMessage } from './institutional-memory-shadow-save-institutional-memory.js';
 
 
 

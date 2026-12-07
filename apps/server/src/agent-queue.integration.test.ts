@@ -8,6 +8,7 @@ import { LiveHub } from './live.js';
 import { owedMentions } from './owed-mentions.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { migratedDatabase,type PgliteDatabase } from './test-support.js';
+import { requestErrorStatus } from './server-request-error-status.js';
 
 const H = 'a'.repeat(64), A = 'b'.repeat(64);
 const W = '11111111-1111-4111-8111-111111111111';
@@ -116,7 +117,42 @@ it('Stop cancels the item: it leaves the queue and its answer is refused', async
   const phone = new (await import('./phone-service.js')).PhoneService(db, 'http://test');
   await phone.cancelAgentTurn({ roomId: R1, agentId: A, requestId: item.turn_request_id }, H);
   expect(await queue()).toEqual([]);
-  await expect(answer(R1, item.turn_request_id, 'too late')).rejects.toThrow('command turn cancelled');
+  await expect(answer(R1, item.turn_request_id, 'too late')).rejects.toThrow(
+    'command turn cancelled: a person or agent stopped this turn. End this turn now; do not retry.');
+});
+
+it.each([
+  ['stop', 'a person or agent stopped this turn',
+    ['claim_thread failed because my turn was stopped', 'claim_thread failed because a person stopped this turn'],
+    ['I stopped receiving search results after changing the date filter']],
+  ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work',
+    ['post_artifact was refused because a newer commit started a new review turn'], []],
+  ['corner_close', 'this thread was closed',
+    ['claim_thread was refused because the thread was closed', 'claim_thread was refused after this corner closed'],
+    ['Corner actions menu closed before the form saved']],
+  [null, 'the server ended this turn', ['post_artifact failed because my turn ended'], []],
+  ['', 'the server ended this turn', [], []],
+  ['constructor', 'the server ended this turn', [], []],
+])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why, paraphrases, unrelated) => {
+  const item = await ask(R1, 'long job');
+  await daemon.execute('startAgentTurn', { roomId: R1, requestId: item.turn_request_id }, A);
+  // The stored terminal state every cancel path writes (stale_review_head only applies to review notices).
+  await db.query(`UPDATE agent_commands SET state='cancelled',cancellation_reason=$2,completed_at=now() WHERE id=$1`, [item.id, reason]);
+  const refusal = `command turn cancelled: ${why}. End this turn now; do not retry.`;
+  const error = await answer(R1, item.turn_request_id, 'too late').catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ message: refusal });
+  expect(requestErrorStatus(error)).toBe(403);
+  // The agent's bug report about that refusal gets the same answer and is not stored, even reworded.
+  const report = (summary: string, errorExcerpt?: string) => daemon.execute('reportFeedback',
+    { roomId: R1, requestId: item.turn_request_id, category: 'bug', summary, ...(errorExcerpt ? { errorExcerpt } : {}) }, A);
+  await expect(report('claim_thread refused', 'command turn cancelled')).rejects.toThrow(refusal);
+  for (const paraphrase of paraphrases) await expect(report(paraphrase)).rejects.toThrow(refusal);
+  // Unrelated reports from the same turn are still stored, even when they mention a refusal or a commit.
+  for (const summary of ['search rejects a valid date filter', 'search rejects a valid date filter on the newer commit', ...unrelated]) {
+    const kept = await report(summary) as { itemId: string };
+    expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows).toEqual([{ summary }]);
+  }
+  expect((await db.query(`SELECT id FROM feedback_items WHERE summary ~ '^(claim_thread|post_artifact)'`)).rows).toEqual([]);
 });
 
 it('empty output and silence acknowledgements leave an unanswered request queued', async () => {

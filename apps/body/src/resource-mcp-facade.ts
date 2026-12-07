@@ -633,11 +633,8 @@ export async function authorizeResourceMessage(
   );
   if (
     status === 403 &&
-    [
-      'command output authority rejected',
-      'command turn cancelled',
-      'command already completed',
-    ].includes(String(result.error ?? ''))
+    // `error` keeps the bare cancel code; the server sends why in `reason`.
+    /^(command output authority rejected|command already completed)$|^command turn cancelled/.test(String(result.error ?? ''))
   )
     throw new TurnStoppedError(String(result.error));
   if (!ok || result.allowed !== true) return false;

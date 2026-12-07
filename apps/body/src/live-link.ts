@@ -145,3 +145,8 @@ export class LiveLink {
     };
   }
 }
+
+/** The server keeps the bare code for older helpers and puts the full refusal in `reason`. */
+export function refusalCode(error: string, reason: unknown): string {
+  return typeof reason === 'string' && reason.startsWith(error) ? reason : error;
+}

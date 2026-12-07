@@ -4,7 +4,7 @@ import { Check, Errors } from 'typebox/value';
 import { isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
 import { answerQueuedMessage, queueMessage, refuseMessageMembership, selectMcpMessage, type CommandRow } from './agent-command.js';
-import { CommandRefusalError } from './command-refusal.js';
+import { CommandRefusalError, cancelledTurnMessage } from './command-refusal.js';
 import { commandAddress } from './commander.js';
 import { cornerCommanderIdSql } from './corner-commander.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
@@ -219,7 +219,7 @@ export async function replyToMessage(db: SqlDatabase, agentId: string, input: {
   input = { ...input, ask: messageAsk(input) };
   const result = await db.transaction(async db => {
   const invocation = input.invocation && input.roomId ? await lockAgentInvocation(db,agentId,input.roomId,input.invocation) : undefined;
-  if (invocation?.state === 'cancelled') refuseMessageMembership('command turn cancelled');
+  if (invocation?.state === 'cancelled') refuseMessageMembership(cancelledTurnMessage(invocation.cancellation_reason));
   const commandId = input.connected?.commandId;
   if (commandId) await selectMcpMessage(db, agentId, commandId, undefined, true);
   const item = (await db.query<CommandRow>(`SELECT * FROM agent_commands

@@ -170,6 +170,17 @@ it('registration refusal ends waiting requests with its code on the same socket'
   expect(machine.link.reconnects).toBe(0);
   expect(sockets[0]!.frames.some((frame) => frame.type === 'daemon-operation')).toBe(false);
 });
+it('reads a cancelled turn\'s full refusal from reason while the server keeps the bare code', async () => {
+  const { api, sockets } = fixture();
+  const request = api.execute('getAgentConfiguration', { agentId }).catch((error) => error);
+  sockets[0]!.open();
+  sockets[0]!.register();
+  await flush();
+  const frame = sockets[0]!.frames.find((frame) => frame.type === 'daemon-operation')!;
+  const reason = 'command turn cancelled: this thread was closed. End this turn now; do not retry.';
+  sockets[0]!.receive({ type: 'daemon-operation-result', requestId: frame.requestId, error: 'command turn cancelled', reason, status: 409 });
+  expect(await request).toMatchObject({ status: 409, code: reason, message: reason });
+});
 it('elapsed time, pongs, and refused requests never reconnect a living socket', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
   const { api, sockets, machine } = fixture();

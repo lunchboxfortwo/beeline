@@ -33,6 +33,7 @@ import { cleanVoiceReply } from './voice-reply.js';
 import { assertMemberTranscript,modelText,systemText,type AgentVoice,type Composed,type MemberText,type SystemAuthorId } from './message-origin.js';
 import { peerReplyBatchFlags,peerReplyWakeInput,peerReplyPublication,type PeerReplyWakeOutput } from './peer-reply-wake.js';
 import { pgJsonText, pgText } from './postgres-text.js';
+import { cancelledTurnMessage } from './command-refusal.js';
 type Attachment = NonNullable<PrivateCommandPayload['attachments']>[number];
 const json=(value:unknown)=>pgJsonText(JSON.stringify(value));
 /**
@@ -611,14 +612,11 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
 async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, chat: Chat): Promise<CommandRow | undefined> {
   const sender = chat.members.find(member => member.id === (input.privatePayload?.authorId ?? chat.source?.author_id));
   const target = chat.members.find(member => member.id === input.agentId);
-  let cancelled = false; if (input.reason === 'mcp_call' && input.parent?.id) {
-    const claimed = (await db.query<{ state: string }>(`SELECT command.state FROM agent_commands command WHERE command.id=$1
-      AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id) FOR UPDATE OF command`, [input.parent.id])).rows[0];
-    cancelled = claimed?.state === 'cancelled';
-  }
+  const cancelled = input.reason === 'mcp_call' && input.parent?.id ? (await db.query<{ state: string; cancellation_reason: string | null }>(`SELECT command.state,command.cancellation_reason FROM agent_commands command WHERE command.id=$1
+    AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id) FOR UPDATE OF command`, [input.parent.id])).rows.find(row => row.state === 'cancelled') : undefined;
   if (cancelled || sender?.kind === 'human' && input.reason !== 'tagged_lifecycle_restart' && input.reason !== 'tagged_lifecycle_retry' && target?.access_policy != null &&
     !senderMayAddressAgent(parseAgentAccessPolicy(target.access_policy), sender.id, target.owner_id ?? undefined))
-    throw wall('access', cancelled ? 'command turn cancelled' : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
+    throw wall('access', cancelled ? cancelledTurnMessage(cancelled.cancellation_reason) : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
   if (input.avatarJob && sender?.kind === 'human' && target?.access_policy != null && target.owner_id !== sender.id)
     throw wall('membership', 'only the agent owner may generate its avatar (access denied)');
   const id = input.id ?? (input.sourceMessageId
@@ -752,8 +750,8 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   return saved;
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-function refuseStoppedMessage(archived: boolean): never {
-  throw wall('stop', archived ? {message:'address is archived',status:409} : 'command turn cancelled');
+function refuseStoppedMessage(archived: boolean, reason?: string | null): never {
+  throw wall('stop', archived ? {message:'address is archived',status:409} : cancelledTurnMessage(reason));
 }
 /** Every message adapter shares the queue owner's existing membership refusal. */
 export function refuseMessageMembership(message='address requires current membership', status=403):never {
@@ -823,7 +821,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   let suppressedFinal = false;
   const providerNotice = harnessEnded && invocationId ? providerFailureNotice(input.providerError) : undefined;
   const published = await database.transaction<AnswerReceipt>(async db => {
-    const item = (await db.query<CommandRow & { public_reply_id: string | null;
+    const item = (await db.query<CommandRow & { public_reply_id: string | null; cancellation_reason: string | null;
       name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean; invocation_replied: boolean; reply_target: string | null }>(
       `SELECT item.*,identity.name,posted.id public_reply_id,posted.created_at public_reply_at,${queuedReplyTargetSql('item','$6')} reply_target,
          room.archived_at IS NOT NULL room_archived,
@@ -848,7 +846,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
     const messageText = providerNotice
       ? item && !item.public_reply_id && !item.invocation_replied ? providerNotice : ''
       : agentPostText(item?.reason === 'voice_order' ? cleanVoiceReply(input.text,item.name) : input.text).trim();
-    if (item?.state === 'cancelled') refuseStoppedMessage(false);
+    if (item?.state === 'cancelled') refuseStoppedMessage(false, item.cancellation_reason);
     if (item) {
       const receipt = {commandId: item.id, completed: item.state === 'complete', published: Boolean(item.public_reply_id),
         ...(item.public_reply_id ? {id:item.public_reply_id,messageId:item.public_reply_id,createdAt:Math.floor(new Date(item.public_reply_at!).getTime()/1000),

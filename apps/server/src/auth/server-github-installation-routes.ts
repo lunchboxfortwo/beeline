@@ -1,4 +1,3 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthRouteContext } from './server-context.js';
 export function registerServerGithubInstallationRoutes(context: AuthRouteContext): void {
   const {

@@ -119,7 +119,7 @@ it.each(['codegraph', 'beeline', 'signed-host'])('connects %s before a prompt an
   }
 });
 
-it.each(['command output authority rejected', 'command turn cancelled', 'command already completed'])(
+it.each(['command output authority rejected', 'command turn cancelled: this thread was closed. End this turn now; do not retry.', 'command already completed'])(
   'ends a stale MCP generation on %s instead of authorizing queued tool calls', async error => {
     const root = await mkdtemp(join(process.cwd(), '.resource-facade-'));
     const calls: unknown[] = [];
@@ -133,7 +133,9 @@ it.each(['command output authority rejected', 'command turn cancelled', 'command
         }
         calls.push(JSON.parse(body));
         response.writeHead(403, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error }));
+        // The server keeps the bare cancel code for installed helpers and sends the full refusal as `reason`.
+        const cancelled = 'command turn cancelled';
+        response.end(JSON.stringify(error.startsWith(cancelled) ? { error: cancelled, reason: error } : { error }));
       });
     });
     server.listen(0, '127.0.0.1');

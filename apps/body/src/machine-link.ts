@@ -4,7 +4,7 @@ import type { DaemonOperationMap, PostConnectorVaultInput } from '@beeline/api-c
 import { helperVersion } from './helper-version.js';
 import { unknownServerEventLogger } from './unknown-server-event.js';
 import { setHelperErrorUser } from './sentry.js';
-import { LiveLink, type LiveLinkTiming, type LiveSocketFactory } from './live-link.js';
+import { LiveLink, refusalCode, type LiveLinkTiming, type LiveSocketFactory } from './live-link.js';
 import { answer } from './wait.js';
 
 /** Subprotocol of the one socket a helper machine holds for all of its agents. */
@@ -235,10 +235,10 @@ export class AgentChannel {
       const pending = this.#requests.get(event.requestId);
       if (!pending) return;
       this.#requests.delete(event.requestId);
-      if (typeof event.error === 'string')
-        pending.reject(
-          Object.assign(new Error(event.error), { status: event.status, code: event.error, retryAfter: event.retryAfter }),
-        );
+      if (typeof event.error === 'string') {
+        const code = refusalCode(event.error, event.reason);
+        pending.reject(Object.assign(new Error(code), { status: event.status, code, retryAfter: event.retryAfter }));
+      }
       else {
         const input = pending.frame.input as Record<string, unknown>;
         if (

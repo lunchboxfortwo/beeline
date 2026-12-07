@@ -115,9 +115,6 @@ export async function agentUsage(
 const oldest = (windows: readonly UsageWindow[]) =>
   windows.length ? Math.min(...windows.map((w) => w.updatedAt)) : undefined;
 
-/** When a record's shown numbers were read: its oldest window, or its stamp when it shows only credits. */
-const shownAt = (usage: AgentUsage | undefined) =>
-  usage ? (oldest(usage.windows) ?? (usage.credits ? usage.updatedAt : undefined)) : undefined;
 
 /** Per-window merge for partial reports (Claude's in-turn limits); older reports never replace newer windows. */
 function mergeWindows(previous: AgentUsage | undefined, usage: AgentUsage, receivedAt: number): UsageWindow[] {
