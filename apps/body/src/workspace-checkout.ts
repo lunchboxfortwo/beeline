@@ -1,3 +1,4 @@
+import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { runOwnedFile } from './wait.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
@@ -162,6 +163,15 @@ export function roomCheckoutPath(input: {
     .digest('hex')
     .slice(0, 24);
   return resolve(input.supervisorRoot, 'beeline', 'room-checkouts', checkoutId);
+}
+
+export function linkedRoomCheckoutPath(
+  supervisorRoot: string,
+  roomId: string,
+  repository?: DaemonOperationMap['getRoomRepositoryState']['output'],
+): string | undefined {
+  if (repository?.resolution !== 'repository' || !repository.remote) return;
+  return roomCheckoutPath({ roomId, supervisorRoot, remote: repository.remote, targetBranch: repository.targetBranch || 'main' });
 }
 
 /** Describe an existing checkout without fetching or preparing it. */

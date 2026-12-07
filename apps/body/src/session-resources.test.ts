@@ -101,29 +101,28 @@ it.each([
     expect(status).toEqual(prepared);
     expect(output).not.toContain('/work/shared/');
     expect(output).not.toContain(description);
-    // Details keep the checkout essentials first, leave out other chats' grants and page the rest.
-    const seen = new Set<string>();
-    let cursor: { offset: number } | undefined;
-    for (let page = 0; page < 300; page++) {
-      const details = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details', ...(cursor ? { cursor } : {}) }, 'details'));
-      expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(detailsBudget);
+    const text = cold.content[0]!.text;
+    expect(text).not.toContain('elsewhere');
+    const body = JSON.parse(text);
+    expect(body).toMatchObject({
+      thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: reviewHead } },
+      otherGrants: { count: 60, read: 'request_grant(mode:list)' },
+      more: { 'grants.grants': { count: 300 } },
+    });
+    expect(Object.keys(body).slice(0, 2)).toEqual(['status', 'thread']);
+    const seen = body.grants.grants.map((grant: { grantId: string }) => grant.grantId);
+    let link = body.more['grants.grants'].read;
+    while (link && seen.length < 300) {
+      const details = await withToolResult(() => callAgentTool('read', link, 'grants'));
+      expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(24_576);
       expect(await boundToolResult(details, f.root)).toBe(details);
-      const text = details.content[0]!.text;
-      expect(text.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`)).toBe(true);
-      expect(text).not.toContain('elsewhere');
-      const body = JSON.parse(text);
-      expect(body).toMatchObject({
-        thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: reviewHead } },
-        otherGrants: { count: 60, read: 'request_grant(mode:list)' },
-      });
-      expect(Object.keys(body).slice(0, 2)).toEqual(['status', 'thread']);
-      for (const grant of body.grants.grants) seen.add(grant.grantId);
-      const next = /offset:(\d+)/.exec(body.omitted?.grants?.next ?? '');
-      if (!next) break;
-      expect(Number(next[1])).toBeGreaterThan(cursor?.offset ?? 0);
-      cursor = { offset: Number(next[1]) };
+      const page = JSON.parse(details.content[0]!.text);
+      expect(page.count).toBe(300);
+      expect(page.items.length).toBeGreaterThan(0);
+      seen.push(...page.items.map((grant: { grantId: string }) => grant.grantId));
+      link = page.next;
     }
-    expect(seen.size).toBe(300);
+    expect(seen).toEqual(Array.from({ length: 300 }, (_, index) => `grant-${index}`));
 
     f.resources.context.modelCatalog = [{
       id: 'model', category: 'model',

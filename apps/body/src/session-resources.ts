@@ -5,8 +5,7 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
-import { boundedSessionDetails, detailRead, fitsSessionTool, readSessionDetail, SESSION_DETAILS_BUDGET_BYTES } from './session-context-view.js';
-import { compactPreparationText, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
+import { compactPreparationText, textToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -17,6 +16,101 @@ type Context = {
   grants: DaemonOperationMap['listAgentGrants']['output'];
   threads: DaemonOperationMap['listRoomCorners']['output'];
 };
+
+const PAGE_SIZE = 12;
+const PREVIEW_BYTES = 4_096;
+const DETAIL_PREFIX = 'details:';
+const SESSION_DETAILS_BUDGET_BYTES = Math.floor(TOOL_OUTPUT_CAP_BYTES * 0.75);
+
+function fitsSessionTool(value: unknown, cap = TOOL_OUTPUT_CAP_BYTES): boolean {
+  return Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(value)))) <= cap;
+}
+
+function detailRead(path: string, offset = 0) {
+  return { facet: 'session', name: `${DETAIL_PREFIX}${path}`, ...(offset ? { cursor: { offset } } : {}) };
+}
+
+type DetailNotes = Record<string, {
+  count?: number;
+  counts?: Record<string, number>;
+  read: ReturnType<typeof detailRead>;
+}>;
+
+function listPreview(values: unknown[], path: string, offset: number, cap: number): unknown[] {
+  const items: unknown[] = [];
+  for (const value of values.slice(offset, offset + PAGE_SIZE)) {
+    const end = offset + items.length + 1;
+    if (!fitsSessionTool({ items: [...items, value], count: values.length, offset, next: detailRead(path, end) }, cap)) break;
+    items.push(value);
+  }
+  return items;
+}
+
+function preview(value: unknown, path: string, notes: DetailNotes, counts: Record<string, number>, offsets: Record<string, number>): unknown {
+  if (Array.isArray(value)) {
+    const offset = offsets[path] ?? 0;
+    counts[path] = value.length;
+    const items = listPreview(value, path, offset, PREVIEW_BYTES);
+    const end = offset + items.length;
+    if (end < value.length) notes[path] = { count: value.length, read: detailRead(path, end) };
+    return items;
+  }
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, preview(child, `${path}.${key}`, notes, counts, offsets)]));
+}
+
+function boundedSessionDetails(essentials: object, context: Record<string, unknown>, offsets: Record<string, number>, budget: number): Record<string, unknown> {
+  const sections = Object.entries(context).filter(([, value]) => value !== undefined).map(([key, value]) => {
+    const notes: DetailNotes = {};
+    const counts: Record<string, number> = {};
+    return { key, value: preview(value, key, notes, counts, offsets), notes, counts };
+  });
+  // Reserve the links first so a large section cannot crowd out the way to read another.
+  let more: DetailNotes = Object.fromEntries(sections.map(({ key, counts }) => [key, {
+    read: detailRead(key),
+    ...(Object.keys(counts).length ? { counts } : {}),
+  }]));
+  const result: Record<string, unknown> = { ...essentials };
+  for (const { key, value, notes } of sections) {
+    const { [key]: _omitted, ...remaining } = more;
+    const next = { ...remaining, ...notes };
+    if (fitsSessionTool({ ...result, [key]: value, more: next }, budget)) {
+      result[key] = value;
+      more = next;
+    }
+  }
+  return Object.keys(more).length ? { ...result, more } : result;
+}
+
+function readSessionDetail(context: Record<string, unknown>, name: string, offset: number): unknown {
+  const path = name.slice(DETAIL_PREFIX.length);
+  if (!/^[a-zA-Z0-9.]{1,200}$/.test(path)) throw new Error('Use a session detail name returned by read');
+  let value: unknown = context;
+  for (const key of path.split('.')) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return { unavailable: path };
+    value = (value as Record<string, unknown>)[key];
+  }
+  if (Array.isArray(value)) {
+    const items = listPreview(value, path, offset, SESSION_DETAILS_BUDGET_BYTES);
+    const oversized = !items.length && offset < value.length;
+    const end = offset + (oversized ? 1 : items.length);
+    return {
+      items, count: value.length, offset,
+      ...(oversized ? { readItem: detailRead(`${path}.${offset}`) } : {}),
+      ...(end < value.length ? { next: detailRead(path, end) } : {}),
+    };
+  }
+  if (!offset && fitsSessionTool({ value }, SESSION_DETAILS_BUDGET_BYTES)) return { value };
+  if (typeof value === 'string') {
+    const text = value.slice(offset, offset + 3_072);
+    const end = offset + text.length;
+    return { text, offset, count: value.length, ...(end < value.length ? { next: detailRead(path, end) } : {}) };
+  }
+  if (value && typeof value === 'object') {
+    return { fields: Object.keys(value), readField: detailRead(`${path}.<field>`) };
+  }
+  return { value };
+}
 
 /** Exact tool names take precedence so unrelated descriptions do not inflate discovery. */
 function toolsMatching(result: unknown, query: unknown): unknown {
@@ -243,15 +337,15 @@ export class SessionResources {
       (grant.roomId === placeId || (grant.roomId === parentRoomId && grant.scope !== 'thread'))) ?? [];
   }
 
-  private detailContext() {
-    const { roster, grants } = this.context;
+  private detailContext(local = this.localGrants()) {
+    const { roster, grants, ...other } = this.context;
     return {
-      ...this.context,
-      roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
       // The approval card shows the script; the hash and size identify it here.
-      grants: grants && { grants: this.localGrants().map(({ script, ...grant }) => script ? {
+      grants: grants && { grants: local.map(({ script, ...grant }) => script ? {
         ...grant, script: { path: script.path, bytes: script.bytes, sha256: script.sha256 },
       } : grant) },
+      ...other,
+      roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
     };
   }
 
@@ -265,112 +359,33 @@ export class SessionResources {
     return this.read(details, offset, details ? await this.options.checkoutStatus?.() : undefined);
   }
 
-  /**
-   * The full session context, bounded to the tool output cap. Grants from other
-   * chats and threads are left out (request_grant mode:list shows every grant),
-   * and each list keeps as many entries as fit, with a count and where to read the rest.
-   */
-  private details(offset: number, liveCheckout?: string): unknown {
-    const { checkout: preparedCheckout, setup, ...optional } = this.status;
-    const checkout = liveCheckout ?? preparedCheckout;
-    const context = this.detailContext();
-    const { roster, grants, configuration, threads, ...rest } = context;
-    const local = grants?.grants ?? [];
-    const start = Math.min(Math.max(0, Math.trunc(offset) || 0), local.length);
-    const lists = {
-      grants: local.slice(start),
-      members: roster?.members ?? [],
-      threads: threads?.corners ?? [],
-      commands: configuration?.commands ?? [],
-    };
-    const shown = Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, list.length])) as Record<keyof typeof lists, number>;
-    const omitted: Record<string, unknown> = {};
-    const listPaths = { members: 'roster.members', threads: 'threads.corners', commands: 'configuration.commands' };
-    const otherGrants = (this.context.grants?.grants.length ?? 0) - local.length;
-    const thread = this.thread();
-    const grantCount = otherGrants > 0 ? { otherGrants: { count: otherGrants, read: 'request_grant(mode:list)' } } : {};
-    const essentials = { status: { checkout }, thread, ...grantCount };
-    // Keep the full checkout even when JSON escaping makes the essentials exceed the details budget.
-    const budget = fitsSessionTool(essentials, SESSION_DETAILS_BUDGET_BYTES)
-      ? SESSION_DETAILS_BUDGET_BYTES : TOOL_OUTPUT_CAP_BYTES;
-    // Read errors keep their full text unless they alone would overflow the cap.
-    let statusLimit: number | undefined;
-    const build = () => {
-      for (const key of Object.keys(lists) as (keyof typeof lists)[]) {
-        const hidden = lists[key].length - shown[key];
-        if (key === 'grants' && (hidden || start)) omitted.grants = {
-          shown: `${start}-${start + shown.grants} of ${local.length}`,
-          ...(hidden ? { next: `read(facet:session,name:details,cursor:{offset:${start + shown.grants}})` } : {}),
-        };
-        else if (key !== 'grants' && hidden) omitted[key] = {
-          shown: shown[key], total: lists[key].length, read: detailRead(listPaths[key], shown[key]),
-        };
-        else delete omitted[key];
-      }
-      return {
-        ...essentials,
-        status: {
-          checkout,
-          ...Object.fromEntries(Object.entries({ setup, ...optional })
-            .map(([key, value]) => [key, value && statusLimit ? compactPreparationText(value, statusLimit) : value])),
-        },
-        ...(Object.keys(omitted).length ? { omitted } : {}),
-        ...rest,
-        configuration: configuration && { ...configuration, commands: lists.commands.slice(0, shown.commands) },
-        threads: threads && { ...threads, corners: lists.threads.slice(0, shown.threads) },
-        grants: grants && { grants: lists.grants.slice(0, shown.grants) },
-        roster: roster && { ...roster, members: lists.members.slice(0, shown.members) },
-      };
-    };
-    const fits = () => fitsSessionTool(build(), budget);
-    // Shorten the least useful lists first; each keeps the longest prefix that fits.
-    const shorten = (key: keyof typeof lists) => {
-      if (fits()) return;
-      let low = 0;
-      let high = lists[key].length;
-      while (low < high) {
-        shown[key] = Math.ceil((low + high) / 2);
-        if (fits()) low = shown[key];
-        else high = shown[key] - 1;
-      }
-      shown[key] = low;
-    };
-    for (const key of ['commands', 'members', 'threads'] as const) shorten(key);
-    for (const limit of [512, 128, 32]) {
-      if (fits()) break;
-      statusLimit = limit;
-    }
-    shorten('grants');
-    const result = build();
-    if (fitsSessionTool(result, budget) && (shown.grants || start === local.length)) return result;
-    // A large catalog, check rollup or individual grant can outgrow the main lists' budget.
-    return boundedSessionDetails({ status: { checkout, setup: setup && compactPreparationText(setup, 32) }, thread, ...grantCount },
-      context, { 'grants.grants': start }, budget);
-  }
-
   read(details = false, offset = 0, liveCheckout?: string): unknown {
-    if (details) return this.details(offset, liveCheckout);
     const { checkout, setup, ...optional } = this.status;
-    const status: Record<string, string | undefined> = { checkout };
-    const summary = {
-      status,
-      thread: this.thread(),
-      counts: {
-        grants: this.context.grants && this.localGrants().length,
-        resources: Object.keys(this.context).length,
-      },
-      details: 'read(facet:session,name:details)',
-    };
+    const status: Record<string, string | undefined> = { checkout: liveCheckout ?? checkout };
+    const essentials = { status, thread: this.thread() };
+    const grants = this.localGrants();
+    const otherGrants = (this.context.grants?.grants.length ?? 0) - grants.length;
+    const grantCount = otherGrants > 0 ? { otherGrants: { count: otherGrants, read: 'request_grant(mode:list)' } } : {};
+    // Allow extra room only when JSON escaping makes the full checkout exceed the details budget.
+    const budget = details && fitsSessionTool(essentials, SESSION_DETAILS_BUDGET_BYTES)
+      ? SESSION_DETAILS_BUDGET_BYTES : TOOL_OUTPUT_CAP_BYTES;
+    const result = details
+      ? boundedSessionDetails({ ...essentials, ...grantCount }, this.detailContext(grants), { 'grants.grants': offset }, budget)
+      : {
+          ...essentials,
+          counts: { grants: this.context.grants && grants.length, resources: Object.keys(this.context).length },
+          details: 'read(facet:session,name:details)',
+        };
     // Measure the MCP text envelope because it escapes the serialized session JSON again.
     for (const [key, value] of Object.entries({ setup, ...optional })) {
       if (!value) continue;
       for (const limit of [key === 'setup' ? 512 : 128, 32]) {
         status[key] = compactPreparationText(value, limit);
-        if (fitsSessionTool(summary)) break;
+        if (fitsSessionTool(result, budget)) break;
         delete status[key];
       }
     }
-    return summary;
+    return result;
   }
 
   /** Registry routes join the existing app_tool surface as soon as they load. */
