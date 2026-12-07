@@ -36,6 +36,22 @@ it('pending delivery stays pending without inferring failure from elapsed time',
   } finally { outbox.dispose(); vi.useRealTimers(); }
 });
 
+it('starts delivery after persistence and before notifying transcript subscribers', async () => {
+  const { outbox, send, stored } = setup();
+  await outbox.connectionChanged(true);
+  const observed = vi.fn(() => ({ persisted: stored().length, dispatched: send.mock.calls.length }));
+  let accept!: (result: { messageId: string }) => void;
+  send.mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+  const stop = outbox.subscribe(observed);
+  const receipt = outbox.enqueueAndSend(event(), row());
+  await vi.waitFor(() => expect(observed).toHaveBeenCalledOnce());
+  stop();
+  accept({ messageId: event().id });
+  await expect(receipt).resolves.toEqual({ messageId: event().id });
+  expect(observed.mock.results[0]?.value).toEqual({ persisted: 1, dispatched: 1 });
+  outbox.dispose();
+});
+
 it('one failed replacement delivery becomes a durable failure immediately', async () => {
   const { outbox, send, stored } = setup();
   await outbox.connectionChanged(true); await outbox.enqueue(event(), row(), 'pending:local');

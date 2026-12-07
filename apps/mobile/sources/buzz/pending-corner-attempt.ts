@@ -32,6 +32,7 @@ type DeferredResolution = {
 
 const attempts = new Map<string, PendingCornerAttemptRecord>();
 const waiters = new Map<string, DeferredResolution>();
+const submittedDrafts = new Map<string, Set<{ text: string }>>();
 const listeners = new Set<() => void>();
 let visibleAttemptId: string | null = null;
 
@@ -100,11 +101,15 @@ export function failPendingCornerAttempt(
 ): { draft: string; ownedRoute: boolean } {
   const existing = attempts.get(attemptId);
   const ownedRoute = visibleAttemptId === attemptId;
-  const draft = existing?.draft ?? '';
+  const drafts = submittedDrafts.get(attemptId);
+  const draft = [...Array.from(drafts ?? [], (entry) => entry.text), existing?.draft ?? '']
+    .filter(Boolean).join('\n');
+  submittedDrafts.delete(attemptId);
   if (existing) {
     attempts.set(attemptId, {
       ...existing,
       status: 'failed',
+      draft,
     });
   }
   const deferred = waiters.get(attemptId);
@@ -114,6 +119,18 @@ export function failPendingCornerAttempt(
   }
   notify();
   return { draft, ownedRoute };
+}
+
+/** Return any already submitted text with the unsent draft if creation fails. */
+export function holdPendingCornerDraft(attemptId: string, text: string): () => void {
+  const drafts = submittedDrafts.get(attemptId) ?? new Set();
+  submittedDrafts.set(attemptId, drafts);
+  const entry = { text };
+  drafts.add(entry);
+  return () => {
+    drafts.delete(entry);
+    if (!drafts.size && submittedDrafts.get(attemptId) === drafts) submittedDrafts.delete(attemptId);
+  };
 }
 
 export function setPendingCornerAttemptDraft(attemptId: string, draft: string): void {
@@ -186,6 +203,7 @@ export function usePendingCornerAttempt(
 export function resetPendingCornerAttempts(): void {
   attempts.clear();
   waiters.clear();
+  submittedDrafts.clear();
   visibleAttemptId = null;
   notify();
 }

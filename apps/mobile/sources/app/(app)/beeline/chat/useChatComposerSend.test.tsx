@@ -11,14 +11,19 @@ vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
 vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
+vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(), peekBuzzViewerContext: () => null }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
-vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
+vi.mock('@/sync/transport', () => ({
+  MonolithRigTransport: class {
+    composeMessage() { return { id: 'warm-viewer-message', created_at: 100 }; }
+  },
+}));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 const attempt = vi.hoisted(() => ({ draft: '', bound: null as null | (() => void), wait: null as null | ((id: string) => void) }));
 vi.mock('@/buzz/pending-corner-attempt', () => ({
   parsePendingCornerAttemptId: (id?: string) => (id?.startsWith('pending-thread:') ? 'attempt' : undefined),
   getPendingCornerAttempt: () => ({ draft: attempt.draft }),
+  holdPendingCornerDraft: () => () => undefined,
   setPendingCornerAttemptDraft: (_id: string, draft: string) => { attempt.draft = draft; },
   waitForPendingCornerAttempt: () => new Promise<string>((resolve) => { attempt.wait = resolve; }),
 }));
@@ -29,13 +34,16 @@ vi.mock('@/buzz/viewer-conversation', () => ({
 
 import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
+import { loadBuzzIdentity } from '@/auth/buzz-identity-storage';
+import { resetClientState } from '@/sync/client-reset';
+import type { MessageShortcut } from './chat-surface-values';
 
 describe('useChatComposerSend zero-stall immediate dispatch', () => {
   it('signs, then persists the outbox row before network send, with no provisional row', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const events: string[] = [];
     const transport = {
-      composeMessage: vi.fn(async () => {
+      composeMessage: vi.fn(() => {
         events.push('compose');
         return { id: 'signed-fast-1', created_at: 100 };
       }),
@@ -43,10 +51,8 @@ describe('useChatComposerSend zero-stall immediate dispatch', () => {
     };
     let resolveSend!: (value: object) => void;
     const outbox = {
-      enqueue: vi.fn(async () => {
+      enqueueAndSend: vi.fn(() => {
         events.push('outbox.enqueue');
-      }),
-      send: vi.fn(() => {
         events.push('outbox.send');
         return new Promise<object>((resolve) => {
           resolveSend = resolve;
@@ -187,16 +193,73 @@ function sendInput(draft: Draft, outbox: object, overrides: Record<string, unkno
     isArchived: false, isCorner: false, isDirectMessage: true, isFocused: () => false,
     outbox: { current: () => outbox }, roomRepoAccessIssue: null, roomRepoCandidates: [],
     roomRepository: null, roomRepositoryResolved: false, roomSurface: null, setCornerOpenRepoPrompt: no,
-    setSessionTransport: no, transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
+    setSessionTransport: no, transport: { composeMessage: () => ({ id: 'signed', created_at: 1 }) },
     userPubkey: 'viewer', activeAgentTurn: null, addMessages: vi.fn(), landAtOwnSend: no,
     removeOptimistic: no, roomAgents: [], roomParticipants: [], setPendingAck: no, setReceivedSteer: no,
     ...overrides,
   };
-  const send = () => sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput);
+  const send = (shortcut?: MessageShortcut) =>
+    sendChatMessage({ ...args, room: args, win: args, composerInput: args } as unknown as SendChatMessageInput, shortcut);
   return { send, input, attachments, args };
 }
 
 describe('send without a server receipt', () => {
+  it('discards a browser screenshot captured after an account change', async () => {
+    let captured!: (image: string) => void;
+    const capture = new Promise<string>(resolve => { captured = resolve; });
+    const uploadMedia = vi.fn(async () => ({ url: '/v1/media/file', size: 1 }));
+    const enqueueAndSend = vi.fn();
+    const view = sendInput(textDraft(''), { enqueueAndSend }, { transport: { uploadMedia } });
+    const pending = view.send({
+      text: 'Look at this',
+      viewer: { context: 'Viewing browser: Checkout', captureScreen: () => capture },
+    });
+    resetClientState();
+    captured('YQ==');
+    await pending;
+    expect(uploadMedia).not.toHaveBeenCalled();
+    expect(enqueueAndSend).not.toHaveBeenCalled();
+  });
+
+  it('uses the visible Room identity even before the Room transport attaches', async () => {
+    const draft = textDraft('While opening the Room');
+    const enqueueAndSend = vi.fn(async () => ({ messageId: 'warm-viewer-message' }));
+    const view = sendInput(draft, { enqueueAndSend }, { transport: null });
+    vi.mocked(loadBuzzIdentity).mockClear();
+    expect(await view.send()).toBe(true);
+    expect(loadBuzzIdentity).not.toHaveBeenCalled();
+    expect(enqueueAndSend).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'warm-viewer-message' }),
+      expect.objectContaining({ text: 'While opening the Room' }),
+      undefined,
+    );
+  });
+
+  it('submits the next draft while the first message still awaits its receipt', async () => {
+    const draft = textDraft('First message');
+    let accept!: (value: { messageId: string }) => void;
+    const transport = {
+      composeMessage: vi.fn()
+        .mockImplementationOnce(() => ({ id: 'first', created_at: 1 }))
+        .mockImplementationOnce(() => ({ id: 'second', created_at: 2 })),
+    };
+    const send = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }))
+      .mockResolvedValueOnce({ messageId: 'second' });
+    const view = sendInput(draft, { enqueueAndSend: (event: { id: string }) => send(event.id), get: () => undefined }, { transport });
+    const first = view.send();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('first'));
+    draft.set('Second message');
+    view.input.current = draft.value;
+    try {
+      expect(await view.send()).toBe(true);
+      expect(send).toHaveBeenCalledWith('second');
+    } finally {
+      accept({ messageId: 'first' });
+      await first;
+    }
+  });
+
   const file = { uri: 'file:///photo.png', name: 'photo.png', mimeType: 'image/png', size: 1 };
   it.each([
     ['refused', 'text', 'My message\nTyped since'],
@@ -211,9 +274,13 @@ describe('send without a server receipt', () => {
       : { kind: 'offline', text: 'Not sent' };
     let view!: ReturnType<typeof sendInput>;
     const outbox = {
-      enqueue: vi.fn(async () => undefined),
       // The person types again; then the outbox marks the row Not sent and answers with no receipt.
-      send: vi.fn(async () => { draft.set('Typed since'); view.input.current = draft.value; return undefined; }),
+      enqueueAndSend: vi.fn(async () => {
+        await Promise.resolve();
+        draft.set('Typed since');
+        view.input.current = draft.value;
+        return undefined;
+      }),
       get: () => ({ event: { id: 'signed' } }),
       state: () => state,
     };
@@ -245,8 +312,7 @@ describe('first send in a thread still being created', () => {
   }
   function outboxAnswering(state?: object) {
     return {
-      enqueue: vi.fn(async () => undefined),
-      send: vi.fn(async () => (state ? undefined : { message: { id: 'signed' } })),
+      enqueueAndSend: vi.fn(async () => (state ? undefined : { message: { id: 'signed' } })),
       get: () => (state ? { event: { id: 'signed' } } : undefined),
       state: () => state,
     };
@@ -261,9 +327,12 @@ describe('first send in a thread still being created', () => {
     const view = sendInput(pending, outboxAnswering(state), { decodedId: 'pending-thread:attempt' });
     const sending = view.send();
     await Promise.resolve();
+    expect(view.args.addMessages).toHaveBeenCalledWith([expect.objectContaining({ text: 'First message' })]);
     // The thread binds: its composer inherits the pending draft, and the person keeps typing.
-    const threadDraft = textDraft('First message\nand more', 'thread-1');
+    pending.set('and more');
+    const threadDraft = textDraft(pending.value, 'thread-1');
     (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
+    view.input.current = threadDraft.value;
     attempt.wait!('thread-1');
     expect(await sending).toBe(!state);
     // Sent text leaves once; a refused message returns ahead of the newer typing.
@@ -279,7 +348,7 @@ describe('first send in a thread still being created', () => {
       const view = sendInput(pending, outboxAnswering(), { decodedId: 'pending-thread:attempt' });
       const sending = view.send();
       await Promise.resolve();
-      pending.set('First messageFirst message again');
+      pending.set('First message again');
       if (when === 'before') {
         const threadDraft = textDraft(pending.value, 'thread-1');
         (view.args.activeComposerDraftRef as { current: Draft }).current = threadDraft;
@@ -301,13 +370,13 @@ describe('first send in a thread still being created', () => {
     let answer!: (result: undefined) => void;
     const outbox = {
       ...outboxAnswering(refused),
-      send: vi.fn(() => new Promise<undefined>((resolve) => { answer = resolve; })),
+      enqueueAndSend: vi.fn(() => new Promise<undefined>((resolve) => { answer = resolve; })),
     };
     const view = sendInput(pending, outbox, { decodedId: 'pending-thread:attempt' });
     const sending = view.send();
     await Promise.resolve();
     attempt.wait!('thread-1');
-    await vi.waitFor(() => expect(outbox.send).toHaveBeenCalled());
+    await vi.waitFor(() => expect(outbox.enqueueAndSend).toHaveBeenCalled());
     // The composer has cleared; now the thread opens from the record and the person types.
     expect(attempt.draft).toBe('');
     const threadDraft = textDraft('and more', 'thread-1');

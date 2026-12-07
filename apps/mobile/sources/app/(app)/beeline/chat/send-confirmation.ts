@@ -74,14 +74,19 @@ export function createSendConfirmation({
   setReceivedSteer: Setter<ReceivedSteer | null>;
   setSending: Setter<boolean>;
 }) {
+  let started: PendingComposerAck | undefined;
+  let signedId: string | undefined;
   return {
     begin(addressesAgent: boolean) {
       setReceivedSteer(null);
-      setPendingAck(addressesAgent ? { sentAt: Date.now() } : null);
+      started = addressesAgent ? { sentAt: Date.now() } : undefined;
+      setPendingAck(started ?? null);
       setSending(true);
     },
     signed(requestId: string, addressesAgent: boolean) {
-      if (addressesAgent) setPendingAck(current => current ? { ...current, requestId } : current);
+      signedId = requestId;
+      if (addressesAgent) setPendingAck(current =>
+        current && current === started ? { ...current, requestId } : current);
     },
     accepted(requestId: string, result: Pick<AgentMessageWriteResult, 'externalAgentHandles' | 'activeSteerAgentIds'>,
       isCorner: boolean, activeAgentTurn: RoomViewAgentTurn | null) {
@@ -90,13 +95,17 @@ export function createSendConfirmation({
           turnRequestId: activeAgentTurn.requestId, receivedAt: Date.now() });
       }
       const acceptedAt = Date.now();
-      setPendingAck(current => result.externalAgentHandles?.length
-        ? { sentAt: acceptedAt, requestId, externalHandles: result.externalAgentHandles }
-        : current && (current.requestId === undefined || current.requestId === requestId) ? null : current);
+      setPendingAck(current => {
+        if (current && current !== started && current.requestId !== requestId) return current;
+        return result.externalAgentHandles?.length
+          ? { sentAt: acceptedAt, requestId, externalHandles: result.externalAgentHandles }
+          : null;
+      });
     },
     /** The send stopped before the server took it; drop the expected-turn line. */
     failed() {
-      setPendingAck(null);
+      setPendingAck(current => current && (current === started || (signedId && current.requestId === signedId))
+        ? null : current);
     },
     finished() { setSending(false); },
   };

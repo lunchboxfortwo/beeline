@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import type { RoomViewMessage } from '@beeline/api-contract/phone';
-import { createRoomMessageProjector, displayRoomMessages, type ChatDisplayMessage } from './room-view-presentation';
+import { compareDisplayMessages, createRoomMessageProjector, displayRoomMessages, type ChatDisplayMessage } from './room-view-presentation';
 
 export function displayOutboxMessages(records: readonly { row: RoomViewMessage; transcriptKey?: string }[], viewer: string) {
   return records.map(({ row, transcriptKey }) => {
@@ -33,14 +33,33 @@ export function createRoomTranscriptStore() {
 
   function append(messages: readonly (ChatDisplayMessage & { transcriptKey?: string })[]) {
     if (!active || messages.length === 0) return;
-    const { pendingById, rawMessagesById, rowsById } = store.getState();
+    const { pendingById, rawMessagesById, rowsById, orderedIds } = store.getState();
     const pending = new Map(pendingById);
+    let nextRows: Map<string, ChatDisplayMessage> | undefined;
+    let nextIds: string[] | undefined;
+    let tail = rowsById.get(orderedIds.at(-1) ?? '');
     for (const message of messages) {
       if (message.transcriptKey && !rowsById.has(message.id)) keys.set(message.id, message.transcriptKey);
-      if (!rawMessagesById.has(message.id))
-        pending.set(message.id, { ...message, isNew: true, isPendingSend: true });
+      if (rawMessagesById.has(message.id)) continue;
+      const row = { ...message, isNew: true, isPendingSend: true };
+      pending.set(message.id, row);
+      const rowKey = key(message.id);
+      // An ordinary own send that sorts after the loaded tail can enter its
+      // final list slot before the Room computes new bylines and projections.
+      if (row.isUser && !(nextRows ?? rowsById).has(rowKey) && (!tail || compareDisplayMessages(tail, row) < 0)) {
+        nextRows ??= new Map(rowsById);
+        nextIds ??= [...orderedIds];
+        nextRows.set(rowKey, row);
+        nextIds.push(rowKey);
+        tail = row;
+      }
     }
-    store.setState({ pendingById: pending, pendingOutboxIds: [...pending.keys()] });
+    store.setState({
+      pendingById: pending,
+      pendingOutboxIds: [...pending.keys()],
+      orderedIds: nextIds ?? orderedIds,
+      rowsById: nextRows ?? rowsById,
+    });
   }
 
   function remove(id: string) {
