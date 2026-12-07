@@ -23,10 +23,3 @@ it('reads the release stamp bundled by the exporter', async () => {
   const { loadAppConfig } = await import('./appConfig');
   expect(loadAppConfig().releaseVersion).toBe('v0.1.245-rc.10');
 });
-
-it('ignores a loopback server global outside the desktop web bundle', async () => {
-  vi.stubEnv('EXPO_PUBLIC_BUZZY_MONOLITH_URL', '');
-  vi.stubGlobal('__BEELINE_LOOPBACK_SERVER__', 'http://127.0.0.1:43123');
-  const { loadAppConfig } = await import('./appConfig');
-  expect(loadAppConfig().buzzyMonolithUrl).toBeUndefined();
-});

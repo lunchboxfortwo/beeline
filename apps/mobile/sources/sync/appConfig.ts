@@ -1,5 +1,4 @@
 import Constants from 'expo-constants';
-import { applyDesktopLoopbackServer } from './desktop-loopback';
 
 export interface AppConfig {
   postHogKey?: string;
@@ -41,7 +40,6 @@ export function loadAppConfig(): AppConfig {
   if (process.env.EXPO_PUBLIC_BUZZY_MONOLITH_URL) {
     config.buzzyMonolithUrl = process.env.EXPO_PUBLIC_BUZZY_MONOLITH_URL;
   }
-  applyDesktopLoopbackServer(config);
   if (process.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA) {
     config.releaseSha = process.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA;
   }
