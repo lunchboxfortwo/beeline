@@ -131,15 +131,22 @@ export const steps = {
     // File selection and upload prepare the Send tap. Preserve their duration
     // separately rather than charging two user actions to one tap budget.
     const uploadStarted = performance.now();
-    await chooser.setFiles({
-      name: `${token}.txt`,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Local Beeline latency attachment\n'),
-    });
-    await p
-      .getByTestId('pending-chat-attachment-state-0')
-      .getByText('Ready', { exact: true })
-      .waitFor();
+    const fileName = `${token}.txt`;
+    const [upload] = await Promise.all([
+      p.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/phone/media' && response.ok(),
+      ),
+      chooser.setFiles({
+        name: fileName,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Local Beeline latency attachment\n'),
+      }),
+    ]);
+    const uploadFailure = await upload.finished();
+    if (uploadFailure) throw uploadFailure;
+    await visible(id(p, 'pending-chat-attachment-0').getByLabel(`Remove ${fileName}`, { exact: true }));
+    // Give the upload response time to settle in the client before timing Send.
+    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const uploadMs = performance.now() - uploadStarted;
     return {
       uploadMs,

@@ -92,11 +92,16 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 
 import { ChatSurfaceTranscript } from '../app/(app)/beeline/chat/ChatSurfaceTranscript';
 import { useBoundDetection } from '@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection';
+import ViewabilityManager from '@shopify/flash-list/dist/recyclerview/viewability/ViewabilityManager';
 import { MultiTypeAverageWindow } from '@shopify/flash-list/dist/utils/AverageWindow';
+import { setArtifactViewportActive, useArtifactRowVisible } from './artifact-viewport';
+import { READ_CURSOR_DEBOUNCE_MS, ReadCursorAdvancer } from './read-cursor-advance';
 import { createTranscriptPositions } from './transcript-positions';
 import { useTranscriptRowState } from './transcript-row-identity';
+import { TranscriptCellPart } from './transcript-row-part';
 import { RoomSendList, TranscriptCell, transcriptItemType } from './room-send-list';
 import { createRoomTranscriptStore } from './room-transcript-store';
+import { useNewMessageControl } from './use-new-message-control';
 
 const message = (id: string, text = id): ChatDisplayMessage => ({
   id,
@@ -307,6 +312,91 @@ it('does not report rows under the keyboard as read, and reports them again when
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper']);
   act(() => list.props.onContentInsetChange({ bottom: 0 }));
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper', 'lower']);
+});
+
+it('shows the sent attachment on its first visible frame while the badge and read marker wait', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const roomId = 'attachment-preview-timing';
+  const store = createRoomTranscriptStore();
+  const withAttachment = (id: string, timestamp: number): ChatDisplayMessage => ({
+    ...message(id), timestamp,
+    attachments: [{ name: `${id}.txt`, url: `https://example.test/${id}.txt`, mimeType: 'text/plain', size: 10 }],
+  });
+  const rows = [
+    withAttachment('offscreen', 1),
+    { ...message('unread'), isUser: false, timestamp: 2 },
+    withAttachment('sent', 3),
+  ];
+  store.projectTranscriptRows(rows);
+  flashMock.firstItemOffset = 0;
+  for (const [index, y] of [[1, -100], [3, 100], [5, 400]] as const) {
+    flashMock.layouts.set(index, { x: 0, y, width: 300, height: 60, isHeightMeasured: true });
+  }
+  const writeReadMarker = vi.fn();
+  const cursor = new ReadCursorAdvancer(writeReadMarker);
+  const noArrivals = new Set<string>();
+  const arrivingIds = new Set(['unread']);
+  let pinned = false;
+  function Row({ item }: { item: ChatDisplayMessage }) {
+    const isBody = React.useContext(TranscriptCellPart) === 'body';
+    const visible = useArtifactRowVisible(item.id, isBody && Boolean(item.attachments?.length), 'attachment');
+    return visible ? <span>{item.attachments?.[0]?.name}</span> : null;
+  }
+  function Chat({ arrived = false }: { arrived?: boolean }) {
+    const unread = useNewMessageControl({
+      roomId, queueableMessages: rows, arrivingIds: arrived ? arrivingIds : noArrivals,
+      newestMessageId: 'sent', isPinnedToTail: () => pinned,
+    });
+    return <>
+      <output>{unread.badgeCount}</output>
+      <RoomSendList roomId={roomId} store={store} followThreshold={0} renderItem={({ item }) => <Row item={item} />}
+        onViewableItemsChanged={({ viewableItems }) => {
+          const visible = viewableItems.map(token => token.item);
+          unread.observeVisibleMessages(visible);
+          cursor.observe(rows, visible);
+        }} />
+    </>;
+  }
+  setArtifactViewportActive(roomId, true);
+  try {
+    act(() => { renderer = create(<Chat />); });
+    act(() => renderer!.update(<Chat arrived />));
+    const list = renderer!.root.findByType('flash-list' as never);
+    const manager = new ViewabilityManager({
+      get props() { return list.props; },
+      firstItemOffset: 0,
+      getAbsoluteLastScrollOffset: () => 0,
+      getWindowSize: () => ({ width: 390, height: 600 }),
+      getLayout: (index: number) => flashMock.layouts.get(index),
+    } as ConstructorParameters<typeof ViewabilityManager<string>>[0]);
+    const badge = () => renderer!.root.findByType('output').props.children;
+    const previews = () => renderer!.root.findAllByType('span').map((node: { props: { children: string } }) => node.props.children);
+
+    expect(badge()).toBe(1);
+    expect(previews()).toEqual([]);
+    pinned = true;
+    act(() => manager.updateViewableItems([1, 3, 5]));
+    expect(previews()).toEqual(['sent.txt']);
+    act(() => vi.advanceTimersByTime(249));
+    expect(badge()).toBe(1);
+    expect(writeReadMarker).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(badge()).toBe(0);
+    act(() => vi.advanceTimersByTime(READ_CURSOR_DEBOUNCE_MS - 1));
+    expect(writeReadMarker).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(writeReadMarker).toHaveBeenCalledExactlyOnceWith('sent');
+
+    act(() => list.props.onContentInsetChange({ bottom: 250 }));
+    expect(previews()).toEqual([]);
+    act(() => list.props.onContentInsetChange({ bottom: 0 }));
+    expect(previews()).toEqual(['sent.txt']);
+    manager.dispose();
+  } finally {
+    cursor.cancel();
+    act(() => setArtifactViewportActive(roomId, false));
+  }
 });
 
 it('recycles the row host while clearing its disclosure and ignoring a late update', () => {

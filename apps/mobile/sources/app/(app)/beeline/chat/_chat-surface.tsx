@@ -153,6 +153,7 @@ export function BuzzChatSurface({
             )}
 
                 <ChatSurfaceTranscript
+                  roomId={room.decodedId}
                   keyboardOffset={composer.keyboardOffset}
                   navigation={win.navigation}
                   hasTranscriptMessages={win.transcriptMessages.length > 0}

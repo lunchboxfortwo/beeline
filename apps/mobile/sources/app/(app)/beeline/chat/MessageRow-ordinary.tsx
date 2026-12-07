@@ -121,7 +121,9 @@ export function OrdinaryRow({ message, ctx, env }: {
     ? ex.handleCornerProposalDecision
     : undefined;
   const zone = useReaderZone();
-  const artifactVisible = useArtifactRowVisible(message.id, Boolean(message.attachments?.some(attachment => !attachment.expired)));
+  const artifactVisible = useArtifactRowVisible(
+    message.id, Boolean(message.attachments?.some(attachment => !attachment.expired)), 'attachment',
+  );
   const replyAvailable = canBeginReply(message, codeRoomId ?? message.reference?.channelId ?? '');
   const isOwn = message.isUser;
   const indexedAuthor = message.authorIdentity;

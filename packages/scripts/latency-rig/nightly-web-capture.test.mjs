@@ -367,11 +367,14 @@ test('the attachment tap starts after file preparation and sends the same select
     first() {
       return this;
     },
-    getByText() {
-      return this;
+    getByLabel(label, options) {
+      assert.equal(id, 'pending-chat-attachment-0');
+      assert.equal(label, 'Remove selected-fixture.txt');
+      assert.equal(options.exact, true);
+      return target('selected-attachment');
     },
     waitFor: async () => {
-      if (id === 'pending-chat-attachment-state-0') actions.push('ready');
+      if (id === 'selected-attachment') actions.push('selected');
     },
     click: async () => {
       if (id === 'chat-send') actions.push('send');
@@ -382,14 +385,26 @@ test('the attachment tap starts after file preparation and sends the same select
     getByTestId: target,
     getByText: () => target('message'),
     waitForEvent: async () => chooser,
+    waitForResponse: async (matches) => {
+      const response = {
+        request: () => ({ method: () => 'POST' }),
+        url: () => 'http://127.0.0.1/v1/phone/media',
+        ok: () => true,
+        finished: async () => { actions.push('uploaded'); return null; },
+      };
+      assert.ok(matches(response));
+      assert.equal(matches({ ...response, ok: () => false }), false);
+      return response;
+    },
+    evaluate: async () => { actions.push('settled'); },
   };
   const prepared = await steps['send-attachment'](
     page,
     fixture('send-attachment'),
     'selected-fixture',
   );
-  assert.deepEqual(actions, ['upload', 'ready']);
+  assert.deepEqual(actions, ['upload', 'uploaded', 'selected', 'settled']);
   assert.ok(Number.isFinite(prepared.uploadMs));
   await prepared.act();
-  assert.deepEqual(actions, ['upload', 'ready', 'send']);
+  assert.deepEqual(actions, ['upload', 'uploaded', 'selected', 'settled', 'send']);
 });
