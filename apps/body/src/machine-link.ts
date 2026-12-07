@@ -4,7 +4,7 @@ import type { DaemonOperationMap, PostConnectorVaultInput } from '@beeline/api-c
 import { helperVersion } from './helper-version.js';
 import { unknownServerEventLogger } from './unknown-server-event.js';
 import { setHelperErrorUser } from './sentry.js';
-import { LiveLink, type LiveLinkTiming, type LiveSocketFactory } from './live-link.js';
+import { LiveLink, refusalCode, type LiveLinkTiming, type LiveSocketFactory } from './live-link.js';
 import { answer } from './wait.js';
 
 /** Subprotocol of the one socket a helper machine holds for all of its agents. */
@@ -535,9 +535,4 @@ export class MachineLink {
   #broadcast(event: Record<string, unknown>): void {
     for (const channel of this.#channels.values()) channel.broadcast(event);
   }
-}
-
-/** The server keeps the bare code for older helpers and puts the full refusal in `reason`. */
-export function refusalCode(error: string, reason: unknown): string {
-  return typeof reason === 'string' && reason.startsWith(error) ? reason : error;
 }

@@ -9,6 +9,7 @@ import { createAgentCommand, type CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import { firstHealthyAgent, roomAgentHealth, type AgentHealthReason } from './agent-health.js';
 import { systemIdentityMention } from './system-line.js';
+import { closeStaleWorkflowGateChoices } from './workflow-runs-start-workflow.js';
 import { SYSTEM_AUTHOR_ID,systemText } from './message-origin.js';
 
 

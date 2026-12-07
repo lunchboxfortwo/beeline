@@ -15,6 +15,7 @@ import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import { queryFingerprint, QueryProfiler } from './query-profile.js';
 import { DatabaseBackgroundWork } from './database-background-work.js';
+import { keywordsFromBody } from './database-backfill-squire-approval-expiry.js';
 
 
 
