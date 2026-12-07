@@ -122,13 +122,15 @@ it('Stop cancels the item: it leaves the queue and its answer is refused', async
 });
 
 it.each([
-  ['stop', 'a person or agent stopped this turn'],
-  ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work'],
-  ['corner_close', 'this thread was closed'],
-  [null, 'the server ended this turn'],
-  ['', 'the server ended this turn'],
-  ['constructor', 'the server ended this turn'],
-])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why) => {
+  ['stop', 'a person or agent stopped this turn', ['claim_thread failed because my turn was stopped']],
+  ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work',
+    ['post_artifact was refused because a newer commit started a new review turn']],
+  ['corner_close', 'this thread was closed',
+    ['claim_thread was refused because the thread was closed', 'claim_thread was refused after this corner closed']],
+  [null, 'the server ended this turn', []],
+  ['', 'the server ended this turn', []],
+  ['constructor', 'the server ended this turn', []],
+])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why, paraphrases) => {
   const item = await ask(R1, 'long job');
   await daemon.execute('startAgentTurn', { roomId: R1, requestId: item.turn_request_id }, A);
   // The stored terminal state every cancel path writes (stale_review_head only applies to review notices).
@@ -137,17 +139,17 @@ it.each([
   const error = await answer(R1, item.turn_request_id, 'too late').catch((caught: unknown) => caught);
   expect(error).toMatchObject({ message: refusal });
   expect(requestErrorStatus(error)).toBe(403);
-  // The agent's bug report about that refusal gets the same answer and is not stored.
-  await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
-    category: 'bug', summary: 'claim_thread refused', errorExcerpt: 'command turn cancelled' }, A)).rejects.toThrow(refusal);
-  await expect(daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
-    category: 'bug', summary: 'claim_thread was refused because the thread was closed' }, A)).rejects.toThrow(refusal);
-  // An unrelated report from the same turn is still stored, even when it mentions a refusal.
-  const kept = await daemon.execute('reportFeedback', { roomId: R1, requestId: item.turn_request_id,
-    category: 'bug', summary: 'search rejects a valid date filter' }, A) as { itemId: string };
-  expect((await db.query(`SELECT id FROM feedback_items WHERE summary LIKE 'claim_thread%'`)).rows).toEqual([]);
-  expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows)
-    .toEqual([{ summary: 'search rejects a valid date filter' }]);
+  // The agent's bug report about that refusal gets the same answer and is not stored, even reworded.
+  const report = (summary: string, errorExcerpt?: string) => daemon.execute('reportFeedback',
+    { roomId: R1, requestId: item.turn_request_id, category: 'bug', summary, ...(errorExcerpt ? { errorExcerpt } : {}) }, A);
+  await expect(report('claim_thread refused', 'command turn cancelled')).rejects.toThrow(refusal);
+  for (const paraphrase of paraphrases) await expect(report(paraphrase)).rejects.toThrow(refusal);
+  // Unrelated reports from the same turn are still stored, even when they mention a refusal or a commit.
+  for (const summary of ['search rejects a valid date filter', 'search rejects a valid date filter on the newer commit']) {
+    const kept = await report(summary) as { itemId: string };
+    expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows).toEqual([{ summary }]);
+  }
+  expect((await db.query(`SELECT id FROM feedback_items WHERE summary ~ '^(claim_thread|post_artifact)'`)).rows).toEqual([]);
 });
 
 it('empty output and silence acknowledgements leave an unanswered request queued', async () => {

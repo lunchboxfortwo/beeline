@@ -20,7 +20,7 @@ import {
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
-import { ExpectedRefusalError, cancelledTurnMessage } from './command-refusal.js';
+import { ExpectedRefusalError, cancelledTurnMessage, reportsCancellation } from './command-refusal.js';
 import { PROHIBITED_SECRET_PATTERNS } from './institutional-memory-shadow.js';
 import { hasSystemReportMention } from './message-mentions.js';
 import { reconcileFeedbackShipped } from './feedback-shipped.js';
@@ -116,7 +116,6 @@ function feedbackItemId(): string {
 const RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 const HARNESS_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const APP_PLATFORM = /^(?:ios|android|web|macos|windows|linux)$/;
-const CANCEL_REPORT = /turn cancell?ed|\b(?:thread|turn) (?:was |is |got )?(?:closed|stopped|cancell?ed|ended)|newer commit/i;
 
 type ReportVersions = {
   helperVersion: string | null;
@@ -291,7 +290,7 @@ export async function reportAgentFeedback(
     )
   ).rows[0];
   // A cancelled turn's refusals are expected, not faults: refuse a report about one, even paraphrased.
-  if (command?.state === 'cancelled' && CANCEL_REPORT.test([summary, detail, errorExcerpt].join('\n')))
+  if (command?.state === 'cancelled' && reportsCancellation(command.cancellation_reason, [summary, detail, errorExcerpt].join('\n')))
     throw new ExpectedRefusalError(cancelledTurnMessage(command.cancellation_reason));
   const triggerMessageId = command?.source_message_id ?? null;
   const messageIds = await evidenceMessageIds(database, input.roomId, triggerMessageId);
