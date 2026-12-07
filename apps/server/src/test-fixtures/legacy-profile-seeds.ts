@@ -19,7 +19,7 @@ CREATE OR REPLACE FUNCTION seed_agent_fixture_handle() RETURNS trigger LANGUAGE 
 BEGIN
   IF NEW.removed_at IS NULL THEN
     PERFORM beeline_allocate_workspace_handle(identity.id,NEW.workspace_id,
-      COALESCE(identity.workspace_handle_base,identity.handle))
+      COALESCE(beeline_workspace_handle(identity.id,NULL),identity.workspace_handle_base,identity.handle))
     FROM identities identity WHERE identity.id=NEW.identity_id AND identity.kind='agent'
       AND COALESCE(identity.workspace_handle_base,identity.handle) IS NOT NULL;
   END IF;

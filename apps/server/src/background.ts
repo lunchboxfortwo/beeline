@@ -407,7 +407,7 @@ export class PushDeliveryLoop {
           CASE WHEN room.parent_id IS NOT NULL THEN room.id::text END corner_id,
           'message' target,
           'message' notification_type,
-          COALESCE(beeline_wallet_notice_actor(m.text,m.card,m.room_id),m.text) AS text,
+          m.text,
           m.presentation NOT IN ('system','card') AS prefix_author,
           m.push_token token,m.push_identity_id identity_id,recipient.time_zone,m.created_at,
           -- Inline notification actions. A grant card answers from the

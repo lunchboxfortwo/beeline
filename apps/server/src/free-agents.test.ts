@@ -619,7 +619,7 @@ describe('free starter agents', () => {
     const { id } = await createWorkspace();
     const agent = await freeAgentOf(id);
     const identity = (await db.query<{ name: string; handle: string }>(
-      `SELECT name,handle FROM identities WHERE id=$1`, [agent.agent_id],
+      `SELECT name,beeline_workspace_handle(id,$2) AS handle FROM identities WHERE id=$1`, [agent.agent_id, id],
     )).rows[0];
     expect(identity).toEqual({ name: 'Beebee', handle: 'beebee_2' });
     expect((await db.query<{ text: string }>(`SELECT text FROM messages WHERE author_id=$1 AND card_type IS NULL`, [agent.agent_id])).rows[0]!.text).toBe(starterHello('Charles'));
