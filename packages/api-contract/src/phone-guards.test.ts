@@ -783,7 +783,7 @@ m45_it('keeps the message text when a preceding phone cannot recognize a newly r
 });
 
 m45_it('preserves attachment preview metadata without expiresAt and strips invalid thumbhash', async () => {
-  const { readRoomLiveDelta } = await import('./phone-guards.js');
+  const { readRoomLiveDelta } = await import('./phone.js');
   const thumbhash = 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==';
   const sha256 = 'a'.repeat(64);
   const attachment = {

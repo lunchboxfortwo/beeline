@@ -1,7 +1,8 @@
 import { readAgentUsage } from './agent-usage.js';
 import type { RoomScheduleView } from './phone-operations.js';
 import { type AgentDetailView, type AgentPairingAbandonView, type AgentPairingClaimView, type AgentPairingClaimWireView, type InviteView } from './phone-types.js';
-import { record, readMember, uuid, readList, nonempty, field, httpUrl, readIdentity, readWatchFilters, oneOf, readAgentGrantView, integer, hex64 } from './phone-guards.js';
+import { record, readMember, uuid, readList, nonempty, field, httpUrl, readIdentity, readWatchFilters, oneOf, integer, hex64 } from './phone-guards.js';
+import { readAgentGrantView } from './agent-grant-views.js';
 import { readModelOption, readComposerCommand, readModelSelection, readAgentYolo, readAgentAccess } from './phone-guards-read-corner-lifecycle.js';
 
 
