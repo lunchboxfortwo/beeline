@@ -273,6 +273,7 @@ export function monolithFixture() {
         secret: REVIEW_SECRET,
         mint: () => auth.exchangeReviewIdentity(),
         log: () => undefined,
+        database,
       }),
       authHandler: mountedAuth.handle,
       mediaMaximumBytes: 1024 * 1024,

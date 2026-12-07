@@ -7,6 +7,23 @@ describe('monolith integration: corner-turns', () => {
 const fixture = monolithFixture();
 
 
+  it('trades the review link for a single-use sign-in link that works once', async () => {
+    const post = (path: string, body: unknown) => fixture.request(path, 'POST', body);
+    const minted = await post('/v1/auth/review/once', { secret: `https://usebeeline.app/review/${REVIEW_SECRET}` });
+    expect(minted.status).toBe(200);
+    const { link, webLink, expiresAt } = (await minted.json()) as { link: string; webLink: string; expiresAt: string };
+    const code = link.replace('beeline://review/once/', '');
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(webLink).toBe(`https://web.usebeeline.app/review/once/${code}`);
+    expect(Date.parse(expiresAt)).toBeGreaterThan(Date.now());
+
+    const redeemed = await post('/v1/auth/review/exchange', { code });
+    expect(redeemed.status).toBe(200);
+    expect(((await redeemed.json()) as { identityId: string }).identityId).toBe(REVIEW_IDENTITY_ID);
+    expect((await post('/v1/auth/review/exchange', { code })).status).toBe(404);
+    expect((await post('/v1/auth/review/once', { secret: `${REVIEW_SECRET}x` })).status).toBe(404);
+  });
+
   it('signs the Google Play reviewer in from the link alone, and hides every miss behind a 404', async () => {
     const redeemed = await fixture.redeemReview(REVIEW_SECRET);
     expect(redeemed.status).toBe(200);

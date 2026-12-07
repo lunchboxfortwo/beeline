@@ -12,6 +12,7 @@ export interface AppConfig {
 }
 
 let sessionConfig: AppConfig | undefined;
+const LOOPBACK_SERVER = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/;
 
 /**
  * Loads the running bundle's app configuration once per app session.
@@ -39,6 +40,12 @@ export function loadAppConfig(): AppConfig {
   }
   if (process.env.EXPO_PUBLIC_BUZZY_MONOLITH_URL) {
     config.buzzyMonolithUrl = process.env.EXPO_PUBLIC_BUZZY_MONOLITH_URL;
+  }
+  // The desktop shell sets this only when launched for a local sign-in check
+  // (BEELINE_DESKTOP_LOOPBACK_SERVER). Only a loopback server is accepted.
+  const loopbackServer = (globalThis as { __BEELINE_LOOPBACK_SERVER__?: unknown }).__BEELINE_LOOPBACK_SERVER__;
+  if (typeof loopbackServer === 'string' && LOOPBACK_SERVER.test(loopbackServer)) {
+    config.buzzyMonolithUrl = loopbackServer;
   }
   if (process.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA) {
     config.releaseSha = process.env.EXPO_PUBLIC_BEELINE_RELEASE_SHA;

@@ -99,6 +99,7 @@ export const routeFixtures = {
   '/changelog': text(JSON.parse(readFileSync(new URL('../../../apps/mobile/sources/changelog/changelog.json', import.meta.url), 'utf8')).entries[0]?.title ?? 'No changelog entries available.'),
   '/join/[token]': content(id('invite-unavailable'), { state: 'invalid-invite' }),
   '/review/[secret]': { ...deck, state: 'review-signin-redirect' },
+  '/review/once/[code]': content(id('review-sign-in-error'), { state: 'invalid-review-code' }),
   '/settings': { ...settings, state: 'settings-redirect' },
   '/text-selection': text('Text not found or expired', {
     state: 'expired-selection',
@@ -132,7 +133,8 @@ export function routeFixture(path, secret) {
     .replace('[channelId]', room.roomId)
     .replace('[roomId]', corners.roomId)
     .replace('[token]', 'local-invalid-invite')
-    .replace('[secret]', secret);
+    .replace('[secret]', secret)
+    .replace('[code]', 'local-invalid-code');
   return { ...config, path, url: `${pathname}?${params}` };
 }
 export async function waitForRouteContent(page, config) {

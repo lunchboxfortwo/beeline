@@ -21,13 +21,29 @@ export async function signInWithReviewSecret(
   secret: string,
   session: MonolithSession = monolithSession,
 ): Promise<string> {
+  return signInForReview(secret, session, () => session.exchangeReviewSecret(secret));
+}
+
+/** The same sign-in from a single-use `review/once/<code>` link. */
+export async function signInWithReviewCode(
+  code: string,
+  session: MonolithSession = monolithSession,
+): Promise<string> {
+  return signInForReview(code, session, () => session.exchangeReviewSecret(code, 'code'));
+}
+
+async function signInForReview(
+  value: string,
+  session: MonolithSession,
+  exchange: () => Promise<string>,
+): Promise<string> {
   await import('./signin-funnel').then(module=>module.suppressSigninFunnel()).catch(()=>undefined);
-  const alreadyAccepted = await session.reviewIdentityForSecret(secret);
+  const alreadyAccepted = await session.reviewIdentityForSecret(value);
   if (alreadyAccepted) return alreadyAccepted;
   // Signing out announces an identity change, which reloads the launch landing and
   // routes this link again; with nobody signed in that only restarts this screen.
   if (await session.identityId()) await session.signOut();
   await Promise.all([clearBuzzIdentity(), clearPendingGitHubSignInState()]);
   clearMobileSurfaceStorage();
-  return session.exchangeReviewSecret(secret);
+  return exchange();
 }

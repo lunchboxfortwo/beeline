@@ -547,6 +547,103 @@ Unknown runtimes within the newest three distinct published runtimes stop OTA
 delivery with the platform
 and build number. There is no hand-maintained binary/runtime list.
 
+## Desktop AppImage checks
+
+No step in a desktop release check asks a person to sign in. Google refuses
+sign-in from remotely controlled browsers, so release checks never open a
+browser share for Google.
+
+1. **Google sign-in path.** On squire, build a test AppImage from the release
+   commit and run the stand-in Google check against it:
+
+   ```sh
+   (cd apps/mobile && npx tauri build --bundles appimage --features loopback-check)
+   node --import tsx packages/scripts/desktop-google-signin-check.ts \
+     --appimage <target>/release/bundle/appimage/<name>.AppImage --out "$TMPDIR/google-check"
+   ```
+
+   It starts a private PostgreSQL and this checkout's server with Google's
+   endpoints pointed at a local stand-in provider, launches the AppImage on a
+   private X display against that server, taps Continue with Google, and lets
+   a stand-in system browser follow the redirects and hand
+   `beeline://beeline/google-callback` back to the OS. The app reaches the
+   server through a proxy that answers its held recovery request "pending",
+   so only the callback deep link can finish sign-in. The check passes once
+   the app has validated the callback and fetched its ticket, the server has
+   issued a session, and the app shows its signed-in profile step. On failure
+   it exits 1 and names the last step reached; screenshots and logs stay in
+   `--out`. `--break callback` sends the deep link to an unknown app route and
+   `--break server-callback` returns to the server's Google callback with the
+   wrong state; both must fail. Only `loopback-check` builds accept
+   `BEELINE_DESKTOP_LOOPBACK_SERVER`, and only as `http://127.0.0.1:<port>`.
+   Release builds never enable that feature, so the check refuses a published
+   AppImage before launch. The check needs the PostgreSQL server binaries
+   because the real server uses a PostgreSQL connection pool and LISTEN/NOTIFY.
+2. **Checks that need a signed-in app.** Notifications, the tray, artifact
+   links, app sign-in links and any other check that needs an account sign in
+   first as `play-review`. The reusable review link stays in the owner's Trusty
+   Squire vault (service `beeline-reviewer-bypass`, label
+   `play-review-login-link`); never call `fetch_credential` for it. Trade it
+   for a single-use link with Squire `use_credential`, which injects the
+   secret server-side:
+
+   ```json
+   {
+     "reference": "vault://01KS0BKRYTVE9T9FAQQ31A4MK3/01M4XTW1X84Z7B4ECWMMCTT5Y2/01M4XTW1XP8D6B1EV65NTNVREQ",
+     "http": {
+       "method": "POST",
+       "url": "https://server.usebeeline.app/v1/auth/review/once",
+       "headers": { "content-type": "application/json" },
+       "body": "{\"secret\":\"${SECRET}\"}"
+     }
+   }
+   ```
+
+   The answer is `{"link":"beeline://review/once/<code>","webLink":"https://web.usebeeline.app/review/once/<code>","expiresAt":…}`.
+   Open `link` in the AppImage (run the AppImage with it as the argument, or
+   `xdg-open` it) or `webLink` in a browser within five minutes. The code
+   signs in once; a used or expired code shows "Review sign-in failed", so
+   mint a fresh one. The endpoint accepts the full review link or the bare
+   secret, and answers 404 for anything else and 429 after ten tries in ten
+   minutes. The credential's allowed hosts must include
+   `server.usebeeline.app`; `usebeeline.app` and `web.usebeeline.app` are
+   static sites and cannot answer this request.
+3. **Real Google sign-ins after release.** Two days after a desktop release
+   reaches users, compare Google sign-in completion on desktop for the new
+   version with the previous version. Run this read-only query with the
+   production database credential (as in the feedback loop's production
+   database access), replacing the two version labels:
+
+   ```sql
+   WITH attempts AS (
+     SELECT e.version, e.attempt_id,
+            bool_or(e.event = 'provider_tapped') AS tapped,
+            bool_or(e.event = 'signed_in') AS signed_in
+     FROM signin_funnel_events e
+     JOIN signin_funnel_installs i USING (install_id)
+     WHERE e.platform IN ('macos', 'windows', 'linux')
+       AND e.provider = 'google'
+       AND e.event IN ('provider_tapped', 'signed_in')
+       AND e.version IN ('0.2.191', '0.2.190') -- new, previous
+       AND NOT i.internal
+     GROUP BY e.version, e.attempt_id
+   )
+   SELECT version,
+          count(*) FILTER (WHERE tapped) AS tapped,
+          count(*) FILTER (WHERE tapped AND signed_in) AS completed,
+          round(100.0 * count(*) FILTER (WHERE tapped AND signed_in)
+                / nullif(count(*) FILTER (WHERE tapped), 0), 1) AS completion_pct
+   FROM attempts
+   GROUP BY version
+   ORDER BY version;
+   ```
+
+   Flag a drop when both versions have at least 20 tapped attempts and the new
+   version's `completion_pct` is more than 15 points below the previous one.
+   With fewer attempts, report the counts and check again two days later.
+   Only production builds are recorded, so dev, preview and the local check
+   above never appear here.
+
 ## Routine release
 
 Desktop installer builds run during next delivery or explicit tester dispatch, while PRs retain the light desktop icon checks. Intel Mac helper storage, launchd and Room acceptance run in the release’s `helper_macos` leg before its archive can be promoted; the pairing acceptance uses an installation of that exact candidate archive.

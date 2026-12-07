@@ -627,12 +627,12 @@
       "invariant": "Non-test source file counts and comment-free TypeScript AST token counts per package cannot grow past their declared ceilings.",
       "packages": {
         "apps/mobile": {
-          "maxFiles": 780,
+          "maxFiles": 782,
           "maxTokens": 765060
         },
         "apps/server": {
           "maxFiles": 535,
-          "maxTokens": 757744
+          "maxTokens": 758408
         },
         "apps/body": {
           "maxFiles": 237,
@@ -640,7 +640,7 @@
         },
         "packages/api-contract": {
           "maxFiles": 99,
-          "maxTokens": 115575
+          "maxTokens": 115577
         },
         "packages/scripts": {
           "maxFiles": 249,
@@ -2385,6 +2385,15 @@
           "identity_id": "existing before the registry; weekly audit reviews",
           "workspace_id": "existing before the registry; weekly audit reviews",
           "first_linked_at": "existing before the registry; weekly audit reviews"
+        }
+      },
+      "review_once_codes": {
+        "module": "Identity and sign-in",
+        "reason": "single-use review sign-in codes must be stored to be spent once",
+        "columns": {
+          "code_hash": "digest of a random code; the code itself is never stored",
+          "expires_at": "the five-minute lifetime is fixed at minting",
+          "consumed_at": "marks the code spent so a replay is refused"
         }
       },
       "room_choice_votes": {

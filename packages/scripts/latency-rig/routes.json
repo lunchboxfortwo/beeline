@@ -215,6 +215,11 @@
     "coldDepthMax": 1
   },
   {
+    "path": "/review/once/[code]",
+    "coldHttpMax": 1,
+    "coldDepthMax": 1
+  },
+  {
     "path": "/settings",
     "coldHttpMax": 1,
     "coldDepthMax": 1

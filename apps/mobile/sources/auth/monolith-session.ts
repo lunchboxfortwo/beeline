@@ -177,12 +177,12 @@ export class MonolithSession {
    * server is the only judge of the secret: anything but a real one is a 404,
    * which surfaces here as the ordinary "sign in" requirement.
    */
-  async exchangeReviewSecret(secret: string): Promise<string> {
+  async exchangeReviewSecret(secret: string, field: 'secret' | 'code' = 'secret'): Promise<string> {
     const revision = this.credentialRevision;
     const response = await this.fetchImpl(`${this.baseUrl}/v1/auth/review/exchange`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret }),
+      body: JSON.stringify({ [field]: secret }),
     });
     if (!response.ok) throw new MonolithSessionRequiredError();
     const tokens = (await response.json()) as MonolithTokens;

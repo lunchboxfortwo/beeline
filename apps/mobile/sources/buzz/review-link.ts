@@ -22,6 +22,31 @@ function firstValue(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
 }
 
+/** A single-use code from the server's review link exchange: 32 random bytes, base64url. */
+const ONCE_CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * The code in a single-use review link (`beeline://review/once/<code>` or
+ * `https://…/review/once/<code>`), or a bare code, else null.
+ */
+export function parseReviewOnceCode(value: string | string[] | undefined): string | null {
+  const input = firstValue(value).trim();
+  if (ONCE_CODE_SHAPE.test(input)) return input;
+  try {
+    const url = new URL(input);
+    const path =
+      url.protocol === 'https:' || url.protocol === 'http:'
+        ? url.pathname
+        : MOBILE_APP_SCHEMES.some((scheme) => url.protocol === `${scheme}:`) && url.hostname === 'review'
+          ? `/review${url.pathname}`
+          : '';
+    const candidate = decodeURIComponent(path.match(/^\/review\/once\/([^/]+)\/?$/)?.[1] ?? '');
+    return ONCE_CODE_SHAPE.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The secret in a review link (or a bare secret), else null. */
 export function parseReviewSecret(value: string | string[] | undefined): string | null {
   const input = firstValue(value).trim();
