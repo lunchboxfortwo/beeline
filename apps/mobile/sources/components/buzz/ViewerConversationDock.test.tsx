@@ -102,7 +102,7 @@ it('Reproduction artifact-convo-dock-issues: filters unrelated PR wakes, admits 
   });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-user-1', speaker: 'You', text: 'Does the trial lane promote models?', mine: true },
+    { id: 'local:1', speaker: 'You', text: 'Does the trial lane promote models?', mine: true },
     { id: 'm-ruby-direct', speaker: 'Ruby', text: '**Recommendation:** combine trial results.', mine: false },
     { id: 'm-ruby-chained', speaker: 'Ruby', text: 'I can open a thread for that.', mine: false },
   ]);
@@ -147,7 +147,7 @@ it('admits a fast agent reply arriving before send() resolves and rolls back a f
   });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-sent-1', speaker: 'You', text: 'Quick question', mine: true },
+    { id: 'local:1', speaker: 'You', text: 'Quick question', mine: true },
     { id: 'm-fast-reply', speaker: 'Ruby', text: 'Fast answer.', mine: false },
   ]);
 
@@ -163,7 +163,7 @@ it('admits a fast agent reply arriving before send() resolves and rolls back a f
     publish();
   });
 
-  expect(dock().props.entries.map((entry: { id: string }) => entry.id)).toEqual(['m-sent-1', 'm-fast-reply']);
+  expect(dock().props.entries.map((entry: { id: string }) => entry.id)).toEqual(['local:1', 'm-fast-reply']);
   act(() => tree.unmount());
 });
 
@@ -196,8 +196,8 @@ it('shows an inline context-switch divider only when the artifact changes mid-se
   await act(async () => { await composer().props.onSend(); });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-switch-1', speaker: 'You', text: 'First on A', mine: true },
-    { id: 'm-switch-2', speaker: 'You', text: 'Second on A', mine: true },
+    { id: 'local:1', speaker: 'You', text: 'First on A', mine: true },
+    { id: 'local:2', speaker: 'You', text: 'Second on A', mine: true },
   ]);
 
   // Switch to adapter-audit.md and send: emits one divider on the switch turn.
@@ -208,9 +208,9 @@ it('shows an inline context-switch divider only when the artifact changes mid-se
   await act(async () => { await composer().props.onSend(); });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-switch-1', speaker: 'You', text: 'First on A', mine: true },
-    { id: 'm-switch-2', speaker: 'You', text: 'Second on A', mine: true },
-    { id: 'm-switch-3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
+    { id: 'local:1', speaker: 'You', text: 'First on A', mine: true },
+    { id: 'local:2', speaker: 'You', text: 'Second on A', mine: true },
+    { id: 'local:3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
   ]);
 
   // Two replies push the switch turn to index 0 of the 3-entry window; its divider must stay attached.
@@ -230,7 +230,7 @@ it('shows an inline context-switch divider only when the artifact changes mid-se
   });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-switch-3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
+    { id: 'local:3', speaker: 'You', text: 'Question on B', mine: true, contextChange: 'Switched to adapter-audit.md' },
     { id: 'm-reply-b-1', speaker: 'Ruby', text: 'First reply on B', mine: false },
     { id: 'm-reply-b-2', speaker: 'Ruby', text: 'Second reply on B', mine: false },
   ]);
@@ -242,7 +242,7 @@ it('shows an inline context-switch divider only when the artifact changes mid-se
   expect(dock().props.entries).toEqual([
     { id: 'm-reply-b-1', speaker: 'Ruby', text: 'First reply on B', mine: false },
     { id: 'm-reply-b-2', speaker: 'Ruby', text: 'Second reply on B', mine: false },
-    { id: 'm-switch-4', speaker: 'You', text: 'Follow-up on B', mine: true },
+    { id: 'local:4', speaker: 'You', text: 'Follow-up on B', mine: true },
   ]);
 
   act(() => tree.unmount());
@@ -284,8 +284,8 @@ it('detects switching between distinct attachments that share the same filename 
 
   expect(sentContexts).toEqual(['Viewing artifact: report.md', 'Viewing artifact: report.md']);
   expect(dock().props.entries).toEqual([
-    { id: 'm-same-name-1', speaker: 'You', text: 'About first report', mine: true },
-    { id: 'm-same-name-2', speaker: 'You', text: 'About second report', mine: true, contextChange: 'Switched to report.md' },
+    { id: 'local:1', speaker: 'You', text: 'About first report', mine: true },
+    { id: 'local:2', speaker: 'You', text: 'About second report', mine: true, contextChange: 'Switched to report.md' },
   ]);
 
   act(() => tree.unmount());
@@ -323,8 +323,42 @@ it('preserves the compact browser context line on sent turns', async () => {
   await act(async () => { await composer().props.onSend(); });
 
   expect(dock().props.entries).toEqual([
-    { id: 'm-browser-1', speaker: 'You', text: 'Click continue', mine: true, context: 'Viewing shared browser' },
+    { id: 'local:1', speaker: 'You', text: 'Click continue', mine: true, context: 'Viewing shared browser' },
   ]);
 
   act(() => tree.unmount());
+});
+
+it('shows both messages while browser capture is still outstanding', async () => {
+  let supplyScreenshot!: (screenshot: string) => void;
+  const capture = new Promise<string>(resolve => { supplyScreenshot = resolve; });
+  const captureScreen = vi.fn(() => capture);
+  const send = vi.fn(async (input: ViewerMessage) => Boolean(await input.captureScreen?.()));
+  publishViewerConversation({ roomId: ROOM_ID, messages: [], send });
+  let tree: any;
+  act(() => {
+    tree = create(<ViewerConversationDock kind="computer" title="Checkout" roomId={ROOM_ID}
+      captureScreen={captureScreen} />);
+  });
+  const dock = () => tree.root.findByType('TalkDock' as any);
+  const composer = () => tree.root.findByType('ConversationComposer' as any);
+  act(() => dock().props.onToggle());
+  const receipts: Promise<boolean>[] = [];
+  try {
+    for (const text of ['First message', 'Second message']) {
+      act(() => composer().props.onChangeText(text));
+      act(() => { receipts.push(composer().props.onSend()); });
+    }
+    expect(dock().props.entries.map((entry: { text: string }) => entry.text)).toEqual([
+      'First message', 'Second message',
+    ]);
+    expect(composer().props.disabled).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => {
+      supplyScreenshot('frame');
+      await Promise.all(receipts);
+    });
+    act(() => tree.unmount());
+  }
 });

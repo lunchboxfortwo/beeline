@@ -503,16 +503,17 @@ export function foldSettledActivityRuns(
   return folded;
 }
 
+export function compareDisplayMessages(left: ChatDisplayMessage, right: ChatDisplayMessage) {
+  return (left.orderAtMs ?? left.timestamp * 1_000) - (right.orderAtMs ?? right.timestamp * 1_000) ||
+    left.id.localeCompare(right.id);
+}
+
 export function mergeDisplayPages(
   ...pages: readonly (readonly ChatDisplayMessage[])[]
 ): ChatDisplayMessage[] {
   const byId = new Map<string, ChatDisplayMessage>();
   for (const page of pages) for (const message of page) byId.set(message.id, message);
-  return [...byId.values()].sort(
-    (left, right) =>
-      (left.orderAtMs ?? left.timestamp * 1_000) - (right.orderAtMs ?? right.timestamp * 1_000) ||
-      left.id.localeCompare(right.id),
-  );
+  return [...byId.values()].sort(compareDisplayMessages);
 }
 
 export function workspaceRailItem(workspace: ChatListWorkspace) {

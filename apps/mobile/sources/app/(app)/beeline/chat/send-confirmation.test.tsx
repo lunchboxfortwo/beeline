@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -13,7 +13,9 @@ const turn = { agentPubkey: 'agent', requestId: 'running', status: 'working', cr
 function Harness({ markers = [], active = null }: { markers?: RoomViewAgentTurn[]; active?: RoomViewAgentTurn | null }) {
   state = useSendConfirmationState();
   const [sending, setSending] = useState(false);
-  steps = createSendConfirmation({ ...state, setSending });
+  steps = useMemo(() => createSendConfirmation({
+    setPendingAck: state.setPendingAck, setReceivedSteer: state.setReceivedSteer, setSending,
+  }), [state.setPendingAck, state.setReceivedSteer]);
   useSendConfirmationReceipts(state.pendingAck, state.setPendingAck, state.receivedSteer, state.setReceivedSteer, markers, active);
   const ack = selectComposerAckPresentation({ isCorner: false, now: Date.now(),
     ...(state.pendingAck ? { pendingAckSentAt: state.pendingAck.sentAt, externalHandles: state.pendingAck.externalHandles } : {}) });

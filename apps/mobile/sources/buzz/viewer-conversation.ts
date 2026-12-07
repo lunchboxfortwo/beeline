@@ -16,8 +16,9 @@ export type ViewerMessage = {
   agentHandle?: string;
   artifact?: AttachmentReference;
   screenshotBase64?: string;
+  captureScreen?: () => Promise<string | null>;
   pickedAttachments?: readonly PickedChatAttachment[];
-  /** Fired synchronously after signing and before delivery so the viewer can match fast replies. */
+  /** Fired before delivery so the viewer can match fast replies to the prepared message. */
   onPrepared?: (messageId: string) => void;
 };
 

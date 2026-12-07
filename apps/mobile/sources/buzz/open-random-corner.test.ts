@@ -4,6 +4,7 @@ import { openRandomNamedCorner } from './open-random-corner';
 import {
   claimVisiblePendingCornerAttempt,
   getPendingCornerAttempt,
+  holdPendingCornerDraft,
   resetPendingCornerAttempts,
   setPendingCornerAttemptDraft,
   waitForPendingCornerAttempt,
@@ -93,13 +94,16 @@ describe('openRandomNamedCorner optimistic pending thread shell', () => {
     });
 
     const [attemptId] = openPendingCorner.mock.calls[0] as [string, string];
+    holdPendingCornerDraft(attemptId, 'First submitted message');
+    holdPendingCornerDraft(attemptId, 'Second submitted message');
     setPendingCornerAttemptDraft(attemptId, 'Keep this typed message');
 
     rejectCreate(new Error('forbidden'));
     await expect(pending).rejects.toThrow('forbidden');
 
-    expect(rollbackCorner).toHaveBeenCalledExactlyOnceWith(attemptId, 'Keep this typed message');
-    expect(restoreDraft).toHaveBeenCalledExactlyOnceWith('Keep this typed message', attemptId);
+    const draft = 'First submitted message\nSecond submitted message\nKeep this typed message';
+    expect(rollbackCorner).toHaveBeenCalledExactlyOnceWith(attemptId, draft);
+    expect(restoreDraft).toHaveBeenCalledExactlyOnceWith(draft, attemptId);
     expect(getPendingCornerAttempt(attemptId)?.status).toBe('failed');
     releaseVisible?.();
   });

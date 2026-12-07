@@ -12,7 +12,7 @@ vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: 
 vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 // Screens take useFocusEffect from React Navigation; this file's mock above stays its focus wiring.
 vi.mock('@react-navigation/native', async () => ({ useFocusEffect: (await import('expo-router')).useFocusEffect }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
+vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(), peekBuzzViewerContext: () => null }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
 vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
@@ -32,17 +32,17 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const picked = { uri: 'file:///shot.png', name: 'shot.png', mimeType: 'image/png', size: 68, source: 'photo' };
   const attachment = { url: '/v1/media/11111111-1111-4111-8111-111111111111', name: picked.name, mimeType: picked.mimeType, size: picked.size };
   const uploader = { state: () => ready ? 'uploaded' : 'uploading', hold: () => () => undefined, uploadAll: vi.fn(() => ready ? Promise.resolve([attachment]) : uploaded) };
-  const compose = vi.fn(async () => event);
+  const compose = vi.fn(() => event);
   const transport = { composeMessage: compose, composeReplyMessage: compose };
   // The outbox publishes each queued row to the transcript, as the room subscription does.
   const showOutboxRow = { current: (_row: ChatDisplayMessage) => undefined as void };
   const queued = new Set<string>();
   const outbox = {
-    enqueue: vi.fn(async (queuedEvent: { id: string }, row: { id: string; text: string; attachments?: unknown[] }) => {
+    enqueueAndSend: vi.fn((queuedEvent: { id: string }, row: { id: string; text: string; attachments?: unknown[] }) => {
       queued.add(queuedEvent.id);
       showOutboxRow.current({ id: row.id, text: row.text, ...(row.attachments ? { attachments: row.attachments } : {}) } as ChatDisplayMessage);
+      return receipt;
     }),
-    send: vi.fn(() => receipt),
     get: (id: string) => queued.has(id),
   };
   const added: string[] = [];
@@ -143,17 +143,14 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const uploading = withAttachment && !ready;
     await act(async () => {
       pending = send();
-      // Only an upload clears the composer and shows feedback before the event
-      // is signed; otherwise both arrive with the outbox row.
-      expect(inputRef.current).toBe(uploading ? '' : 'Hello agent');
-      expect(sendingWrites.mock.calls.length > 0).toBe(uploading);
+      if (!withAttachment || uploading) expect(inputRef.current).toBe('');
     });
     expect(tree.root.findByType('p').props.children).toBe('Hello agent');
     expect(inputRef.current).toBe('');
     expect(sendingWrites).toHaveBeenCalledWith(true);
     expect(tree.root.findByType('span').props.children).toBe('sending…');
     if (uploading) {
-      expect(outbox.enqueue).not.toHaveBeenCalled();
+      expect(outbox.enqueueAndSend).not.toHaveBeenCalled();
       expect(transport.composeMessage).not.toHaveBeenCalled();
       expect(tree.root.findByType('p').props['data-message']).toMatchObject({
         attachmentUploadPending: true, attachments: [{ url: picked.uri, name: picked.name }],
@@ -163,12 +160,12 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
       expect(tree.root.findByType('p').props['data-message'].attachments).toEqual([attachment]);
       expect(tree.root.findByType('p').props['data-message'].attachmentUploadPending).toBeUndefined();
     }
-    expect(outbox.enqueue).toHaveBeenCalledOnce();
+    expect(outbox.enqueueAndSend).toHaveBeenCalledOnce();
     // The outbox row is the only optimistic copy; a provisional row exists only during upload.
     expect(tree.root.findAllByType('p')).toHaveLength(1);
     expect(tree.root.findByType('p').props['data-message'].id).toBe('signed-message');
     expect(added.filter(id => id.startsWith('pending:'))).toHaveLength(uploading ? 1 : 0);
-    expect(outbox.enqueue.mock.calls[0]?.[1]).toMatchObject(reply ? { reply: reference } : {});
+    expect(outbox.enqueueAndSend.mock.calls[0]?.[1]).toMatchObject(reply ? { reply: reference } : {});
     await act(async () => { accept({ externalAgentHandles: ['atlas'] }); await pending; });
     expect(tree.root.findByType('span').props.children).toBe('Sent to @atlas');
     expect(tree.root.findByType('output').props['data-sending']).toBe(false);
@@ -176,13 +173,8 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     // A preparation failure leaves no row and keeps the draft in the composer.
     draft.value = 'Keep this draft';
     inputRef.current = draft.value;
-    let rejectPreparation!: (error: Error) => void;
-    compose.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPreparation = reject; }));
-    await act(async () => { pending = send(); });
-    await act(async () => {
-      rejectPreparation(new Error('signing failed'));
-      expect(await pending).toBe(false);
-    });
+    compose.mockImplementationOnce(() => { throw new Error('Message preparation failed'); });
+    await act(async () => { expect(await send()).toBe(false); });
     expect(tree.root.findAllByType('p')).toHaveLength(1);
     expect(tree.root.findByType('span').props.children).toBe('');
     expect(draft.value).toBe('Keep this draft');
@@ -192,10 +184,9 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
 
 it('notifies viewer.onPrepared with the signed event id before outbox delivery begins', async () => {
   const order: string[] = [];
-  const composeMessage = vi.fn(async () => ({ id: 'signed-viewer-msg', created_at: 200 }));
+  const composeMessage = vi.fn(() => ({ id: 'signed-viewer-msg', created_at: 200 }));
   const outbox = {
-    enqueue: vi.fn(async () => { order.push('enqueue'); }),
-    send: vi.fn(async () => { order.push('send'); return { externalAgentHandles: ['ruby'] }; }),
+    enqueueAndSend: vi.fn(async () => { order.push('enqueue', 'send'); return { externalAgentHandles: ['ruby'] }; }),
     get: () => true,
     state: () => undefined,
   };

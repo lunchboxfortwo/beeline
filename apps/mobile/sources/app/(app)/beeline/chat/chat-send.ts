@@ -5,10 +5,13 @@ import { Modal } from '@/modal';
 import { appErrorCopy } from '@/buzz/app-error-copy';
 import { trackDictatedMessage } from '@/buzz/dictation-timing';
 import { loadBuzzIdentity, peekBuzzViewerContext } from '@/auth/buzz-identity-storage';
+import { peekPreparedRoomOutbox, restorePreparedMessageOutboxSync } from '@/buzz/room-corner-storage';
+import { clientResetGeneration } from '@/sync/client-reset';
 import { readGitHubAccess } from '@/buzz/github-access-surface';
 import { MonolithRigTransport } from '@/sync/transport';
 import {
   getPendingCornerAttempt,
+  holdPendingCornerDraft,
   parsePendingCornerAttemptId,
   setPendingCornerAttemptDraft,
   waitForPendingCornerAttempt,
@@ -106,10 +109,9 @@ export function replyTargetForMessage(
 
 /**
  * Sends the composer's message. The outbox row is the message's only
- * optimistic copy: the event is signed, enqueued, and the outbox shows it as
- * Sending until the server takes it, or Not sent with a retry. Only a send that
- * must upload files first shows a provisional row, which gives way to the
- * outbox row under the same list key.
+ * optimistic copy once the message has its wire payload. While preparing
+ * an attachment or opening a thread, show the submitted row and free the
+ * composer immediately. The prepared outbox row keeps the same list key.
  */
 export async function sendChatMessage(
   s: SendChatMessageInput,
@@ -160,17 +162,17 @@ export async function sendChatMessage(
     Boolean(mentionedAgent) ||
     (w.roomAgents.length === 1 && w.roomParticipants.length <= 2);
   const pendingAttemptId = parsePendingCornerAttemptId(r.decodedId);
+  const generation = clientResetGeneration();
+  const isCurrentAccount = () => generation === clientResetGeneration();
   let activeOutbox = r.outbox.current();
+  const currentViewer = !r.transport || !activeOutbox ? peekBuzzViewerContext() : null;
+  if (r.userPubkey && currentViewer && r.userPubkey !== currentViewer.viewerPubkey) return;
+  const knownPubkey = r.userPubkey || currentViewer?.viewerPubkey;
   s.sendInFlightRef.current = true;
 
   const submittedDraft = s.composerDraft.value;
   let composerCleared = false;
   let draftCleared = false;
-  /** The sent text leaves `value` once; anything typed after it stays. */
-  const consumeSubmitted = (value: string) =>
-    submittedDraft && value.startsWith(submittedDraft) ? value.slice(submittedDraft.length).replace(/^\n/, '') : value;
-  /** The draft of a thread that opened while this send was signing and took the sent text with it. */
-  let carriedDraft: TextDraft<string> | null = null;
   /** The thread a pending send resolved to, once it exists. */
   let threadRoomId: string | undefined;
   /** The composer draft of that thread, when it is the one on screen now. */
@@ -197,28 +199,8 @@ export async function sendChatMessage(
     if (sendShortcut || composerCleared) return;
     composerCleared = true;
     draftCleared = clearSubmittedDraft();
-    const bound = threadDraft() ?? s.activeComposerDraftRef.current;
-    if (bound && bound === threadDraft()) {
-      // The thread opened mid-send and inherited the draft, sent text included.
-      const remaining = consumeSubmitted(bound.value);
-      if (remaining !== bound.value) {
-        bound.set(remaining);
-        carriedDraft = bound;
-      }
-    }
-    if (pendingAttemptId) {
-      // The pending record follows the draft that now holds the text. When no
-      // draft took the text yet, the record still has it: consume it there once.
-      const holder = carriedDraft ?? (bound === s.composerDraft ? s.composerDraft : null);
-      const record = getPendingCornerAttempt(pendingAttemptId)?.draft;
-      const next = holder ? holder.value : record !== undefined ? consumeSubmitted(record) : undefined;
-      if (next !== undefined) setPendingCornerAttemptDraft(pendingAttemptId, next);
-    }
-    if (carriedDraft) {
-      refreshComposer(carriedDraft);
-      return;
-    }
-    if (bound !== s.composerDraft) return;
+    if (pendingAttemptId) setPendingCornerAttemptDraft(pendingAttemptId, s.composerDraft.value);
+    if (s.activeComposerDraftRef.current !== s.composerDraft) return;
     if (draftCleared) refreshComposer(s.composerDraft);
     s.replacePendingAttachments((current) =>
       current.filter((a) => !activePendingAttachments.includes(a)),
@@ -226,16 +208,19 @@ export async function sendChatMessage(
     s.setReplyTarget((current) => (current === activeReplyTarget ? null : current));
   };
 
-  // Only a send that must upload files first shows a provisional row meanwhile.
   const uploads =
-    Boolean(viewer?.screenshotBase64) ||
+    Boolean(viewer?.screenshotBase64 || viewer?.captureScreen) ||
     activePendingAttachments.some((a) => s.attachmentUploader.state(a) !== 'uploaded');
-  const provisionalId = uploads ? `pending:${Date.now()}:${Math.random()}` : null;
-  const releaseUploads = provisionalId && activePendingAttachments.length && !sendShortcut
+  const provisionalId = uploads || pendingAttemptId || !activeOutbox || (!r.transport && !knownPubkey)
+    ? `pending:${Date.now()}:${Math.random()}` : null;
+  const releaseUploads = activePendingAttachments.length && !sendShortcut
     ? s.attachmentUploader.hold(activePendingAttachments)
     : undefined;
   let preparedEvent: Awaited<ReturnType<MonolithRigTransport['composeMessage']>> | undefined;
   let composerRestored = false;
+  const releaseCornerDraft = pendingAttemptId
+    ? holdPendingCornerDraft(pendingAttemptId, submittedDraft)
+    : undefined;
 
   /**
    * The one way a send gives up: the provisional row goes, and the text,
@@ -249,8 +234,9 @@ export async function sendChatMessage(
     if (held && activeOutbox?.state(preparedEvent!.id)?.kind !== 'refused') return false;
     confirmation.failed();
     if (provisionalId) w.removeOptimistic(provisionalId);
+    if (pendingAttemptId && getPendingCornerAttempt(pendingAttemptId)?.status === 'failed') return false;
     // A thread that opened after the composer cleared holds the newer typing now.
-    const thread = carriedDraft ?? threadDraft();
+    const thread = threadDraft();
     const target = thread ?? s.composerDraft;
     if (!composerCleared || s.activeComposerDraftRef.current !== target) return false;
     composerRestored = true;
@@ -275,14 +261,16 @@ export async function sendChatMessage(
   };
 
   try {
+    confirmation.begin(addressesAgent);
     const fallbackAuthor = r.roomSurface?.viewer.identity ?? {
       pubkey: r.userPubkey,
       kind: 'human' as const,
       name: fallbackMemberName(r.userPubkey),
     };
     if (provisionalId) {
-      confirmation.begin(addressesAgent);
       clearComposer();
+      confirmation.finished();
+      s.sendInFlightRef.current = false;
       w.addMessages([{
         id: provisionalId,
         ...(activePendingAttachments.length
@@ -319,16 +307,22 @@ export async function sendChatMessage(
     }
     let sendTransport = r.transport;
     if (!sendTransport) {
-      const identity = await loadBuzzIdentity();
+      const identity = knownPubkey
+        ? { publicKey: knownPubkey, secretKey: new Uint8Array() }
+        : await loadBuzzIdentity();
+      if (!isCurrentAccount()) return;
       if (!identity) throw new Error('Beeline identity is unavailable');
       sendTransport = new MonolithRigTransport(identity);
     }
     if (!r.transport) r.setSessionTransport(sendTransport);
     if (dictationCancelled()) return;
 
-    const uploadedSnapshot = viewer?.screenshotBase64
-      ? await (async () => {
-          const bytes = Uint8Array.from(Buffer.from(viewer.screenshotBase64!, 'base64'));
+    const snapshotUpload = viewer?.screenshotBase64 || viewer?.captureScreen
+      ? (async () => {
+          const screenshot = viewer.screenshotBase64 ?? await viewer.captureScreen?.();
+          if (!isCurrentAccount()) return;
+          if (!screenshot) throw new Error('The browser screen is not ready to capture. Try again.');
+          const bytes = Uint8Array.from(Buffer.from(screenshot, 'base64'));
           const uploaded = await sendTransport.uploadMedia(bytes, 'image/jpeg');
           return {
             url: uploaded.url,
@@ -340,31 +334,33 @@ export async function sendChatMessage(
           };
         })()
       : undefined;
-    const selectedAttachments = activePendingAttachments.length
-      ? await s.attachmentUploader.uploadAll(sendTransport, activePendingAttachments)
-      : [];
+    const attachmentsUpload = activePendingAttachments.length
+      ? s.attachmentUploader.uploadAll(sendTransport, activePendingAttachments)
+      : undefined;
+    const corner = pendingAttemptId ? waitForPendingCornerAttempt(pendingAttemptId) : undefined;
+    const [uploadedSnapshot, selectedAttachments, openedRoom] =
+      snapshotUpload || attachmentsUpload || corner
+        ? await Promise.all([snapshotUpload, attachmentsUpload, corner])
+        : [];
     const attachments = [
       ...(viewer?.artifact ? [viewer.artifact] : []),
       ...(uploadedSnapshot ? [uploadedSnapshot] : []),
-      ...selectedAttachments,
+      ...(selectedAttachments ?? []),
     ];
+    if (!isCurrentAccount()) return;
     if (dictationCancelled()) return;
-
-    const targetRoomId = pendingAttemptId
-      ? await waitForPendingCornerAttempt(pendingAttemptId)
-      : r.decodedId;
-    if (pendingAttemptId) threadRoomId = targetRoomId;
-    if (dictationCancelled()) return;
+    const targetRoomId = openedRoom ?? r.decodedId;
+    if (openedRoom) threadRoomId = openedRoom;
 
     preparedEvent = preparedReply?.reference
-      ? await sendTransport.composeReplyMessage(
+      ? sendTransport.composeReplyMessage(
           text,
           preparedReply.reference,
           mentionedAgent,
           attachments,
           mentionedPubkeys,
         )
-      : await sendTransport.composeMessage(
+      : sendTransport.composeMessage(
           { sessionId: targetRoomId, text, attachments },
           mentionedAgent || mentionedPubkeys.length
             ? {
@@ -374,13 +370,12 @@ export async function sendChatMessage(
             : undefined,
         );
     activeOutbox ??= r.outbox.current();
-    if (!activeOutbox && pendingAttemptId) {
+    if (!activeOutbox) {
       const viewerCtx = peekBuzzViewerContext();
-      const pubkey = viewerCtx?.viewerPubkey || r.userPubkey;
       const relayUrl = viewerCtx?.relayUrl;
-      if (relayUrl && pubkey) {
-        const { createRoomOutbox } = await import('@/buzz/message-outbox-storage');
-        activeOutbox = createRoomOutbox(relayUrl, { publicKey: pubkey }, targetRoomId);
+      if (relayUrl && viewerCtx.viewerPubkey === preparedEvent.pubkey) {
+        restorePreparedMessageOutboxSync(relayUrl, preparedEvent.pubkey);
+        activeOutbox = peekPreparedRoomOutbox(relayUrl, preparedEvent.pubkey, targetRoomId);
       }
     }
     if (!activeOutbox) throw new Error('Message outbox is unavailable');
@@ -392,7 +387,7 @@ export async function sendChatMessage(
     }
     // The outbox row takes over the provisional row's list key in the same tick.
     if (provisionalId) w.removeOptimistic(provisionalId);
-    await activeOutbox.enqueue(preparedEvent, {
+    const receipt = activeOutbox.enqueueAndSend(preparedEvent, {
       id: preparedEvent.id,
       text,
       createdAt: preparedEvent.created_at,
@@ -405,10 +400,12 @@ export async function sendChatMessage(
     w.landAtOwnSend(preparedEvent.id);
     // The cleared composer, the outbox row and the turn line arrive in one
     // render. An upload send began its feedback with the provisional row.
-    if (!provisionalId) confirmation.begin(addressesAgent);
     confirmation.signed(preparedEvent.id, addressesAgent);
     clearComposer();
-    const writeResult = await activeOutbox.send(preparedEvent.id);
+    if (!provisionalId) confirmation.finished();
+    s.sendInFlightRef.current = false;
+    const writeResult = await receipt;
+    if (!isCurrentAccount()) return;
     if (!writeResult) {
       // No receipt: the outbox keeps the message for a later attempt, or the
       // server refused it, and then the draft goes back to the composer.
@@ -423,17 +420,20 @@ export async function sendChatMessage(
     r.acknowledgeReadMark(preparedEvent.id);
     return true;
   } catch (err) {
+    if (!isCurrentAccount()) return;
     console.warn('Send failed:', err);
     const outboxOwnsIt = Boolean(preparedEvent && activeOutbox?.get(preparedEvent.id));
-    confirmation.failed();
     abandon();
-    if (r.isFocused() && !outboxOwnsIt) {
+    if (viewer?.captureScreen && !outboxOwnsIt) throw err;
+    if (r.isFocused() && !outboxOwnsIt &&
+        !(pendingAttemptId && getPendingCornerAttempt(pendingAttemptId)?.status === 'failed')) {
       Modal.alert('Could not prepare message', appErrorCopy(err));
     }
     return false;
   } finally {
+    if (s.sendInFlightRef.current) confirmation.finished();
+    releaseCornerDraft?.();
     releaseUploads?.(composerRestored);
     s.sendInFlightRef.current = false;
-    confirmation.finished();
   }
 }

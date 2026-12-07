@@ -12,7 +12,7 @@ vi.mock('@/buzz/chat-list-store', () => ({ readChatList: vi.fn() }));
 vi.mock('@/buzz/room-store', () => ({ roomMessageRecord: vi.fn() }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
-vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn() }));
+vi.mock('@/auth/buzz-identity-storage', () => ({ loadBuzzIdentity: vi.fn(), peekBuzzViewerContext: () => null }));
 vi.mock('@/buzz/github-access-surface', () => ({ readGitHubAccess: vi.fn() }));
 vi.mock('@/sync/transport', () => ({ MonolithRigTransport: class {} }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
@@ -39,9 +39,15 @@ function mount(uploader: Uploader, options: { file?: PickedChatAttachment; enque
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const draft = new TextDraft<string>(null, { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined }, '');
   draft.set('Look at this');
-  const compose = vi.fn(async () => ({ id: 'signed', created_at: 100 }));
+  const compose = vi.fn(() => ({ id: 'signed', created_at: 100 }));
   const transport = { composeMessage: compose, composeReplyMessage: compose };
-  const outbox = { enqueue: vi.fn(options.enqueue ?? (async (_event: unknown, _row: unknown) => undefined)), send: vi.fn(async () => ({})), get: () => undefined };
+  const outbox = {
+    enqueueAndSend: vi.fn(async (event: unknown, row: unknown) => {
+      await options.enqueue?.(event, row);
+      return {};
+    }),
+    get: () => undefined,
+  };
   const view = {} as {
     send: () => ReturnType<typeof sendChatMessage>;
     messages: ChatDisplayMessage[];
@@ -146,11 +152,12 @@ it('COMPOSER-ATTACH-1 clears text, files and reply target as the Loading… row 
     expect(view.input.current).toBe('');
     expect(view.attachments).toEqual([]);
     expect(view.replyTarget).toBeNull();
-    expect(outbox.enqueue).not.toHaveBeenCalled();
-    // The in-flight guard still blocks a second send while the upload runs.
+    expect(outbox.enqueueAndSend).not.toHaveBeenCalled();
+    // The second message reaches the outbox with the upload still unresolved.
     draft.set('second');
     view.input.current = 'second';
-    await act(async () => { expect(await view.send()).toBeUndefined(); });
+    await act(async () => { expect(await view.send()).toBe(true); });
+    expect(outbox.enqueueAndSend).toHaveBeenCalledOnce();
   } finally { unmount(); }
 });
 
@@ -163,7 +170,7 @@ it('COMPOSER-ATTACH-1 puts text, files and reply target back when the upload fai
     expect(view.input.current).toBe('Look at this');
     expect(view.attachments).toEqual([picked]);
     expect(view.replyTarget).toBe(reply);
-    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(outbox.enqueueAndSend).not.toHaveBeenCalled();
   } finally { unmount(); }
 });
 
@@ -205,8 +212,8 @@ it('COMPOSER-ATTACH-1 keeps a staged upload running after the composer clears, t
       expect(await pending).toBe(true);
     });
     expect(uploadMedia).toHaveBeenCalledOnce();
-    expect(outbox.enqueue).toHaveBeenCalledOnce();
-    expect(outbox.enqueue.mock.calls[0]?.[1]).toMatchObject({ attachments: [{ url: '/v1/media/11111111-1111-4111-8111-111111111111', name: 'notes.pdf' }] });
+    expect(outbox.enqueueAndSend).toHaveBeenCalledOnce();
+    expect(outbox.enqueueAndSend.mock.calls[0]?.[1]).toMatchObject({ attachments: [{ url: '/v1/media/11111111-1111-4111-8111-111111111111', name: 'notes.pdf' }] });
     // Released after the send: the composer no longer stages it.
     expect(uploader.state(file)).toBeUndefined();
   } finally { unmount(); }

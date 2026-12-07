@@ -255,6 +255,7 @@ function roomOutboxHandle(owner: MessageOutbox, roomId: string) {
     get: (id: string) => owner.get(id),
     enqueue: owner.enqueue.bind(owner),
     enqueueSync: owner.enqueueSync.bind(owner),
+    enqueueAndSend: owner.enqueueAndSend.bind(owner),
     fail: owner.fail.bind(owner),
     remove: owner.remove.bind(owner),
     reconcile: owner.reconcile.bind(owner),

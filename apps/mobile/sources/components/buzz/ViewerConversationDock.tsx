@@ -45,7 +45,8 @@ export function ViewerConversationDock({
   const initialTranscriptSeen = React.useRef(Boolean(conversation));
   const receivedIds = React.useRef(new Set<string>());
   const trackedIds = React.useRef(new Set<string>());
-  const lastSentTargetKey = React.useRef<string | null>(null);
+  const lastSent = React.useRef<{ id: string; targetKey: string } | null>(null);
+  const nextEntry = React.useRef(0);
   const [entries, setEntries] = React.useState<Entry[]>([]);
   const [draft, setDraft] = React.useState('');
   const draftRef = React.useRef('');
@@ -54,7 +55,6 @@ export function ViewerConversationDock({
   const [focused, setFocused] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [tickerVisible, setTickerVisible] = React.useState(false);
-  const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const keyboardLift = Platform.OS !== 'web' && focused && open ? keyboardHeight : 0;
@@ -115,62 +115,51 @@ export function ViewerConversationDock({
 
   const send = async (dictated?: DictatedSend) => {
     const text = draftRef.current.trim();
-    if (!text || !conversation || sending) return false;
-    setSending(true);
+    if (!text || !conversation) return false;
     setError(null);
-    let preparedId: string | null = null;
-    const previousTargetKey = lastSentTargetKey.current;
-    const contextChange = kind === 'artifact' && previousTargetKey && previousTargetKey !== targetKey
+    let preparedId: string | undefined;
+    const previous = lastSent.current;
+    const id = `local:${++nextEntry.current}`;
+    const contextChange = kind === 'artifact' && previous && previous.targetKey !== targetKey
       ? viewerContextSwitchLabel(context)
       : undefined;
-    const appendSentEntry = (id: string) => {
-      lastSentTargetKey.current = targetKey;
-      setEntries((current) => [...current, {
-        id,
-        speaker: 'You',
-        text,
-        mine: true,
-        ...(kind === 'computer' ? { context } : {}),
-        ...(contextChange ? { contextChange } : {}),
-      }].slice(-8));
-    };
-    const rollbackPrepared = () => {
-      if (!preparedId) return;
-      const id = preparedId;
-      preparedId = null;
-      trackedIds.current.delete(id);
-      lastSentTargetKey.current = previousTargetKey;
+    lastSent.current = { id, targetKey };
+    setEntries((current) => [...current, {
+      id,
+      speaker: 'You',
+      text,
+      mine: true,
+      ...(kind === 'computer' ? { context } : {}),
+      ...(contextChange ? { contextChange } : {}),
+    }].slice(-8));
+    draftRef.current = '';
+    setDraft('');
+    setHeight(COMPOSER_SINGLE_LINE_INPUT_HEIGHT);
+    setRevision((current) => current + 1);
+    const restore = () => {
+      if (preparedId) trackedIds.current.delete(preparedId);
+      if (lastSent.current?.id === id) lastSent.current = previous;
       setEntries((current) => current.filter((entry) => entry.id !== id));
+      draftRef.current = draftRef.current ? `${text}\n${draftRef.current}` : text;
+      setDraft(draftRef.current);
+      setRevision((current) => current + 1);
     };
     try {
-      const screenshotBase64 = kind === 'computer' ? await captureScreen?.() : undefined;
-      if (kind === 'computer' && !screenshotBase64) throw new Error('The browser screen is not ready to capture. Try again.');
       const succeeded = await conversation.send({
         text, context, agentHandle: currentAgent,
         ...(artifact ? { artifact } : {}),
-        ...(screenshotBase64 ? { screenshotBase64 } : {}),
+        ...(kind === 'computer' ? { captureScreen: captureScreen ?? (async () => null) } : {}),
         onPrepared: (messageId) => {
           preparedId = messageId;
           trackedIds.current.add(messageId);
-          appendSentEntry(messageId);
         },
       }, dictated);
-      if (!succeeded) {
-        rollbackPrepared();
-        return false;
-      }
-      if (!preparedId) appendSentEntry(`local:${Date.now()}`);
-      setDraft('');
-      draftRef.current = '';
-      setHeight(COMPOSER_SINGLE_LINE_INPUT_HEIGHT);
-      setRevision((current) => current + 1);
-      return true;
+      if (!succeeded) restore();
+      return succeeded;
     } catch (caught) {
-      rollbackPrepared();
+      restore();
       setError(appErrorCopy(caught, 'Could not send this message.'));
       return false;
-    } finally {
-      setSending(false);
     }
   };
   const agentReplies = entries.filter((entry) => !entry.mine);
@@ -204,7 +193,7 @@ export function ViewerConversationDock({
       error={error}
       composer={
         <ConversationComposer
-          viewerPill value={draft} height={height} focused={focused} disabled={sending || !conversation}
+          viewerPill value={draft} height={height} focused={focused} disabled={!conversation}
           inputRevision={revision} testIDPrefix="viewer" speechEnabled placeholder={composerPlaceholder}
           onBlur={() => setFocused(false)} onFocus={() => setFocused(true)}
           onChangeText={(text) => { draftRef.current = text; setDraft(text); }}

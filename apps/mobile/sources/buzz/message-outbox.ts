@@ -166,11 +166,10 @@ export class MessageOutbox {
     return this.records.find((record) => record.event.id === id);
   }
 
-  /** Synchronously validate and persist one record to isolated per-message storage. */
-  enqueueSync(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): void {
+  private persist(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): boolean {
     if (!this.restored) this.restoreSync();
     validateOutboxEnqueue(event, row);
-    if (this.get(event.id)) return;
+    if (this.get(event.id)) return false;
     const record: MessageOutboxRecord = {
       event,
       row,
@@ -182,7 +181,20 @@ export class MessageOutbox {
     // Persist the isolated v2 key synchronously before publishing or starting network dispatch.
     this.deps.putRecordSync(record);
     this.records = [...this.records, record];
-    this.publish();
+    return true;
+  }
+
+  /** Synchronously validate and persist one record to isolated per-message storage. */
+  enqueueSync(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): void {
+    if (this.persist(event, row, transcriptKey)) this.publish();
+  }
+
+  enqueueAndSend(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string) {
+    const inserted = this.persist(event, row, transcriptKey);
+    const receipt = this.send(event.id);
+    // Start the socket write before running synchronous transcript subscribers.
+    if (inserted) this.publish();
+    return receipt;
   }
 
   async enqueue(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string): Promise<void> {
@@ -324,8 +336,11 @@ export class MessageOutbox {
   ): Promise<AgentMessageWriteResult | undefined> {
     const held = this.flights.get(id);
     if (held) return held;
-    const work = this.deliver(id, cause, allowDisconnected).finally(() => this.flights.delete(id));
+    let settle!: (delivery: Promise<AgentMessageWriteResult | undefined>) => void;
+    const work = new Promise<AgentMessageWriteResult | undefined>(resolve => { settle = resolve; })
+      .finally(() => this.flights.delete(id));
     this.flights.set(id, work);
+    settle(this.deliver(id, cause, allowDisconnected));
     return work;
   }
 
@@ -334,7 +349,7 @@ export class MessageOutbox {
     cause: 'send' | 'reconnect',
     allowDisconnected = false,
   ): Promise<AgentMessageWriteResult | undefined> {
-    await this.restore();
+    if (!this.restored) this.restoreSync();
     if ((!this.connected && !allowDisconnected) || this.disposed) return;
     const record = this.get(id);
     if (!record || record.status !== 'pending') return;

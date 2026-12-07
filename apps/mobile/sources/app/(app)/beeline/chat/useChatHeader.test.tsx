@@ -355,12 +355,14 @@ it('streams through the composer and native list without rendering a sibling cel
 
 it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its drafted text, reply and picked document (%s)', async mode => {
   const owners = makeOwners({ roomSurface: null, workspaceRoster: null });
-  let finishEnqueue!: () => void;
-  const enqueue = vi.fn(() => new Promise<void>(resolve => { finishEnqueue = resolve; }));
+  let finishReceipt!: (result: undefined) => void;
+  const enqueueAndSend = vi.fn(() => new Promise<undefined>(resolve => { finishReceipt = resolve; }));
   Object.assign(owners.room, {
     captureUntaggedSend: () => vi.fn(),
-    transport: { composeMessage: async () => ({ id: 'signed', created_at: 1 }) },
-    outbox: { current: () => ({ enqueue, send: async () => null, state: () => ({ kind: 'sending', text: 'Sending' }) }) },
+    transport: { composeMessage: () => ({ id: 'signed', created_at: 1 }) },
+    outbox: { current: () => ({
+      enqueueAndSend, get: () => undefined, state: () => ({ kind: 'sending', text: 'Sending' }),
+    }) },
   });
   Object.assign(owners.window, {
     setPendingAck: vi.fn(), setReceivedSteer: vi.fn(), addMessages: vi.fn(), landAtOwnSend: vi.fn(),
@@ -385,16 +387,16 @@ it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its dr
     vi.spyOn(composer.attachmentUploader, 'state').mockReturnValue('uploaded');
     vi.mocked(composer.attachmentUploader.uploadAll).mockResolvedValue([{ ...file, url: '/photo' }]);
     await act(async () => { sending = composer.handleSend(); });
-    expect(enqueue).toHaveBeenCalledOnce();
+    expect(enqueueAndSend).toHaveBeenCalledOnce();
   }
   await act(async () => tree.update(<Chat key="away" id="another" />));
   expect(composer.replyTarget).toBeNull();
   expect(composer.pendingAttachments).toEqual([]);
   if (mode === 'restore') resetClientState(); // Reopen from storage, including when the warm cache was evicted.
   await act(async () => tree.update(<Chat key="return" id={`quoted-${mode}`} />));
-  expect(composer.inputTextRef.current).toBe('My reply');
-  expect(composer.replyTarget).toEqual(reply);
-  expect(composer.pendingAttachments).toEqual([{ ...file, source: 'file' }]);
+  expect(composer.inputTextRef.current).toBe(mode === 'restore' ? 'My reply' : '');
+  expect(composer.replyTarget).toEqual(mode === 'restore' ? reply : null);
+  expect(composer.pendingAttachments).toEqual(mode === 'restore' ? [{ ...file, source: 'file' }] : []);
   if (mode !== 'restore') {
     const edited = mode !== 'sent';
     const nextReply = { ...reply, messageId: 'next' };
@@ -404,8 +406,8 @@ it.each(['restore', 'sent', 'appended', 'replaced'])('reopens a room with its dr
       composer.setReplyTarget(nextReply);
       composer.replacePendingAttachments(current => [...current, nextFile]);
     });
-    await act(async () => { finishEnqueue(); expect(await sending).toBe(true); });
-    const expectedText = mode === 'appended' ? ' next' : edited ? 'Replacement' : '';
+    await act(async () => { finishReceipt(undefined); expect(await sending).toBe(true); });
+    const expectedText = mode === 'appended' ? 'My reply next' : edited ? 'Replacement' : '';
     const assertDraft = () => {
       expect(composer.inputTextRef.current).toBe(expectedText);
       expect(composer.replyTarget).toEqual(edited ? nextReply : null);

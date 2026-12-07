@@ -133,8 +133,8 @@ export class MonolithRigTransport {
   composeMessage(
     input: MessageSubmitInput,
     opts?: { mentionAgent?: string; mentionPubkeys?: string[] },
-  ): Promise<NostrEvent> {
-    return Promise.resolve(this.prepareMessage(input, opts));
+  ): NostrEvent {
+    return this.prepareMessage(input, opts);
   }
 
   private prepareMessage(
@@ -171,13 +171,11 @@ export class MonolithRigTransport {
     mentionAgent?: string,
     attachments: AttachmentReference[] = [],
     mentionPubkeys: string[] = [],
-  ): Promise<NostrEvent> {
-    return Promise.resolve(
-      this.prepareMessage(
-        { sessionId: parent.channelId, text, attachments },
-        { mentionAgent, mentionPubkeys },
-        [['monolith-parent', parent.eventId]],
-      ),
+  ): NostrEvent {
+    return this.prepareMessage(
+      { sessionId: parent.channelId, text, attachments },
+      { mentionAgent, mentionPubkeys },
+      [['monolith-parent', parent.eventId]],
     );
   }
 

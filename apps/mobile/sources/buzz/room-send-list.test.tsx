@@ -105,6 +105,18 @@ const message = (id: string, text = id): ChatDisplayMessage => ({
   isUser: true,
 });
 
+it('publishes a new own tail row before the Room projects its history again', () => {
+  const store = createRoomTranscriptStore();
+  const earlier = { ...message('earlier'), timestamp: 1 };
+  const submitted = { ...message('submitted'), timestamp: 2, isUser: true };
+  store.projectTranscriptRows([earlier]);
+  store.append([submitted]);
+  expect(store.getState().orderedIds).toEqual(['earlier', 'submitted']);
+  expect(store.getState().rowsById.get('submitted')).toMatchObject({ isPendingSend: true });
+  store.projectTranscriptRows([earlier, submitted]);
+  expect(store.getState().orderedIds).toEqual(['earlier', 'submitted']);
+});
+
 it('keeps a long Android message from changing the estimated height of short prose', () => {
   const short = transcriptItemType(message('short', 'The target message'));
   const long = transcriptItemType(message('long', 'A long streamed answer '.repeat(480)));
