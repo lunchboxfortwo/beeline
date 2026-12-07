@@ -107,9 +107,7 @@ export function createPhoneOperationDispatcher(
         if(!options.objectService)refuse(503,'object_storage_unavailable');
         // The browser link follows the same retention rule as the canonical
         // media route: a ready object remains readable until it is tombstoned.
-        await readMediaMetadata(options.database, objectId, viewerId, {
-          includePastRetention: name === 'readMediaLink',
-        });
+        await readMediaMetadata(options.database, objectId, viewerId, name === 'readMediaLink');
         if(name==='readMediaLink')return found(await options.objectService.mediaLink(objectId));
         const origin=runnableOrigin();if(!origin)refuse(503,'game_host_unavailable');
         return found(await options.objectService.runnableLink(objectId,origin));
