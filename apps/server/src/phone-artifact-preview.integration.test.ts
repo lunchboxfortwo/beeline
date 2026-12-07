@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import WebSocket from 'ws';
 import { once } from 'node:events';
+import type { MediaLink } from '@beeline/api-contract/media-metadata';
 import type { TokenAuth } from './auth.js';
 import type { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
@@ -71,7 +72,19 @@ it('downloads a roughly 500 KB agent image without a thumbnail for the phone art
     expect(host.phone.host.requests).toEqual([`${origin}/v1/media/${id}`]);
     expect(Buffer.from([...host.phone.host.bytes.values()][0] as Uint8Array).equals(bytes)).toBe(true);
     expect(await sharp(Buffer.from([...host.phone.host.bytes.values()][0] as Uint8Array)).metadata()).toMatchObject({ width: 512, height: 331 });
-    expect(await operation('readMediaLink', { objectId: id })).toMatchObject({ url: expect.any(String) });
+    // Storage still serves the image when its retention timestamp passes.
+    await db.query("UPDATE objects SET expires_at=now()-interval '1 day' WHERE id=$1", [id]);
+    const link = await operation('readMediaLink', { objectId: id }) as MediaLink;
+    const signedUrl = new URL(link.url);
+    expect(signedUrl.pathname).toBe(`/v1/media/${id}/open`);
+    expect(link.expiresIn).toBe(600);
+    const opened = await fetch(new URL(signedUrl.pathname + signedUrl.search, origin));
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await opened.arrayBuffer()).equals(bytes)).toBe(true);
+
+    await db.query("UPDATE messages SET deleted_at=now() WHERE id='image-proof'");
+    await expect(operation('readMediaLink', { objectId: id })).rejects.toThrow('media_not_found');
     expect(socket.readyState).toBe(WebSocket.OPEN);
   } finally {
     socket?.terminate();

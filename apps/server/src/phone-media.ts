@@ -4,6 +4,7 @@ import { PhoneOperationError } from './phone-operations.js';
 import { mediaIdFromUrl } from './media-ttl.js';
 
 type ObjectRow={id:string;owner_id:string;sha256:string;size:string;mime:string;expires_at:Date};
+type MediaMetadataOptions = { includePastRetention?: boolean };
 const MAX_OBJECT_BYTES=25*1024*1024,MAX_PREVIEW_BYTES=16*1024;
 function missing():never {throw new PhoneOperationError(404,{error:'media_not_found'});}
 function objectMetadata(row:ObjectRow):MediaObjectMetadata{
@@ -11,14 +12,15 @@ function objectMetadata(row:ObjectRow):MediaObjectMetadata{
   if(!Number.isSafeInteger(size)||size<=0||size>MAX_OBJECT_BYTES||!/^[0-9a-f]{64}$/.test(row.sha256))missing();
   return {objectId:row.id,sha256:row.sha256,size,mimeType:row.mime,expiresAt:row.expires_at.getTime()};
 }
-async function objectRow(database:SqlDatabase,id:string):Promise<ObjectRow>{
+async function objectRow(database:SqlDatabase,id:string,includePastRetention:boolean):Promise<ObjectRow>{
   const row=(await database.query<ObjectRow>(`SELECT id,owner_id,sha256,size::text,mime,expires_at FROM objects
-    WHERE id=$1 AND state='ready' AND expires_at>now() AND NOT EXISTS(SELECT 1 FROM object_expirations WHERE id=$1)`,[id])).rows[0];
+    WHERE id=$1 AND state='ready' AND ($2::boolean OR expires_at>now())
+    AND NOT EXISTS(SELECT 1 FROM object_expirations WHERE id=$1)`,[id,includePastRetention])).rows[0];
   if(!row)missing();return row;
 }
 /** Owners and current Room members can read file metadata. */
-export async function authorizedMediaMetadata(database:SqlDatabase,id:string,viewer:string):Promise<MediaMetadata>{
-  const object=await objectRow(database,id);
+export async function authorizedMediaMetadata(database:SqlDatabase,id:string,viewer:string,options:MediaMetadataOptions={}):Promise<MediaMetadata>{
+  const object=await objectRow(database,id,options.includePastRetention ?? false);
   let thumbnailUrl:string|undefined;
   if(object.owner_id!==viewer){
     const pattern=`(^https?://[^/]+)?/v1/media/${id}([?].*)?$`;
@@ -50,6 +52,6 @@ export async function authorizedMediaMetadata(database:SqlDatabase,id:string,vie
   }
   return value;
 }
-export async function readMediaMetadata(database:SqlDatabase,id:string,viewer:string):Promise<MediaMetadata>{
-  return database.transaction(async tx=>{await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');return authorizedMediaMetadata(tx,id,viewer);});
+export async function readMediaMetadata(database:SqlDatabase,id:string,viewer:string,options?:MediaMetadataOptions):Promise<MediaMetadata>{
+  return database.transaction(async tx=>{await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');return authorizedMediaMetadata(tx,id,viewer,options);});
 }
