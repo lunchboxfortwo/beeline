@@ -110,6 +110,16 @@ describe('monolith integration: "This thread" approvals over the live machine so
     await forged.report('machine-a');
     expect(await forged.live()).not.toContain(asked.grantId);
     expect(await forged.ask('node smoke3.js', 'console.log(3)\n')).toMatchObject({ status: 'pending', auto: false });
+    // The paired key signing a report that names a different machine ID neither offers, reuses nor runs.
+    const mismatched = await helper(machineA);
+    await mismatched.report('machine-x');
+    expect(await mismatched.live()).not.toContain(asked.grantId);
+    const unoffered = await mismatched.ask('node smoke6.js', 'console.log(6)\n');
+    expect(unoffered).toMatchObject({ status: 'pending', auto: false });
+    const entry = (await fixture.database.query<{ entry: Record<string, unknown> }>(
+      `SELECT entry FROM messages, jsonb_array_elements(card->'grants') entry
+       WHERE card_type='grant-request' AND entry->>'grantId'=$1`, [unoffered.grantId])).rows[0]!.entry;
+    expect(entry.thread).toBeUndefined();
     // Claiming it with no proof at all fares no better.
     const unproven = await helper();
     await unproven.report('machine-a');

@@ -115,13 +115,13 @@ import { bindVerifiedMachine, verifiedMachineProof } from './grant-lists.js';
     // The same report, bound to the live connection it came over: thread
     // approvals trust only this, not the shared agent row above.
     if (ctx.helperConnection) await ctx.database.query(
-      `UPDATE agent_connections SET machine_id=$4,machine_name=$5
+      `UPDATE agent_connections SET machine_id=$4,machine_name=$5,verified_machine_key=NULL
        WHERE agent_id=$1 AND connection_id=$2 AND epoch=$3 AND released_at IS NULL`,
       [agentId, ctx.helperConnection.connectionId, ctx.helperConnection.epoch, input.machineId, input.machineName],
     );
     // A signature over this socket's challenge by the paired machine key proves the machine.
     const proven = ctx.helperConnection?.machineChallenge && input.machineProof
       ? verifiedMachineProof(ctx.helperConnection.machineChallenge, input.machineProof) : undefined;
-    if (proven && ctx.helperConnection) await bindVerifiedMachine(ctx.database, agentId, ctx.helperConnection, proven);
+    if (proven && ctx.helperConnection) await bindVerifiedMachine(ctx.database, agentId, ctx.helperConnection, proven, input.machineId);
     return daemonWriteResult(ctx);
   }

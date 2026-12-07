@@ -58,13 +58,17 @@ export function verifiedMachineProof(challenge: string, frame: Record<string, un
   }
 }
 
-/** Marks a live connection as on the paired machine when its socket proved that machine's key. */
-export async function bindVerifiedMachine(database: SqlDatabase, agentId: string, connection: HelperConnection, key: string) {
+/**
+ * Marks a live connection as on the paired machine when one report both names
+ * the paired machine ID and proves that machine's key over this socket.
+ */
+export async function bindVerifiedMachine(database: SqlDatabase, agentId: string, connection: HelperConnection,
+  key: string, machineId: string) {
   await database.query(
     `UPDATE agent_connections c SET verified_machine_key=$4 FROM agents a
-     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL
-       AND a.agent_id=c.agent_id AND a.registered_machine_key=$4`,
-    [agentId, connection.connectionId, connection.epoch, key],
+     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL AND c.machine_id=$5
+       AND a.agent_id=c.agent_id AND a.registered_machine_key=$4 AND a.registered_machine_id=$5`,
+    [agentId, connection.connectionId, connection.epoch, key, machineId],
   );
 }
 
@@ -76,7 +80,7 @@ export async function connectionMachine(database: SqlDatabase, agentId: string, 
   if (!connection) return undefined;
   return (await database.query<{ machine_id: string; machine_name: string | null }>(
     `SELECT a.registered_machine_id machine_id,c.machine_name FROM agent_connections c
-     JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id IS NOT NULL
+     JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id=c.machine_id
        AND a.registered_machine_key=c.verified_machine_key
      WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
     [agentId, connection.connectionId, connection.epoch],
@@ -126,7 +130,8 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
          AND g.room_id=$4::uuid AND g.requested_by=$5
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
-             AND c.verified_machine_key=a.registered_machine_key AND a.registered_machine_id=g.machine_id)
+             AND c.verified_machine_key=a.registered_machine_key AND c.machine_id=g.machine_id
+             AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
        AND (g.expires_at IS NULL OR g.expires_at>now())
