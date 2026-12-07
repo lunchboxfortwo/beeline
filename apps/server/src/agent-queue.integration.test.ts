@@ -122,15 +122,17 @@ it('Stop cancels the item: it leaves the queue and its answer is refused', async
 });
 
 it.each([
-  ['stop', 'a person or agent stopped this turn', ['claim_thread failed because my turn was stopped']],
+  ['stop', 'a person or agent stopped this turn', ['claim_thread failed because my turn was stopped'],
+    ['I stopped receiving search results after changing the date filter']],
   ['stale_review_head', 'the pull request has a newer commit; a new review turn has your work',
-    ['post_artifact was refused because a newer commit started a new review turn']],
+    ['post_artifact was refused because a newer commit started a new review turn'], []],
   ['corner_close', 'this thread was closed',
-    ['claim_thread was refused because the thread was closed', 'claim_thread was refused after this corner closed']],
-  [null, 'the server ended this turn', []],
-  ['', 'the server ended this turn', []],
-  ['constructor', 'the server ended this turn', []],
-])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why, paraphrases) => {
+    ['claim_thread was refused because the thread was closed', 'claim_thread was refused after this corner closed'],
+    ['Corner actions menu closed before the form saved']],
+  [null, 'the server ended this turn', ['post_artifact failed because my turn ended'], []],
+  ['', 'the server ended this turn', [], []],
+  ['constructor', 'the server ended this turn', [], []],
+])('a tool call in a turn cancelled for %s says why and keeps the refusal prefix and status', async (reason, why, paraphrases, unrelated) => {
   const item = await ask(R1, 'long job');
   await daemon.execute('startAgentTurn', { roomId: R1, requestId: item.turn_request_id }, A);
   // The stored terminal state every cancel path writes (stale_review_head only applies to review notices).
@@ -145,7 +147,7 @@ it.each([
   await expect(report('claim_thread refused', 'command turn cancelled')).rejects.toThrow(refusal);
   for (const paraphrase of paraphrases) await expect(report(paraphrase)).rejects.toThrow(refusal);
   // Unrelated reports from the same turn are still stored, even when they mention a refusal or a commit.
-  for (const summary of ['search rejects a valid date filter', 'search rejects a valid date filter on the newer commit']) {
+  for (const summary of ['search rejects a valid date filter', 'search rejects a valid date filter on the newer commit', ...unrelated]) {
     const kept = await report(summary) as { itemId: string };
     expect((await db.query(`SELECT summary FROM feedback_items WHERE id=$1`, [kept.itemId])).rows).toEqual([{ summary }]);
   }

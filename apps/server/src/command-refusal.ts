@@ -40,16 +40,14 @@ export function cancelledTurnMessage(reason?: string | null): string {
   return `${CANCELLED_TURN_PREFIX}: ${cause}. End this turn now; do not retry.`;
 }
 
-// A report concerns the cancellation only when it names the turn's own stored reason.
-const STOPPED_REPORT = /\b(?:turn|agent|i) (?:was |got |is )?stopped|stopped (?:this|my|the) turn/i;
+// A report concerns the cancellation only when it ties the failure to this turn ending, or to its stored reason.
+const TURN_ENDED_REPORT = /turn (?:was )?cancell?ed|\b(?:my|this|the current) turn (?:was |has |had |got )?(?:ended|cancell?ed|stopped)/i;
 const CANCEL_REPORTS = new Map([
-  ['corner_close', /\b(?:thread|corner)\b.*\bclos(?:ed|ing|ure)\b/i],
+  ['corner_close', /\b(?:this|my|the|current) (?:thread|corner) (?:was |got |is |has been |had )?closed\b/i],
   ['stale_review_head', /newer commit.*\breview\b|\breview\b.*(?:newer commit|superseded)/i],
-  ['stop', STOPPED_REPORT],
-  ['person_stop', STOPPED_REPORT],
 ]);
 
 /** Whether a feedback report from a cancelled turn is about that cancellation, not an unrelated fault. */
 export function reportsCancellation(reason: string | null, text: string): boolean {
-  return /turn (?:was )?cancell?ed/i.test(text) || CANCEL_REPORTS.get(reason ?? '')?.test(text) === true;
+  return TURN_ENDED_REPORT.test(text) || CANCEL_REPORTS.get(reason ?? '')?.test(text) === true;
 }
