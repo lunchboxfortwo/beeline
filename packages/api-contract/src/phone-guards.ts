@@ -2,14 +2,10 @@ import { readMemberDelivery } from './mcp-delivery.js';
 import { readAgentUsage } from './agent-usage.js';
 import { isAgentSignInHarness, isAgentSignInKeyProvider } from './agent-sign-in.js';
 import { type ChoiceCardView, type RoomViewActivity, type RoomViewIdentity, type RoomViewMessage, type RoomViewer, type SurfaceWatchFilter, type WorkspaceAgentView } from './phone-types.js';
-import { isConnectorOfferIntent, isConnectorOfferStatus, type ConnectorOfferCardView } from './connector-offers.js';
+import { isConnectorOfferIntent, isConnectorOfferStatus } from './connector-offers.js';
 import { optional, required, view, type Align } from './phone-view.js';
 import { isConnectorKind } from './workbench.js';
 import { CHOICE_LETTERS } from './room-choices.js';
-export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
-export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
-export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';
-export { readAgentGrantView, readWorkspaceMemberGrantView, readGrantRequest } from './agent-grant-views.js';
 
 
 
@@ -711,11 +707,6 @@ export function readConnectorOfferCardView(value: unknown) {
 }
 
 const _fieldsMatch: [Align<NonNullable<ReturnType<typeof readHeader>>, typeof roomHeaderFields>, Align<NonNullable<ReturnType<typeof readMember>>, typeof roomMemberFields>, Align<NonNullable<ReturnType<typeof readConnectorOfferCardView>>, typeof connectorOfferFields>] extends [typeof roomHeaderFields, typeof roomMemberFields, typeof connectorOfferFields] ? true : never = true;
-
-function isConnectorOfferCardView(value: unknown): value is ConnectorOfferCardView {
-  return readConnectorOfferCardView(value) !== null;
-}
-
 
 export function choiceLetter(value: unknown): value is (typeof CHOICE_LETTERS)[number] {
   return typeof value === 'string' && (CHOICE_LETTERS as readonly string[]).includes(value);

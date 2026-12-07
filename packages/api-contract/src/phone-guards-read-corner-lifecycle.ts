@@ -2,7 +2,8 @@ import { readWorkItem } from './work-board.js';
 import { readRoomChatLinks } from './chat-links.js';
 import { isAgentAccessPolicy } from './agent-access.js';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_BRIEFING_LIMIT, ROOM_VIEW_CHAT_LIMIT, ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT, ROOM_VIEW_WORKSPACE_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE, type AgentAccessView, type AgentComposerCommand, type AgentModelConfigOption, type AgentModelSelection, type AgentYoloView, type ChatListUnavailable, type ChatListView, type CornerLifecycleView, type CornerListItem, type CornerListView, type RoomRepositoryView, type RoomView, type WorkspaceListView, type WorkspaceManagedRoomView, type WorkspaceMemberListView, type WorkspaceView } from './phone-types.js';
-import { record, oneOf, integer, readList, githubUrl, nonempty, SHA1, field, readHeader, readIdentity, readIdentityOnly, hex64, uuid, requireList, httpUrl, readNewestList, readViewer, readMember, readWatchFilters, readPlan, readWorkspaceAgent, readWorkspaceMemberGrantView, readCoverageWatermark } from './phone-guards.js';
+import { record, oneOf, integer, readList, githubUrl, nonempty, SHA1, field, readHeader, readIdentity, readIdentityOnly, hex64, uuid, requireList, httpUrl, readNewestList, readViewer, readMember, readWatchFilters, readPlan, readWorkspaceAgent, readCoverageWatermark } from './phone-guards.js';
+import { readWorkspaceMemberGrantView } from './agent-grant-views.js';
 import { readCheck, readCornerBlocker, readLatest, readScopedMessage, readAgentTurn, readPendingAgentCommand, readRoomViewMessage, readWorkspace, readChat, readCornerSummary } from './phone-guards-read-choice-card.js';
 
 

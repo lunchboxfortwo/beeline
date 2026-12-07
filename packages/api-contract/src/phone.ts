@@ -4,6 +4,10 @@ export * from './model-choice.js';
 export * from './voice.js';
 export * from './artifacts.js';
 export * from './phone-guards.js';
+export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
+export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
+export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';
+export { readAgentGrantView, readWorkspaceMemberGrantView, readGrantRequest } from './agent-grant-views.js';
 export * from './phone-operations.js';
 export * from './phone-route-operations.js';
 export * from './phone-socket.js';
@@ -49,8 +53,6 @@ export * from './router-command.js';
 export * from './media-metadata.js';
 
 export * from './external-agent-rules.js';
-
-export { isChatListView } from "./phone-guards.js";
 
 export * from './mcp-delivery.js';
 

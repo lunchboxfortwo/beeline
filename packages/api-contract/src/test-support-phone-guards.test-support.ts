@@ -22,7 +22,7 @@ import {
   readWorkspaceMemberListView as m45_readWorkspaceMemberListView,
   readWorkspaceView as m45_readWorkspaceView,
   type SurfaceReader as m45_SurfaceReader,
-} from "./phone-guards.js";
+} from "./phone.js";
 
 import { describe as mergedDescribe45 } from 'vitest';
 
@@ -30,7 +30,7 @@ import { describe as mergedDescribe45 } from 'vitest';
 import { describe as move9_describe, expect as move9_expect, it as move9_it } from 'vitest';
 
 
-import { readRoomViewMessage as move9_readRoomViewMessage } from "./phone-guards.js";
+import { readRoomViewMessage as move9_readRoomViewMessage } from "./phone.js";
 
 import { describe as movedDescribe9 } from 'vitest';
 type Case = {
@@ -403,5 +403,5 @@ squire,
 }
 export { describe as m45_describe, expect as m45_expect, it as m45_it, describe as mergedDescribe45, describe as move9_describe, expect as move9_expect, it as move9_it, describe as movedDescribe9 } from 'vitest';
 export { ROOM_VIEW_MESSAGE_LIMIT as m45_ROOM_VIEW_MESSAGE_LIMIT } from './phone-types.js';
-export { readAgentDetailView as m45_readAgentDetailView, readAgentGrantView as m45_readAgentGrantView, readAgentPairingAbandonView as m45_readAgentPairingAbandonView, readAgentPairingClaimView as m45_readAgentPairingClaimView, readAgentPairingClaimWireView as m45_readAgentPairingClaimWireView, readChatListView as m45_readChatListView, readConnectorOfferCardView as m45_readConnectorOfferCardView, readCornerListView as m45_readCornerListView, readInviteView as m45_readInviteView, readRoomHistoryView as m45_readRoomHistoryView, readRoomView as m45_readRoomView, readRoomViewMessage as m45_readRoomViewMessage, readWorkspaceListView as m45_readWorkspaceListView, readWorkspaceMemberListView as m45_readWorkspaceMemberListView, readWorkspaceView as m45_readWorkspaceView, readRoomViewMessage as move9_readRoomViewMessage } from './phone-guards.js';
+export { readAgentDetailView as m45_readAgentDetailView, readAgentGrantView as m45_readAgentGrantView, readAgentPairingAbandonView as m45_readAgentPairingAbandonView, readAgentPairingClaimView as m45_readAgentPairingClaimView, readAgentPairingClaimWireView as m45_readAgentPairingClaimWireView, readChatListView as m45_readChatListView, readConnectorOfferCardView as m45_readConnectorOfferCardView, readCornerListView as m45_readCornerListView, readInviteView as m45_readInviteView, readRoomHistoryView as m45_readRoomHistoryView, readRoomView as m45_readRoomView, readRoomViewMessage as m45_readRoomViewMessage, readWorkspaceListView as m45_readWorkspaceListView, readWorkspaceMemberListView as m45_readWorkspaceMemberListView, readWorkspaceView as m45_readWorkspaceView, readRoomViewMessage as move9_readRoomViewMessage } from './phone.js';
 export type { SurfaceReader as m45_SurfaceReader } from './phone-guards.js';
