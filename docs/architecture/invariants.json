@@ -677,7 +677,7 @@
   "storage": {
     "scope": ["apps/server/src"],
     "bootstrapTotal": 1643,
-    "unusedTotal": 168,
+    "unusedTotal": 166,
     "tables": {
       "agent_avatars": {
         "module": "Agent types",
@@ -1617,7 +1617,6 @@
           "id": "existing before the registry; weekly audit reviews",
           "kind": "existing before the registry; weekly audit reviews",
           "name": "existing before the registry; weekly audit reviews",
-          "handle": "Retained only for the preceding serving image until the agent profile column contract runs.",
           "person_handle": "People choose this global username independently of their display name and Workspace membership.",
           "avatar": "existing before the registry; weekly audit reviews",
           "hidden_from_roster": "existing before the registry; weekly audit reviews",
@@ -1628,8 +1627,7 @@
           "face_id": "existing before the registry; weekly audit reviews",
           "welcome_cards_due": "existing before the registry; weekly audit reviews",
           "time_zone": "The reader’s chosen IANA zone follows their account across devices and can differ from every device setting.",
-          "speaking_speed": "existing before the registry; weekly audit reviews",
-          "workspace_handle_base": "Retained only for the preceding serving image until the agent profile column contract runs."
+          "speaking_speed": "existing before the registry; weekly audit reviews"
         }
       },
       "identity_external_links": {

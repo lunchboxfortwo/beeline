@@ -10,8 +10,6 @@ CREATE TABLE IF NOT EXISTS identities (
   id text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{64}$'),
   kind text NOT NULL CHECK (kind IN ('human', 'agent')),
   name text NOT NULL,
-  handle text,
-  workspace_handle_base text,
   person_handle text,
   avatar text,
   hidden_from_roster boolean NOT NULL DEFAULT false,
