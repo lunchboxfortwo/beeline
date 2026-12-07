@@ -565,14 +565,18 @@ browser share for Google.
    endpoints pointed at a local stand-in provider, launches the AppImage on a
    private X display against that server, taps Continue with Google, and lets
    a stand-in system browser follow the redirects and hand
-   `beeline://beeline/google-callback` back to the OS. It exits 0 once the
-   server has issued the app a session and the app shows its signed-in
-   profile step. On failure it exits 1 and names the last step reached; screenshots
-   and logs stay in `--out`. `--break callback` returns to the server's
-   Google callback with the wrong state and must fail. The AppImage must honour
+   `beeline://beeline/google-callback` back to the OS. The app reaches the
+   server through a proxy that answers its held recovery request "pending",
+   so only the callback deep link can finish sign-in. The check passes once
+   the app has validated the callback and fetched its ticket, the server has
+   issued a session, and the app shows its signed-in profile step. On failure
+   it exits 1 and names the last step reached; screenshots and logs stay in
+   `--out`. `--break callback` sends the deep link to an unknown app route and
+   `--break server-callback` returns to the server's Google callback with the
+   wrong state; both must fail. The AppImage must honour
    `BEELINE_DESKTOP_LOOPBACK_SERVER`, which the desktop shell accepts only as
-   `http://127.0.0.1:<port>`; builds before this check was added ignore it and
-   fail at the sign-in step.
+   `http://127.0.0.1:<port>`; builds before this check was added ignore it, so
+   the check refuses them before launch.
 2. **Checks that need a signed-in app.** Notifications, the tray, artifact
    links, app sign-in links and any other check that needs an account sign in
    first as `play-review`. The reusable review link stays in the owner's Trusty

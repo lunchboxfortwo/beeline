@@ -5,10 +5,10 @@
 // with a cookie jar, like a browser where the user is already signed in to
 // Google, then hands the final beeline:// link to the OS with xdg-open.
 //
-//   desktop-google-signin-browser.mjs <log file> deliver|break <url>
+//   desktop-google-signin-browser.mjs <log file> deliver|break-app|break-server <url>
 //
-// `break` replaces the state on the provider's redirect to the server callback,
-// to prove the check fails when the callback route is broken.
+// `break-app` sends the beeline:// callback to an unknown app route;
+// `break-server` returns to the server callback with the wrong state.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
@@ -41,6 +41,7 @@ async function browse() {
       const handler = spawnSync('xdg-mime', ['query', 'default', 'x-scheme-handler/beeline'], { encoding: 'utf8', timeout: 30_000 });
       if (!handler.stdout?.trim()) throw new Error('beeline:// has no registered handler');
       note(`beeline:// handler ${handler.stdout.trim()}`);
+      if (mode === 'break-app') next.pathname = '/google-callback-broken';
       const opened = spawnSync('xdg-open', [next.toString()], { encoding: 'utf8', timeout: 30_000 });
       if (opened.status !== 0) throw new Error(`xdg-open could not open the beeline:// link (exit ${opened.status}): ${opened.stderr}`);
       note(`deep link opened beeline://${next.host}${next.pathname}`);
@@ -49,7 +50,7 @@ async function browse() {
     if (next.protocol !== 'http:' || next.hostname !== '127.0.0.1') {
       throw new Error(`${new URL(url).pathname} sent the browser to ${next.protocol}//${next.host}${next.pathname} instead of the app's beeline:// callback`);
     }
-    if (mode === 'break' && next.pathname.endsWith('/callback') && next.searchParams.has('state')) {
+    if (mode === 'break-server' && next.pathname.endsWith('/callback') && next.searchParams.has('state')) {
       next.searchParams.set('state', 'broken-callback-state');
       note('broke the callback state');
     }

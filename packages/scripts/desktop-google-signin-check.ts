@@ -9,10 +9,15 @@
  * the stand-in Google account and the app shows its signed-in profile step.
  *
  *   node --import tsx packages/scripts/desktop-google-signin-check.ts \
- *     --appimage ~/Downloads/Beeline-x86_64.AppImage [--out DIR] [--break callback]
+ *     --appimage ~/Downloads/Beeline-x86_64.AppImage [--out DIR] [--break callback|server-callback]
  *
- * `--break callback` makes the stand-in browser return to the server callback
- * with the wrong state, to prove the check fails when the callback is broken.
+ * The app also keeps a held recovery request that can finish sign-in without
+ * the deep link. The app reaches the server through a small proxy that answers
+ * those held requests "pending", so only the callback deep link can finish
+ * sign-in: the check requires the app's ticket request that follows a valid
+ * callback. `--break callback` sends the deep link to an unknown app route and
+ * `--break server-callback` returns to the server callback with the wrong
+ * state; both must fail.
  * The AppImage must honour BEELINE_DESKTOP_LOOPBACK_SERVER (desktop builds
  * from this change on). Requires Xvfb, xdotool, ImageMagick,
  * tesseract, dbus-run-session, xdg-open and PostgreSQL server binaries.
@@ -21,7 +26,8 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DemoOidcProvider } from '../test-helpers/helpers/demo-oidc-provider.js';
@@ -34,27 +40,28 @@ const STEP_TIMEOUT_MS = 90_000;
 class CheckFailure extends Error {}
 
 function usage(message: string): never {
-  console.error(`${message}\nUsage: node --import tsx packages/scripts/desktop-google-signin-check.ts --appimage <path> [--out DIR] [--break callback]`);
+  console.error(`${message}\nUsage: node --import tsx packages/scripts/desktop-google-signin-check.ts --appimage <path> [--out DIR] [--break callback|server-callback]`);
   process.exit(2);
 }
 
 function parseArgs(argv: string[]) {
   let appimage = '';
   let out = '';
-  let breakCallback = false;
+  let browserMode = 'deliver';
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = () => argv[++index] ?? usage(`${flag} needs a value`);
     if (flag === '--appimage') appimage = resolve(value());
     else if (flag === '--out') out = resolve(value());
     else if (flag === '--break') {
-      if (value() !== 'callback') usage('--break accepts only "callback"');
-      breakCallback = true;
+      const target = value();
+      if (target !== 'callback' && target !== 'server-callback') usage('--break accepts "callback" or "server-callback"');
+      browserMode = target === 'callback' ? 'break-app' : 'break-server';
     } else usage(`Unknown argument ${flag}`);
   }
   if (!appimage) usage('--appimage is required');
   if (!existsSync(appimage)) usage(`No AppImage at ${appimage}`);
-  return { appimage, out, breakCallback };
+  return { appimage, out, browserMode };
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -114,6 +121,55 @@ function findPhrase(words: ReturnType<typeof screenText>['words'], phrase: strin
     }
   }
   return null;
+}
+
+/**
+ * The app's view of the server. Held recovery requests (`waitMs`) are answered
+ * "pending" so they cannot finish sign-in; every other request and the live
+ * socket pass through. Each later ticket request is recorded with its status.
+ */
+async function startAppProxy(serverPort: number) {
+  const ticketRequests: number[] = [];
+  let heldWithheld = 0;
+  const target = `127.0.0.1:${serverPort}`;
+  const server = createHttpServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = Buffer.concat(chunks);
+    const completion = request.method === 'POST' && request.url === '/auth/oidc/completion';
+    if (completion && 'waitMs' in (JSON.parse(body.toString() || '{}') as object)) {
+      heldWithheld += 1;
+      const origin = request.headers.origin;
+      response.writeHead(202, { 'content-type': 'application/json', vary: 'Origin', ...(origin ? { 'access-control-allow-origin': origin } : {}) });
+      response.end('{"status":"pending"}');
+      return;
+    }
+    const upstream = httpRequest({ host: '127.0.0.1', port: serverPort, method: request.method, path: request.url, headers: { ...request.headers, host: target } }, (answer) => {
+      if (completion) ticketRequests.push(answer.statusCode ?? 0);
+      response.writeHead(answer.statusCode ?? 502, answer.headers);
+      answer.pipe(response);
+    });
+    upstream.on('error', () => response.destroy());
+    upstream.end(body);
+  });
+  server.on('upgrade', (request, socket, head) => {
+    const upstream = connect(serverPort, '127.0.0.1', () => {
+      const headers = Object.entries({ ...request.headers, host: target }).map(([name, value]) => `${name}: ${value}`).join('\r\n');
+      upstream.write(`${request.method} ${request.url} HTTP/1.1\r\n${headers}\r\n\r\n`);
+      upstream.write(head);
+      upstream.pipe(socket).pipe(upstream);
+    });
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    ticketRequests,
+    heldWithheld: () => heldWithheld,
+    close: () => server.close(),
+  };
 }
 
 async function main(): Promise<void> {
@@ -222,6 +278,8 @@ async function main(): Promise<void> {
     spawnLogged('server', process.execPath, ['--import', 'tsx', serverEntry], serverEnv);
     await waitFor('the local server', async () => (await fetch(`${origin}/healthz`).catch(() => null))?.ok, 120_000);
     reach(`local server at ${origin}`);
+    const proxy = await startAppProxy(port);
+    cleanups.push(proxy.close);
 
     // Private display, profile, keyring session and default browser.
     const xvfb = spawn('Xvfb', ['-displayfd', '1', '-screen', '0', '1280x900x24', '-nolisten', 'tcp'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -244,7 +302,7 @@ async function main(): Promise<void> {
     for (const directory of Object.values(xdg)) mkdirSync(directory, { recursive: true });
     const browserScript = join(repo, 'packages/scripts/desktop-google-signin-browser.mjs');
     const browserLauncher = join(work, 'stand-in-browser.sh');
-    writeFileSync(browserLauncher, `#!/bin/sh\nexec '${process.execPath}' '${browserScript}' '${browserLog}' '${options.breakCallback ? 'break' : 'deliver'}' "$1"\n`);
+    writeFileSync(browserLauncher, `#!/bin/sh\nexec '${process.execPath}' '${browserScript}' '${browserLog}' '${options.browserMode}' "$1"\n`);
     chmodSync(browserLauncher, 0o755);
     mkdirSync(join(xdg.XDG_DATA_HOME, 'applications'), { recursive: true });
     writeFileSync(join(xdg.XDG_DATA_HOME, 'applications/stand-in-browser.desktop'),
@@ -261,7 +319,7 @@ async function main(): Promise<void> {
       // No FUSE on headless hosts; the AppImage runtime extracts instead.
       APPIMAGE_EXTRACT_AND_RUN: '1',
       TMPDIR: work,
-      BEELINE_DESKTOP_LOOPBACK_SERVER: origin,
+      BEELINE_DESKTOP_LOOPBACK_SERVER: proxy.origin,
       WEBKIT_DISABLE_COMPOSITING_MODE: '1',
     };
     const startedAt = new Date().toISOString();
@@ -289,6 +347,13 @@ async function main(): Promise<void> {
       return lines.some((line) => line.startsWith('deep link opened'));
     });
     reach('callback deep link handed to the OS');
+    // With held recovery withheld, this request follows only a callback the app
+    // received, matched to its sign-in and validated against its pending state.
+    await waitFor('the app to validate the callback and request its ticket', () => {
+      if (proxy.ticketRequests.some((status) => status !== 200)) fail(`the app's ticket request after the callback answered ${proxy.ticketRequests.join(', ')}`);
+      return proxy.ticketRequests.includes(200);
+    }, 30_000);
+    reach(`app validated the callback and fetched its ticket (held recovery withheld ${proxy.heldWithheld()}×)`);
 
     const identity = await waitFor('a session for the stand-in Google account', () => {
       const id = sql(`SELECT p.identity_id FROM identity_external_links l JOIN phone_sessions p ON p.identity_id=l.identity_id
