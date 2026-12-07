@@ -142,6 +142,8 @@ export interface AgentGrantRow {
   status: AgentGrantStatus; room_id: string; auto: boolean;
   created_at: Date; decided_at: Date | null; expires_at: Date | null;
   requester: IdentityRow; decider: IdentityRow | null; script: unknown;
+  /** 'exact', 'thread' or 'machine'; the machine name is recorded when the ask came over a proven connection. */
+  scope?: string; machine_name?: string | null;
 }
 
 export type RoomHeaderRow = Pick<RoomRow, 'repository_icon' | 'id' | 'workspace_id' | (typeof CORNER_ROW_ROOM_COLUMNS)[number]>;

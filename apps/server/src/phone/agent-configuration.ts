@@ -14,6 +14,7 @@ import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
+import { prepareMachineGrantDecision } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -271,7 +272,7 @@ import { effortCatalogAxis } from './read-projection.js';
     defer?: (notification: () => void) => void) {
     const decision: AgentGrantDecision | undefined =
       input.decision === 'always' || input.decision === 'once' || input.decision === 'deny' ||
-      input.decision === 'thread'
+      input.decision === 'thread' || input.decision === 'machine'
         ? input.decision
         : undefined;
     if (!decision) throw new Error('grant decision is invalid');
@@ -281,6 +282,7 @@ import { effortCatalogAxis } from './read-projection.js';
     if (grant.status !== 'pending') throw new Error('grant decision conflict: already decided');
     if (decision === 'thread' && grant.kind !== 'command')
       throw new Error('grant decision is invalid: "This thread" covers commands only');
+    const broad = decision === 'thread' || decision === 'machine';
     // Existing pending Squire cards may still live in the source Room. Find
     // the card by its exact grant id so an upgrade settles either placement.
     const cardRoomIds =
@@ -299,7 +301,7 @@ import { effortCatalogAxis } from './read-projection.js';
       ).rows.map((row) => row.room_id);
     if (!cardRoomIds.length) cardRoomIds.push(grant.room_id);
     const status: AgentGrantStatus =
-      decision === 'always' || decision === 'thread' ? 'approved' : decision === 'once' ? 'once' : 'denied';
+      decision === 'always' || broad ? 'approved' : decision === 'once' ? 'once' : 'denied';
     const decider = await phoneRequireIdentity(ctx, viewerId);
     await ctx.database.transaction(async (database) => {
       if (decision === 'thread') {
@@ -326,17 +328,24 @@ import { effortCatalogAxis } from './read-projection.js';
         if (!offered.some(row => row.machine_id && namesThreadAndMachine(row.thread, row.machine)))
           throw new Error('grant decision is invalid: "This thread" needs the machine the request came from');
       }
+      // "Allow on <machine>": owner only, on the paired machine and key, and
+      // the one active approval for that tuple. It stands until revoked.
+      // A duplicate tap converges onto the active approval (`converged`).
+      const converged = decision === 'machine' ? await prepareMachineGrantDecision(database, input.grantId, viewerId) : undefined;
+      const scope = broad ? decision : 'exact';
       const updated = await database.query<{ decided_at: Date }>(
-        `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4
+        `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4,
+           expires_at=CASE WHEN $4='machine' THEN NULL ELSE expires_at END,
+           superseded_at=CASE WHEN $5::boolean THEN now() END
          WHERE id::text=$1 AND status='pending' AND superseded_at IS NULL RETURNING decided_at`,
-        [input.grantId, status, viewerId, decision === 'thread' ? 'thread' : 'exact'],
+        [input.grantId, status, viewerId, scope, Boolean(converged)],
       );
       const decidedAt = updated.rows[0]?.decided_at;
       if (!decidedAt) throw new Error('grant decision conflict: already decided or superseded; open the current card');
       for (const roomId of new Set(cardRoomIds))
         await settleGrantCard(database, {
           roomId, grantId: input.grantId, status, decidedBy: decider, decidedAt,
-          ...(decision === 'thread' ? { scope: 'thread' as const } : {}),
+          ...(broad ? { scope: decision } : {}),
         });
       // The text this composes is exactly `formatGrantDecisionLine`'s shape
       // (`<decider> approved command npm test`): the daemon recognises the
@@ -352,7 +361,7 @@ import { effortCatalogAxis } from './read-projection.js';
         authorId: viewerId,
         subject: identitySubject({ id: decider.pubkey, kind: decider.kind, name: decider.name }),
         verb:
-          decision === 'always' || decision === 'thread' ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
+          decision === 'always' || broad ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
         // A resume kind: it answers a turn already paused on the ask, and must
         // never start a second one (`RESUME_KINDS`).
         kind: 'grant-decided',

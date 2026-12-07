@@ -90,14 +90,15 @@ import { reviveDates, roomSchedule } from './read-projection.js';
         ) work),'[]'::jsonb) recent_work,
         COALESCE((SELECT jsonb_agg(to_jsonb(grant_row)) FROM (
           SELECT g.id,g.kind,g.target,g.reason,g.status,g.room_id,g.auto,
-            g.created_at,g.decided_at,g.expires_at,g.script,
+            g.created_at,g.decided_at,g.expires_at,g.script,g.scope,g.machine_name,
             to_jsonb(requester) requester,to_jsonb(decider) decider
           FROM agent_grants g
           JOIN identities requester ON requester.id=g.requested_by
           LEFT JOIN identities decider ON decider.id=g.decided_by
-          WHERE g.agent_id=$1 AND g.workspace_id=$2 AND g.status<>'pending'
+          WHERE g.agent_id=$1 AND g.workspace_id=$2 AND g.status<>'pending' AND (g.scope<>'machine' OR g.superseded_at IS NULL)
             AND (g.kind IN ('repository','shared_asset') OR a.owner_id=$3)
-          ORDER BY g.created_at DESC,g.id LIMIT $6
+          -- Live machine approvals stay in the bounded list so their Revoke is always reachable.
+          ORDER BY (g.scope='machine' AND g.status='approved') DESC,g.created_at DESC,g.id LIMIT $6
         ) grant_row),'[]'::jsonb) grants,
         -- The profile's Schedules and Chats: only surfaces the viewer is a member of.
         COALESCE((SELECT jsonb_agg(to_jsonb(schedule_row) ORDER BY schedule_row.next_run_at,schedule_row.id) FROM (
@@ -303,6 +304,9 @@ import { reviveDates, roomSchedule } from './read-projection.js';
       auto: row.auto,
       // C94: the profile shows what the interpreter approval was bound to.
       ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
+      // The approvals list names a machine approval's scope and machine beside its requester.
+      ...(row.kind === 'command' && (row.scope === 'thread' || row.scope === 'machine') ? { scope: row.scope } : {}),
+      ...(row.kind === 'command' && row.machine_name ? { machine: row.machine_name } : {}),
     }));
   }
 

@@ -109,6 +109,7 @@ function AgentProfileBody({ p, detail }: { p: AgentProfile; detail: AgentDetailV
                 <Row label="Permission mode" value={detail.yolo?.enabled ? 'Yolo' : 'Ask first'} />
                 <Row label="Answer scope" value={detail.access?.policy === 'everyone' ? 'Everyone' : 'Owner only'} last />
             </Section>
+            <MachineApprovals p={p} detail={detail} />
             {detail.schedules?.length ? (
                 <Section title="Routines" testID="agent-schedules">
                     {detail.schedules.map((schedule, index) => {
@@ -189,6 +190,39 @@ function ModelSection({ p, detail }: { p: AgentProfile; detail: AgentDetailView 
                     ))}
                 </SheetScroll>
             </SheetFrame>
+        </Section>
+    );
+}
+
+/**
+ * Live "Allow on <machine>" approvals: scope, machine and requester, each with
+ * Revoke. Shown only to the person who may revoke them.
+ */
+function MachineApprovals({ p, detail }: { p: AgentProfile; detail: AgentDetailView }) {
+    const [revoking, setRevoking] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const live = (detail.grants ?? []).filter((grant) => grant.kind === 'command' && grant.scope === 'machine' && grant.status === 'approved');
+    if (!detail.canManageGrants || !live.length) return null;
+    const revoke = async (grantId: string) => {
+        if (revoking) return;
+        setRevoking(grantId);
+        setError(null);
+        try {
+            await p.revokeGrant(grantId);
+        } catch (caught) {
+            setError(appErrorCopy(caught));
+        } finally { setRevoking(null); }
+    };
+    return (
+        <Section title="Approvals" testID="agent-machine-approvals">
+            {live.map((grant, index) => (
+                <Row key={grant.grantId} label={`Any command on ${grant.machine ?? 'this machine'}`}
+                    detail={`For @${(grant.requestedBy.handle ?? grant.requestedBy.name).replace(/^@/, '')} · until revoked`}
+                    right={<Btn label="Revoke" disabled={revoking !== null} onPress={() => void revoke(grant.grantId)}
+                        testID={`agent-approval-${grant.grantId}-revoke`}>{revoking === grant.grantId ? 'Revoking…' : 'Revoke'}</Btn>}
+                    testID={`agent-approval-${grant.grantId}`} last={index === live.length - 1} />
+            ))}
+            {error ? <T v="meta" color="removed" testID="agent-approvals-error">{error}</T> : null}
         </Section>
     );
 }

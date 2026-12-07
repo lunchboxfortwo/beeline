@@ -631,16 +631,16 @@
           "maxTokens": 765060
         },
         "apps/server": {
-          "maxFiles": 535,
-          "maxTokens": 758408
+          "maxFiles": 536,
+          "maxTokens": 759644
         },
         "apps/body": {
           "maxFiles": 237,
-          "maxTokens": 390273
+          "maxTokens": 390296
         },
         "packages/api-contract": {
           "maxFiles": 99,
-          "maxTokens": 115577
+          "maxTokens": 115724
         },
         "packages/scripts": {
           "maxFiles": 249,
@@ -872,7 +872,9 @@
           "app_id": "existing before the registry; weekly audit reviews",
           "command_id": "existing before the registry; weekly audit reviews",
           "scope": "Whether the owner approved this command row for its exact rule or for its whole thread; a decision, not derivable from other columns.",
-          "machine_id": "The agent's machine when it asked; agents.machine_id changes when the agent moves, so it cannot be read back later."
+          "machine_id": "The agent's machine when it asked; agents.machine_id changes when the agent moves, so it cannot be read back later.",
+          "machine_key": "The paired machine key the asking connection proved; a machine approval stops matching when pairing replaces the key, so it cannot be read back later.",
+          "machine_name": "The machine name the asking connection reported, shown on the approvals list beside Revoke; the connection's name is cleared on reconnect."
         }
       },
       "agent_mandates": {
@@ -3847,7 +3849,9 @@
         "checks": "The checks captured at dispatch distinguish a pre-green wake from the first green-head review; current check facts cannot recover that earlier state.",
         "wakeCause": "The dispatch cause recorded when a review turn was queued so status reads report why review started alongside live checks."
       },
-      "wake_context": {},
+      "wake_context": {
+        "savedRequesterCommandId": "The saved command a schedule or subscription wake was verified against when queued; a final one-shot run deletes the definition, so it cannot be read back later."
+      },
       "coalesced_attachments": {},
       "script": {},
       "mandate": {},

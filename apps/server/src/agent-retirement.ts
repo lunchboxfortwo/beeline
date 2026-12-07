@@ -23,7 +23,7 @@ export async function settleGrantCard(
     status: AgentGrantStatus;
     decidedBy: RoomViewIdentity;
     decidedAt: Date;
-    scope?: 'thread';
+    scope?: 'thread' | 'machine';
   },
 ) {
   const card = (

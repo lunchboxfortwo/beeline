@@ -20,6 +20,26 @@ END $$;
 ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
 CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id)
   WHERE scope='thread' AND status='approved';
+-- An "Allow on <machine>" approval: 'machine' rows cover any command from this
+-- agent for the owner who asked and approved it, in every room of the
+-- workspace, while a live connection proves the same paired machine ID and key.
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_key text;
+ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_name text;
+-- The CHECK above is created only when missing, so an installed one is
+-- replaced here once: it must admit 'machine', bound to an ID and key, with no expiry.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='agent_grants'::regclass
+      AND conname='agent_grants_scope_check' AND pg_get_constraintdef(oid) LIKE '%machine_key%') THEN
+    ALTER TABLE agent_grants DROP CONSTRAINT IF EXISTS agent_grants_scope_check;
+    ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_scope_check
+      CHECK (scope IN ('exact','thread','machine') AND (scope='exact' OR (kind='command' AND machine_id IS NOT NULL))
+        AND (scope<>'machine' OR (machine_key IS NOT NULL AND expires_at IS NULL))) NOT VALID;
+  END IF;
+END $$;
+ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
+-- One active machine approval per agent, requester, machine and workspace, so one revoke ends it.
+CREATE UNIQUE INDEX IF NOT EXISTS agent_grants_machine_scope_one ON agent_grants(agent_id,requested_by,machine_id,workspace_id)
+  WHERE scope='machine' AND status='approved' AND superseded_at IS NULL;
 -- The machine a live helper connection reported over itself. A reconnect
 -- clears it until the new connection reports, so it names that session only.
 ALTER TABLE agent_connections ADD COLUMN IF NOT EXISTS machine_id text;
@@ -83,8 +103,8 @@ export async function recordConnectionMachine(database: SqlDatabase, agentId: st
  */
 export async function connectionMachine(database: SqlDatabase, agentId: string, connection?: HelperConnection) {
   if (!connection) return undefined;
-  return (await database.query<{ machine_id: string; machine_name: string | null }>(
-    `SELECT a.registered_machine_id machine_id,c.machine_name FROM agent_connections c
+  return (await database.query<{ machine_id: string; machine_key: string; machine_name: string | null }>(
+    `SELECT a.registered_machine_id machine_id,a.registered_machine_key machine_key,c.machine_name FROM agent_connections c
      JOIN agents a ON a.agent_id=c.agent_id AND a.registered_machine_id=c.machine_id
        AND a.registered_machine_key=c.verified_machine_key
      WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
@@ -98,10 +118,11 @@ function grantsTurnWorkspaceCapability(row: {
   status: 'approved' | 'once';
   auto: boolean;
   target: string;
-  scope: 'exact' | 'thread';
+  scope: 'exact' | 'thread' | 'machine';
 }): boolean {
-  // A thread row is never workspace-wide; the SQL already bound it to this turn.
-  if (row.kind === 'command') return row.scope === 'exact';
+  // A thread row is never workspace-wide. A machine row is, but the SQL
+  // already bound it to this workspace, the owner's turn and the proven machine.
+  if (row.kind === 'command') return row.scope !== 'thread';
   if (row.status !== 'approved' || row.auto) return false;
   if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
   return row.kind === 'path';
@@ -109,7 +130,11 @@ function grantsTurnWorkspaceCapability(row: {
 
 /** Every live rule for this agent: approved or once, unexpired, not revoked. */
 export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
-  options: { personDecidedOnly?: boolean; turnScope?: { roomId: string; requesterId: string; connection?: HelperConnection } } = {}) {
+  options: { personDecidedOnly?: boolean; turnScope?: {
+    roomId: string; requesterId: string; connection?: HelperConnection;
+    /** Set only when the turn's verified root is the agent owner's own request (`daemonMachineGrantRequester`). */
+    machineRequesterId?: string;
+  } } = {}) {
   const rows = await ctx.database.query<{
     id: string;
     workspace_id: string;
@@ -123,7 +148,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
     expires_at: Date | null;
     script: CommandGrantScript | null;
     capabilities: string | null;
-    scope: 'exact' | 'thread';
+    scope: 'exact' | 'thread' | 'machine';
   }>(
     `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
             requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope
@@ -131,14 +156,24 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
      WHERE g.agent_id=$1 AND g.status IN ('approved','once')
        -- A thread row reaches only its own open thread, for its requester, from a
        -- live helper connection on the machine it was asked from. Other lists leave it out.
-       AND (g.scope='exact' OR (g.kind='command' AND g.status='approved'
+       AND (g.scope='exact' OR (g.scope='thread' AND g.kind='command' AND g.status='approved'
          AND g.room_id=$4::uuid AND g.requested_by=$5
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
              AND c.verified_machine_key=a.registered_machine_key AND c.machine_id=g.machine_id
              AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
-           AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL)))
+           AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
+       -- A machine row reaches any room of its workspace, only for the owner's
+       -- own turn, from a live connection proving the paired ID and key it was approved for.
+       OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
+         AND g.requested_by=$8 AND g.decided_by=$8
+         AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
+         AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
+           WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
+             AND a.owner_id=$8 AND c.verified_machine_key=a.registered_machine_key
+             AND a.registered_machine_key=g.machine_key AND c.machine_id=g.machine_id
+             AND a.registered_machine_id=g.machine_id)))
        AND (g.expires_at IS NULL OR g.expires_at>now())
        AND (NOT g.auto OR EXISTS (
          SELECT 1 FROM agents a JOIN workspaces w ON w.id=g.workspace_id
@@ -160,7 +195,8 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
      ORDER BY g.created_at DESC,g.id`,
     [agentId, roomId ?? null, options.personDecidedOnly === true,
       options.turnScope?.roomId ?? null, options.turnScope?.requesterId ?? null,
-      options.turnScope?.connection?.connectionId ?? null, options.turnScope?.connection?.epoch ?? null],
+      options.turnScope?.connection?.connectionId ?? null, options.turnScope?.connection?.epoch ?? null,
+      options.turnScope?.machineRequesterId ?? null],
   );
   const turnScope = options.turnScope;
   const matched = turnScope
@@ -182,7 +218,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
       requestedBy: row.requested_by,
       ...(row.requester_name ? { requestedByName: row.requester_name } : {}),
       ...(row.expires_at ? { expiresAt: seconds(row.expires_at) } : {}),
-      ...(row.scope === 'thread' ? { scope: 'thread' as const } : {}),
+      ...(row.scope !== 'exact' ? { scope: row.scope } : {}),
       ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
     })),
   };

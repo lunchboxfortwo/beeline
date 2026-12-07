@@ -1,6 +1,6 @@
 import type { RoomViewIdentity } from '@beeline/api-contract/phone';
 import { ledgerStamp } from '@/buzz/relative-time';
-import { THREAD_GRANT_SETTLED_LABEL } from '@beeline/api-contract/agent-grant-views';
+import { THREAD_GRANT_SETTLED_LABEL, machineGrantSettledLabel } from '@beeline/api-contract/agent-grant-views';
 
 const NEGATIVE_STATUSES = new Set(['denied', 'deny', 'expired', 'failed', 'revoked']);
 
@@ -22,8 +22,9 @@ export function approvalDecisionNote(status: string, by: RoomViewIdentity | unde
  * time and machine stay in the details.
  */
 export function grantOutcomeLine(status: string, title: string, by: RoomViewIdentity | undefined, viewerPubkey?: string,
-  scope?: 'thread'): string {
-  const outcome = status === 'approved' ? scope === 'thread' ? THREAD_GRANT_SETTLED_LABEL : 'Allowed always' : status === 'once' ? 'Allowed once'
+  scope?: 'thread' | 'machine', machine?: string): string {
+  const outcome = status === 'approved'
+    ? scope === 'thread' ? THREAD_GRANT_SETTLED_LABEL : scope === 'machine' ? machineGrantSettledLabel(machine) : 'Allowed always' : status === 'once' ? 'Allowed once'
     : ['denied', 'deny'].includes(status) ? 'Denied' : status === 'expired' ? 'Expired' : status === 'failed' ? 'Failed'
     : status === 'revoked' ? 'Revoked' : 'Allowed';
   const who = by && by.pubkey !== viewerPubkey ? ` by @${(by.handle ?? by.name).replace(/^@/, '')}` : '';

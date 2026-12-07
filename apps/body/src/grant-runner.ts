@@ -1,5 +1,5 @@
 import { runOwned } from './wait.js';
-import { matchCommandGrant, matchThreadCommandGrant } from './grant-command-match.js';
+import { matchCommandGrant, matchBroadCommandGrant } from './grant-command-match.js';
 import { grantOutputLines, scrubSecrets, type GrantOutputLine } from './grant-runner-output.js';
 import {
   installedGrantExecutable,
@@ -327,7 +327,7 @@ export class GrantCommandRunner {
     let bindingFailure: Error | undefined;
     // A newer legacy or broad grant must not shadow an approval whose bytes match.
     for (const candidate of live.grants) {
-      if (candidate.scope === 'thread') continue;
+      if (candidate.scope) continue;
       const possible = matchCommandGrant([candidate], room.workspaceId, argv);
       if (!possible) continue;
       try {
@@ -353,12 +353,12 @@ export class GrantCommandRunner {
       match = possible;
       break;
     }
-    // Otherwise a "This thread" approval covers any argv and script bytes.
-    const threadMatch = match
+    // Otherwise a "This thread" or "Allow on <machine>" approval covers any argv and script bytes.
+    const broadMatch = match
       ? undefined
-      : matchThreadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin);
-    if (threadMatch) {
-      match = threadMatch;
+      : matchBroadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin, requestedSecrets.length > 0);
+    if (broadMatch) {
+      match = broadMatch;
       bindingFailure = undefined;
     }
     // Otherwise `ssh user@host <command>` may run under that login's host grant.
@@ -383,7 +383,7 @@ export class GrantCommandRunner {
     }
     const grant = match?.grant ?? hostMatch!.grant;
     // Use the same surface policy for the entire run.
-    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
+    if (match && !broadMatch) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
     const execArgv = hostMatch ? hostGrantSshArgv(hostMatch.login, argv.slice(2)) : argv;
     if (hostMatch && requestedSecrets.length)
       throw new Error(
@@ -452,7 +452,7 @@ export class GrantCommandRunner {
           grantedSandboxDevices(live),
         );
     // Re-check after secret resolution and Once consumption, immediately before exec.
-    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
+    if (match && !broadMatch) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
     if (this.rooms.get(roomId) !== room) throw new Error('this daemon is not serving that chat');
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];

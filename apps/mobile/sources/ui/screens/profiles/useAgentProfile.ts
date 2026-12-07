@@ -83,6 +83,12 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
             }));
         },
         voiceApi,
+        /** Revoke one approval from the profile's approvals list; a command rule stops matching at once. */
+        revokeGrant: async (grantId: string) => {
+            await monolithPhoneOperation('revokeAgentGrant', { grantId });
+            if (selectedAgent) setSelectedAgent({ ...selectedAgent, grants: selectedAgent.grants?.map((grant) =>
+                grant.grantId === grantId ? { ...grant, status: 'revoked' as const } : grant) });
+        },
     };
 }
 export type AgentProfile = ReturnType<typeof useAgentProfile>;

@@ -26,3 +26,18 @@ export async function savedScheduleCommand(
     [commandId, roomId, agentId],
   )).rows[0];
 }
+
+/**
+ * Records on a queued schedule or subscription wake the saved command it was
+ * verified against, so "Allow on <machine>" can trust the wake after its
+ * definition is edited or deleted (a final one-shot run deletes it).
+ */
+export async function recordSavedWakeCommand(db: SqlDatabase, wake: Pick<CommandRow, 'id'> | undefined,
+  saved: Pick<CommandRow, 'id'> | undefined): Promise<void> {
+  if (!wake || !saved) return;
+  await db.query(
+    `UPDATE agent_commands SET wake_context=COALESCE(wake_context,'{}'::jsonb)||jsonb_build_object('savedRequesterCommandId',$2::text)
+     WHERE id=$1 AND parent_command_id=$2`,
+    [wake.id, saved.id],
+  );
+}

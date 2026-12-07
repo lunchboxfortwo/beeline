@@ -12,6 +12,7 @@ import { ensureInvitedWorkspaceMembership, restoreInvitedWorkspaceMembership, jo
 import { grantSquireToOwnerMachineAgents } from '../workbench.js';
 import type { PhoneContext } from './context.js';
 import { hash, unix, normalizeAgentName, CONNECT_RENAME_WINDOW_MS } from './values.js';
+import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
 
 
 
@@ -264,6 +265,8 @@ import { hash, unix, normalizeAgentName, CONNECT_RENAME_WINDOW_MS } from './valu
           input.machineId && input.machinePublicKey ? input.machinePublicKey : null,
         ],
       );
+      // A machine approval binds to the paired machine ID, key and owner; a new pairing of any of them ends it.
+      await revokeReplacedMachineGrants(database, input.agentPubkey);
       await database.query(
         `UPDATE agent_pairing_codes SET claimed_by=$2,claimed_at=now() WHERE code_hash=$1`,
         [hash(input.code), input.agentPubkey],
