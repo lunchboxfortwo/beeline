@@ -6,7 +6,6 @@ import React from 'react';
 import type { View } from 'react-native';
 import { YStack } from 'tamagui';
 import * as Haptics from 'expo-haptics';
-import { router, type Href } from 'expo-router';
 import { Modal } from '@/modal';
 import { MonolithRigTransport } from '@/sync/transport';
 import type { RoomRepository } from '@/buzz/room-repo-picker';
@@ -546,10 +545,7 @@ export function ChatSurfaceOverlays({
                 label="Routines"
                 onPress={() => {
                   setRoomActionsVisible(false);
-                  router.push({
-                    pathname: '/beeline/settings/schedules',
-                    params: { roomId: decodedId, workspaceId: activeCommunityId },
-                  } as unknown as Href);
+                  openPlace({ kind: 'routines', roomId: decodedId, workspaceId: activeCommunityId }, desktop);
                 }}
                 testID="room-schedules-action"
               />
@@ -616,10 +612,7 @@ export function ChatSurfaceOverlays({
               label="Routines"
               onPress={() => {
                 setDmActionsVisible(false);
-                router.push({
-                  pathname: '/beeline/settings/schedules',
-                  params: { roomId: decodedId, workspaceId: activeCommunityId },
-                } as unknown as Href);
+                openPlace({ kind: 'routines', roomId: decodedId, workspaceId: activeCommunityId }, desktop);
               }}
               testID="dm-schedules-action"
             />
@@ -673,10 +666,7 @@ export function ChatSurfaceOverlays({
           }}
           onSaved={() => readRoom()}
           onRoutines={!viewerIsAgent && roomSurface?.room.parentId ? () => {
-            router.push({
-              pathname: '/beeline/settings/schedules',
-              params: { roomId: roomSurface.room.parentId!, workspaceId: activeCommunityId, cornerId: decodedId },
-            } as unknown as Href);
+            openPlace({ kind: 'routines', roomId: roomSurface.room.parentId!, workspaceId: activeCommunityId, cornerId: decodedId }, desktop);
           } : undefined}
           onError={(error) => {
             readRoom();

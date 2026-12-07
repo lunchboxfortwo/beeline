@@ -31,6 +31,7 @@ vi.mock('@/ui/grammar', () => ({ T: 'T' }));
 const clipboard = vi.hoisted(() => ({ setStringAsync: vi.fn(async (_text: string) => true) }));
 vi.mock('expo-clipboard', () => clipboard);
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
+import { openPlace } from '@/ui/shell/panel';
 
 it('OPEN-SHEET-1: skips unopened sheets and retains an opened sheet through dismissal', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -169,8 +170,7 @@ it('opens a thread\'s own routines on its parent chat\'s Routines page', () => {
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(<ChatSurfaceOverlays {...props} />); });
   act(() => tree.root.findByType('CornerActionsSheet').props.onRoutines());
-  expect(router.push).toHaveBeenCalledExactlyOnceWith({ pathname: '/beeline/settings/schedules',
-    params: { roomId: 'chat-1', workspaceId: 'ws', cornerId: 'corner-1' } });
+  expect(openPlace).toHaveBeenCalledExactlyOnceWith({ kind: 'routines', roomId: 'chat-1', workspaceId: 'ws', cornerId: 'corner-1' }, false);
   // Agents get no Routines entry, and neither does a surface with no parent chat.
   act(() => tree.update(<ChatSurfaceOverlays {...props} viewerIsAgent />));
   expect(tree.root.findByType('CornerActionsSheet').props.onRoutines).toBeUndefined();
