@@ -465,7 +465,7 @@ it.each([
 it.each([
   ['URL', 'routine-webhook-copy-url'],
   ['token', 'routine-webhook-copy-token'],
-] as const)('says Copied for the %s only when the clipboard write succeeds', async (_what, button) => {
+] as const)('says Copied for the %s only when the latest clipboard write succeeds, and keeps it selectable', async (_what, button) => {
   params.value = { roomId: 'room', subscriptionId: 'hook' };
   roomView.manage = true;
   const restore = serveWebhook(async () => ({ token: 'bl_whk_secret_a7f2' }));
@@ -481,6 +481,20 @@ it.each([
     await act(async () => press(tree, button));
     expect(has(tree, 'routine-webhook-copied')).toBe(true);
     expect(has(tree, 'routine-webhook-copy-failed')).toBe(false);
+    // Out of order: the first write succeeds after the second one failed. The newer failure stays.
+    let first!: (ok: boolean) => void;
+    vi.mocked(Clipboard.setStringAsync)
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { first = resolve; }))
+      .mockImplementationOnce(async () => false);
+    await act(async () => press(tree, button));
+    await act(async () => press(tree, button));
+    await act(async () => first(true));
+    expect(has(tree, 'routine-webhook-copied')).toBe(false);
+    expect(has(tree, 'routine-webhook-copy-failed')).toBe(true);
+    // The fallback works: both values can be selected and copied by hand.
+    for (const value of ['routine-webhook-url-value', 'routine-webhook-token-value']) {
+      expect(tree.root.findByProps({ testID: value }).props).toMatchObject({ selectable: true, userSelect: 'text' });
+    }
   } finally { restore(); await act(async () => tree.unmount()); }
 });
 

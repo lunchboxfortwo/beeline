@@ -71,6 +71,9 @@ export function RoutineBody({ routine, kind, work, stop, webhook }: {
     </YStack>;
 }
 
+/** React Native's selectable text; Tamagui's Text types omit it but pass it through. */
+const SELECTABLE = { selectable: true } as object;
+
 type Webhook = NonNullable<RoomSubscriptionView['webhook']>;
 
 /** One labelled value: its name and buttons on top, the value under them. */
@@ -128,6 +131,7 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
     const [copied, setCopied] = useState<{ what: 'url' | 'token'; ok: boolean } | null>(null);
     // Each blur, permission loss or unmount starts a new epoch; answers from an older one are dropped.
     const epoch = useRef(0);
+    const copyAttempt = useRef(0);
     const active = useSurfaceFocus() && canManage;
     useEffect(() => {
         if (active) return;
@@ -176,16 +180,18 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
     };
     const copy = (what: 'url' | 'token', value: string) => {
         const mine = epoch.current;
+        const attempt = ++copyAttempt.current;
         setCopied(null);
         void Clipboard.setStringAsync(value).then((ok) => ok === true, () => false).then((ok) => {
-            if (epoch.current === mine) setCopied({ what, ok });
+            // Only the latest attempt reports, so a late success can't hide a newer failure.
+            if (epoch.current === mine && copyAttempt.current === attempt) setCopied({ what, ok });
         });
     };
 
     return <Section title="Webhook" testID="routine-webhook">
         <Value label="URL" testID="routine-webhook-url"
             actions={<Action label="Copy" onPress={() => copy('url', webhook.url)} testID="routine-webhook-copy-url" />}>
-            <T v="code">{webhook.url}</T>
+            <T v="code" userSelect="text" {...SELECTABLE} testID="routine-webhook-url-value">{webhook.url}</T>
             {copied?.what === 'url' ? <CopyNote ok={copied.ok} /> : null}
         </Value>
         {active && confirming ? <Value label="Reset the token?" last testID="routine-webhook-reset-confirm">
@@ -203,7 +209,7 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
                 <Action label="Show" disabled={busy} onPress={() => void load(false)} testID="routine-webhook-show" />
                 <Action label="Reset" disabled={busy} onPress={askReset} testID="routine-webhook-reset" />
             </>}>
-            <T v="code" testID="routine-webhook-token-value">{shown ?? `••••••••••••${webhook.tokenSuffix}`}</T>
+            <T v="code" userSelect="text" {...SELECTABLE} testID="routine-webhook-token-value">{shown ?? `••••••••••••${webhook.tokenSuffix}`}</T>
             {copied?.what === 'token' ? <CopyNote ok={copied.ok} /> : <Copy small quiet>Created {created}</Copy>}
             {error ? <T v="meta" color="removed" testID="routine-webhook-error">{error}</T> : null}
         </Value>}
