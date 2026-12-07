@@ -109,34 +109,32 @@ export async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: s
 }
 
 const WAKE_REASONS = ['schedule', 'subscribed_event'];
+/** How far back a turn's continuation chain is followed; a longer chain gets no machine match. */
+export const MACHINE_AUTHORITY_CHAIN_LIMIT = 64;
 
 /**
  * The command whose author a turn's machine authority rests on. A schedule or
- * subscription wake (or work it led to) rests only on the saved command its
- * definition recorded: the wake's parent must be that saved command. A wake
- * with no saved command, which otherwise inherits a thread's opening order,
- * rests on nothing and gets no machine match.
+ * subscription wake (or work it led to) rests only on the saved command
+ * recorded on the wake when it was queued (`recordSavedWakeCommand`), so it
+ * survives the definition being deleted. A wake with no saved command, which
+ * otherwise inherits a thread's opening order, rests on nothing. A chain whose
+ * start cannot be reached within the limit is not trusted either.
  */
 async function wakeSavedCommand(database: SqlDatabase, command: CommandRow): Promise<CommandRow | undefined> {
-  const wakes = (await database.query<{ saved: boolean }>(
+  const chain = (await database.query<{ wakes_saved: boolean | null; complete: boolean | null }>(
     `WITH RECURSIVE chain AS (
-       SELECT c.*,0 depth FROM agent_commands c WHERE c.id=$1
+       SELECT c.id,c.parent_command_id,c.reason,c.wake_context,0 depth FROM agent_commands c WHERE c.id=$1
        UNION ALL
-       SELECT c.*,chain.depth+1 FROM agent_commands c JOIN chain ON c.id=chain.parent_command_id WHERE chain.depth<64
+       SELECT c.id,c.parent_command_id,c.reason,c.wake_context,chain.depth+1 FROM agent_commands c
+       JOIN chain ON c.id=chain.parent_command_id WHERE chain.depth<$3
      )
-     SELECT EXISTS (SELECT 1 FROM agent_commands saved WHERE saved.id=wake.parent_command_id
-       AND saved.agent_id=wake.agent_id AND (
-         EXISTS (SELECT 1 FROM messages source JOIN agent_subscriptions s ON s.id::text=source.system_event->>'subscriptionId'
-           WHERE source.id=wake.source_message_id AND s.agent_id=wake.agent_id AND s.requester_command_id=saved.id)
-         OR EXISTS (SELECT 1 FROM messages source JOIN agent_schedules s ON s.id::text=source.card->'trigger'->>'scheduleId'
-           WHERE source.id=wake.source_message_id AND s.agent_id=wake.agent_id AND s.requester_command_id=saved.id)
-         OR (wake.source_message_id IS NULL
-           AND EXISTS (SELECT 1 FROM sentry_wake_state s WHERE s.requester_command_id=saved.id)))) saved
-     FROM chain wake WHERE wake.reason=ANY($2::text[]) ORDER BY wake.depth`,
-    [command.id, WAKE_REASONS],
-  )).rows;
-  if (!wakes.length) return command;
-  return wakes.every(wake => wake.saved) ? command : undefined;
+     SELECT bool_and(reason<>ALL($2::text[]) OR COALESCE(parent_command_id IS NOT NULL
+         AND wake_context->>'savedRequesterCommandId'=parent_command_id,false)) wakes_saved,
+       bool_or(parent_command_id IS NULL) complete
+     FROM chain`,
+    [command.id, WAKE_REASONS, MACHINE_AUTHORITY_CHAIN_LIMIT],
+  )).rows[0];
+  return chain?.wakes_saved && chain.complete ? command : undefined;
 }
 
 /** The authenticated turn lookup both the request and the runner use. */

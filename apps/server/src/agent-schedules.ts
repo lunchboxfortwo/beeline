@@ -1,7 +1,7 @@
 import { expireWorkflowRuns, nextWorkflowExpiryDelay } from './workflow-run-expiry.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { createAgentCommand } from './agent-command.js';
-import { savedScheduleCommand } from './scheduled-command-authority.js';
+import { recordSavedWakeCommand, savedScheduleCommand } from './scheduled-command-authority.js';
 import { randomBytes } from 'node:crypto';
 import { CronExpressionParser } from 'cron-parser';
 import type { RoomScheduleCadence } from '@beeline/api-contract/phone';
@@ -279,16 +279,17 @@ export class AgentScheduleLoop {
         JSON.stringify(current.owner_id ? { ownerId: current.owner_id } : {}),
       ],
     );
-    await createAgentCommand(database, {
+    const saved = await savedScheduleCommand(database, current.requester_command_id, current.room_id, current.agent_id);
+    await recordSavedWakeCommand(database, await createAgentCommand(database, {
       roomId: current.room_id,
       agentId: current.agent_id,
       sourceMessageId: messageId,
       reason: 'schedule',
       scheduledHumanCommandMessageId: current.human_command_message_id ?? undefined,
-      parent: await savedScheduleCommand(database, current.requester_command_id, current.room_id, current.agent_id),
+      parent: saved,
       retainDepth: true,
       inheritPrivatePayload: false,
-    });
+    }), saved);
     return true;
   }
 

@@ -11,7 +11,9 @@ import { GitHubOperations } from '../github-operations.js';
 import type { GitHubAppClient, GitHubOAuthClient } from '../auth/github.js';
 import { archiveCorner } from '../corner-lifecycle.js';
 import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from '../daemon/grant-lists.js';
-import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
+import { MACHINE_AUTHORITY_CHAIN_LIMIT, revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
+import { recordSavedWakeCommand } from '../scheduled-command-authority.js';
+import { AgentScheduleLoop } from '../agent-schedules.js';
 import { insertCornerFacts } from '../test-support.js';
 import { startQueuedTurn } from '../test-fixtures/queued-turn.test-support.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';
@@ -173,22 +175,11 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     const source = sha(`${requestId}-tick`);
     await db().query(`INSERT INTO messages(id,room_id,author_id,text,presentation) VALUES($1,$2,$3,'wake','activity')`,
       [source, ROOM, author]);
-    // The definition that fired records the saved command, as a schedule or subscription does.
-    const definition = randomUUID();
-    if (reason === 'schedule') {
-      await db().query(`INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,cadence,message,next_run_at,requester_command_id)
-        VALUES($1,$2,$3,$4,$5,'{"kind":"daily"}','sweep',now(),$6)`, [definition, WORKSPACE, ROOM, AGENT, HUMAN, parent?.id ?? null]);
-      await db().query(`UPDATE messages SET card=jsonb_build_object('trigger',jsonb_build_object('scheduleId',$2::text)) WHERE id=$1`,
-        [source, definition]);
-    } else if (reason === 'subscribed_event') {
-      await db().query(`INSERT INTO agent_subscriptions(id,workspace_id,room_id,agent_id,source,event,requester_command_id)
-        VALUES($1,$2,$3,$4,'room',$6,$5)`, [definition, WORKSPACE, ROOM, AGENT, parent?.id ?? null, `joined-${requestId}`]);
-      await db().query(`UPDATE messages SET system_event=jsonb_build_object('kind','subscription-fired','subscriptionId',$2::text) WHERE id=$1`,
-        [source, definition]);
-    }
     await db().transaction(async (tx) => {
       const command = await createAgentCommand(tx, { roomId: ROOM, agentId: AGENT, sourceMessageId: source, id: requestId, reason,
         ...(parent ? { parent, retainDepth: true, inheritPrivatePayload: false } : {}) });
+      // Queueing records the saved command the definition was verified against, as schedules and subscriptions do.
+      if (reason !== 'agent_tag') await recordSavedWakeCommand(tx, command, parent);
       await startQueuedTurn(tx, ROOM, AGENT, command!.id);
     });
   };
@@ -211,6 +202,44 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     // Unbacked: no saved command; the wake's own message is not the owner's request.
     await wake(`${reason}-unbacked`, reason, undefined, AGENT);
     expect((await turnGrants(ROOM, `${reason}-unbacked`)).map(grant => grant.grantId)).not.toContain(first.grantId);
+  });
+
+  it('a final one-shot schedule run keeps the owner\'s approval after its definition is deleted', async () => {
+    await setup();
+    const first = await approveMachine();
+    const scheduleId = randomUUID();
+    await db().query(`INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,max_runs,next_run_at,requester_command_id)
+      VALUES($1,$2,$3,$4,$5,$5,'{"kind":"interval","everyMinutes":1}','Run the sweep',1,now()-interval '1 second',$6)`,
+      [scheduleId, WORKSPACE, ROOM, AGENT, HUMAN, (await savedCommand('chat-turn')).id]);
+    await db().query(`UPDATE agent_commands SET state='complete' WHERE agent_id=$1 AND state<>'complete'`, [AGENT]);
+    await db().query('DELETE FROM agent_turns WHERE room_id=$1', [ROOM]);
+    expect(await new AgentScheduleLoop(db()).runOnce()).toBe(1);
+    expect((await db().query(`SELECT 1 FROM agent_schedules WHERE id=$1`, [scheduleId])).rowCount).toBe(0);
+    const wake = (await db().query<CommandRow>(`SELECT * FROM agent_commands WHERE agent_id=$1 AND reason='schedule'`, [AGENT])).rows[0]!;
+    await db().transaction(tx => startQueuedTurn(tx, ROOM, AGENT, wake.id));
+    expect((await turnGrants(ROOM, wake.turn_request_id)).map(grant => grant.grantId)).toContain(first.grantId);
+  });
+
+  it('withholds the approval when a turn\'s continuation chain is longer than the limit', async () => {
+    await setup();
+    const first = await approveMachine();
+    const extend = async (from: string, links: number, prefix: string) => {
+      let previous = (await savedCommand(from)).id;
+      for (let link = 1; link <= links; link++) {
+        const id = `${prefix}-${link}`;
+        await db().query(`INSERT INTO agent_commands SELECT (jsonb_populate_record(NULL::agent_commands, to_jsonb(c) || jsonb_build_object(
+            'id',$2::text,'parent_command_id',$3::text,'turn_request_id',$2::text,'state','complete'))).* FROM agent_commands c WHERE c.id=$1`,
+          [previous, id, previous]);
+        previous = id;
+      }
+      await db().query(`UPDATE agent_commands SET state='pending' WHERE id=$1`, [previous]);
+      await db().query('DELETE FROM agent_turns WHERE room_id=$1', [ROOM]);
+      await db().transaction(tx => startQueuedTurn(tx, ROOM, AGENT, previous));
+      return (await turnGrants(ROOM, previous)).map(grant => grant.grantId);
+    };
+    // A short continuation of the owner's turn still rides it; one past the limit cannot be traced, so it does not.
+    expect(await extend('chat-turn', 3, 'short')).toContain(first.grantId);
+    expect(await extend('chat-turn', MACHINE_AUTHORITY_CHAIN_LIMIT + 1, 'long')).not.toContain(first.grantId);
   });
 
   it('a GitHub subscription in an owner-opened thread rides it only on its own saved owner command', async () => {

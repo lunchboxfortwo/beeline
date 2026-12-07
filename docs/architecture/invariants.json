@@ -632,11 +632,11 @@
         },
         "apps/server": {
           "maxFiles": 536,
-          "maxTokens": 759526
+          "maxTokens": 759644
         },
         "apps/body": {
           "maxFiles": 237,
-          "maxTokens": 390285
+          "maxTokens": 390296
         },
         "packages/api-contract": {
           "maxFiles": 99,
@@ -3849,7 +3849,9 @@
         "checks": "The checks captured at dispatch distinguish a pre-green wake from the first green-head review; current check facts cannot recover that earlier state.",
         "wakeCause": "The dispatch cause recorded when a review turn was queued so status reads report why review started alongside live checks."
       },
-      "wake_context": {},
+      "wake_context": {
+        "savedRequesterCommandId": "The saved command a schedule or subscription wake was verified against when queued; a final one-shot run deletes the definition, so it cannot be read back later."
+      },
       "coalesced_attachments": {},
       "script": {},
       "mandate": {},

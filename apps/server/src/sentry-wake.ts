@@ -7,7 +7,7 @@ import type { SqlDatabase } from './database.js';
 import { createAgentCommand } from './agent-command.js';
 import { ensureSystemIdentity } from './system-line.js';
 import { SYSTEM_AUTHOR_ID,systemText } from './message-origin.js';
-import { savedScheduleCommand } from './scheduled-command-authority.js';
+import { recordSavedWakeCommand, savedScheduleCommand } from './scheduled-command-authority.js';
 
 export function sentryWakeAgentFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   const agentId = env.BEELINE_SENTRY_TRIAGE_AGENT_ID ?? '7eafb2e0cc049a9b3345f4322024b604358af04cb551d1fc71084ca3a99d7877';
@@ -132,6 +132,7 @@ export async function flushSentryWakes(db: SqlDatabase, agentId = sentryWakeAgen
         text: systemText(`${quoteOutsideData('Sentry digest', digest)}\n\nSummarize these Sentry issues and keep for the morning card. Include each Sentry short ID (look it up from the linked issue if needed), its URL, and the observed impact.`) },
     });
     if (!command) return false;
+    await recordSavedWakeCommand(tx, command, parent);
     await tx.query(`UPDATE sentry_wake_issues SET pending=false WHERE pending`);
     return true;
   }); } catch (error) {

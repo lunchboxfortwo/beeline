@@ -17,7 +17,7 @@ import { cornerImplementerSql, cornerOwnerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
 import { currentRoomHandleSql } from './message-mentions.js';
 import { deliveredTranscriptIdSql } from './message-route.js';
-import { savedScheduleCommand } from './scheduled-command-authority.js';
+import { recordSavedWakeCommand, savedScheduleCommand } from './scheduled-command-authority.js';
 import { readAgentPlaceResets } from './agent-place-reset.js';
 
 const AUTHORITATIVE_FETCH_REASONS = new Set([
@@ -405,7 +405,7 @@ export async function routeSystemCommand(
   for (const agentId of new Set(input.targets)) {
     const cancel = input.kind === 'turn-cancelled';
     const resume = !cancel && isResumeKind(input.kind);
-    let parent: CommandRow | undefined;
+    let parent: CommandRow | undefined, saved: CommandRow | undefined;
     if (cancel || resume) {
       parent = (await db.query<CommandRow>(
         `SELECT * FROM agent_commands WHERE room_id=$1 AND agent_id=$2 AND action='input'
@@ -433,9 +433,9 @@ export async function routeSystemCommand(
            AND subscription.agent_id=$3 AND subscription.paused_at IS NULL`,
         [input.sourceMessageId, input.roomId, agentId],
       )).rows[0];
-      parent = await savedScheduleCommand(db, definition?.requester_command_id, input.roomId, agentId);
+      parent = saved = await savedScheduleCommand(db, definition?.requester_command_id, input.roomId, agentId);
     }
-    await createAgentCommand(db, {
+    await recordSavedWakeCommand(db, await createAgentCommand(db, {
       roomId: input.roomId,
       agentId,
       sourceMessageId: input.sourceMessageId,
@@ -444,7 +444,7 @@ export async function routeSystemCommand(
       ...(parent ? { parent, retainDepth: resume || input.kind === 'subscription-fired', resume,
         // A person's grant decision supplies its own sender and return place.
         ...(input.kind === 'grant-decided' || input.kind === 'subscription-fired' ? { inheritPrivatePayload: false } : {}) } : {}),
-    });
+    }), saved);
   }
 }
 

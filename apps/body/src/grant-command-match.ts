@@ -29,7 +29,7 @@ export function matchCommandGrant(
  * requester, the owner's own request for a machine row, and a live
  * connection on the approved machine); the runner re-checks the room or
  * workspace. Neither names a secret, and a credential file still needs its
- * own approval.
+ * own approval. A run that asks for named secrets never rides a machine row.
  */
 export function matchBroadCommandGrant(
   grants: readonly LiveGrant[],
@@ -37,6 +37,7 @@ export function matchBroadCommandGrant(
   roomId: string,
   argv: readonly string[],
   stdin?: string,
+  withSecrets = false,
 ): { grant: LiveGrant; rule: CommandGrantRule } | undefined {
   if (commandGrantEscalations(argv).includes('credential')) return undefined;
   const grant = grants.find(
@@ -44,7 +45,7 @@ export function matchBroadCommandGrant(
       candidate.kind === 'command' &&
       candidate.status === 'approved' &&
       candidate.workspaceId === workspaceId &&
-      (candidate.scope === 'machine' || (candidate.scope === 'thread' && candidate.roomId === roomId)),
+      ((candidate.scope === 'machine' && !withSecrets) || (candidate.scope === 'thread' && candidate.roomId === roomId)),
   );
   return grant ? { grant, rule: { argv, ...(stdin !== undefined ? { stdin } : {}), secrets: [] } } : undefined;
 }
