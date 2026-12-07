@@ -7,8 +7,20 @@ set +x
 app="$1"
 dir="$2/$app"
 mkdir -p "$dir" || exit 1
+errors="$dir/collector.err"
+# Write a failure to the journal and to <raw>/<app>/collector.err, which the
+# daily log walk reads. Keep the file to the newest 1000 lines past 1 MB.
+report() {
+  local size
+  printf '%s\n' "$1" >&2
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" >> "$errors" 2>/dev/null || return 0
+  size="$(stat -c %s -- "$errors" 2>/dev/null)" || return 0
+  if (( size > 1048576 )); then
+    tail -n 1000 -- "$errors" > "$errors.tmp" && mv -f -- "$errors.tmp" "$errors"
+  fi
+}
 auth_failed() {
-  printf 'Fly authentication failed for %s: %s\n' "$app" "$1" >&2
+  report "Fly authentication failed for $app: $1"
   exit 77
 }
 
@@ -47,11 +59,30 @@ stream_logs() {
   if [[ $failure == auth ]]; then
     return 77
   fi
-  # A timeout is expected when rotating a live stream.
+  # A timeout is expected when rotating a live stream. Anything else means the
+  # stream ended or failed: exit so systemd restarts the collector.
   case "$status" in
-    0|124|137) ;;
-    *) printf 'Fly log stream for %s exited with status %s; reconnecting.\n' "$app" "$status" >&2 ;;
+    124|137) ;;
+    0)
+      report "Fly log stream for $app ended; exiting so systemd restarts the collector."
+      return 1 ;;
+    *)
+      report "Fly log stream for $app exited with status $status; exiting so systemd restarts the collector."
+      return 1 ;;
   esac
+}
+
+# Succeeds when a machine of the app is started, or when Fly cannot say.
+# Fails only when Fly lists the app's machines and none is started.
+machines_running() {
+  local machines
+  machines=$(
+    CI=1 FLY_ACCESS_TOKEN="$token" timeout -k 5 60 "$flyctl" machines list -a "$app" --json 2>/dev/null
+  ) || return 0
+  grep -Eq '"state": *"started"' <<<"$machines" && return 0
+  # Idle only for an empty list or machines whose states are all listed.
+  grep -Eq '"state"|^[[:space:]]*\[[[:space:]]*\][[:space:]]*$' <<<"$machines" || return 0
+  return 1
 }
 
 latest_raw_timestamp() {
@@ -78,8 +109,13 @@ watch_freshness() {
     remaining=$(( max_age - age + 1 ))
     if (( remaining <= 0 )); then
       if [[ $first_check == false ]]; then
-        printf 'Raw logs for %s are stale: %s seconds without a fresh entry (limit %s seconds, last timestamp: %s).\n' \
-          "$app" "$age" "$max_age" "${last:-none}" >&2
+        if ! machines_running; then
+          # No machine is running, so silence is expected. Start the clock over.
+          last_at="$(date +%s)"
+          sleep "$max_age" || return 1
+          continue
+        fi
+        report "Raw logs for $app are stale: $age seconds without a fresh entry (limit $max_age seconds, last timestamp: ${last:-none})."
         return 1
       fi
       # Give Fly up to 30 seconds to catch up after starting with stale files.
@@ -112,6 +148,8 @@ collect_forever() {
     result=${PIPESTATUS[0]}
     if [[ $result == 77 ]]; then
       auth_failed 'Fly rejected the stored deploy token for this app'
+    elif [[ $result != 0 ]]; then
+      exit 1
     fi
     # Keep 8 days.
     find "$dir" -name '*.log' -mtime +8 -delete
