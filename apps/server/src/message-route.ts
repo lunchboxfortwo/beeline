@@ -46,6 +46,13 @@ export function replyableWake(item: CommandRow | undefined) {
   return { id: wake.id, from: wake.route.from };
 }
 
+/** A wake the system or a lifecycle event sent; nobody wrote it, so it takes no reply. */
+export function isSystemWake(item: CommandRow) {
+  const wake = item.message;
+  return item.private_payload?.kind === 'lifecycle' || Boolean(wake && (wake.systemEvent || wake.type === 'system' ||
+    wake.route?.from.agent === SYSTEM_IDENTITY_ID));
+}
+
 export function deliveredMessageRoute(db: SqlDatabase, item: CommandRow) {
   return item.message?.route ?? item.private_payload?.route ?? legacyMessageRoute(db,item);
 }
