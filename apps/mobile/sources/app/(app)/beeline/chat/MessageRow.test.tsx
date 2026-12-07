@@ -431,7 +431,7 @@ const cardRendererCases: Array<{ name: string; patch: Record<string, unknown> }>
   { name: 'target branch approval', patch: { targetBranchProposal: { proposalId: 'synthetic-proposal', from: 'main', to: 'sample' } } },
   { name: 'GitHub event', patch: { githubEvent: {} } },
   { name: 'daemon fact', patch: { daemonFact: {} } },
-  { name: 'failed workflow handoff', patch: { isSystemNotice: true, workflowRunEnd: 'failed', systemEvent: { kind: 'workflow-handoff' } } },
+  { name: 'closed workflow run', patch: { isSystemNotice: true, presentation: 'system', workflowRunEnd: 'abandoned', systemEvent: { verb: 'cancelled', subject: { kind: 'person', name: 'lunchboxfortwo' } } } },
   { name: 'ended voice call', patch: { isSystemNotice: true, voiceCall: { endedAt: 1 } } },
   { name: 'durable fact', patch: { durableFact: { kind: 'action' } } },
   { name: 'unknown future card', patch: {} },
@@ -574,7 +574,7 @@ it('renders the morning workflow approval as its question and choices only', () 
   }
 });
 
-it('keeps one line when a workflow run fails or is cancelled, and hides a normal finish', () => {
+it('hides failed, abandoned and done workflow handoffs while keeping closed-run cancellations visible', () => {
   const owner = '34cf4160723acd12d205dfbe292614bfec9489b78812d1cd9846c00346903334';
   const system = { pubkey: 'e'.repeat(64), kind: 'agent', name: 'System', handle: 'system' };
   const createdAtMs = Date.parse('2026-11-28T09:00:00Z');
@@ -587,7 +587,11 @@ it('keeps one line when a workflow run fails or is cancelled, and hides a normal
     workflowRunEnd: 'failed',
     systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
   });
-  // A cancellation is a closed-run record: no event kind, ended `abandoned`.
+  const abandoned = line('4'.repeat(64), 'Ruby handed off abandoned · run 215b8d09 went to abandoned', {
+    workflowRunEnd: 'abandoned',
+    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
+  });
+  // A cancellation is a closed-run record: no workflow-handoff event kind, ended `abandoned`.
   const cancelled = line('2'.repeat(64), 'lunchboxfortwo cancelled run 215b8d09', {
     presentation: 'system', workflowRunEnd: 'abandoned',
     systemEvent: { verb: 'cancelled', subject: { kind: 'person', name: 'lunchboxfortwo' } },
@@ -596,11 +600,12 @@ it('keeps one line when a workflow run fails or is cancelled, and hides a normal
     workflowRunEnd: 'done',
     systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
   });
-  const projected = [failed, cancelled, finished].map(row => displayRoomMessage(readRoomViewMessage(row)!, owner));
-  expect(projected.map(row => row.workflowRunEnd)).toEqual(['failed', 'abandoned', 'done']);
+  const projected = [failed, abandoned, cancelled, finished].map(row => displayRoomMessage(readRoomViewMessage(row)!, owner));
+  expect(projected.map(row => row.workflowRunEnd)).toEqual(['failed', 'abandoned', 'abandoned', 'done']);
   const folded = foldTranscriptRows(projected);
   const shown = folded.rows.flatMap(row => [row.id, ...(row.pillRun?.map(item => item.id) ?? [])]);
-  expect(shown).toContain(failed.id);
+  expect(shown).not.toContain(failed.id);
+  expect(shown).not.toContain(abandoned.id);
   expect(shown).toContain(cancelled.id);
   expect(shown).not.toContain(finished.id);
 });
