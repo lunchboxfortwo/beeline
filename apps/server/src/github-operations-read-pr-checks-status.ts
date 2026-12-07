@@ -206,7 +206,7 @@ function reviewerWakeFromFacts(input: {
     const gateChecks = rollup.required?.length ? ciGateChecks(rollup) : checks;
     const count = (status: GitHubCheckStatus) => rollup.checks.filter((check) => check.status === status).length;
     const names = (status: GitHubCheckStatus) =>
-      rollup.checks.filter((check) => check.status === status).slice(0, 10).map((check) => check.name);
+      rollup.checks.filter((check) => check.status === status).map((check) => check.name);
     const failedNames = names('failed');
     // A confirmed zero-check completion records its own green after this read.
     const observedGate = cornerCiGate(rollup, pr.headSha);
@@ -305,6 +305,7 @@ function reviewerWakeFromFacts(input: {
       stage,
       checks,
       checkCount: rollup.total,
+      checkResults: rollup.checks,
       checkStates: {
         passed: count('passed'),
         pending: count('pending'),

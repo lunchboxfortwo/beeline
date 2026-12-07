@@ -111,6 +111,7 @@ describe('PR-scoped check gate', () => {
     );
     expect(stored).toBe('passing');
     expect(commands).toHaveLength(1);
+    expect(commands[0]?.source.body).toContain('- TYPECHECK: skipped');
     expect(await gate(AUTHOR)).toMatchObject({ checks: 'passed', stage: 'checking' });
   });
 
@@ -329,7 +330,7 @@ describe('PR-scoped check gate', () => {
     expect(status.checkStates.pendingNames).toEqual([
       'SERVER SUITE',
       'DESKTOP BUILD (macos-universal)',
-      ...Array.from({ length: 8 }, (_, index) => `shard ${index}`),
+      ...Array.from({ length: 11 }, (_, index) => `shard ${index}`),
     ]);
   });
 
@@ -358,21 +359,28 @@ describe('PR-scoped check gate', () => {
     for (const word of ['passed', 'pending', 'failed', 'cancelled', 'skipped', 'neutral'])
       expect(states[word], word).toBe(word === state ? 1 : 0);
     expect(states[`${state}Names`] ?? ['acceptance']).toEqual(['acceptance']);
+    expect(status).toMatchObject({ checkResults: [{ name: 'acceptance', status: state }] });
   });
 
 
   it('Reproduction CHECK-CONCLUSION-2: lists all 31 checks GitHub returns over two pages', async () => {
     rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.requiredContexts = ['opt-in acceptance'];
     rootFixture.rollupState = 'SUCCESS';
     const run = (name: string, conclusion: string) =>
-      ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: '2026-12-06T19:57:00Z' });
+      ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: '2026-12-06T19:57:00Z',
+        checkSuite: { app: { databaseId: 15368 } } });
     rootFixture.rollupContexts = { totalCount: 31, pageInfo: { endCursor: 'page-2' },
       nodes: Array.from({ length: 30 }, (_, index) => run(`check ${index}`, 'SUCCESS')) };
     rootFixture.rollupPages['page-2'] = { totalCount: 31, nodes: [run('opt-in acceptance', 'SKIPPED')] };
     const status = await gate();
     expect(status).toMatchObject({
-      checks: 'passed', checkCount: 31,
+      checks: 'passed', checkCount: 31, mergeAllowed: true,
       checkStates: { passed: 30, skipped: 1, unlisted: 0, skippedNames: ['opt-in acceptance'] },
+      checkResults: [
+        ...Array.from({ length: 30 }, (_, index) => ({ name: `check ${index}`, status: 'passed' })),
+        { name: 'opt-in acceptance', status: 'skipped' },
+      ],
     });
   });
 
@@ -399,8 +407,8 @@ describe('PR-scoped check gate', () => {
       { __typename: 'CheckRun', name: 'e2e', status: 'COMPLETED', conclusion: 'CANCELLED', completedAt: '2026-12-06T19:57:00Z' },
     ] };
     const status = await gate();
-    expect(status.checks).not.toBe('passed');
     expect(status).toMatchObject({
+      checks: 'failed',
       mergeAllowed: false,
       checkStates: { passed: 1, pending: 0, cancelled: 1, cancelledNames: ['e2e'] },
     });
@@ -762,6 +770,8 @@ describe('PR-scoped check gate', () => {
       {
         env: {
           ...process.env,
+          BEELINE_GRANT_RUNNER_FILE: undefined,
+          BEELINE_GRANT_RUNNER_URL: undefined,
           BEELINE_MCP_SURFACE: 'agent',
           BEELINE_AGENT_DM: '0',
           BEELINE_DAEMON_BASE_URL: `http://127.0.0.1:${address.port}`,
@@ -857,7 +867,27 @@ describe('PR-scoped check gate', () => {
     rootFixture.requiredContexts = ['test'];
     expect(await callGate(8)).toMatchObject({ checks: 'passed', mergeAllowed: true, reason: 'all recorded checks passed' });
     console.info('Reproduction CHECK-HEAD-1: built helper read -> queued workflow/suite pending -> completed passed, stale restore text cleared');
+    rootFixture.requiredContexts = null;
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    const success = { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' };
+    const skipped = { ...success, name: 'Acceptance', conclusion: 'SKIPPED' };
+    const neutral = { ...success, name: 'Advisory', conclusion: 'NEUTRAL' };
+    rootFixture.rollupContexts = { totalCount: 3, nodes: [success, skipped, neutral] };
+    const green = await callGate(9);
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [{ ...success, name: 'Release', conclusion: 'CANCELLED' }] };
+    const cancelled = await callGate(10);
     child.kill();
+    console.info(`Reproduction CHECK-STATES: built helper green="${green.reason}" cancelled="${cancelled.reason}"`);
+    expect(green).toMatchObject({
+      checks: 'passed', mergeAllowed: true, reason: expect.stringContaining('1 skipped (Acceptance), 1 neutral (Advisory)'),
+      checkResults: [
+        { name: 'test', status: 'passed' }, { name: 'Acceptance', status: 'skipped' }, { name: 'Advisory', status: 'neutral' },
+      ],
+    });
+    expect(cancelled).toMatchObject({
+      checks: 'failed', mergeAllowed: false, reason: expect.stringContaining('1 cancelled (Release)'),
+      checkResults: [{ name: 'Release', status: 'cancelled' }],
+    });
   });
 });
 describe('zero-check worker completion', () => {

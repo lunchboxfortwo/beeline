@@ -542,9 +542,12 @@ import { checkRunStatus, checkSucceeded, GitHubAppClient, GitHubAppConfig, jsonO
         for (const name of missing) checks.push({ name, status: 'pending' });
       }
     }
+    const rollupState = state === 'passed' && checks.some(check => check.status === 'cancelled')
+      ? 'failed' : state;
     return {
-      state: pending || (usesWholeRollup && state === 'passed' && checks.some((check) => !checkSucceeded(check.status)))
-        ? 'pending' : state,
+      state: pending || (usesWholeRollup && state === 'passed' &&
+        checks.some(check => check.status === 'pending' || check.status === 'failed'))
+        ? 'pending' : rollupState,
       pendingRegistrations: pending,
       total,
       failing: checks.filter((check) => check.status === 'failed').map((check) => check.name),

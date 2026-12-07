@@ -290,6 +290,7 @@ export async function prChecksStatus(args: JsonObject = {}): Promise<string> {
     reason,
     ...(checkCount !== undefined ? { checkCount } : {}),
     ...(checkStates ? { checkStates } : {}),
+    ...(Array.isArray(verdict?.checkResults) ? { checkResults: verdict.checkResults } : {}),
     ...(headSha ? { headSha } : {}),
     approved: verdict?.approved === true,
     held: verdict?.held === true,

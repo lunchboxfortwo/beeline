@@ -5,6 +5,7 @@ import type { AgentUsage, UsageRefreshOutcome } from './agent-usage.js';
 import type { RoomSubscriptionListResult, RoomSubscriptionView, SubscriptionSource, SubscriptionEventCatalog, SubscriptionFilter } from './subscriptions.js';
 import type { AppTransport } from './app-connections.js';
 import type { CornerHoldInput, CornerMergeHold } from './phone-operations.js';
+import type { CornerLifecycleView } from './phone-types.js';
 import type { SystemEvent } from './system-events.js';
 import type { ReportAgentSignInInput } from './agent-sign-in.js';
 import type { WorkflowRoleBinding, WorkflowReceiptInput, WorkflowRunReadResult } from './workflow-contracts.js';
@@ -231,11 +232,12 @@ export type DaemonOperationMap = {
       checks: 'passed' | 'failed' | 'pending';
       /** Number of check-run and commit-status contexts GitHub reports for the current head. */
       checkCount: number;
+      /** Complete list of individual check results from the live rollup. */
+      checkResults: NonNullable<CornerLifecycleView['checksSummary']>['checks'];
       /**
        * Per-state counts and names from the same rollup that decides `checks`.
        * Skipped and neutral checks do not block; cancelled is not a pass.
-       * `unlisted` counts contexts GitHub reported but the read could not list;
-       * names list at most 10 entries each, so a longer list is cut short.
+       * `unlisted` counts contexts GitHub reported but the read could not list.
        */
       checkStates: {
         passed: number;
