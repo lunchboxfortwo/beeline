@@ -498,7 +498,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
         throw new Error('GitHub commit check rollup is incomplete');
       nodes.push(...page.nodes);
     }
-    const reported: { name: string; appId: number | null }[] = [];
+    const reported: (RequiredCheck & { status: GitHubCheckRollup['checks'][number]['status'] })[] = [];
     const checks = nodes.flatMap((value) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
       const context = value as Record<string, unknown>;
@@ -519,8 +519,8 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
             ? 'failed'
             : 'pending';
       const url = isRun ? context.detailsUrl : context.targetUrl;
-      // GitHub counts a skipped or neutral run as satisfying a required check.
-      if (nonBlockingCheckStates.includes(checkState)) reported.push({ name: checkName, appId: isRun ? checkRunAppId(context) : null });
+      // Any reported result accounts for this context, regardless of its status.
+      reported.push({ name: checkName, appId: isRun ? checkRunAppId(context) : null, status: checkState });
       return [
         {
           name: checkName,
@@ -554,7 +554,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
       failing: checks.filter((check) => check.status === 'failed').map((check) => check.name),
       checks,
       ...required,
-      passedContexts: reported,
+      passedContexts: reported.filter(({ status }) => nonBlockingCheckStates.includes(status)).map(({ name, appId }) => ({ name, appId })),
     };
   }
 
@@ -584,12 +584,12 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  /** Branch-protection contexts whose required GitHub App has not passed on this head. */
+  /** Branch-protection contexts whose required GitHub App has not reported on this head. */
   export async function gitHubAppClientMissingRequiredChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
     accessToken: string,
     fullName: string,
     headSha: string,
-    reported: readonly { readonly name: string; readonly appId: number | null }[],
+    reported: readonly RequiredCheck[],
   ): Promise<string[]> {
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/commits/${headSha}/pulls?per_page=100`,
@@ -608,10 +608,10 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
     const missing = new Set<string>();
     for (const branch of bases) {
       for (const required of await ctx.service.readRequiredChecks(accessToken, fullName, branch)) {
-        const satisfied = reported.some((check) =>
+        const present = reported.some((check) =>
           check.name === required.name &&
           (required.appId === null || check.appId === required.appId));
-        if (!satisfied) missing.add(required.name);
+        if (!present) missing.add(required.name);
       }
     }
     return [...missing];

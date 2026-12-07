@@ -873,6 +873,12 @@ describe('PR-scoped check gate', () => {
     const green = await callGate(9);
     rootFixture.rollupContexts = { totalCount: 1, nodes: [{ ...success, name: 'Release', conclusion: 'CANCELLED' }] };
     const cancelled = await callGate(10);
+    rootFixture.requiredContexts = ['test'];
+    rootFixture.associatedPulls = [{ state: 'open', base: { ref: 'main' } }];
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [
+      { ...success, conclusion: 'CANCELLED', checkSuite: { app: { databaseId: 15368 } } },
+    ] };
+    const cancelledRequired = await callGate(11);
     child.kill();
     console.info(`Reproduction CHECK-STATES: built helper green="${green.reason}" cancelled="${cancelled.reason}"`);
     expect(green).toMatchObject({
@@ -884,6 +890,11 @@ describe('PR-scoped check gate', () => {
     expect(cancelled).toMatchObject({
       checks: 'failed', mergeAllowed: false, reason: expect.stringContaining('Release: cancelled'),
       checkResults: [{ name: 'Release', status: 'cancelled' }],
+    });
+    expect(cancelledRequired).toMatchObject({
+      checks: 'failed', mergeAllowed: false, checkCount: 1,
+      checkStates: { passed: 0, pending: 0 },
+      checkResults: [{ name: 'test', status: 'cancelled' }],
     });
   });
 });

@@ -49,6 +49,15 @@ describe('thread status (header B)', () => {
     expect(threadPrLine(lifecycle({ pr: { ...pr, mergeability: 'dirty' } }), false)).toBe('#4181 · Open · Merge conflict');
     expect(threadPrLine(lifecycle({ pr: { ...pr, mergeability: 'draft' }, checks: 'unknown' }), false)).toBe('#4181 · Draft · No checks ran');
   });
+
+  it('excludes a neutral check from the passed count while another check runs', () => {
+    expect(threadPrLine(lifecycle({
+      checksSummary: { status: 'pending', total: 2, failing: [], updatedAt: 1, checks: [
+        { name: 'Advisory', status: 'neutral', conclusion: 'NEUTRAL' },
+        { name: 'test', status: 'pending' },
+      ] },
+    }), false)).toBe('#4181 · Open · 0 of 2 checks passed · running');
+  });
 });
 
 it('names the agent the state names: working, reviewing, and never over a wait', () => {

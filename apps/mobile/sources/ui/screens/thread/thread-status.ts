@@ -64,7 +64,7 @@ function checksText(lifecycle: CornerLifecycleView): string {
       return 'Checks passed';
     case 'pending': {
       if (total === 0) return 'Waiting on checks';
-      const passed = checks.filter((check) => check.status === 'passed' || check.status === 'skipped' || check.status === 'neutral' || check.conclusion === 'skipped').length;
+      const passed = checks.filter((check) => check.status === 'passed' || check.status === 'skipped' || check.conclusion === 'skipped').length;
       return `${passed} of ${total} ${plural(total, 'check')} passed · running`;
     }
     default:
