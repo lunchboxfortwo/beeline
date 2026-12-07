@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +9,7 @@ import {
   escapeAntigravitySlashCommands,
   installAntigravityHooks,
 } from './antigravity-acp.js';
-import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
+import { ffmpegRenderScript, humanTurn, promptPaths } from './antigravity-acp.test-support.js';
 import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
 import { assembleSessionPrompt, PROMPT_SURFACES } from './prompt-assembly.js';
 
@@ -218,9 +217,10 @@ it('installs the schedule denial and preserves existing private hooks across lau
     const path = join(directory, 'hooks.json');
     const existing = { other: { enabled: false } };
     await mkdir(directory, { recursive: true });
-    await writeFile(path, JSON.stringify(existing));
+    await writeFile(path, JSON.stringify({ ...existing, 'beeline-command-limit': { enabled: true } }));
     await installAntigravityHooks(home);
     const configured = await readFile(path, 'utf8');
+    expect(JSON.parse(configured)).not.toHaveProperty('beeline-command-limit');
     expect(JSON.parse(configured)).toMatchObject({
       ...existing,
       'beeline-wake': {
@@ -245,33 +245,38 @@ it('installs the schedule denial and preserves existing private hooks across lau
   }
 });
 
-it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/timeout'))(
-  'bounds native commands and preserves daemon commands and shell arguments',
+it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0)(
+  'guards delayed FFmpeg stderr reads and leaves healthy commands alone',
   async () => {
-    const home = await mkdtemp(join(tmpdir(), 'beeline-agy-command-limit-'));
+    const home = await mkdtemp(join(tmpdir(), 'beeline-agy-ffmpeg-pipe-'));
     try {
-      await installAntigravityHooks(home, 1);
+      await installAntigravityHooks(home);
       const hooks = JSON.parse(await readFile(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
-      const [{ matcher, hooks: [{ command }] }] = hooks['beeline-command-limit'].PreToolUse;
+      const [{ matcher, hooks: [{ command }] }] = hooks['beeline-ffmpeg-pipe'].PreToolUse;
       expect(matcher).toBe('^run_command$');
       function runHook(CommandLine: string, IsDaemon?: boolean) {
         const result = spawnSync('/bin/bash', ['-c', command], {
-          input: JSON.stringify({ toolCall: { args: { CommandLine, IsDaemon } } }),
+          input: JSON.stringify({ cwd: home, toolCall: { args: { CommandLine, IsDaemon } } }),
           encoding: 'utf8',
         });
         expect(result.status).toBe(0);
-        return JSON.parse(result.stdout);
+        return result.stdout ? JSON.parse(result.stdout) : undefined;
       }
-      const shell = "printf '%s' '\$HOME'; exit 9";
-      expect(runHook(shell, true)).toEqual({ decision: 'allow' });
-      const original = spawnSync('/bin/bash', ['-c', runHook(shell).overwrite.CommandLine], {
-        encoding: 'utf8',
+      await writeFile(join(home, 'render frames.py'), ffmpegRenderScript);
+      expect(runHook("python3 'render frames.py'")).toMatchObject({
+        decision: 'deny',
+        reason: expect.stringContaining('piped stderr'),
       });
-      expect(original).toMatchObject({ status: 9, stdout: '$HOME' });
-      const expired = spawnSync('/bin/bash', ['-c', runHook('sleep 30').overwrite.CommandLine], {
-        encoding: 'utf8', timeout: 4_000,
-      });
-      expect(expired.status).toBe(124);
+      expect(runHook("python3 'render frames.py'", true)).toBeUndefined();
+      await writeFile(join(home, 'safe.py'), ffmpegRenderScript.replace(
+        'stderr=subprocess.PIPE', 'stderr=subprocess.DEVNULL',
+      ));
+      expect(runHook('python3 safe.py')).toBeUndefined();
+      await writeFile(join(home, 'file-input.py'), ffmpegRenderScript.replace(
+        '"-i", "-"', '"-i", "input.mp4"',
+      ));
+      expect(runHook('python3 file-input.py')).toBeUndefined();
+      expect(runHook('make render')).toBeUndefined();
     } finally {
       await rm(home, { recursive: true, force: true });
     }

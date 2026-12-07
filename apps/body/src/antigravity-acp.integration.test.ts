@@ -3,15 +3,14 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import type { AgentCommand } from '@beeline/api-contract/daemon';
+import type { AgentCommand, DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { AcpClient } from './acp.js';
 import { resolveAgentCommand } from './agent-command.js';
 import { prepareRoomAgentCredentials } from './agent-home.js';
 import { startAgentProcess, stopAgentProcess } from './agent-process.js';
 import { AgentRunner } from './agent-runner.js';
-import * as antigravity from './antigravity-acp.js';
 import { ANTIGRAVITY_WAIT_INSTRUCTION } from './antigravity-acp.js';
-import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
+import { ffmpegRenderScript, humanTurn, promptPaths } from './antigravity-acp.test-support.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
@@ -58,7 +57,8 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     let intentionalGoal = false;
     let stalledRenderStatusChecked = false;
-    let stalledRender: 'idle' | 'running' | 'failed' = 'idle';
+    let stalledRender: 'idle' | 'running' | 'finished' = 'idle';
+    let retryRender: (typeof calls)[number] | undefined;
     const model = createServer(async (request, response) => {
       let body = '';
       for await (const chunk of request) body += chunk;
@@ -74,8 +74,13 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       if (input.tools?.length) {
         turns.push(input);
         call = calls.shift();
+        const results = JSON.stringify(modelToolResults([input]));
+        if (!call && retryRender && results.includes('before draining its piped stderr')) {
+          call = retryRender;
+          retryRender = undefined;
+        }
         if (!call && stalledRender === 'running' && !stalledRenderStatusChecked) {
-          const task = JSON.stringify(modelToolResults([input])).match(/task id: ([\w-]+\/task-\d+)/i)?.[1];
+          const task = results.match(/task id: ([\w-]+\/task-\d+)/i)?.[1];
           if (task) {
             stalledRenderStatusChecked = true;
             call = { name: 'manage_task', args: { Action: 'status', TaskId: task } };
@@ -88,7 +93,7 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
         modelText([input]).includes('/goal is a [Slash Command]');
       const part = call
         ? { functionCall: call }
-        : { text: stalledRender === 'failed' ? 'The render command timed out.'
+        : { text: stalledRender === 'finished' ? 'The corrected render finished.'
           : stalledRender === 'running' ? 'Waiting for the render.'
           : finishedGoal ? 'ACP_FIXTURE_OK <!-- GOAL_COMPLETE -->' : 'ACP_FIXTURE_OK' };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -212,8 +217,8 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
         {
           name: 'run_command',
           args: {
-            CommandLine: "printf '%s' ACP_SHELL_OK",
-            WaitMsBeforeAsync: 1000,
+            CommandLine: "sleep 4; printf '%s' ACP_SHELL_OK",
+            WaitMsBeforeAsync: 10000,
             toolSummary: 'Check native shell',
           },
         },
@@ -241,18 +246,16 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       );
 
       if (process.platform === 'linux') {
-        const installAntigravityHooksOriginal = antigravity.installAntigravityHooks;
         const renderPath = join(home, 'blocked_render.py');
-        await writeFile(renderPath, [
-          'import subprocess, sys',
-          'producer = "import sys; sys.stderr.buffer.write(b\'x\' * 1048576); sys.stdin.buffer.read()"',
-          'child = subprocess.Popen([sys.executable, "-c", producer], stdin=subprocess.PIPE, stderr=subprocess.PIPE)',
-          'child.stdin.write(b"x" * 1048576)',
-          'child.stdin.close()',
-          'child.stderr.read()',
-          'child.wait()',
-        ].join('\n'));
+        const correctedPath = join(home, 'corrected_render.py');
+        await writeFile(renderPath, ffmpegRenderScript);
+        await writeFile(correctedPath, ffmpegRenderScript
+          .replace('child =', 'diagnostics = tempfile.TemporaryFile()\nchild =')
+          .replace('stderr=subprocess.PIPE', 'stderr=diagnostics')
+          .replace('errors = child.stderr.read()\nif child.wait():', 'exit_code = child.wait()\ndiagnostics.seek(0)\nerrors = diagnostics.read()\nif exit_code:')
+          .replace('print(', 'time.sleep(4)\nprint('));
         const commandLine = `python3 ${JSON.stringify(renderPath)}`;
+        const correctedCommand = `python3 ${JSON.stringify(correctedPath)}`;
         stalledRender = 'running';
         const renderStart = turns.length;
         calls.push({ name: 'run_command', args: {
@@ -260,6 +263,11 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
           WaitMsBeforeAsync: 500,
           toolSummary: 'Render test video',
         } });
+        retryRender = { name: 'run_command', args: {
+          CommandLine: correctedCommand,
+          WaitMsBeforeAsync: 500,
+          toolSummary: 'Retry with stderr redirected',
+        } };
         const originalSessionNew = AcpClient.prototype.sessionNew;
         const authenticate = vi.spyOn(AcpClient.prototype, 'sessionNew').mockImplementation(
           async function (this: AcpClient, options) {
@@ -267,19 +275,18 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
               methodId: 'gemini-api-key', _meta: { apiKey: 'local-fixture' },
             });
             this.on('session/update', ({ update }) => {
-              const output = update.rawOutput as { exit_code?: number } | undefined;
-              if (update.name === 'run_command' && output?.exit_code === 124)
-                stalledRender = 'failed';
+              const output = update.rawOutput as { exit_code?: number; output?: string } | undefined;
+              if (update.name === 'run_command' && output?.exit_code === 0 &&
+                  output.output?.includes('RENDER_COMPLETE'))
+                stalledRender = 'finished';
             });
             return originalSessionNew.call(this, { ...options, mcpServers: [] });
           },
         );
-        const hooks = vi.spyOn(antigravity, 'installAntigravityHooks')
-          .mockImplementation((privateHome) => installAntigravityHooksOriginal(privateHome, 3));
         const allowFixture = vi.spyOn(permissions, 'unsandboxedPermissionDecision')
           .mockImplementation(({ toolCall }) =>
             toolCall?.name === 'run_command' &&
-            (toolCall.rawInput as { CommandLine?: string })?.CommandLine === commandLine
+            [commandLine, correctedCommand].includes((toolCall.rawInput as { CommandLine?: string })?.CommandLine ?? '')
               ? 'allow' : 'reject');
         const shutdown = new AbortController();
         let queue!: (commands: AgentCommand[]) => void;
@@ -327,19 +334,27 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
               outcome: 'answered',
               trace: expect.objectContaining({
                 attempts: [expect.objectContaining({ tools: expect.arrayContaining([
-                  expect.objectContaining({ name: 'run_command', outcome: 'error', durationMs: expect.any(Number) }),
+                  expect.objectContaining({ name: 'run_command', outcome: 'refused', durationMs: expect.any(Number) }),
+                  expect.objectContaining({ name: 'run_command', outcome: 'ok', durationMs: expect.any(Number) }),
                   expect.objectContaining({ name: 'manage_task', outcome: 'ok' }),
                 ]) })],
               }),
             }),
           ), { timeout: 8_000 });
           expect(stalledRenderStatusChecked).toBe(true);
-          expect(JSON.stringify(modelToolResults(turns.slice(renderStart)))).toContain('Status: RUNNING');
+          const renderResults = JSON.stringify(modelToolResults(turns.slice(renderStart)));
+          expect(renderResults).toContain('before draining its piped stderr');
+          expect(renderResults).toContain('Status: RUNNING');
           expect(allowFixture).toHaveBeenCalled();
+          const receipt = execute.mock.calls.find(([operation]) => operation === 'postAgentTurnReceipt')
+            ?.[1] as DaemonOperationMap['postAgentTurnReceipt']['input'];
+          expect(receipt.trace?.attempts[0]?.tools.find(
+            ({ name, outcome }) => name === 'run_command' && outcome === 'ok',
+          )?.durationMs).toBeGreaterThan(3_000);
           expect(execute.mock.calls).toContainEqual([
             'postRoomMessage', expect.objectContaining({
               requestId: humanTurn.turnRequestId,
-              text: expect.stringContaining('The render command timed out.'),
+              text: expect.stringContaining('The corrected render finished.'),
             }),
           ]);
         } finally {
@@ -347,7 +362,6 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
           await running;
           allowFixture.mockRestore();
           authenticate.mockRestore();
-          hooks.mockRestore();
         }
         stalledRender = 'idle';
       }
