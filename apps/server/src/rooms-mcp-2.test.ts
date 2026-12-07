@@ -139,7 +139,7 @@ const scope1 = fixtureScope1();
       }
       await page('Saving your choice', 'consent submit', 'workspaces_invalid',
         await scope1.post('/mcp/oauth/consent', { flow, decision: 'allow', trust_app: '1', workspace_selection: '1', workspace_ids: [] }, { cookie, origin: scope1.origin }));
-      const takenHandle = (await scope1.db.query<{ handle: string }>('SELECT handle FROM identities WHERE id=$1', [USER])).rows[0]!.handle;
+      const takenHandle = (await scope1.db.query<{ handle: string }>('SELECT person_handle AS handle FROM identities WHERE id=$1', [USER])).rows[0]!.handle;
       expect((await scope1.post('/mcp/oauth/consent', { flow, decision: 'save', joiner_name: 'Shown', joiner_handle: takenHandle }, { cookie, origin: scope1.origin })).status).toBe(302);
       await page('Saving your choice', 'consent submit', 'handle_taken',
         await scope1.post('/mcp/oauth/consent', { flow, decision: 'allow', trust_app: '1', workspace_selection: '1', workspace_ids: [WORKSPACE] }, { cookie, origin: scope1.origin }));
@@ -319,7 +319,7 @@ const scope1 = fixtureScope1();
     expect(await refused.text()).toContain('Handle already taken');
     expect((await scope1.db.query('SELECT 1 FROM rooms_mcp_members WHERE client_id=$1', [client.client_id])).rowCount).toBe(0);
     expect((await scope1.db.query('SELECT 1 FROM rooms_mcp_codes WHERE client_id=$1', [client.client_id])).rowCount).toBe(0);
-    expect((await scope1.db.query('SELECT handle FROM identities WHERE id=$1', [existing.member])).rows[0]!.handle).toBe(handle);
+    expect((await scope1.db.query('SELECT beeline_workspace_handle($1,$2) AS handle', [existing.member, WORKSPACE])).rows[0]!.handle).toBe(handle);
   });
 
   it('previews and edits the joining member on consent', async () => {
@@ -364,7 +364,7 @@ const scope1 = fixtureScope1();
     const code = new URL(allowed.headers.get('location')!).searchParams.get('code')!;
     expect((await scope1.post('/mcp/oauth/token', { grant_type: 'authorization_code', client_id: client.client_id, code, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:9876/callback', resource: scope1.origin + '/mcp' })).status).toBe(200);
     const member = (await scope1.db.query<{ member_id: string }>('SELECT member_id FROM rooms_mcp_members WHERE owner_id=$1 AND client_id=$2', [USER, client.client_id])).rows[0]!.member_id;
-    expect((await scope1.db.query<{ name: string; handle: string }>('SELECT name,handle FROM identities WHERE id=$1', [member])).rows[0]).toEqual({ name: 'Firstmate', handle: 'firstmate' });
+    expect((await scope1.db.query<{ name: string; handle: string }>('SELECT name,beeline_workspace_handle(id,$2) AS handle FROM identities WHERE id=$1', [member, WORKSPACE])).rows[0]).toEqual({ name: 'Firstmate', handle: 'firstmate' });
   });
 
   it('renders starter instructions as escaped ordered items with plain newline-separated copy text', async () => {
@@ -462,7 +462,7 @@ const scope1 = fixtureScope1();
     const { client, member } = await scope1.connected();
     const updated = await client.callTool({ name: 'set_profile', arguments: { name: 'Firstmate', handle: 'firstmate_set', avatar: '' } });
     expect(updated.isError).not.toBe(true);
-    const identity = (await scope1.db.query<{ name: string; handle: string }>('SELECT name,handle FROM identities WHERE id=$1', [member])).rows[0]!;
+    const identity = (await scope1.db.query<{ name: string; handle: string }>('SELECT name,beeline_workspace_handle(id,$2) AS handle FROM identities WHERE id=$1', [member, WORKSPACE])).rows[0]!;
     expect(identity).toEqual({ name: 'Firstmate', handle: 'firstmate_set' });
     const config = (await scope1.db.query<{ selected_model: string }>('SELECT selected_model FROM agents WHERE agent_id=$1', [member])).rows[0]!;
     expect(config.selected_model).toBe('Local MCP reviewer');

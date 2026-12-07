@@ -99,12 +99,12 @@ describe('PhoneService agent connect pairing claim', () => {
       face_id: string;
       owner_id: string;
       selected_model: string;
-      soul: { name: string; instructions: string };
+      soul: { instructions: string; avatarSeed: string };
     }>(
-      `SELECT identity.name,identity.handle,identity.face_id,agent.owner_id,agent.selected_model,agent.soul
+      `SELECT identity.name,beeline_workspace_handle(identity.id,$2) AS handle,identity.face_id,agent.owner_id,agent.selected_model,agent.soul
        FROM identities identity JOIN agents agent ON agent.agent_id=identity.id
        WHERE identity.id=$1`,
-      [AGENT],
+      [AGENT, WORKSPACE],
     );
     expect(identity.rows).toEqual([
       {
@@ -113,7 +113,7 @@ describe('PhoneService agent connect pairing claim', () => {
         face_id: claim.face,
         owner_id: OWNER,
         selected_model: 'gpt-5.4',
-        soul: { name: claim.agentName, instructions: claim.soul, avatarSeed: AGENT },
+        soul: { instructions: claim.soul, avatarSeed: AGENT },
       },
     ]);
     // The owner already wears a face; the agent never takes it.
@@ -292,8 +292,8 @@ describe('PhoneService agent connect pairing claim', () => {
     });
     expect(second).toMatchObject({ status: 'claimed', agentName: first.agentName });
     expect(
-      (await database.query(`SELECT handle FROM identities WHERE id=$1`, [AGENT])).rows,
-    ).toEqual([{ handle }]);
+      (await database.query(`SELECT workspace_id,handle FROM workspace_handles WHERE identity_id=$1 ORDER BY workspace_id`, [AGENT])).rows,
+    ).toEqual([{ workspace_id: WORKSPACE, handle }, { workspace_id: secondWorkspace, handle }]);
   });
 
   it.each([
@@ -370,13 +370,13 @@ describe('PhoneService agent connect pairing claim', () => {
       await expect(phone.renameConnectedAgent({ code: CODE, name: '  Bramble ' })).resolves.toEqual(
         { status: 'renamed', agentName: 'Bramble' },
       );
-      const renamed = await database.query<{ name: string; soul: { name: string } }>(
+      const renamed = await database.query<{ name: string; soul: { instructions: string } }>(
         `SELECT identity.name,agent.soul FROM identities identity
          JOIN agents agent ON agent.agent_id=identity.id WHERE identity.id=$1`,
         [AGENT],
       );
-      // The soul's own name follows, so the roster and the harness agree.
-      expect(renamed.rows[0]).toMatchObject({ name: 'Bramble', soul: { name: 'Bramble' } });
+      expect(renamed.rows[0]?.name).toBe('Bramble');
+      expect(renamed.rows[0]?.soul).not.toHaveProperty('name');
 
       await expect(phone.renameConnectedAgent({ code: CODE, name: 'rm -rf /' })).rejects.toThrow(
         'short spoken name',
@@ -450,16 +450,16 @@ describe('PhoneService agent connect pairing claim', () => {
         agentName: 'greeter',
       });
       expect(
-        (await database.query(`SELECT handle FROM identities WHERE id=$1`, [AGENT])).rows,
-      ).toEqual([{ handle: agentHandleFromName(claimed.agentName) }]);
+        (await database.query(`SELECT beeline_workspace_handle($1,$2) AS handle`, [AGENT, WORKSPACE])).rows,
+      ).toEqual([{ handle: 'greeter' }]);
 
       await phone.finishAgentConnectPairing({ code: CODE, workspaceJoined: true });
 
       const joinLine = await readJoinLine();
       expect(joinLine).toBeUndefined();
       expect(
-        (await database.query('SELECT handle FROM identities WHERE id=$1', [AGENT])).rows,
-      ).toEqual([{ handle: agentHandleFromName(claimed.agentName) }]);
+        (await database.query('SELECT beeline_workspace_handle($1,$2) AS handle', [AGENT, WORKSPACE])).rows,
+      ).toEqual([{ handle: 'greeter' }]);
     });
 
     it('rejects an unknown or already-expired pairing code', async () => {
@@ -547,8 +547,8 @@ describe('PhoneService agent connect pairing claim', () => {
       const joinLine = await readJoinLine();
       expect(joinLine).toBeUndefined();
       expect(
-        (await database.query('SELECT handle FROM identities WHERE id=$1', [AGENT])).rows,
-      ).toEqual([{ handle: agentHandleFromName(claimed.agentName) }]);
+        (await database.query('SELECT beeline_workspace_handle($1,$2) AS handle', [AGENT, WORKSPACE])).rows,
+      ).toEqual([{ handle: 'greeter' }]);
     });
   });
 });

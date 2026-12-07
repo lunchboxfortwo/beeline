@@ -2,7 +2,7 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { runOwnedFile } from './wait.js';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, glob, mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, glob, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { decodeNsec, getPublicKey } from '@beeline/nostr';
@@ -120,7 +120,7 @@ export function pairingIdentity(
 
 export function runtimeIdentity(identity: StoredIdentity): Identity {
   if (!identity.secretKeyHex) throw new Error('missing stored identity secret key');
-  const restored = identityFromKey(identity.secretKeyHex, identity.name ?? 'Beeline agent');
+  const restored = identityFromKey(identity.secretKeyHex, 'Beeline agent');
   if (restored.publicKey !== identity.publicKey)
     throw new Error('stored identity public key mismatch');
   return restored;
@@ -150,10 +150,7 @@ export function runtimeAgentCommand(
 
 export async function writeRuntimeRecord(runtime: AgentRuntimeRecord): Promise<string> {
   const path = runtimeConfigPath(runtime.supervisorRoot, runtime.agent.publicKey);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const staged = `${path}.${process.pid}.tmp`;
-  await writeFile(staged, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 });
-  await rename(staged, path);
+  await writePrivateFileAtomically(path, `${JSON.stringify(runtime, null, 2)}\n`);
   return path;
 }
 

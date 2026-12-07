@@ -129,7 +129,7 @@ it('Reproduction SENTRY-R: start workflow with missing starter returns aggregate
     body: JSON.stringify({ ...turn, name: 'refusal-proof', roleBindings: {} }),
   });
   expect(await response.json()).toEqual({
-    error: `Invalid workflow bindings:\nstarter: given missing; role binding is missing for starter; allowed members: ${agent}`,
+    error: `Invalid workflow bindings:\nstarter: given missing; role binding is missing for starter; allowed members: @reviewer (${agent})`,
   });
   expect(response.status).toBe(400);
   expect(captureException).not.toHaveBeenCalled();

@@ -11,6 +11,10 @@ const columns = [
 export function messageColumns(alias: string, activity?: string): string {
   return columns.map(column => column === 'card'
     ? `beeline_message_profiles(${alias}.card,${alias}.room_id,true) AS card`
+    : column === 'text' ? `COALESCE(beeline_wallet_notice_actor(${alias}.text,${alias}.card,${alias}.room_id),${alias}.text) AS text`
+    : column === 'system_event' ? `CASE WHEN ${alias}.card->>'walletNotice'='true' AND ${alias}.system_event ? 'consequence'
+      THEN jsonb_set(${alias}.system_event,'{consequence}',to_jsonb(beeline_wallet_notice_actor(${alias}.system_event->>'consequence',${alias}.card,${alias}.room_id)))
+      ELSE ${alias}.system_event END AS system_event`
     : column === 'activity' && activity ? `${activity} AS activity` : `${alias}.${column}`).join(',');
 }
 

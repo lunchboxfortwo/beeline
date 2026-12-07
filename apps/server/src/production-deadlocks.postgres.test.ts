@@ -896,7 +896,7 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
     // 5. Target-change proofs: handle/membership changes after lockTaggedRestartTarget
     //    never acquire a new place lock after row locks (no prelock -> target, or target swap).
     const otherAgent = 'c'.repeat(64);
-    await first.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Other','otherbee') ON CONFLICT(id) DO UPDATE SET handle='otherbee'`, [otherAgent]);
+    await first.query(`INSERT INTO identities(id,kind,name) VALUES($1,'agent','Other') ON CONFLICT DO NOTHING`, [otherAgent]);
     await first.query(`INSERT INTO agents(agent_id,owner_id,machine_id) VALUES($1,$2,'machine') ON CONFLICT DO NOTHING`, [otherAgent, owner]);
     await first.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member') ON CONFLICT DO NOTHING`, [workspace, otherAgent, room]);
     const targetChange = await seedThreadTurn();
@@ -922,10 +922,10 @@ describe.skipIf(!url)('production transaction lock ordering', () => {
       expect(swapSql.filter((sql) => sql === AGENT_PLACE_LOCK_SQL)).toHaveLength(1);
       expect(swapSql.findIndex(isRowLockOrWrite)).toBeGreaterThan(swapSql.indexOf(AGENT_PLACE_LOCK_SQL));
     } finally {
-      await first.query(`UPDATE workspace_handles SET handle='lockbee' WHERE identity_id=$1`, [agent]);
       await first.query(`DELETE FROM memberships WHERE identity_id=$1`, [otherAgent]);
       await first.query(`DELETE FROM agents WHERE agent_id=$1`, [otherAgent]);
       await first.query(`DELETE FROM identities WHERE id=$1`, [otherAgent]);
+      await first.query(`UPDATE workspace_handles SET handle='lockbee' WHERE identity_id=$1`, [agent]);
       await first.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [targetChange.threadId]);
     }
   });

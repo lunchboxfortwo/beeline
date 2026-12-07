@@ -65,7 +65,7 @@ describe('opaque token ceremony', () => {
     expect(google.identityId).not.toBe(github.identityId);
     expect(await auth.authenticatePhone(google.accessToken)).toBe(google.identityId);
     const profile = (
-      await db.query('SELECT name,handle,avatar,github_subject FROM identities WHERE id=$1', [
+      await db.query('SELECT name,person_handle AS handle,avatar,github_subject FROM identities WHERE id=$1', [
         google.identityId,
       ])
     ).rows[0]!;
@@ -75,7 +75,7 @@ describe('opaque token ceremony', () => {
       github_subject: null,
     });
     expect(profile.handle).toBe('google.person');
-    await db.query('UPDATE identities SET name=$2,handle=$3,avatar=$4 WHERE id=$1', [
+    await db.query('UPDATE identities SET name=$2,person_handle=$3,avatar=$4 WHERE id=$1', [
       google.identityId,
       'Edited Name',
       'editedhandle',
@@ -84,7 +84,7 @@ describe('opaque token ceremony', () => {
     const returning = await auth.exchangeGoogleOidc('again');
     expect(returning.identityId).toBe(google.identityId);
     expect(
-      (await db.query('SELECT name,handle,avatar FROM identities WHERE id=$1', [google.identityId]))
+      (await db.query('SELECT name,person_handle AS handle,avatar FROM identities WHERE id=$1', [google.identityId]))
         .rows[0],
     ).toEqual({
       name: 'Edited Name',
@@ -104,7 +104,7 @@ describe('opaque token ceremony', () => {
     const google = await auth.exchangeGoogleOidc('google-again');
     expect(google.identityId).toBe(github.identityId);
     expect((await auth.exchangeGitHubOidc('github-again')).identityId).toBe(github.identityId);
-    expect((await db.query(`SELECT name,handle FROM identities WHERE id=$1`, [github.identityId])).rows[0]).toEqual({name:'GitHub Name',handle:'githubname'});
+    expect((await db.query(`SELECT name,person_handle AS handle FROM identities WHERE id=$1`, [github.identityId])).rows[0]).toEqual({name:'GitHub Name',handle:'githubname'});
     const other = 'e'.repeat(64);
     await db.query(`INSERT INTO identities(id,kind,name) VALUES($1,'human','Other')`, [other]);
     await expect(auth.linkGoogleOidc(other, 'google')).rejects.toThrow('already linked');
@@ -140,17 +140,17 @@ describe('opaque token ceremony', () => {
     for (let index = 0; index < emails.length; index++) {
       const tokens = await auth.exchangeGoogleOidc(String(index));
       handles.push(
-        (await db.query('SELECT handle FROM identities WHERE id=$1', [tokens.identityId])).rows[0]!
+        (await db.query('SELECT person_handle AS handle FROM identities WHERE id=$1', [tokens.identityId])).rows[0]!
           .handle,
       );
     }
     expect(handles).toEqual(['alex.chen','alex.chen_2','alex.chen_3','channel_2','play-review_2','person','a'.repeat(35),'a'.repeat(35)+'_2']);
     const github = await auth.exchangeGitHubOidc('github');
     expect(
-      (await db.query('SELECT name,handle,avatar FROM identities WHERE id=$1', [github.identityId]))
+      (await db.query('SELECT name,person_handle AS handle,avatar FROM identities WHERE id=$1', [github.identityId]))
         .rows[0],
     ).toEqual({ name: 'GitHub Name', handle: 'alex.chen_4', avatar: 'https://example.com/github' });
-    await db.query('UPDATE identities SET name=$2,handle=$3,avatar=$4 WHERE id=$1', [
+    await db.query('UPDATE identities SET name=$2,person_handle=$3,avatar=$4 WHERE id=$1', [
       github.identityId,
       'Chosen',
       'chosen',
@@ -158,7 +158,7 @@ describe('opaque token ceremony', () => {
     ]);
     await auth.exchangeGitHubOidc('returning');
     expect(
-      (await db.query('SELECT name,handle,avatar FROM identities WHERE id=$1', [github.identityId]))
+      (await db.query('SELECT name,person_handle AS handle,avatar FROM identities WHERE id=$1', [github.identityId]))
         .rows[0],
     ).toEqual({ name: 'Chosen', handle: 'chosen', avatar: 'https://example.com/chosen' });
   });

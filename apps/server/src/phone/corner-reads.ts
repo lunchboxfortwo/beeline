@@ -97,7 +97,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
           ? 'c.archived_at DESC,c.id DESC' : 'c.created_at DESC,c.id DESC'})
           FROM selected_corners c),'[]'::jsonb) corner_rows,
         jsonb_build_object('id',viewer.id,'kind',viewer.kind,'name',viewer.name,
-          'handle',viewer.person_handle,'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row,
+          'handle',beeline_workspace_handle(viewer.id,authorized.workspace_id),'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row,
         ${deck ? `CASE WHEN authorized.parent_id IS NULL AND authorized.archived_at IS NULL
           THEN jsonb_build_object(
             'needs_you',${roomNeedsYouSql('authorized', '$2')},

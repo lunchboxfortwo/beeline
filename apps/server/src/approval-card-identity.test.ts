@@ -40,7 +40,7 @@ it('R1: System DM and Room approval cards show current absolute avatars and face
       : message.squireApproval ? [message.squireApproval] : []);
     expect(cards).toHaveLength(2);
     for (const card of cards) {
-      expect(card.agent).toEqual({ pubkey: agent, kind: 'agent', name: 'Jellybean',
+      expect(card.agent).toEqual({ pubkey: agent, kind: 'agent', name: 'Jellybean', handle: 'jellybean',
         avatar: 'https://phone.example/v1/agent-avatars/44444444-4444-4444-8444-444444444444', face: 'fox' });
       expect(card.owner?.avatar).toBe('https://phone.example/v1/objects/owner');
       if ('requester' in card) expect(card.requester).toEqual(card.agent);

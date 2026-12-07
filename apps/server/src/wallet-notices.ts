@@ -14,7 +14,6 @@ export type WalletNotice = {
   chain: WalletChainId;
   txUrl?: string;
   agentId?: string;
-  agentName?: string | null;
   balanceAfterUsd?: string;
   reason?: string;
   /** Execution knows the initiator and intended spends; a provider cannot infer either. */
@@ -73,7 +72,8 @@ function walletNoticePhrase(next: WalletNotice) {
       : next.status === 'confirmed'
         ? systemMessage("wallet-notices.confirmed")
         : systemMessage("wallet-notices.submitted");
-  const actor = next.agentName ?? (next.execution ? systemMessage("wallet-notices.you") : systemMessage("wallet-notices.initiator-not-known-to-beeline"));
+  const actor = next.agentId ? systemMessage('wallet.an-agent')
+    : next.execution ? systemMessage('wallet-notices.you') : systemMessage('wallet-notices.initiator-not-known-to-beeline');
   return {
     subject: { kind: 'system' as const, name: systemMessage("wallet-notices.wallet") },
     verb,

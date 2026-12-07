@@ -35,7 +35,7 @@ BEGIN
     END IF;
   END IF;
 
-  IF value->>'agentId' IS NOT NULL AND value ?| ARRAY['agentName','agentHandle','agentAvatar','_agentFields'] THEN
+  IF value->>'agentId' IS NOT NULL AND (value->>'walletNotice'='true' OR value ?| ARRAY['agentName','agentHandle','agentAvatar','_agentFields']) THEN
     SELECT * INTO person FROM identities WHERE id=value->>'agentId' AND kind='agent';
     IF FOUND THEN
       result := result - ARRAY['agentName','agentHandle','agentAvatar','_agentFields'];
@@ -60,6 +60,14 @@ END;
 $profile$;
 CREATE OR REPLACE TRIGGER beeline_message_profiles BEFORE INSERT OR UPDATE OF card ON messages
 FOR EACH ROW WHEN (NEW.card IS NOT NULL) EXECUTE FUNCTION beeline_store_message_profiles();
+
+CREATE OR REPLACE FUNCTION beeline_wallet_notice_actor(value text, card jsonb, place uuid)
+RETURNS text LANGUAGE sql STABLE STRICT AS $profile$
+  SELECT CASE WHEN card->>'walletNotice'='true' THEN COALESCE((
+    SELECT replace(value,'An agent',COALESCE('@'||beeline_room_handle(person.id,place),person.name))
+    FROM identities person WHERE person.id=card->>'agentId' AND person.kind='agent'
+  ),value) ELSE value END;
+$profile$;
 
 CREATE OR REPLACE FUNCTION beeline_replace_agent_mention(value text, old_handle text, new_handle text)
 RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $mention$
@@ -307,6 +315,12 @@ BEGIN
         agent.soul->>'instructions' ~ 'You are [^,]+, the free starter agent of this Beeline Workspace[.] Beeline gave you';
   UPDATE corner_person_state state SET identity_profile=NULL
       FROM identities person WHERE person.id=state.identity_id AND person.kind='agent' AND state.identity_profile IS NOT NULL;
+  UPDATE messages SET
+      text=replace(text,' · '||(card->>'agentName'),' · An agent'),
+      system_event=jsonb_set(system_event,'{consequence}',to_jsonb(
+        'An agent'||substr(system_event->>'consequence',length(card->>'agentName')+1)))
+      WHERE card->>'walletNotice'='true' AND card->>'agentId' IS NOT NULL AND card->>'agentName'<>''
+        AND strpos(system_event->>'consequence',card->>'agentName')=1;
   UPDATE messages SET card=beeline_message_profiles(card,room_id,false)
       WHERE card IS NOT NULL AND card IS DISTINCT FROM beeline_message_profiles(card,room_id,false);
   UPDATE rooms_mcp_event_deliveries delivery

@@ -496,14 +496,12 @@ export async function sendFromWallet(
   });
   await postLedgerLine(database, workspaceId, identityId, {
     direction: 'out',
-    agentName: agentId ? await agentName(database, agentId,workspaceId) : null,
     amountText,
     counterparty: input.to,
     chain: input.chain,
     balanceAfterUsd,
     txUrl,
-    createdAt: Date.now(),
-  }, { operation: 'send', ...(agentId ? { agentId } : {}) });
+  }, { operation: 'send', agentId });
   return { outcome: 'sent', txUrl, amountText, balanceAfterUsd };
 }
 

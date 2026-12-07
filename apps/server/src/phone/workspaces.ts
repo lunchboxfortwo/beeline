@@ -58,7 +58,7 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
        ORDER BY w.updated_at DESC, w.id LIMIT 51
        )
        SELECT visible.*,viewer.id viewer_id,viewer.kind viewer_kind,
-         viewer.name viewer_name,viewer.person_handle viewer_handle,
+         viewer.name viewer_name,beeline_workspace_handle(viewer.id,NULL) viewer_handle,
          viewer.avatar viewer_avatar,viewer.face_id viewer_face_id,
          (SELECT jsonb_agg(jsonb_build_object('workspaceId',deleted.workspace_id,
             'workspaceName',deletion.workspace_name))

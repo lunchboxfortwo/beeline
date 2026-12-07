@@ -351,7 +351,7 @@ describe('readWorkflowRun', () => {
     ]);
     expect(detail.history[1]!.actor).toMatchObject({ id: TRIAGER, name: 'Candy' });
     expect(detail.history.every((step) => typeof step.at === 'number')).toBe(true);
-    expect(detail.roleHolders).toEqual({ triager: { id: TRIAGER, name: 'Candy', kind: 'agent' } });
+    expect(detail.roleHolders).toEqual({ triager: { id: TRIAGER, name: 'Candy', kind: 'agent', handle: 'candy' } });
     expect(detail.run).toMatchObject({ runId, state: 'approve', status: 'live', });
   });
 
@@ -492,7 +492,7 @@ describe('readWorkflowRun', () => {
 
   it('carries handle, picture and face for each actor, the human who answered the gate, and the viewer', async () => {
     await database.query(
-      `UPDATE identities SET handle=CASE id WHEN $1 THEN '@lunch@beeline.test' ELSE 'candy' END,
+      `UPDATE identities SET person_handle=CASE id WHEN $1 THEN '@lunch@beeline.test' END,
          face_id=CASE id WHEN $1 THEN 'owl' ELSE 'fox' END,
          avatar=CASE id WHEN $2 THEN '/v1/agent-avatars/candy.png' END
        WHERE id IN ($1,$2)`,

@@ -241,7 +241,7 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
         [input.agentPubkey, seeded.name, seeded.face],
       );
       if (!identityRow.rowCount) throw new Error('pairing key belongs to a person');
-      await database.query('SELECT beeline_allocate_workspace_handle($1,$2,$3)',
+      await database.query('SELECT beeline_allocate_workspace_handle($1,$2,COALESCE(beeline_workspace_handle($1,NULL),$3))',
         [input.agentPubkey, pairing.workspace_id, agentHandleFromName(seeded.name)]);
       await database.query('DELETE FROM agent_avatars WHERE agent_id=$1', [input.agentPubkey]);
       await database.query(
@@ -256,9 +256,7 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
         [
           input.agentPubkey,
           pairing.created_by,
-          JSON.stringify({
-            instructions: seeded.soul,
-          }),
+          JSON.stringify({ instructions: seeded.soul, avatarSeed: input.avatarSeed || input.agentPubkey }),
           input.model,
           input.effort || null,
           input.machineId || null,

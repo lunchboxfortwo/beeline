@@ -88,7 +88,10 @@ describe('replies without an ask end acknowledgement exchanges', () => {
       expect(next!).toContain(`Reply needed: ${asked}`);
       expect(next!).not.toContain('no_reply_needed');
       const wake = (await tools.ok(client, 'list_mentions', {})).wakes.find((wake:{id:string})=>wake.id===replied.id);
-      if (route === 'events') expect(wake.next).toBe(next!);
+      if (route === 'events') {
+        expect(next!).toMatch(/^From:\n/);
+        expect(wake.next).toBe(next!.replace(/^From:/, 'From: @demo-agent in #Demo'));
+      }
       else expect(wake).toBeUndefined();
       await tools.ok(client, 'reply', {id:replied.id,text:'Received'});
       if (!asked) expect(await native()).toEqual([]);

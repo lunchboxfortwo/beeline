@@ -1,3 +1,4 @@
+import { removeRetiredStarterTurnRule } from '@beeline/api-contract/beeline-guides';
 import { wall, type AgentCommand, type AgentInvocation, type DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { WRITE_REFUSED_NOTE_ENV, writeRefusedNote } from './native-shell-output.js';
 import { mkdir, rm } from 'node:fs/promises';
@@ -601,7 +602,10 @@ export class PlaceSession {
       : repository?.directParticipants?.length === 2
         ? 'dm'
         : 'room';
-    const soul = configuration?.soul ?? self?.soul;
+    const storedSoul = configuration?.soul ?? self?.soul;
+    const soul = storedSoul && (agentEnv.BEELINE_FREE_AGENT_ID || agentEnv.BEELINE_FREE_AGENT_MODEL_TOKEN)
+      ? { ...storedSoul, instructions: removeRetiredStarterTurnRule(storedSoul.instructions) }
+      : storedSoul;
     const rulesContext: BriefFreeContext = {
       squireAvailable: true,
       surface: this.surface,

@@ -84,6 +84,10 @@ it('migrates legacy mention and card copies while preserving untagged text and h
   await db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card)
     VALUES($1,$2,$3,'@Minerva, minerva, @minerva2, mail@minerva.test, @Grunt','agent-command',
       jsonb_build_object('recipient',jsonb_build_object('id',$4::text,'kind','agent','name','Minerva','handle','minerva')))`, [message,room,owner,grunt]);
+  await db.query(`INSERT INTO messages(id,room_id,author_id,text,system_event,card)
+    VALUES('wallet-notice',$1,$2,'Wallet confirmed · @minerva',
+      '{"consequence":"@minerva"}',jsonb_build_object('walletNotice',true,'agentId',$3::text,'agentName','@minerva'))`,
+  [room, owner, grunt]);
   await db.query(`ALTER TABLE messages ENABLE TRIGGER beeline_message_profiles`);
   await db.query("DELETE FROM workflow_backfills WHERE name='current-agent-profiles-v1'");
   await migrateAgentProfiles(db);
@@ -94,4 +98,8 @@ it('migrates legacy mention and card copies while preserving untagged text and h
   });
   expect((await db.query('SELECT person_handle FROM identities WHERE id=$1', [owner])).rows)
     .toEqual([{ person_handle: 'owner' }]);
+  const stored = await db.query("SELECT text,card,system_event FROM messages WHERE id='wallet-notice'");
+  expect(JSON.stringify(stored.rows)).not.toContain('minerva');
+  expect((await db.query(`SELECT ${messageColumns('message')} FROM messages message WHERE id='wallet-notice'`)).rows[0])
+    .toMatchObject({ text: 'Wallet confirmed · @grunt', system_event: { consequence: '@grunt' } });
 });
