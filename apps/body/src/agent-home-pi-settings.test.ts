@@ -3,10 +3,10 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { prepareRoomAgentCredentials, prepareRoomAgentHome } from './agent-home.js';
 import {
+  piRetrySettings,
   provisionPiSettings,
   sanitizePiCompactionSettings,
-} from './agent-home-provision-agent-skills-and-mcp.js';
-import { piRetrySettings } from './pi-retry-settings.js';
+} from './pi-retry-settings.js';
 import { testTmpDir } from '../../../packages/test-helpers/helpers/helper.js';
 
 const roots: string[] = [];

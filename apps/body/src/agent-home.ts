@@ -74,10 +74,10 @@ import {
   provisionAgentSkills,
   provisionAgentSkillsAndMcp,
   provisionPiCustomModelConfig,
-  provisionPiSettings,
   provisionPiUserExtensions,
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
+import { provisionPiSettings } from './pi-retry-settings.js';
 import {
   BEELINE_ONBOARDING_SKILL_NAME,
   BEELINE_REVIEW_SKILL_NAME,
@@ -231,12 +231,6 @@ export const PI_CUSTOM_MODEL_CONFIG = {
 export const PI_MCP_CONFIG = {
   source: '.pi/agent/mcp.json',
   target: 'mcp.json',
-} as const;
-
-/** Pi's settings file. Isolated homes generate Beeline defaults and carry only validated `compaction` settings. */
-export const PI_SETTINGS_CONFIG = {
-  source: '.pi/agent/settings.json',
-  target: 'settings.json',
 } as const;
 
 /**
