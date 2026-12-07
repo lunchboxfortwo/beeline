@@ -64,7 +64,7 @@ export async function resourceRequester(
        JOIN agents agent ON agent.agent_id=chain.id AND chain.kind='agent'
        JOIN identities owner ON owner.id=agent.owner_id
        WHERE $2::boolean AND NOT owner.id=ANY(chain.path)
-     ) SELECT id,kind,name,handle,avatar FROM owners ORDER BY cardinality(path) DESC LIMIT 1`,
+     ) SELECT owners.id,owners.kind,owners.name,owners.handle,owners.avatar FROM owners ORDER BY cardinality(path) DESC LIMIT 1`,
     [source.author_id, source.agent_order,source.workspace_id],
   )).rows[0];
   if (source.agent_order && !source.message_backed && requester?.kind !== 'human') return undefined;

@@ -75,16 +75,15 @@ import { daemonExpiredMediaIds } from './message-reads.js';
       handle: string | null;
       role: 'owner' | 'admin' | 'member';
       owner_id: string | null;
+      avatar: string | null;
       soul: {
-        name?: string;
         instructions?: string;
         avatarSeed?: string;
-        avatar?: string;
       } | null;
       agent_updated_at: Date | null;
     }>(
       `SELECT m.identity_id,
-         i.kind,i.name,beeline_workspace_handle(i.id,m.workspace_id) handle,
+         i.kind,i.name,i.avatar,beeline_workspace_handle(i.id,m.workspace_id) handle,
          m.role,a.owner_id,a.soul,a.updated_at agent_updated_at
        FROM memberships m
        JOIN identities i ON i.id=m.identity_id
@@ -102,16 +101,15 @@ import { daemonExpiredMediaIds } from './message-reads.js';
         ...(row.handle ? { handle: row.handle } : {}),
         role: row.role,
         ...(row.kind === 'agent' &&
-        row.soul?.name &&
-        typeof row.soul.instructions === 'string' &&
+        typeof row.soul?.instructions === 'string' &&
         row.owner_id &&
         row.agent_updated_at
           ? {
               soul: {
-                name: row.soul.name,
+                name: row.name,
                 instructions: row.soul.instructions,
                 avatarSeed: row.soul.avatarSeed ?? row.identity_id,
-                ...(row.soul.avatar ? { avatar: row.soul.avatar } : {}),
+                ...(row.avatar ? { avatar: row.avatar } : {}),
                 authoredBy: row.owner_id,
                 updatedAt: seconds(row.agent_updated_at),
               },

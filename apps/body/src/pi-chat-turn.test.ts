@@ -12,7 +12,7 @@ import type { TokenAuth } from '../../server/src/auth.js';
 import { PgliteListenClient } from '../../server/src/test-support-postgres-live.test-support.js';
 import { insertCornerFacts, migratedDatabase } from '../../server/src/test-support.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { installPiSystemPrompt } from './pi-session-instructions.js';
+import { installPiSystemPrompt, retireStoredPiProfileLabels } from './pi-session-instructions.js';
 import { itemPrompt, memberThreads } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
 import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
@@ -98,7 +98,16 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   await installPiSystemPrompt(env, session.systemPrompt);
   const system = readFileSync(join(env.PI_CODING_AGENT_DIR, 'SYSTEM.md'), 'utf8');
   expect(system).toBe(session.systemPrompt);
-  expect(count(system, 'You are Grunt in Beeline')).toBe(1);
+  expect(count(system, 'Use your current Beeline identity')).toBe(1);
+  expect(system).not.toContain('Grunt');
+  const dormant = join(root, 'rooms', 'dormant', 'agent-home', 'pi', 'SYSTEM.md');
+  await mkdir(join(root, 'rooms', 'dormant', 'agent-home', 'pi'), { recursive: true });
+  await writeFile(dormant, 'You are Minerva in Beeline. Stay Minerva in every reply, including when a tool or permission blocks you.\nSoul (Minerva): Take care.\n');
+  await retireStoredPiProfileLabels(root);
+  const cleaned = readFileSync(dormant, 'utf8');
+  expect(cleaned).not.toContain('Minerva');
+  expect(cleaned).toContain('Soul: Take care.');
+
 });
 
 // BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.

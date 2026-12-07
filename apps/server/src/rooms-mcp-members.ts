@@ -1,3 +1,5 @@
+import { renameAgentAddress } from './agent-address-rename.js';
+import { CommandRefusalError } from './command-refusal.js';
 import { retireStalePrNoticeSql } from './pr-notice.js';
 import { mcpWebhookNeedsSecret } from './rooms-mcp-join-policy.js';
 import { agentMessageText, type DaemonAttachment } from '@beeline/api-contract/daemon';
@@ -141,10 +143,10 @@ export async function ensureMcpMember(
     const workspaces = (input.workspaceIds ?? (previous
       ? previousMemberships.rows.map(row => row.workspace_id) : eligible)).filter(id => eligible.includes(id));
     const created = await tx.query(
-      `INSERT INTO identities(id,kind,name,handle,hidden_from_roster,workspace_handle_base) VALUES($1,'agent',$2,beeline_identity_handle($1,$3),false,$3)
+      `INSERT INTO identities(id,kind,name,hidden_from_roster) VALUES($1,'agent',$2,false)
        ON CONFLICT(id) DO UPDATE SET hidden_from_roster=false,updated_at=now()
        RETURNING id`,
-      [memberId, input.initialName??modelLabel, agentHandleFromName(input.initialName??modelLabel)],
+      [memberId, input.initialName??modelLabel],
     );
     if (!created.rowCount) return undefined;
     await tx.query(
@@ -159,6 +161,8 @@ export async function ensureMcpMember(
       [input.clientId, input.ownerId, memberId, modelLabel],
     )).rows[0]?.fresh ?? false;
     for (const workspaceId of workspaces) {
+      await tx.query('SELECT beeline_allocate_workspace_handle($1,$2,$3)',
+        [memberId, workspaceId, fresh ? agentHandleFromName(input.initialName ?? modelLabel) : null]);
       const joined = await restoreInvitedWorkspaceMembership(tx, [workspaceId, memberId, input.ownerId]);
       await joinRooms(tx, { workspaceId, identityId: memberId, invitedById: input.ownerId,
         rooms: { type: 'all-live-top-level' }, workspaceJoined: true,
@@ -535,14 +539,20 @@ export async function setMcpMemberProfile(
   // stored portrait, so an image is decoded and stored before anything changes.
   const avatar = rawAvatar ? await mcpAvatarBytes(rawAvatar) : undefined;
   return db.transaction(async (tx) => {
-    const changed=await tx.query(
-      `WITH target AS MATERIALIZED (SELECT id FROM identities WHERE id=$1 FOR UPDATE),
-      chosen AS MATERIALIZED (
-        SELECT CASE WHEN $3::text IS NULL THEN NULL ELSE beeline_identity_handle($1,$3,true) END handle FROM target
-      ) UPDATE identities SET name=COALESCE($2,name),handle=COALESCE(chosen.handle,identities.handle),updated_at=now()
-      FROM chosen WHERE identities.id=$1 AND ($3::text IS NULL OR chosen.handle=$3) RETURNING identities.id`,
-      [memberId,name??null,rawHandle??null]);
-    if(!changed.rowCount) throw new McpToolError('Handle already taken');
+    if (rawHandle !== undefined) {
+      try {
+        await renameAgentAddress(tx, memberId, rawHandle);
+      } catch (error) {
+        if (error instanceof CommandRefusalError)
+          throw new McpToolError(error.message.includes('already taken') ? 'Handle already taken' : error.message);
+        throw error;
+      }
+    }
+    const changed = await tx.query(
+      'UPDATE identities SET name=COALESCE($2,name),updated_at=now() WHERE id=$1 RETURNING id',
+      [memberId, name ?? null],
+    );
+    if (!changed.rowCount) throw new McpToolError('Unknown agent');
     const stored = avatar ? await replaceMcpMemberAvatar(tx, memberId, avatar) : undefined;
     if (byMember) await tx.query('UPDATE rooms_mcp_members SET profile_set=true WHERE member_id=$1', [memberId]);
     if (name !== undefined)

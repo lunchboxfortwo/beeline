@@ -152,7 +152,8 @@ export async function writeRuntimeRecord(runtime: AgentRuntimeRecord): Promise<s
   const path = runtimeConfigPath(runtime.supervisorRoot, runtime.agent.publicKey);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const staged = `${path}.${process.pid}.tmp`;
-  await writeFile(staged, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 });
+  const record = runtime.transport ? { ...runtime, agent: { ...runtime.agent, name: 'Beeline agent' } } : runtime;
+  await writeFile(staged, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   await rename(staged, path);
   return path;
 }
@@ -191,8 +192,11 @@ export async function migrateRuntimeRecordAccessPolicy(
   path: string,
 ): Promise<{ runtime: AgentRuntimeRecord; migrated: boolean }> {
   const runtime = await readRuntimeRecord(path);
-  if (runtime.accessPolicy) return { runtime, migrated: false };
-  runtime.accessPolicy = LEGACY_ACCESS_POLICY;
+  const needsPolicy = runtime.accessPolicy === undefined;
+  const hasProfileName = runtime.transport && runtime.agent.name !== 'Beeline agent';
+  if (!needsPolicy && !hasProfileName) return { runtime, migrated: false };
+  runtime.accessPolicy ??= LEGACY_ACCESS_POLICY;
+  if (hasProfileName) runtime.agent = { ...runtime.agent, name: 'Beeline agent' };
   await writeRuntimeRecord(runtime);
   return { runtime, migrated: true };
 }

@@ -300,8 +300,8 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
   }
   const agent = generateAgentKeypair();
   const body = generateAgentKeypair();
-  const roster = await database.query<{ id: string; name: string; face_id: string | null; handle: string | null }>(
-    `SELECT i.id,i.name,i.face_id,i.handle FROM memberships m JOIN identities i ON i.id=m.identity_id
+  const roster = await database.query<{ id: string; name: string; face_id: string | null }>(
+    `SELECT i.id,i.name,i.face_id FROM memberships m JOIN identities i ON i.id=m.identity_id
      WHERE m.workspace_id=ANY($1::uuid[]) AND m.room_id IS NULL AND m.removed_at IS NULL
        AND i.hidden_from_roster=false`,
     [[input.workspaceId]],
@@ -311,9 +311,9 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
     takenFaces: roster.rows.map((row) => resolveFace(row.face_id, row.id)),
     takenNames: roster.rows.map((row) => row.name),
   });
-  await database.query<{handle:string}>(
-    `INSERT INTO identities(id,kind,name,handle,face_id,workspace_handle_base) VALUES($1,'agent',$2,beeline_identity_handle($1,$3),$4,$3) RETURNING handle`,
-    [agent.publicKey, name, agentHandleFromName(name), seeded.face],
+  await database.query(
+    `INSERT INTO identities(id,kind,name,face_id) VALUES($1,'agent',$2,$3)`,
+    [agent.publicKey, name, seeded.face],
   );
   await database.query(
     `INSERT INTO agents(agent_id,owner_id,soul,selected_model,machine_id,machine_name,harness)
@@ -322,9 +322,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
       agent.publicKey,
       input.creatorId,
       JSON.stringify({
-        name,
         instructions: freeAgentInstructions(seeded.soul, name, config),
-        avatarSeed: agent.publicKey,
       }),
       freeAgentHarnessModel(config),
       `free-agent:${agent.publicKey}`,
@@ -344,6 +342,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
       tokenHash(modelToken),
     ],
   );
+  await database.query('SELECT beeline_allocate_workspace_handle($1,$2,$3)', [agent.publicKey, input.workspaceId, agentHandleFromName(name)]);
   await createInvitedWorkspaceMembership(database, [input.workspaceId, agent.publicKey, input.creatorId]);
   await joinRooms(database, {
     workspaceId: input.workspaceId,
@@ -372,7 +371,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
     ],
   );
   const owner = (await database.query<{ handle: string }>(
-    `SELECT COALESCE(handle,id) handle FROM identities WHERE id=$1`, [input.creatorId],
+    `SELECT COALESCE(person_handle,id) AS handle FROM identities WHERE id=$1`, [input.creatorId],
   )).rows[0]!;
   const handle = (await database.query<{handle:string}>(
     `SELECT beeline_workspace_handle($1,$2) handle`, [agent.publicKey,input.workspaceId],

@@ -160,7 +160,7 @@ export async function resolveCurrentMemberMentions(
      LEFT JOIN rooms_mcp_members member ON member.member_id=identity.id
      LEFT JOIN rooms_mcp_clients client ON client.id=member.client_id
      WHERE membership.room_id=$1 AND membership.removed_at IS NULL
-       AND identity.handle IS NOT NULL AND btrim(identity.handle)<>''`,
+       AND NULLIF(btrim(beeline_workspace_handle(identity.id,membership.workspace_id)), '') IS NOT NULL`,
     [roomId],
   );
   const byHandle = new Map<string, ResolvedMessageMention | null>();
@@ -191,12 +191,12 @@ async function resolveChannelMentionMembers(
   authorId?: string,
 ): Promise<ResolvedMessageMention[]> {
   const members = await database.query<{ id: string; handle: string }>(
-    `SELECT identity.id,identity.handle
+    `SELECT identity.id,identity.person_handle AS handle
      FROM rooms room
      JOIN memberships membership ON membership.room_id=COALESCE(room.parent_id,room.id)
        AND membership.removed_at IS NULL
      JOIN identities identity ON identity.id=membership.identity_id AND identity.kind='human'
-       AND identity.handle IS NOT NULL AND btrim(identity.handle)<>''
+       AND NULLIF(btrim(beeline_workspace_handle(identity.id,membership.workspace_id)), '') IS NOT NULL
      WHERE room.id=$1 AND ($2::text IS NULL OR identity.id<>$2)`,
     [roomId, authorId ?? null],
   );
@@ -351,7 +351,7 @@ export function tagsKnownIdentitySql(
             ON rival_address.workspace_id=rival_member.workspace_id AND rival_address.identity_id=rival.id
           WHERE rival_member.room_id=(SELECT COALESCE(parent_id,id) FROM rooms WHERE id=${message}.room_id) AND rival_member.removed_at IS NULL
             AND rival_member.identity_id<>${identityIdExpr}
-            AND btrim(ltrim(CASE WHEN rival.kind='agent' THEN COALESCE(rival_address.handle,rival.handle) ELSE rival.handle END,'@'))=btrim(ltrim(${identityHandleExpr},'@'))
+            AND btrim(ltrim(CASE WHEN rival.kind='agent' THEN rival_address.handle ELSE rival.person_handle END,'@'))=btrim(ltrim(${identityHandleExpr},'@'))
         )
       )
       ${includeChannel ? `OR (

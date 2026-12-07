@@ -1,3 +1,4 @@
+import { phoneIdentitySql } from '../phone-identity.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { cornerOwnerSql } from '../corner-worker.js';
@@ -91,7 +92,7 @@ import { reviveDates, roomSchedule } from './read-projection.js';
         COALESCE((SELECT jsonb_agg(to_jsonb(grant_row)) FROM (
           SELECT g.id,g.kind,g.target,g.reason,g.status,g.room_id,g.auto,
             g.created_at,g.decided_at,g.expires_at,g.script,g.scope,g.machine_name,
-            to_jsonb(requester) requester,to_jsonb(decider) decider
+            ${phoneIdentitySql('requester','$2')} requester,${phoneIdentitySql('decider','$2')} decider
           FROM agent_grants g
           JOIN identities requester ON requester.id=g.requested_by
           LEFT JOIN identities decider ON decider.id=g.decided_by
@@ -203,7 +204,9 @@ import { reviveDates, roomSchedule } from './read-projection.js';
       ...(config?.soul
         ? {
             soul: {
-              ...config.soul,
+              name: member.identity.name,
+              instructions: config.soul.instructions,
+              ...(member.identity.avatar ? { avatar: member.identity.avatar } : {}),
               // Souls stored before the avatar-seed rule (e.g. connect-wizard
               // souls) default the seed to the agent pubkey, matching display.
               avatarSeed: config.soul.avatarSeed || agentId,

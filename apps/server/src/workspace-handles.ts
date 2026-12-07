@@ -1,7 +1,5 @@
-/** Identity handles remain global fallback addresses during serving overlap.
- * Workspace reservations survive renaming and migration replay, until departure. */
+/** Workspace reservations are the only source of agent addresses. */
 export const WORKSPACE_HANDLE_SCHEMA = `
-ALTER TABLE identities ADD COLUMN IF NOT EXISTS workspace_handle_base text;
 CREATE TABLE IF NOT EXISTS workspace_handles (
   workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   identity_id text NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
@@ -11,28 +9,27 @@ CREATE TABLE IF NOT EXISTS workspace_handles (
 );
 CREATE INDEX IF NOT EXISTS workspace_handles_identity ON workspace_handles(identity_id);
 
--- Old addresses are preserved exactly, including numbered ones. Human handles
--- remain global and are read from identities, so explicit human edits still work.
-INSERT INTO workspace_handles(workspace_id,identity_id,handle)
-SELECT DISTINCT member.workspace_id,identity.id,identity.handle
-FROM memberships member JOIN identities identity ON identity.id=member.identity_id
-WHERE identity.kind='agent' AND identity.handle IS NOT NULL
-  AND member.removed_at IS NULL
-  AND identity.workspace_handle_base IS NULL
-ON CONFLICT DO NOTHING;
-
 CREATE OR REPLACE FUNCTION beeline_workspace_handle(who text,place uuid)
 RETURNS text LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN identity.kind='agent' THEN COALESCE(
-    (SELECT handle FROM workspace_handles WHERE workspace_id=place AND identity_id=who),CASE WHEN place IS NULL THEN COALESCE(identity.workspace_handle_base,identity.handle) ELSE identity.handle END)
-    ELSE identity.handle END FROM identities identity WHERE identity.id=who;
+  SELECT CASE
+    WHEN identity.kind='human' THEN identity.person_handle
+    WHEN place IS NOT NULL THEN
+      (SELECT address.handle FROM workspace_handles address
+        WHERE address.identity_id=who AND address.workspace_id=place)
+    ELSE (SELECT address.handle FROM workspace_handles address
+      WHERE address.identity_id=who
+      ORDER BY (SELECT min(member.joined_at) FROM memberships member
+        WHERE member.workspace_id=address.workspace_id
+          AND member.identity_id=who AND member.removed_at IS NULL),address.workspace_id
+      LIMIT 1)
+    END FROM identities identity WHERE identity.id=who;
 $$;
 CREATE OR REPLACE FUNCTION beeline_room_handle(who text,place uuid)
 RETURNS text LANGUAGE sql STABLE AS $$
   SELECT beeline_workspace_handle(who,(SELECT workspace_id FROM rooms WHERE id=place));
 $$;
 
-CREATE OR REPLACE FUNCTION beeline_assign_workspace_handle(who text,place uuid)
+CREATE OR REPLACE FUNCTION beeline_allocate_workspace_handle(who text,place uuid,requested text)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE preferred text; stem text; candidate text; suffix numeric := 1;
 BEGIN
@@ -44,9 +41,11 @@ BEGIN
   PERFORM id FROM workspaces WHERE id=place FOR UPDATE;
   SELECT handle INTO candidate FROM workspace_handles WHERE workspace_id=place AND identity_id=who;
   IF candidate IS NOT NULL THEN RETURN candidate; END IF;
-  SELECT COALESCE(workspace_handle_base,handle) INTO preferred
-    FROM identities WHERE id=who FOR UPDATE;
-  IF preferred IS NULL THEN RETURN NULL; END IF;
+  PERFORM id FROM identities WHERE id=who FOR UPDATE;
+  SELECT COALESCE(requested,beeline_workspace_handle(who,NULL),
+    NULLIF(trim(both '_' from regexp_replace(
+      regexp_replace(lower(normalize(name,NFKD)),'[[:space:]]+','_','g'),'[^a-z0-9_]','','g')),''),
+    'agent') INTO preferred FROM identities WHERE id=who;
   candidate := preferred;
   stem := regexp_replace(preferred,'_[0-9]+$','');
   IF preferred ~ '_[0-9]+$' THEN suffix := substring(preferred from '([0-9]+)$')::numeric; END IF;
@@ -60,17 +59,18 @@ BEGIN
     EXIT WHEN candidate NOT IN ('channel','system','review','play-review','scheduler') AND NOT EXISTS(
       SELECT 1 FROM workspace_handles WHERE workspace_id=place AND handle=candidate
       UNION ALL SELECT 1 FROM identities identity
-        WHERE identity.kind='human' AND lower(identity.handle)=candidate
+        WHERE identity.kind='human' AND lower(identity.person_handle)=candidate
     );
     suffix := suffix+1;
     candidate := stem||'_'||suffix::text;
   END LOOP;
-  IF NOT EXISTS(SELECT 1 FROM workspace_handles WHERE identity_id=who) THEN
-    UPDATE identities SET workspace_handle_base=candidate WHERE id=who AND workspace_handle_base IS NOT NULL;
-  END IF;
   INSERT INTO workspace_handles(workspace_id,identity_id,handle) VALUES(place,who,candidate);
   RETURN candidate;
 END;
+$$;
+CREATE OR REPLACE FUNCTION beeline_assign_workspace_handle(who text,place uuid)
+RETURNS text LANGUAGE sql AS $$
+  SELECT beeline_allocate_workspace_handle(who,place,NULL);
 $$;
 CREATE OR REPLACE FUNCTION beeline_reserve_workspace_handle()
 RETURNS trigger LANGUAGE plpgsql AS $$

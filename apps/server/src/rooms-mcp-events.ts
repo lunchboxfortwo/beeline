@@ -162,23 +162,22 @@ export async function queueMcpMentionEvents(db: SqlDatabase, member: string, roo
   const queued = await db.query(`INSERT INTO rooms_mcp_event_deliveries(subscription_id,message_id,room_id,event_id,body)
     SELECT s.id,m.id,m.room_id,'evt_'||s.id||'_'||m.id||'_'||'0',
       json_build_object('eventId','evt_'||s.id||'_'||m.id||'_'||'0','name','mention','timestamp',m.created_at,
-        'data',jsonb_build_object('roomId',m.room_id,'messageId',m.id,'memberId',s.member_id,'replyRule',CASE WHEN beeline_room_handle(i.id,m.room_id) IS NULL THEN format($5::text,m.id) ELSE format($4::text,m.id,beeline_room_handle(i.id,m.room_id)) END,
+        'data',jsonb_build_object('roomId',m.room_id,'messageId',m.id,'memberId',s.member_id,
           'idempotencyKey','mention:'||s.member_id||':'||m.id,'text',left(m.text,16000),'attachments',m.attachments,
-          'author',json_build_object('id',m.author_id,'handle',beeline_room_handle(i.id,m.room_id),'name',i.name)) ||
+          'author',json_build_object('id',m.author_id)) ||
           jsonb_strip_nulls(jsonb_build_object('commandId',queued.id,'institutionalContext',queued.context)), 'cursor',NULL)::text
     FROM rooms_mcp_event_subscriptions s
     JOIN rooms_mcp_connections c ON c.client_id=s.client_id AND c.identity_id=s.owner_id AND c.revoked_at IS NULL
     JOIN messages m ON m.id=$3 AND m.room_id=$2 AND m.deleted_at IS NULL
-    JOIN identities i ON i.id=m.author_id
     LEFT JOIN LATERAL (
-      SELECT command.id,${queuedContextSql('command')} context FROM agent_commands command
+      SELECT command.id,${queuedContextSql('command',false)} context FROM agent_commands command
       WHERE command.agent_id=s.member_id AND command.room_id=m.room_id
         AND command.source_message_id=m.id AND ${publicMentionCommandSql('command')}
       ORDER BY (command.state='pending') DESC,command.created_at DESC,command.id DESC LIMIT 1
     ) queued ON true
     WHERE s.member_id=$1 AND beeline_mcp_delivery_owner(s.member_id,'events',s.id) AND (s.expires_at IS NULL OR s.expires_at>now()) AND s.event_name='mention'
     ON CONFLICT(subscription_id,message_id) WHERE message_id IS NOT NULL DO NOTHING
-    RETURNING subscription_id`, [member, room, message, mentionReplyRule('%1$s', '%2$s'), mentionReplyRule('%s', null)]);
+    RETURNING subscription_id`, [member, room, message]);
   if (queued.rowCount) await notifyMcpWebhook(db, room);
 }
 
@@ -209,7 +208,7 @@ export function mcpCommandWakeSql(first: number, mentionDelivery: boolean): { ct
           'data',jsonb_build_object(
             'roomId',command.room_id,'address',command.room_id,'commandId',command.id,'messageId',${messageId},'id',command.id,
             'from',wake_data.origin,'text',wake_data.body,'attachments',wake_data.files,
-            'next',concat_ws(E'\n','From: '||COALESCE('@' || ${currentRoomHandleSql('sender.id','command.room_id')},sender.name,'Someone')||' in #'||COALESCE(place.name,wake_data.origin->>'place'),
+            'next',concat_ws(E'\n','From:',
               'messageId: '||(${messageId}),'commandId: '||command.id,'Reply needed: '||wake_data.needed::text,'text: '||COALESCE(wake_data.body,''),
               'attachment: '||(SELECT string_agg(COALESCE(file->>'name','attachment'),', ') FROM jsonb_array_elements(wake_data.files) file),
               CASE WHEN wake_data.needed THEN 'Reply(id: '||COALESCE(${messageId},command.id)||', text: ...) with your reply' END)),
@@ -223,9 +222,6 @@ export function mcpCommandWakeSql(first: number, mentionDelivery: boolean): { ct
           command.private_payload->>'text',source.text),16000) AS body,
         COALESCE(command.message->'attachments',command.private_payload->'attachments',source.attachments,'[]'::jsonb) AS files,
         (command.reason=ANY(${requests}::text[]) OR command.reason='reply' AND command.private_payload->>'messageAsk' IS NOT NULL) AS needed) wake_data
-      LEFT JOIN identities sender ON sender.id=wake_data.origin->>'agent'
-      LEFT JOIN rooms place ON place.id=CASE WHEN wake_data.origin->>'place' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-        THEN (wake_data.origin->>'place')::uuid END
       JOIN rooms_mcp_event_subscriptions s ON s.member_id=command.agent_id AND (s.expires_at IS NULL OR s.expires_at>now())
         AND (s.event_name='wake' OR (s.event_name='mention' AND NOT EXISTS (
           SELECT 1 FROM rooms_mcp_event_subscriptions wake
@@ -295,7 +291,7 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
       LEFT JOIN rooms_mcp_connections c ON c.client_id=s.client_id AND c.identity_id=s.owner_id
       LEFT JOIN rooms r ON r.id=d.room_id LEFT JOIN messages m ON m.id=d.message_id
       LEFT JOIN agent_commands command ON command.id=d.command_id
-      CROSS JOIN LATERAL (SELECT d.body::jsonb body) event
+      CROSS JOIN LATERAL (SELECT beeline_render_agent_labels(d.body::jsonb,d.room_id) body) event
       LEFT JOIN identities sender ON sender.id=COALESCE(event.body#>>'{data,from,agent}',m.author_id)
       CROSS JOIN LATERAL (SELECT ${currentRoomHandleSql('sender.id','d.room_id')} handle) author
       LEFT JOIN rooms source_place ON source_place.id::text=event.body#>>'{data,from,place}'`,

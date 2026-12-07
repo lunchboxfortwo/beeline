@@ -441,7 +441,7 @@ export async function readOwnerApps(
                 WHERE sibling.owner_id=a.owner_identity_id
                   AND COALESCE(sibling.machine_id,sibling.agent_id)=a.machine_id) helper_name,
               (SELECT COUNT(*) FROM workspace_app_usage u WHERE u.app_id=a.id) use_count,
-              COALESCE(NULLIF(owner.handle,''),owner.name) account_label,
+              COALESCE(NULLIF(owner.person_handle,''),owner.name) account_label,
               workspace.name workspace_name,
               last_use.created_at last_used_at,
               last_use.agent_id last_agent_id,agent.name last_agent_name,

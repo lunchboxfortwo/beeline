@@ -99,7 +99,7 @@ async function loadMentionIds(
      JOIN identities identity ON identity.id=member.identity_id
      WHERE member.room_id=$1 AND member.removed_at IS NULL
        AND identity.kind='human' AND COALESCE(identity.hidden_from_roster,false)=false
-       AND lower(btrim(identity.handle, '@')) = ANY($2::text[])`,
+       AND lower(btrim(identity.person_handle, '@')) = ANY($2::text[])`,
     [roomId, handles],
   );
   return rows.rows.map((row) => row.id);

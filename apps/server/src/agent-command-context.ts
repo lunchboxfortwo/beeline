@@ -102,6 +102,7 @@ type ConversationRow = {
   id: string;
   created_at: Date;
   author_id: string;
+  author_kind: 'agent' | 'human';
   name: string;
   text: string;
 };
@@ -172,7 +173,7 @@ async function attachQueuedConversation(
   const windowLimit = isPersonTag ? PERSON_TAG_CONTEXT_MESSAGES + 1 : CONVERSATION_WINDOW_MESSAGES;
   const windowRaw = (
     await db.query<ConversationRow>(
-      `SELECT message.id,message.created_at,message.author_id,author.name,left(message.text,$3) text FROM messages message
+      `SELECT message.id,message.created_at,message.author_id,author.kind author_kind,author.name,left(message.text,$3) text FROM messages message
      JOIN identities author ON author.id=message.author_id
      WHERE message.room_id=$1 AND message.deleted_at IS NULL AND message.presentation='message' AND message.system_event IS NULL AND message.text<>''
        AND ($2::text IS NULL OR (message.created_at,message.id)<(SELECT created_at,id FROM messages WHERE id=$2))
@@ -194,9 +195,11 @@ async function attachQueuedConversation(
       .filter((member) => member.id !== command.agent_id && member.handle && (!thread || member.kind === 'human'))
       .map(
         (member) =>
-          `- @${member.handle}${member.name && member.name !== member.handle ? ` — ${member.name}` : ''} (${member.kind === 'agent' ? 'agent' : 'person'})`,
+          member.kind === 'agent'
+            ? `- [[beeline-agent:${member.id}:roster]] (agent)`
+            : `- @${member.handle}${member.name && member.name !== member.handle ? ` — ${member.name}` : ''} (person)`,
       ),
-    ...(self ? [`You are @${self}, a member here; you are not listed above.`] : []),
+    ...(self ? [`You are [[beeline-agent:${command.agent_id}:handle]], a member here; you are not listed above.`] : []),
   ].join('\n');
   const memberVersion = createHash('sha256').update(memberText).digest('hex').slice(0, 16);
   const brief = thread ? await currentCornerBrief(db, command.room_id) : undefined;
@@ -210,9 +213,11 @@ async function attachQueuedConversation(
   const briefText = brief
     ? `Current thread brief, revision ${brief.revision}. It governs this thread; earlier instructions that conflict with it are historical:\n${brief.spec}`
     : '';
-  const line = (row: ConversationRow) => `[message id: ${row.id}] ${row.name}: ${row.text}`;
+  const authorLabel = (row: ConversationRow) => row.author_kind === 'agent'
+    ? `[[beeline-agent:${row.author_id}:name]]` : row.name;
+  const line = (row: ConversationRow) => `[message id: ${row.id}] ${authorLabel(row)}: ${row.text}`;
   const quotedLine = (row: ConversationRow) =>
-    `> ${row.name}: ${row.text.replace(/\n/g, '\n> ')}`;
+    `> ${authorLabel(row)}: ${row.text.replace(/\n/g, '\n> ')}`;
   const render = (rows: readonly ConversationRow[], heading: string, withBrief: boolean, withMembers: boolean) => {
     // Keep the verdict in the watermark calculation, but render it only in the wake body.
     const visible = omitFromConversation ? rows.filter(row => row.id !== omitFromConversation) : rows;
@@ -240,7 +245,7 @@ async function attachQueuedConversation(
     if (isPersonTag) {
       const afterRaw = (
         await db.query<ConversationRow>(
-          `SELECT message.id,message.created_at,message.author_id,author.name,left(message.text,$3) text FROM messages message
+          `SELECT message.id,message.created_at,message.author_id,author.kind author_kind,author.name,left(message.text,$3) text FROM messages message
      JOIN identities author ON author.id=message.author_id
      WHERE message.room_id=$1 AND message.deleted_at IS NULL AND message.presentation='message' AND message.system_event IS NULL AND message.text<>''
        AND message.author_id<>$4 AND (message.created_at,message.id)>(COALESCE((SELECT created_at FROM messages WHERE id=$6),$5::timestamptz),$6::text)
@@ -265,7 +270,7 @@ async function attachQueuedConversation(
     } else {
       after = (
         await db.query<ConversationRow>(
-          `SELECT message.id,message.created_at,message.author_id,author.name,left(message.text,$3) text FROM messages message
+          `SELECT message.id,message.created_at,message.author_id,author.kind author_kind,author.name,left(message.text,$3) text FROM messages message
      JOIN identities author ON author.id=message.author_id
      WHERE message.room_id=$1 AND message.deleted_at IS NULL AND message.presentation='message' AND message.system_event IS NULL AND message.text<>''
        AND message.author_id<>$4 AND (message.created_at,message.id)>(COALESCE((SELECT created_at FROM messages WHERE id=$6),$5::timestamptz),$6::text)
@@ -337,5 +342,8 @@ async function attachQueuedConversation(
 export const queuedContextText = (message: CommandRow['message']) =>
   [message?.institutionalContext, message?.conversationContext, message?.openAsksChanged].filter(Boolean).join('\n\n');
 
-export const queuedContextSql = (alias: string) =>
-  `NULLIF(concat_ws(E'\\n\\n',NULLIF(${alias}.message->>'institutionalContext',''),${alias}.message->>'conversationContext',${alias}.message->>'openAsksChanged'),'')`;
+export function queuedContextSql(alias: string, renderLabels = true): string {
+  const context = `NULLIF(concat_ws(E'\\n\\n',NULLIF(${alias}.message->>'institutionalContext',''),
+    ${alias}.message->>'conversationContext',${alias}.message->>'openAsksChanged'),'')`;
+  return renderLabels ? `beeline_render_agent_labels(${context},${alias}.room_id)` : context;
+}

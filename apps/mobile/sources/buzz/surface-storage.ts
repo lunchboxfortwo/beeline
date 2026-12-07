@@ -9,7 +9,7 @@ import {
 } from './message-outbox-storage';
 import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './room-corner-storage';
 import {
-  adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved,
+  clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved, ROOM_PERSIST_BUSTER,
 } from './room-query';
 import { identityScope } from './identity-records';
 import { CONTRACT_VERSION, parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
@@ -37,23 +37,29 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-// Tasks now observes the held Work board. Retire the old independent badge cache.
-// Rooms now keep their own saved page: move earlier builds' Room responses there.
+// Old device snapshots contain profile copies and pre-rename message text.
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
-  if (decoded === null) continue;
+  if (decoded === null && !key.startsWith('room-')) continue;
   try {
-    const address = JSON.parse(decoded) as unknown;
-    if (!Array.isArray(address)) continue;
-    if (address[3] === '/workspace/:id/needs-you') responses.delete(key);
-    const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
-    if (!roomId) continue;
-    if (address[0] === CONTRACT_VERSION && typeof address[1] === 'string' && typeof address[2] === 'string')
-      adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
-    responses.delete(key);
+    if (decoded !== null) {
+      const address = JSON.parse(decoded);
+      if (address[0] !== CONTRACT_VERSION || address[3] === '/workspace/:id/needs-you') responses.delete(key);
+    } else {
+      const saved = JSON.parse(responses.getString(key) ?? 'null');
+      if (saved?.buster !== ROOM_PERSIST_BUSTER) responses.delete(key);
+    }
   } catch {
-    // An unrelated malformed key is not part of this retirement.
+    responses.delete(key);
   }
+}
+
+const avatarCacheVersion = 'agent-profile-cache-version';
+if (responses.getString(avatarCacheVersion) !== CONTRACT_VERSION) {
+  void import('expo-image').then(async ({ Image }) => {
+    await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
+    responses.set(avatarCacheVersion, CONTRACT_VERSION);
+  }).catch(() => undefined);
 }
 
 const durableSurfaceCache = new SurfaceResponseCache(

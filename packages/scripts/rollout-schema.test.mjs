@@ -140,3 +140,20 @@ test('real retired-column readers and writers still block candidate and rollback
     }
   }
 });
+
+test('identity handle contracts distinguish projected Workspace addresses from old column reads', () => {
+  const contract = { 'apps/server/contracts/agent-profile.sql': 'ALTER TABLE identities DROP COLUMN IF EXISTS handle;' };
+  const file = 'apps/server/src/probe.ts';
+  const current = { [file]: `
+    const address = \`SELECT beeline_room_handle(i.id,$2) AS handle FROM identities i WHERE i.id=$1\`;
+    const named = \`SELECT address.handle FROM workspace_handles address JOIN identities i ON i.id=address.identity_id\`;
+  ` };
+  assert.deepEqual(schemaProblems({ ...contract, ...current }, current), []);
+  for (const old of [
+    `const query = 'SELECT handle FROM identities WHERE id=$1';`,
+    `const query = \`SELECT identity.handle FROM identities identity WHERE identity.id=$1\`;`,
+  ]) {
+    assert.deepEqual(schemaProblems({ ...contract, ...current }, { [file]: old }),
+      [`identities.handle: previous release still reads or writes it (${file})`]);
+  }
+});

@@ -53,8 +53,12 @@ function selectsAllColumns(query, table) {
 
 function readsColumn(source, table, column) {
   const hasTable = new RegExp(`\\b${table}\\b`, 'i');
-  for (const fragment of source.split('`')) {
-    const query = fragment.replace(/'(?:''|[^'])*'/g, "''");
+  const startsSql = /^\s*(?:WITH|SELECT|INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|FROM|JOIN|LEFT JOIN|WHERE|AND|RETURNING)\b/i;
+  const templates = source.split('`').filter(fragment => startsSql.test(fragment));
+  const quoted = [...source.matchAll(/(['"])((?:\\.|(?!\1)[^\\\r\n])*)\1/g)]
+    .map(match => match[2]).filter(fragment => startsSql.test(fragment));
+  for (const fragment of [...templates, ...quoted]) {
+    const query = fragment.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/'(?:''|[^'])*'/g, "''");
     if (!hasTable.test(query)) continue;
     const aliases = [...query.matchAll(new RegExp(`\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:"?\\w+"?\\.)?"?${table}"?\\s+(?:AS\\s+)?(\\w+)`, 'gi'))]
       .map(m => m[1]).filter(alias => !/^(WHERE|SET|ON|LEFT|RIGHT|INNER|JOIN|ORDER|GROUP|LIMIT|RETURNING)$/i.test(alias));
@@ -62,7 +66,7 @@ function readsColumn(source, table, column) {
         [table, ...aliases].some(alias => new RegExp(`\\b${alias}\\.\\*`).test(query))) return true;
     if ([table, ...aliases].some(alias => new RegExp(`\\b${alias}\\.${column}\\b`, 'i').test(query))) return true;
     // Unqualified SQL columns and INSERT column lists are conservatively reads.
-    const withoutAliases = query.replace(new RegExp(`(?:\\b(?:AS|END)\\s+|\\w+\\.\\w+\\s+|\\$\\{[^}]*\\}\\s+)${column}\\b`, 'gi'), '');
+    const withoutAliases = query.replace(new RegExp(`(?:\\b(?:AS|END)\\s+|\\w+\\.\\w+\\s+|[)]\\s+|\\$\\{[^}]*\\}\\s+)"?${column}"?\\b`, 'gi'), '');
     if (new RegExp(`(?<![\\w.$])${column}(?!\\w)`, 'i').test(withoutAliases)) return true;
   }
   // SQL expression builders take an alias argument and interpolate it later.

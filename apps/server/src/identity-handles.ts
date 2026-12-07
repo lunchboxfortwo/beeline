@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS identity_handle_counters (
   n numeric NOT NULL
 );
 WITH existing AS (
-  SELECT lower(handle) handle FROM identities WHERE handle IS NOT NULL
+  SELECT lower(person_handle) handle FROM identities WHERE person_handle IS NOT NULL
 ), numbered AS (
   SELECT handle name,1::numeric n FROM existing
   UNION ALL
@@ -30,7 +30,7 @@ $$;
 CREATE OR REPLACE FUNCTION beeline_identity_handle(who text,base text,explicit_choice boolean DEFAULT false)
 RETURNS text LANGUAGE sql VOLATILE AS $$
   WITH known AS MATERIALIZED (
-    SELECT handle FROM identities WHERE id=who AND (NOT explicit_choice OR lower(handle)=lower(base))
+    SELECT person_handle handle FROM identities WHERE id=who AND (NOT explicit_choice OR lower(person_handle)=lower(base))
   ), naming AS MATERIALIZED (
     SELECT CASE WHEN explicit_choice THEN regexp_replace(lower(base),'_[0-9]+$','')
       ELSE regexp_replace(trim(both '_' from lower(base)),'(_[0-9]+)+$','') END name,
@@ -39,7 +39,7 @@ RETURNS text LANGUAGE sql VOLATILE AS $$
     INSERT INTO identity_handle_counters AS counter(name,n)
     SELECT name,CASE WHEN explicit_choice THEN n ELSE beeline_next_handle_number(name) END
     FROM naming WHERE NOT EXISTS(SELECT 1 FROM known)
-      AND (NOT explicit_choice OR NOT EXISTS(SELECT 1 FROM identities WHERE id<>who AND lower(handle)=lower(base))
+      AND (NOT explicit_choice OR NOT EXISTS(SELECT 1 FROM identities WHERE id<>who AND lower(person_handle)=lower(base))
         AND NOT EXISTS(SELECT 1 FROM workspace_handles WHERE identity_id<>who AND handle=lower(base)))
     ON CONFLICT(name) DO UPDATE SET n=CASE WHEN explicit_choice THEN excluded.n ELSE counter.n+1 END
       WHERE NOT explicit_choice OR counter.n<excluded.n

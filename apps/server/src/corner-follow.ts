@@ -67,7 +67,7 @@ BEGIN
   SELECT NEW.room_id,person.id FROM room_access member
   JOIN identities person ON person.id=member.identity_id
   WHERE member.room_id=NEW.room_id AND member.removed_at IS NULL
-    AND ${tagsKnownIdentitySql('NEW', 'person.id', 'person.handle', 'person.kind')}
+    AND ${tagsKnownIdentitySql('NEW', 'person.id', 'person.person_handle', 'person.kind')}
   ON CONFLICT DO NOTHING;
   RETURN NULL;
 END
@@ -127,7 +127,7 @@ export async function backfillCornerFollows(database: SqlDatabase): Promise<void
     JOIN room_access member ON member.room_id=tagged.room_id AND member.removed_at IS NULL
     JOIN identities person ON person.id=member.identity_id
     WHERE tagged.deleted_at IS NULL
-      AND ${tagsKnownIdentitySql('tagged', 'person.id', 'person.handle', 'person.kind')}
+      AND ${tagsKnownIdentitySql('tagged', 'person.id', 'person.person_handle', 'person.kind')}
     ON CONFLICT DO NOTHING`);
 }
 

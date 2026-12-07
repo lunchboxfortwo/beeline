@@ -1,7 +1,8 @@
+import { withoutStoredAgentProfiles } from './stored-agent-profiles';
 import { isRoomView, readRoomView } from '@beeline/api-contract/phone';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
 
-export const CONTRACT_VERSION = 'room-surfaces-1';
+export const CONTRACT_VERSION = 'room-surfaces-2';
 
 type SurfaceCacheStorage = {
   readonly get: (key: string) => Promise<string | null>;
@@ -65,7 +66,7 @@ export class SurfaceResponseCache {
   }
 
   writeValidated(address: SurfaceCacheAddress, value: unknown): Promise<void> {
-    return this.storage.set(surfaceCacheKey(address), JSON.stringify(value));
+    return this.storage.set(surfaceCacheKey(address), JSON.stringify(withoutStoredAgentProfiles(value)));
   }
 
   async remove(address: SurfaceCacheAddress): Promise<void> {

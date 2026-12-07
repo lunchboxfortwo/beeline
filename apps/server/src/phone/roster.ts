@@ -50,7 +50,7 @@ import { reviveDates, runtimeModelLabel, projectAgentPresence } from './read-pro
         FROM workspaces w JOIN memberships wm ON wm.workspace_id=w.id AND wm.room_id IS NULL
         WHERE w.id=$1 AND wm.identity_id=$7 AND wm.removed_at IS NULL
       ), viewer_row AS (
-        SELECT id,kind,name,handle,avatar,face_id FROM identities WHERE id=$7
+        SELECT id,kind,name,beeline_workspace_handle(id,$1) AS handle,avatar,face_id FROM identities WHERE id=$7
       ), people AS (
         SELECT i.id,i.kind,i.name,beeline_workspace_handle(i.id,m.workspace_id) handle,i.avatar,i.face_id,m.role,
           NULL::jsonb presence_body,NULL::timestamptz presence_updated_at

@@ -157,7 +157,7 @@ async function joinContexts(transaction: SqlDatabase, workspaceId: string, ident
   return (await transaction.query<JoinContext>(
     `SELECT identity.id identity_id,identity.name identity_name,beeline_workspace_handle(identity.id,workspace.id) identity_handle,identity.kind,
             workspace.name workspace_name,(SELECT name FROM rooms WHERE id=$3) room_name,
-            inviter.id inviter_id,inviter.kind inviter_kind,inviter.name inviter_name,inviter.handle inviter_handle
+            inviter.id inviter_id,inviter.kind inviter_kind,inviter.name inviter_name,beeline_workspace_handle(inviter.id,workspace.id) inviter_handle
      FROM identities identity CROSS JOIN workspaces workspace
      LEFT JOIN identities inviter ON inviter.id=$4
      WHERE identity.id=ANY($1::text[]) AND workspace.id=$2`,

@@ -113,7 +113,8 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        SELECT locked.id FROM locked LEFT JOIN LATERAL
          beeline_finish_agent_command(locked.id,locked.outcome,locked.reason,locked.result_id) ended ON true
        WHERE locked.reason IS DISTINCT FROM 'stale_review_head' OR ended.id IS NOT NULL
-     ) SELECT item.*,${deliveredTranscriptIdSql('item')} delivered_message_id,
+     ) SELECT item.*,beeline_render_agent_labels(item.message,item.room_id) AS message,
+       ${deliveredTranscriptIdSql('item')} delivered_message_id,
        room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
        sender.name sender_name,

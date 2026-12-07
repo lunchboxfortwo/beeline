@@ -78,7 +78,7 @@ import { id, Input, Output } from './values.js';
           handle: string | null;
           avatar: string | null;
         }>(
-          `SELECT identity.id,identity.name,identity.handle,identity.avatar
+          `SELECT identity.id,identity.name,identity.person_handle AS handle,identity.avatar
            FROM messages message JOIN identities identity ON identity.id=message.author_id
            WHERE message.id=$1 AND identity.kind='human' AND identity.hidden_from_roster=false`,
           [ctx.authorizedCommand.source_message_id],
@@ -89,7 +89,7 @@ import { id, Input, Output } from './values.js';
           handle: string | null;
           avatar: string | null;
         }>(
-          `SELECT identity.id,identity.name,identity.handle,identity.avatar
+          `SELECT identity.id,identity.name,identity.person_handle AS handle,identity.avatar
            FROM agent_commands command
            JOIN messages message ON message.id=command.source_message_id
            JOIN identities identity ON identity.id=message.author_id

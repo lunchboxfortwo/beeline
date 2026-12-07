@@ -186,8 +186,9 @@ export class VoiceService {
   }
 
   async view(row: CallRow, db = this.db): Promise<VoiceCall> {
-    const members = await db.query<IdentityRow>(`SELECT i.* FROM voice_participants p JOIN identities i ON i.id=p.identity_id
-      WHERE p.call_id=$1 AND p.left_at IS NULL ORDER BY p.joined_at,i.id`, [row.id]);
+    const members = await db.query<IdentityRow>(`SELECT i.id,i.kind,i.name,i.avatar,i.face_id,beeline_room_handle(i.id,$2) AS handle
+      FROM voice_participants p JOIN identities i ON i.id=p.identity_id
+      WHERE p.call_id=$1 AND p.left_at IS NULL ORDER BY p.joined_at,i.id`, [row.id,row.room_id]);
     return { id: row.id, roomId: row.room_id, startedAt: Math.floor(row.started_at.getTime() / 1000),
       startedAtMs: row.started_at.getTime(),
       ...(row.ended_at ? { endedAt: Math.floor(row.ended_at.getTime() / 1000) } : {}),

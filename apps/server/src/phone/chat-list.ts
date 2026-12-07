@@ -84,7 +84,7 @@ import { turnRootMessageSql } from '../agent-command.js';
         ) leave_deletes_room,
         CASE WHEN lm.id IS NOT NULL THEN to_jsonb(lm) || jsonb_build_object(
           'author_kind',li.kind,'author_name',li.name,
-          'author_handle',CASE WHEN li.kind='agent' THEN COALESCE(author_address.handle,li.handle) ELSE li.handle END,
+          'author_handle',CASE WHEN li.kind='agent' THEN author_address.handle ELSE li.person_handle END,
           'author_avatar',li.avatar,'author_face',li.face_id,
           'tagged_ids',${roomMessageTagsSql('lm')},
           'reaction_identities',CASE WHEN lm.reactions='{}'::jsonb THEN '[]'::jsonb ELSE ${reactionIdentitiesSql('lm')} END,
@@ -104,10 +104,10 @@ import { turnRootMessageSql } from '../agent-command.js';
         LEFT JOIN messages trigger ON trigger.id=${turnRootMessageSql('turn')}
         LEFT JOIN identities requester ON requester.id=trigger.author_id AND requester.kind='human'),'[]'::jsonb) turns,
         COALESCE(lm.author_id<>$2 AND ${tagsKnownIdentitySql('lm', '$2',
-          '(SELECT handle FROM identities WHERE id=$2)', '(SELECT kind FROM identities WHERE id=$2)')},false) latest_tags_viewer,
+          '(SELECT person_handle FROM identities WHERE id=$2)', '(SELECT kind FROM identities WHERE id=$2)')},false) latest_tags_viewer,
         ${roomAttentionActorSql('r', '$2')} attention_actor_name,
         peer.id peer_id,peer.kind peer_kind,peer.name peer_name,
-        CASE WHEN peer.kind='agent' THEN COALESCE(peer_address.handle,peer.handle) ELSE peer.handle END peer_handle,
+        CASE WHEN peer.kind='agent' THEN peer_address.handle ELSE peer.person_handle END peer_handle,
         peer.avatar peer_avatar,peer.face_id peer_face,
         NULL::jsonb peer_presence_body,NULL::timestamptz peer_presence_updated_at,
         NULL::timestamptz peer_activity_at,

@@ -149,7 +149,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
     const appOwner = (target.startsWith('app:') || connectionInstall) && input.appId
       ? (await ctx.database.query<{ id: string; name: string; handle: string | null;
           avatar: string | null; display_name: string }>(
-          `SELECT person.id,person.name,person.handle,person.avatar,app.display_name
+          `SELECT person.id,person.name,person.person_handle AS handle,person.avatar,app.display_name
            FROM workspace_apps app JOIN identities person ON person.id=app.owner_identity_id
            WHERE app.id=$1::uuid AND app.app_key=$2 AND app.state='active'`,
           [input.appId, target.slice(connectionInstall ? 'connection-install:'.length : 4)],

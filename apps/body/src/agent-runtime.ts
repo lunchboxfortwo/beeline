@@ -1,3 +1,4 @@
+import { retireStoredPiProfileLabels } from './pi-session-instructions.js';
 import { createUsageRefresh } from './agent-usage-refresh.js';
 import { storeVaultSubmission, type VaultSaveSubmission } from './vault-save.js';
 import { sharedSquireMcpClient } from './squire-mcp-client.js';
@@ -79,6 +80,7 @@ export async function runAgentRuntime(
   // record already gets: defense-in-depth alongside the sandbox mask below,
   // for the same-machine case file modes alone can actually help with.
   await convergeRuntimeRecordFileModes(configPath);
+  await retireStoredPiProfileLabels(runtimeDir).catch(() => undefined);
   // One-time, idempotent migration: a runtime record that predates per-agent
   // access policies gets an explicit `accessPolicy: 'everyone'` stamped on it,
   // so flipping DEFAULT_ACCESS_POLICY to owner-only never re-gates an

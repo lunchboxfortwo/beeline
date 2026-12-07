@@ -1,3 +1,4 @@
+import { withoutStoredAgentProfiles } from './stored-agent-profiles';
 import { QueryClient, hashKey, replaceEqualDeep, type InfiniteData, type QueryKey } from '@tanstack/react-query';
 import { experimental_createQueryPersister } from '@tanstack/query-persist-client-core';
 import equal from 'fast-deep-equal';
@@ -349,7 +350,7 @@ export function configureRoomQueryStorage(store: RoomStorage): void {
 }
 
 const PERSIST_PREFIX = 'room';
-const PERSIST_BUSTER = 'room-pages-1';
+export const ROOM_PERSIST_BUSTER = 'room-pages-2';
 const PERSIST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const PERSIST_DELAY_MS = 1_000;
 type Started = { generation: number; stamp: number; queryKey: QueryKey };
@@ -378,8 +379,8 @@ type PersistedRoom = { queryKey: QueryKey; queryHash: string; buster: string; st
 function persistedRoom(scope: string, roomId: string, view: RoomView, dataUpdatedAt: number): PersistedRoom {
   const queryKey = roomQueryKey(scope, roomId);
   return {
-    queryKey, queryHash: hashKey(queryKey), buster: PERSIST_BUSTER,
-    state: { data: { pages: [{ kind: 'tail', view: persistableRoomView(view), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
+    queryKey, queryHash: hashKey(queryKey), buster: ROOM_PERSIST_BUSTER,
+    state: { data: { pages: [{ kind: 'tail', view: withoutStoredAgentProfiles(persistableRoomView(view)), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
   };
 }
 
@@ -407,7 +408,7 @@ const roomPersister = experimental_createQueryPersister<string>({
     removeItem: (key) => storage.delete(key),
   },
   prefix: PERSIST_PREFIX,
-  buster: PERSIST_BUSTER,
+  buster: ROOM_PERSIST_BUSTER,
   maxAge: PERSIST_MAX_AGE_MS,
   refetchOnRestore: false,
   filters: { queryKey: ['room'] },
@@ -427,7 +428,7 @@ function loadPersistedRoom(scope: string, roomId: string): PersistedRoom | undef
   try {
     const value = readPersistedValue(raw);
     const updatedAt = value.state.dataUpdatedAt;
-    if (value.queryHash === queryHash && hashKey(value.queryKey) === queryHash && value.buster === PERSIST_BUSTER &&
+    if (value.queryHash === queryHash && hashKey(value.queryKey) === queryHash && value.buster === ROOM_PERSIST_BUSTER &&
         Number.isFinite(updatedAt) && updatedAt > 0 && Date.now() - updatedAt <= PERSIST_MAX_AGE_MS) return value;
   } catch {
     // An unreadable copy is dropped below.
@@ -478,18 +479,6 @@ export function restorePersistedRoom(scope: string, roomId: string): void {
     return;
   }
   if (saved) roomQueryClient.setQueryData(key, saved.state.data, { updatedAt: saved.state.dataUpdatedAt });
-}
-
-/** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */
-export function adoptLegacyRoom(scope: string, roomId: string, raw: string | undefined): void {
-  if (!raw || storage.getString(persistedKey(scope, roomId))) return;
-  try {
-    const view = readRoomView(stripRetiredAgentNotices(JSON.parse(raw) as unknown));
-    if (view?.room.id === roomId)
-      storage.set(persistedKey(scope, roomId), JSON.stringify(persistedRoom(scope, roomId, view, Date.now())));
-  } catch {
-    // An unreadable legacy copy is only retired.
-  }
 }
 
 /** Another tab removed a saved Room page: that Room was purged or signed out there. */

@@ -348,7 +348,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
     viewers: ReadonlySet<string>;
   } | null> {
     const row = (await ctx.database.query<IdentityRow & { push_level: string }>(
-      `SELECT id,kind,name,handle,avatar,face_id,push_level FROM identities WHERE id=$1`,
+      `SELECT id,kind,name,beeline_workspace_handle(id,NULL) AS handle,avatar,face_id,push_level FROM identities WHERE id=$1`,
       [personId],
     )).rows[0];
     if (!row) return null;

@@ -22,3 +22,10 @@ export function phoneIdentity(row: PhoneIdentityRow, publicOrigin: string): Room
     ...(row.face_id ? { face: row.face_id } : {}),
   };
 }
+
+
+/** A scoped identity projection for nested read models. */
+export function phoneIdentitySql(alias: string, workspace: string): string {
+  return `jsonb_build_object('id',${alias}.id,'kind',${alias}.kind,'name',${alias}.name,
+    'handle',beeline_workspace_handle(${alias}.id,${workspace}),'avatar',${alias}.avatar,'face_id',${alias}.face_id)`;
+}

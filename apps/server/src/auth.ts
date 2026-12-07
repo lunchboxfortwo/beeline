@@ -127,7 +127,7 @@ export class TokenAuth {
       const identity = linked.rows[0]?.identity_id ?? tokenHash(`google:${google.subject}`);
       const stem=this.handleStem(google.email?.split('@')[0] || 'person');
       const created = await database.query(
-        `INSERT INTO identities(id,kind,name,handle,avatar,updated_at)
+        `INSERT INTO identities(id,kind,name,person_handle,avatar,updated_at)
          VALUES($1,'human',$2,beeline_identity_handle($1,$3),$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`,
         [identity, google.name, stem, google.avatar ?? null, this.now()],
       );
@@ -181,7 +181,7 @@ export class TokenAuth {
     const id = linked.rows[0]?.identity_id ?? identityId(github.subject);
       const stem=this.handleStem(github.login);
       const created = await database.query(
-        `INSERT INTO identities(id,kind,name,handle,avatar,github_subject,updated_at)
+        `INSERT INTO identities(id,kind,name,person_handle,avatar,github_subject,updated_at)
          VALUES($1,'human',$2,beeline_identity_handle($1,$3),$4,NULL,$5) ON CONFLICT(id) DO NOTHING RETURNING id`,
         [id, github.name, stem, github.avatar ?? null, this.now()],
       );
@@ -256,7 +256,7 @@ export class TokenAuth {
   async exchangeReviewIdentity(): Promise<PhoneTokens> {
     await this.database.transaction(async (database) => {
       await database.query(
-        `INSERT INTO identities(id, kind, name, handle, updated_at)
+        `INSERT INTO identities(id, kind, name, person_handle, updated_at)
          VALUES ($1, 'human', $2, $3, $4)
          ON CONFLICT (id) DO NOTHING`,
         [REVIEW_IDENTITY_ID, REVIEW_IDENTITY_NAME, REVIEW_IDENTITY_HANDLE, this.now()],

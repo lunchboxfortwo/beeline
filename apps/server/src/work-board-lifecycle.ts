@@ -225,7 +225,7 @@ export async function resolveWorkAssigneeId(
        JOIN memberships w ON w.workspace_id=r.workspace_id AND w.room_id IS NULL AND w.removed_at IS NULL
        JOIN identities i ON i.id=w.identity_id
        WHERE r.id=$1
-         AND lower(COALESCE(NULLIF(beeline_workspace_handle(i.id,r.workspace_id),''),i.handle,''))=lower($2)
+         AND lower(COALESCE(beeline_workspace_handle(i.id,r.workspace_id),''))=lower($2)
        ORDER BY EXISTS(SELECT 1 FROM room_access a WHERE a.room_id=$1 AND a.identity_id=i.id AND a.removed_at IS NULL) DESC, i.id
        LIMIT 1`,
       [roomId, handle],
@@ -277,8 +277,8 @@ export async function notifyWorkAssignment(
   if (!target || target.kind !== 'human') return;
   const actor = (
     await tx.query<{ name: string | null; handle: string | null }>(
-      `SELECT name,handle FROM identities WHERE id=$1`,
-      [input.actorId],
+      `SELECT name,beeline_room_handle(id,$2) AS handle FROM identities WHERE id=$1`,
+      [input.actorId, input.roomId],
     )
   ).rows[0];
   const actorName = actor?.name?.trim() || actor?.handle?.trim() || 'Someone';

@@ -9,7 +9,9 @@ const columns = [
 ] as const;
 
 export function messageColumns(alias: string, activity?: string): string {
-  return columns.map(column => column === 'activity' && activity ? `${activity} AS activity` : `${alias}.${column}`).join(',');
+  return columns.map(column => column === 'card'
+    ? `beeline_message_profiles(${alias}.card,${alias}.room_id,true) AS card`
+    : column === 'activity' && activity ? `${activity} AS activity` : `${alias}.${column}`).join(',');
 }
 
 /** Resolve the pinned gate for old expiry rows when projecting them to the phone. */

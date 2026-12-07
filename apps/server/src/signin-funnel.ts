@@ -94,7 +94,7 @@ export async function observeOnboardingMessage(database: SqlDatabase, roomId: st
     const peerHandles = [...typedMentionHandles(text)].map(handle => handle.toLowerCase());
     const mentionsPeer = peerHandles.length > 0 && (await database.query(
       `SELECT 1 FROM identities i JOIN memberships m ON m.identity_id=i.id AND m.room_id=$1
-       AND m.removed_at IS NULL WHERE i.kind='agent' AND i.id<>$2 AND i.handle IS NOT NULL
+       AND m.removed_at IS NULL WHERE i.kind='agent' AND i.id<>$2
        AND lower(btrim(beeline_workspace_handle(i.id,m.workspace_id),'@'))=ANY($3::text[]) LIMIT 1`, [roomId, identityId, peerHandles],
     )).rowCount > 0;
     if (depth === 0) {
@@ -222,7 +222,7 @@ export async function recordSigninFunnelEvent(
     const row = (
       await database.query<{ internal: boolean }>(
         `WITH ${COHORT_SQL}
-      SELECT (i.hidden_from_roster OR COALESCE(lower(i.handle)=ANY($2::text[]),false) OR NOT EXISTS(SELECT 1 FROM production_identities pi WHERE pi.id=i.id)) internal
+      SELECT (i.hidden_from_roster OR COALESCE(lower(i.person_handle)=ANY($2::text[]),false) OR NOT EXISTS(SELECT 1 FROM production_identities pi WHERE pi.id=i.id)) internal
       FROM identities i WHERE i.id=$1`,
         [identityId, TEAM_HANDLES],
       )

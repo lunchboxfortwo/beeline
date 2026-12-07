@@ -1,3 +1,4 @@
+import { phoneIdentitySql } from '../phone-identity.js';
 import { memberPresenceSql } from '../member-presence.js';
 import { assetUrl, phoneIdentity as identity, type PhoneIdentityRow as IdentityRow } from '../phone-identity.js';
 import { ROOM_VIEW_CHAT_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE } from '@beeline/api-contract/phone';
@@ -58,7 +59,7 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
        ORDER BY w.updated_at DESC, w.id LIMIT 51
        )
        SELECT visible.*,viewer.id viewer_id,viewer.kind viewer_kind,
-         viewer.name viewer_name,viewer.handle viewer_handle,
+         viewer.name viewer_name,viewer.person_handle viewer_handle,
          viewer.avatar viewer_avatar,viewer.face_id viewer_face_id,
          (SELECT jsonb_agg(jsonb_build_object('workspaceId',deleted.workspace_id,
             'workspaceName',deletion.workspace_name))
@@ -180,8 +181,8 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
               OR (room.parent_id IS NULL AND room.direct_participants IS NULL
                 AND room.archived_at IS NULL AND authorized.role IN ('owner','admin'))
               THEN room.name END room_name,g.script,
-            to_jsonb(agent_identity) agent,to_jsonb(requester) requester,
-            to_jsonb(decider) decider
+            ${phoneIdentitySql('agent_identity','g.workspace_id')} agent,${phoneIdentitySql('requester','g.workspace_id')} requester,
+            ${phoneIdentitySql('decider','g.workspace_id')} decider
           FROM agent_grants g JOIN rooms room ON room.id=g.room_id
           JOIN agents a ON a.agent_id=g.agent_id AND a.owner_id=$3
           JOIN identities agent_identity ON agent_identity.id=g.agent_id
