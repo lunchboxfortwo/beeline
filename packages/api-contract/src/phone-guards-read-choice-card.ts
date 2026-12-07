@@ -1,12 +1,12 @@
 
-import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader, httpUrl } from './phone-guards.js';
+import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader } from './phone-guards.js';
 import { readGrantRequest } from './agent-grant-views.js';
 import { readRepositoryOnboardingCard } from './repository-onboarding.js';
 import { readVaultSaveCard } from './vault-save.js';
 import { isSystemEvent } from './system-events.js';
 import { readVoiceCall } from './voice.js';
 import { readRoomChatLinks } from './chat-links.js';
-import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type RoomCornerSummary, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type CornerLifecycleView, type MessageReactionView, type RoomLiveDelta, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
+import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type RoomCornerSummary, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type MessageReactionView, type RoomLiveDelta, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
 import { isChoiceMode, isChoiceStatus } from './room-choices.js';
 
 
@@ -740,29 +740,6 @@ export function readChat(value: unknown): ChatListItem | null {
     ...field('agentState', oneOf(item.agentState, ['needs-you', 'working'])),
     ...field('attentionReason', projectedAttentionReason),
     ...field('directMessage', peer ? { peer, ...field('presence', projectedPresence) } : undefined),
-  };
-}
-
-
-export function readCheck(
-  value: unknown,
-): NonNullable<NonNullable<CornerLifecycleView['checksSummary']>['checks']>[number] | null {
-  const item = record(value);
-  if (
-    !item ||
-    !nonempty(item.name) ||
-    (item.status !== 'pending' &&
-      item.status !== 'passed' &&
-      item.status !== 'failed' &&
-      item.status !== 'cancelled')
-  ) {
-    return null;
-  }
-  return {
-    name: item.name,
-    status: item.status,
-    ...field('conclusion', typeof item.conclusion === 'string' ? item.conclusion : undefined),
-    ...field('url', httpUrl(item.url) ? item.url : undefined),
   };
 }
 
