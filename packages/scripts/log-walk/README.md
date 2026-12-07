@@ -15,20 +15,27 @@ installs, enables, and restarts their systemd units.
 
 Raw logs land at
 `~/.local/share/beeline-log-walk/raw/<app>/<UTC date>.log`.
-The systemd journal records stream failures and authentication errors.
+Each app's `collector.err` and the systemd journal record collector failures.
 
 `collect.sh` reconnects `flyctl logs` every ten minutes, forcibly terminating
-streams that ignore SIGTERM. The freshness check runs alongside the stream. If
-the newest raw entry is more than fifteen minutes old, the collector reports the
-timestamp to the journal and exits. After a restart with stale logs, Fly gets a
-short chance to catch up. For an empty log directory, the fifteen minutes start
-when the collector starts. systemd restarts the collector after a staleness
-failure.
+streams that ignore SIGTERM. If the stream closes before that deadline, the
+collector records the exit status and systemd restarts it.
+
+The freshness check runs alongside the stream and uses `jq` to read Fly's
+machine inventory when the newest raw entry is more than fifteen minutes old.
+If a machine is running, the collector reports the last timestamp and exits for
+systemd to restart it. If all machines are idle, it rechecks their state every
+minute and gives a waking app a fresh collection window. A failed inventory
+check is logged and retried. With an empty directory the freshness window starts
+when the collector starts. After a restart with old files, Fly gets a short
+chance to catch up. Set `LOG_COLLECT_MAX_AGE_SECONDS` and
+`LOG_COLLECT_MACHINE_POLL_SECONDS` to adjust the timing.
+
 Collectors keep eight days of logs. If Fly rejects the token or systemd cannot
 load it, the affected service stays failed. Restart it after the credential is
 repaired.
 
 Run `bash packages/scripts/log-walk/test-systemd.sh` with a running user
 manager to test the credential setup failure using a disposable service.
-Run `bash packages/scripts/log-walk/test-collect.sh` to test raw log freshness
-with a simulated Fly stream.
+Run `bash packages/scripts/log-walk/test-collect.sh` to test stream exits and raw
+log freshness with a simulated Fly stream and machine inventory.
