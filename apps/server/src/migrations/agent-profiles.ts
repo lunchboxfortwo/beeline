@@ -1,5 +1,6 @@
 import type { SqlDatabase } from '../database.js';
 import { workflowBackfillOnce } from '../workflow-cleanup.js';
+import { githubProviderKey } from '../providers/index.js';
 
 import { clearAgentMembershipProfiles } from '../membership-join.js';
 
@@ -294,7 +295,7 @@ BEGIN
   UPDATE identities person SET person_handle=to_jsonb(person)->>'handle'
       WHERE person.kind='human' AND person.person_handle IS NULL AND to_jsonb(person)->>'handle' IS NOT NULL;
   UPDATE identity_external_links link SET provider_login=person.person_handle
-      FROM identities person WHERE link.identity_id=person.id AND link.provider='github'
+      FROM identities person WHERE link.identity_id=person.id AND link.provider='${githubProviderKey}'
         AND link.provider_login IS NULL AND person.kind='human' AND person.person_handle IS NOT NULL;
   PERFORM beeline_allocate_workspace_handle(candidate.id,candidate.workspace_id,candidate.seed)
       FROM (
