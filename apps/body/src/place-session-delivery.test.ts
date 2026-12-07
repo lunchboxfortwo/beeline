@@ -755,6 +755,34 @@ it('writes a completed thread tool while the harness prompt remains unresolved',
   }
 });
 
+it('records elapsed tool time in a plain Room', async () => {
+  const f = await fixture();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(50);
+  f.execute.mockImplementation(pendingRead);
+  f.prompt.mockImplementation(async (...args: any[]) => {
+    const onTools = args[4];
+    const tool = { id: 'lookup', name: 'read' };
+    onTools([{ ...tool, status: 'in_progress' }]);
+    clock.mockReturnValue(175);
+    const result = { ...tool, status: 'completed' };
+    onTools([result]);
+    clock.mockReturnValue(500);
+    return { agentText: 'The answer', stopReason: 'end_turn', updates: [], toolCalls: [] };
+  });
+  try {
+    await f.session.start(f.item);
+    const answer = await f.session.deliver(f.item);
+    expect(answer.trace?.attempts[0]).toMatchObject({
+      phases: { 'tool-work': 125 },
+      tools: [{ name: 'read', outcome: 'ok', durationMs: 125 }],
+    });
+    expect(f.execute).not.toHaveBeenCalledWith('postAgentActivity', expect.anything());
+  } finally {
+    clock.mockRestore();
+    await f.session.dispose();
+  }
+});
+
 it('reports the model that did switch when a later setting is refused', async () => {
   const f = await fixture();
   f.session.resources.context.configuration = {
