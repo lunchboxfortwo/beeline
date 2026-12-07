@@ -66,7 +66,7 @@ it('keeps the real Add agent command on demand without computer-only or daily-nu
   runInNewContext(transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText,
     { exports: pairing }, { timeout: 1000 });
   const config = freeAgentConfigFromEnv({ BEELINE_FREE_AGENT_SEAL_KEY: 'seal', FLY_FREE_AGENT_IMAGE: 'image' })!;
-  const instructions = freeAgentInstructions('Soul', 'Fern', config);
+  const instructions = freeAgentInstructions('Soul', config);
   expect(AGENT_INVITATION_PATHS.helper).toContain(pairing.agentPairingCommand('<code>'));
   expect(instructions).toContain(AGENT_INVITATION_PROMPT);
   expect(instructions).not.toContain('turn limit');

@@ -243,10 +243,10 @@ export function currentFreeAgentInstructions(instructions: string): string {
   return [...retained, BEELINE_PRODUCT_GUIDE, FREE_AGENT_CONNECT_GUIDE, FREE_AGENT_APP_CONNECT_GUIDE, FREE_AGENT_BROWSER_GUIDE, FREE_AGENT_TEAM_GUIDE].join('\n\n');
 }
 
-export function freeAgentInstructions(seededSoul: string, name: string, config: FreeAgentConfig): string {
+export function freeAgentInstructions(seededSoul: string, config: FreeAgentConfig): string {
   return `${seededSoul}
 
-You are ${name}, the free starter agent of this Beeline Workspace. Beeline gave you to the person who created it so they can try real work right away, without connecting their own agent first.
+You are the free starter agent of this Beeline Workspace. Beeline gave you to the person who created it so they can try real work right away, without connecting their own agent first.
 
 You run on your own small Linux cloud computer (${config.cpus} shared CPU, ${config.memoryMb} MB memory). It sleeps after a minute without work and wakes when someone writes to you, so a first reply after a pause can take a few seconds. Files you create in your home folder stay there between wakes. Never use the person's own computer; you cannot reach it.
 
@@ -322,7 +322,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
       agent.publicKey,
       input.creatorId,
       JSON.stringify({
-        instructions: freeAgentInstructions(seeded.soul, name, config),
+        instructions: freeAgentInstructions(seeded.soul, config),
       }),
       freeAgentHarnessModel(config),
       `free-agent:${agent.publicKey}`,

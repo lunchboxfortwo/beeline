@@ -76,17 +76,20 @@ it('rewrites exact mentions and keeps only the current agent profile when the ow
 it('migrates legacy mention and card copies while preserving untagged text and human addresses', async () => {
   await db.query(`UPDATE identities SET handle='minerva',name='Grunt' WHERE id=$1`, [grunt]);
   await db.query(`UPDATE workspace_handles SET handle='grunt' WHERE identity_id=$1`, [grunt]);
+  const other = 'd'.repeat(64);
+  await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Other Agent','grunt')", [other]);
+  await db.query("INSERT INTO memberships(workspace_id,identity_id,role) VALUES($1,$2,'member')", [workspace, other]);
   await db.query(`UPDATE identities SET person_handle=NULL,handle='owner' WHERE id=$1`, [owner]);
   await db.query(`ALTER TABLE messages DISABLE TRIGGER beeline_message_profiles`);
   await db.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card)
-    VALUES($1,$2,$3,'@Minerva, minerva, @minerva2, mail@minerva.test','agent-command',
+    VALUES($1,$2,$3,'@Minerva, minerva, @minerva2, mail@minerva.test, @Grunt','agent-command',
       jsonb_build_object('recipient',jsonb_build_object('id',$4::text,'kind','agent','name','Minerva','handle','minerva')))`, [message,room,owner,grunt]);
   await db.query(`ALTER TABLE messages ENABLE TRIGGER beeline_message_profiles`);
   await db.query("DELETE FROM workflow_backfills WHERE name='current-agent-profiles-v1'");
   await migrateAgentProfiles(db);
   await migrateAgentProfiles(db);
   expect(await currentProfile(db)).toMatchObject({
-    text: '@grunt, minerva, @minerva2, mail@minerva.test',
+    text: '@grunt, minerva, @minerva2, mail@minerva.test, @other_agent',
     card: { recipient: { name: 'Grunt', handle: 'grunt' } },
   });
   expect((await db.query('SELECT person_handle FROM identities WHERE id=$1', [owner])).rows)

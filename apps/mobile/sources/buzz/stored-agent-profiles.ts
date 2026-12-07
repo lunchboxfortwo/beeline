@@ -11,6 +11,11 @@ export function withoutStoredAgentProfiles<T>(value: T): T {
     delete fields.avatar;
     delete fields.face;
   }
+  if (fields.soul && typeof fields.soul === 'object' && (fields.kind === 'agent' || fields.agent)) {
+    const { avatar: _avatar, ...soul } = fields.soul as Record<string, unknown>;
+    fields.soul = { ...soul, name: 'Agent' };
+    delete fields.avatarGenerationId;
+  }
   if (typeof fields.agentId === 'string') {
     if (typeof fields.agentName === 'string') fields.agentName = 'Agent';
     delete fields.agentHandle;
