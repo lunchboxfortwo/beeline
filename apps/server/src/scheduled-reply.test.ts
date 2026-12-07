@@ -93,6 +93,6 @@ it('an unbound schedule cannot reply to its system wake or to a past ask', async
   }, B);
   const { run, command, reply } = await fire(scheduleId);
   expect(run.source.id).toBe(command.source_message_id);
-  await expect(reply(run.source.id)).rejects.toThrow('woke this turn');
+  await expect(reply(run.source.id)).rejects.toThrow('This scheduled turn has no message to reply to. End the turn with your text; it posts in #Widget.');
   await expect(reply(ask.id)).rejects.toThrow('woke this turn');
 });
