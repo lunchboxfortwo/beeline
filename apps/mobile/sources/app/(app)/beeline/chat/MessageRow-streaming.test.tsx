@@ -131,7 +131,17 @@ it('keeps avatar and name on a same-agent live turn projected after a hidden ter
   } as never;
   let tree: any;
   act(() => {
-    tree = create(<OrdinaryRow message={liveRow} ctx={{ continued: continued.has(liveRow.id) }} env={rowEnv} />);
+    tree = create(
+      <OrdinaryRow
+        message={liveRow}
+        ctx={{
+          continued: continued.has(liveRow.id),
+          firstBylineOfDay: false,
+          immediatelyPrecedingMessage: open,
+        }}
+        env={rowEnv}
+      />,
+    );
   });
   expect(text(tree.toJSON())).toContain('Ruby');
   expect(text(tree.toJSON())).not.toContain('handed off');
@@ -139,4 +149,107 @@ it('keeps avatar and name on a same-agent live turn projected after a hidden ter
     seed: AGENT.pubkey, kind: 'agent', face: 'owl',
   });
   act(() => tree.unmount());
+});
+
+it('keeps speaker grouping on a live turn started before a hidden terminal handoff when a tool update arrives after it', () => {
+  const agent = { pubkey: AGENT.pubkey, displayName: 'Ruby', handle: 'ruby', face: 'owl' };
+  const open: ChatDisplayMessage = {
+    id: 'open', text: 'Starting run', timestamp: 1000, orderAtMs: 1_000_000, isUser: false,
+    pubkey: AGENT.pubkey, authorIdentity: { ...AGENT, face: 'owl' }, isAgentAuthor: true,
+  };
+  const earlierTurn = {
+    agentPubkey: AGENT.pubkey, requestId: 'req-before', status: 'working' as const, startedAt: 1010, createdAt: 1010,
+  };
+  const laterTurn = {
+    agentPubkey: AGENT.pubkey, requestId: 'req-after', status: 'working' as const, startedAt: 1060, createdAt: 1060,
+  };
+  const drafts = liveDraftMessages([
+    {
+      kind: 'draft', key: 'draft:ruby:req-before', stableId: 'draft:ruby:req-before',
+      agentPubkey: AGENT.pubkey, requestId: 'req-before', closed: false, createdAt: 1010,
+      activeTool: { kind: 'read', id: 'tool-before', progress: 1 },
+    },
+    {
+      kind: 'draft', key: 'draft:ruby:req-after', stableId: 'draft:ruby:req-after',
+      agentPubkey: AGENT.pubkey, requestId: 'req-after', closed: false, createdAt: 1060,
+      activeTool: { kind: 'read', id: 'tool-after-turn', progress: 1 },
+    },
+  ], [], [earlierTurn, laterTurn]);
+  const failedHandoff: ChatDisplayMessage = {
+    id: 'wf-failed', text: 'Ruby handed off escalate', timestamp: 1030, orderAtMs: 1_030_000, isUser: false,
+    isSystemNotice: true, presentation: 'card', workflowRunEnd: 'failed',
+    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
+  };
+  const toolAfterHandoff: ChatDisplayMessage = {
+    id: 'tool-after', text: '', timestamp: 1040, orderAtMs: 1_040_000, isUser: false,
+    pubkey: AGENT.pubkey, authorIdentity: { ...AGENT, face: 'owl' },
+    isAgentAuthor: true, isAgentActivity: true, isAgentLiveTurn: false, requestId: 'req-before',
+    activity: [{ kind: 'tool', title: 'Read file', text: 'checked config' }],
+  };
+  const folded = foldTranscriptRows([open, drafts[0]!, failedHandoff, toolAfterHandoff, drafts[1]!]);
+  const projected = projectActiveTurnStream(
+    folded.rows.filter(rendersTranscriptRow),
+    [earlierTurn, laterTurn],
+    false,
+    folded.speakerBreakIds,
+  );
+  expect(projected.rows.map((row) => row.id)).toEqual([
+    'open',
+    `active-turn-stream:${AGENT.pubkey}:req-before`,
+    `active-turn-stream:${AGENT.pubkey}:req-after`,
+  ]);
+  const earlierLive = projected.rows[1]!;
+  const laterLive = projected.rows[2]!;
+  expect(earlierLive.activity).toEqual(toolAfterHandoff.activity);
+  const continued = continuedSpeakerIds(projected.rows.map((m) => ({
+    id: m.id,
+    speaker: ledgerSpeakerKey(m, new Set([AGENT.pubkey])),
+    isMachine: m.isAgentActivity,
+    hasReplyReference: Boolean(m.replyToId),
+    breaksSpeakerRun: projected.speakerBreakIds.has(m.id),
+  })));
+  expect(continued.has(earlierLive.id)).toBe(true);
+  expect(continued.has(laterLive.id)).toBe(false);
+
+  const rowEnv = {
+    ...(env as Record<string, unknown>),
+    win: { ...(env as any).win, agentByPubkey: new Map([[AGENT.pubkey, agent]]) },
+  } as never;
+  let earlierTree: any;
+  let laterTree: any;
+  act(() => {
+    earlierTree = create(
+      <OrdinaryRow
+        message={earlierLive}
+        ctx={{
+          continued: continued.has(earlierLive.id),
+          firstBylineOfDay: false,
+          immediatelyPrecedingMessage: open,
+        }}
+        env={rowEnv}
+      />,
+    );
+    laterTree = create(
+      <OrdinaryRow
+        message={laterLive}
+        ctx={{
+          continued: continued.has(laterLive.id),
+          firstBylineOfDay: false,
+          immediatelyPrecedingMessage: earlierLive,
+        }}
+        env={rowEnv}
+      />,
+    );
+  });
+  expect(text(earlierTree.toJSON())).not.toContain('Ruby');
+  expect(earlierTree.root.findAllByType('IdentityMark')).toHaveLength(0);
+  expect(text(laterTree.toJSON())).toContain('Ruby');
+  expect(text(laterTree.toJSON())).not.toContain('handed off');
+  expect(laterTree.root.findByType('IdentityMark').props).toMatchObject({
+    seed: AGENT.pubkey, kind: 'agent', face: 'owl',
+  });
+  act(() => {
+    earlierTree.unmount();
+    laterTree.unmount();
+  });
 });
