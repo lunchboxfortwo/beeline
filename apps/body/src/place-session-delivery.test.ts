@@ -1,6 +1,7 @@
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { expect, it, vi } from 'vitest';
 import { AcpClient } from './acp.js';
 import { humanTurn } from './antigravity-acp.test-support.js';
@@ -110,7 +111,8 @@ it('delivers a person’s slash command and escapes context only for Antigravity
     await f.session.start(item);
     await f.session.deliver(item);
     expect(f.prompt).toHaveBeenCalledWith(
-      'live', expect.stringContaining('text: /plan my request'), expect.any(Function), undefined, undefined,
+      'live', expect.stringContaining('text: /plan my request'), expect.any(Function), undefined,
+      expect.any(Function),
     );
     const text = vi.mocked(f.session.client!.sessionPrompt).mock.calls[0]?.[1];
     expect(text).toContain('> Optional \\/goal mode was discussed.');
@@ -694,6 +696,7 @@ it('reports the refusal when a live session cannot switch to a newer selection',
 
 it('writes a completed thread tool while the harness prompt remains unresolved', async () => {
   const f = await fixture(true);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(50);
   let activityWritten!: () => void;
   const activity = new Promise<void>((resolve) => {
     activityWritten = resolve;
@@ -709,6 +712,8 @@ it('writes a completed thread tool while the harness prompt remains unresolved',
   });
   f.prompt.mockImplementation((...args: any[]) => {
     const onTools = args[4];
+    onTools([{ id: 'live-tool', name: 'read', title: 'Read source', status: 'in_progress' }]);
+    clock.mockReturnValue(275);
     onTools([{ id: 'live-tool', title: 'Read source', status: 'completed' }]);
     return promptResult;
   });
@@ -740,8 +745,11 @@ it('writes a completed thread tool while the harness prompt remains unresolved',
   } finally {
     finish({ agentText: 'Done', stopReason: 'end_turn', updates: [], toolCalls: [] });
     try {
-      await answer;
+      expect((await answer).trace?.attempts[0]?.tools).toEqual([
+        { name: 'read', outcome: 'ok', durationMs: 225 },
+      ]);
     } finally {
+      clock.mockRestore();
       await f.session.dispose();
     }
   }

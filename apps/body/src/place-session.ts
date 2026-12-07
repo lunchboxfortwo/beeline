@@ -14,7 +14,7 @@ import {
   type ToolCallEntry,
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
-import { AntigravityScheduleGuardError } from './antigravity-acp.js';
+import { AntigravityHooksError } from './antigravity-acp.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
 import {
@@ -76,6 +76,7 @@ import {
 import type { SquireTaskRelay } from './squire-task-relay.js';
 import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
+import { TurnTrace } from './turn-trace.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { linkedRoomCheckoutPath, prepareWorkspaceCheckout, readWorkspaceCheckout } from './workspace-checkout.js';
@@ -111,6 +112,7 @@ export interface Answer {
   readonly steps: NonNullable<DaemonOperationMap['postRoomMessage']['input']['steps']>;
   readonly stopReason: string;
   readonly toolCalls: readonly ToolCallEntry[];
+  readonly trace?: DaemonOperationMap['postAgentTurnReceipt']['input']['trace'];
   /** Tokens the harness reported for this turn, when it said. */
   readonly tokenUsage?: PromptResult['tokenUsage'];
   /** Remove the live draft; called once the answer is posted. */
@@ -374,7 +376,7 @@ export class PlaceSession {
       await this.activate(sandbox);
     } catch (error) {
       if (
-        this.retirement.aborted || !sandbox || error instanceof AntigravityScheduleGuardError ||
+        this.retirement.aborted || !sandbox || error instanceof AntigravityHooksError ||
         this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN
       ) throw error;
       await this.stop();
@@ -822,25 +824,32 @@ export class PlaceSession {
     const liveSteps = parentRoomId || stream.supportsActiveTools
       ? new LiveTurnSteps(api, turn)
       : undefined;
+    const trace = new TurnTrace({ ...turn, surface: parentRoomId ? 'corner' : 'room' });
     let result: PromptResult;
     this.current = item;
     this.currentInvocation = invocation;
     if (item.roomId === placeId) this.squireRelay.activate(item, item.id);
     this.batchedCommands = batch;
     try {
+      trace.promptSent();
       const answering = client.sessionPrompt(
         sessionId,
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
-        stream.onChunk,
+        (text) => {
+          trace.firstModelOutput();
+          stream.onChunk(text);
+        },
         undefined,
-        liveSteps && ((calls, progress) => {
+        (calls, progress) => {
+          trace.toolCalls(calls);
           stream.onToolCalls(calls, progress);
-          liveSteps.onToolCalls(calls);
-        }),
+          liveSteps?.onToolCalls(calls);
+        },
       );
       this.resources.refresh();
       this.running.prompt();
       result = await answering;
+      trace.promptSettled();
       const reply = result.agentText.trim();
       if (CLIPROXY_SIGNED_OUT.exec(reply)?.[0] === reply) throw wall('signed-in', reply);
       // Only an answered turn counts as delivered; a failed one sends the rules again.
@@ -858,6 +867,7 @@ export class PlaceSession {
       if (!signal.aborted) this.resources.refreshThreads();
     }
     const text = durableReplyText(result.agentText);
+    const replay = trace.replay();
     let steps: Answer['steps'] = [];
     try {
       const collected = agentTurnSteps(result.updates ?? []);
@@ -867,6 +877,7 @@ export class PlaceSession {
     }
     return {
       text, steps, stopReason: result.stopReason, toolCalls: result.toolCalls,
+      ...(replay ? { trace: replay } : {}),
       ...(result.providerError ? { providerError: result.providerError } : {}),
       ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
       cleanup: () => stream.retract(),

@@ -651,10 +651,10 @@ it.each(['configured', 'fresh fallback'])('surfaces Antigravity timer hook failu
   f.config.bwrapPath = '/usr/bin/bwrap';
   const configured = f.config.agentHomeRoot!;
   if (homeKind === 'fresh fallback') await writeFile(configured, 'not a directory');
-  const guard = vi.spyOn(antigravityAcp, 'installAntigravityScheduleGuard')
+  const guard = vi.spyOn(antigravityAcp, 'installAntigravityHooks')
     .mockRejectedValueOnce(new Error('simulated write failure'));
   try {
-    await expect(f.session.start(f.item)).rejects.toThrow('Antigravity could not install its timer hook (simulated write failure).');
+    await expect(f.session.start(f.item)).rejects.toThrow('Antigravity could not install its tool hooks (simulated write failure).');
     expect(f.spawn).not.toHaveBeenCalled();
     expect(guard).toHaveBeenCalledTimes(1);
     const failedHomeRoot = dirname(guard.mock.calls[0]![0]);

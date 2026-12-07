@@ -60,7 +60,7 @@ import {
   SHARED_CREDENTIALS,
   type AgentKind,
 } from './agent-command.js';
-import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
+import { AntigravityHooksError, installAntigravityHooks } from './antigravity-acp.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
   HOME_SUBDIRS,
@@ -464,16 +464,16 @@ async function provisionRoomAgentCredentials(
     env = { ...roomAgentHomeEnv(root), TMPDIR: roomTmpDir ?? resolve(root, 'tmp') };
     fallbackRoot = root;
   }
-  // Native timers bypass ACP permission checks, including in the recovery home.
+  // Install native tool hooks before ACP starts, including in the recovery home.
   if (input.agentKind === 'antigravity') {
     try {
-      await installAntigravityScheduleGuard(env.HOME!);
+      await installAntigravityHooks(env.HOME!);
     } catch (error) {
       if (fallbackRoot)
         await rm(fallbackRoot, { recursive: true, force: true }).catch((cleanupError) =>
           console.warn('[body] private home cleanup skipped:', cleanupError),
         );
-      throw new AntigravityScheduleGuardError(error);
+      throw new AntigravityHooksError(error);
     }
   }
   return env;

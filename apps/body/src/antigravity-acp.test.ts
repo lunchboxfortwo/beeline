@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +8,7 @@ import { AcpClient } from './acp.js';
 import {
   ANTIGRAVITY_WAIT_INSTRUCTION,
   escapeAntigravitySlashCommands,
-  installAntigravityScheduleGuard,
+  installAntigravityHooks,
 } from './antigravity-acp.js';
 import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
 import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
@@ -209,7 +211,7 @@ it.each(PROMPT_SURFACES)('teaches Antigravity to use wake on %s', (surface) => {
   ).not.toContain(ANTIGRAVITY_WAIT_INSTRUCTION);
 });
 
-it('installs the schedule-only denial and preserves existing private hooks across launches', async () => {
+it('installs the schedule denial and preserves existing private hooks across launches', async () => {
   const home = await mkdtemp(join(tmpdir(), 'beeline-agy-hook-'));
   try {
     const directory = join(home, '.gemini', 'config');
@@ -217,7 +219,7 @@ it('installs the schedule-only denial and preserves existing private hooks acros
     const existing = { other: { enabled: false } };
     await mkdir(directory, { recursive: true });
     await writeFile(path, JSON.stringify(existing));
-    await installAntigravityScheduleGuard(home);
+    await installAntigravityHooks(home);
     const configured = await readFile(path, 'utf8');
     expect(JSON.parse(configured)).toMatchObject({
       ...existing,
@@ -236,12 +238,45 @@ it('installs the schedule-only denial and preserves existing private hooks acros
         ],
       },
     });
-    await installAntigravityScheduleGuard(home);
+    await installAntigravityHooks(home);
     expect(await readFile(path, 'utf8')).toBe(configured);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/timeout'))(
+  'bounds native commands and preserves daemon commands and shell arguments',
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), 'beeline-agy-command-limit-'));
+    try {
+      await installAntigravityHooks(home, 1);
+      const hooks = JSON.parse(await readFile(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
+      const [{ matcher, hooks: [{ command }] }] = hooks['beeline-command-limit'].PreToolUse;
+      expect(matcher).toBe('^run_command$');
+      function runHook(CommandLine: string, IsDaemon?: boolean) {
+        const result = spawnSync('/bin/bash', ['-c', command], {
+          input: JSON.stringify({ toolCall: { args: { CommandLine, IsDaemon } } }),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        return JSON.parse(result.stdout);
+      }
+      const shell = "printf '%s' '\$HOME'; exit 9";
+      expect(runHook(shell, true)).toEqual({ decision: 'allow' });
+      const original = spawnSync('/bin/bash', ['-c', runHook(shell).overwrite.CommandLine], {
+        encoding: 'utf8',
+      });
+      expect(original).toMatchObject({ status: 9, stdout: '$HOME' });
+      const expired = spawnSync('/bin/bash', ['-c', runHook('sleep 30').overwrite.CommandLine], {
+        encoding: 'utf8', timeout: 4_000,
+      });
+      expect(expired.status).toBe(124);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each([
   { agentLabel: 'agy', name: 'schedule', optionId: 'deny' },
