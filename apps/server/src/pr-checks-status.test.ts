@@ -321,11 +321,10 @@ describe('PR-scoped check gate', () => {
         passed: 89,
         pending: 13,
         failed: 1,
-        skipped: 1,
         unlisted: 0,
         failedNames: ['LINT'],
-        skippedNames: ['Mobile'],
       },
+      checkResults: expect.arrayContaining([{ name: 'Mobile', status: 'skipped', conclusion: 'SKIPPED' }]),
     });
     expect(status.checkStates.pendingNames).toEqual([
       'SERVER SUITE',
@@ -355,10 +354,6 @@ describe('PR-scoped check gate', () => {
         ...(conclusion ? { completedAt: '2026-12-06T19:57:00Z' } : {}) },
     ] };
     const status = await gate();
-    const states = status.checkStates as unknown as Record<string, unknown>;
-    for (const word of ['passed', 'pending', 'failed', 'cancelled', 'skipped', 'neutral'])
-      expect(states[word], word).toBe(word === state ? 1 : 0);
-    expect(states[`${state}Names`] ?? ['acceptance']).toEqual(['acceptance']);
     expect(status).toMatchObject({ checkResults: [{ name: 'acceptance', status: state }] });
   });
 
@@ -376,7 +371,7 @@ describe('PR-scoped check gate', () => {
     const status = await gate();
     expect(status).toMatchObject({
       checks: 'passed', checkCount: 31, mergeAllowed: true,
-      checkStates: { passed: 30, skipped: 1, unlisted: 0, skippedNames: ['opt-in acceptance'] },
+      checkStates: { passed: 30, unlisted: 0 },
       checkResults: [
         ...Array.from({ length: 30 }, (_, index) => ({ name: `check ${index}`, status: 'passed' })),
         { name: 'opt-in acceptance', status: 'skipped' },
@@ -394,7 +389,8 @@ describe('PR-scoped check gate', () => {
     ] };
     expect(await gate()).toMatchObject({
       checks: 'passed', mergeAllowed: true,
-      checkStates: { passed: 1, skipped: 1, skippedNames: ['opt-in acceptance'] },
+      checkStates: { passed: 1 },
+      checkResults: [{ name: 'test', status: 'passed' }, { name: 'opt-in acceptance', status: 'skipped' }],
     });
   });
 
@@ -410,7 +406,8 @@ describe('PR-scoped check gate', () => {
     expect(status).toMatchObject({
       checks: 'failed',
       mergeAllowed: false,
-      checkStates: { passed: 1, pending: 0, cancelled: 1, cancelledNames: ['e2e'] },
+      checkStates: { passed: 1, pending: 0 },
+      checkResults: [{ name: 'test', status: 'passed' }, { name: 'e2e', status: 'cancelled' }],
     });
   });
 
@@ -879,13 +876,13 @@ describe('PR-scoped check gate', () => {
     child.kill();
     console.info(`Reproduction CHECK-STATES: built helper green="${green.reason}" cancelled="${cancelled.reason}"`);
     expect(green).toMatchObject({
-      checks: 'passed', mergeAllowed: true, reason: expect.stringContaining('1 skipped (Acceptance), 1 neutral (Advisory)'),
+      checks: 'passed', mergeAllowed: true, reason: expect.stringContaining('Acceptance: skipped, Advisory: neutral'),
       checkResults: [
         { name: 'test', status: 'passed' }, { name: 'Acceptance', status: 'skipped' }, { name: 'Advisory', status: 'neutral' },
       ],
     });
     expect(cancelled).toMatchObject({
-      checks: 'failed', mergeAllowed: false, reason: expect.stringContaining('1 cancelled (Release)'),
+      checks: 'failed', mergeAllowed: false, reason: expect.stringContaining('Release: cancelled'),
       checkResults: [{ name: 'Release', status: 'cancelled' }],
     });
   });

@@ -1,6 +1,6 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
 import { importPKCS8, SignJWT } from 'jose';
-import { checkRunStatus, checkSucceeded, GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
+import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
 
 
 
@@ -505,18 +505,22 @@ import { checkRunStatus, checkSucceeded, GitHubAppClient, GitHubAppConfig, jsonO
       const isRun = context.__typename === 'CheckRun';
       const checkName = isRun ? context.name : context.context;
       if (typeof checkName !== 'string' || !checkName) return [];
+      const conclusion = isRun ? context.conclusion : context.description;
+      const result = String(conclusion).toLowerCase();
       const checkState = isRun
-        ? checkRunStatus(context)
+        ? !conclusion || (context.status !== 'COMPLETED' && !context.completedAt)
+          ? 'pending'
+          : result === 'cancelled' || result === 'skipped' || result === 'neutral'
+            ? result
+            : result === 'success' ? 'passed' : 'failed'
         : context.state === 'SUCCESS'
           ? 'passed'
           : context.state === 'FAILURE' || context.state === 'ERROR'
             ? 'failed'
             : 'pending';
-      const conclusion = isRun ? context.conclusion : context.description;
       const url = isRun ? context.detailsUrl : context.targetUrl;
-      const appId = isRun ? checkRunAppId(context) : null;
       // GitHub counts a skipped or neutral run as satisfying a required check.
-      if (checkSucceeded(checkState)) reported.push({ name: checkName, appId });
+      if (nonBlockingCheckStates.includes(checkState)) reported.push({ name: checkName, appId: isRun ? checkRunAppId(context) : null });
       return [
         {
           name: checkName,
@@ -536,18 +540,15 @@ import { checkRunStatus, checkSucceeded, GitHubAppClient, GitHubAppConfig, jsonO
       const missing = await ctx.service.missingRequiredChecks(
         accessToken, fullName, headSha, reported,
       );
-      if (missing.length) {
-        pending = true;
-        total += missing.length;
-        for (const name of missing) checks.push({ name, status: 'pending' });
-      }
+      pending = missing.length > 0;
+      total += missing.length;
+      for (const name of missing) checks.push({ name, status: 'pending' });
     }
-    const rollupState = state === 'passed' && checks.some(check => check.status === 'cancelled')
-      ? 'failed' : state;
     return {
       state: pending || (usesWholeRollup && state === 'passed' &&
         checks.some(check => check.status === 'pending' || check.status === 'failed'))
-        ? 'pending' : rollupState,
+        ? 'pending'
+        : state === 'passed' && checks.some(check => check.status === 'cancelled') ? 'failed' : state,
       pendingRegistrations: pending,
       total,
       failing: checks.filter((check) => check.status === 'failed').map((check) => check.name),

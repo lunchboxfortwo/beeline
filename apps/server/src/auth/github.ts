@@ -408,33 +408,12 @@ export function requiredChecks(body: Record<string, unknown>): RequiredCheck[] {
 
 /** REST `app.id` is GraphQL `App.databaseId` on the check run's suite. */
 export function checkRunAppId(context: Record<string, unknown>): number | null {
-  const suite = context.checkSuite;
-  if (!suite || typeof suite !== 'object' || Array.isArray(suite)) return null;
-  const app = (suite as { app?: unknown }).app;
-  if (!app || typeof app !== 'object' || Array.isArray(app)) return null;
-  const id = (app as { databaseId?: unknown }).databaseId;
+  const id = (context.checkSuite as { app?: { databaseId?: unknown } })?.app?.databaseId;
   return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-/** One check's state, word for word from GitHub's conclusion. */
-export type GitHubCheckStatus = 'passed' | 'failed' | 'pending' | 'cancelled' | 'skipped' | 'neutral';
-
 /** Skipped and neutral do not block a merge on GitHub, so they count as done and green. */
-export function checkSucceeded(status: string): boolean {
-  return status === 'passed' || status === 'skipped' || status === 'neutral';
-}
-
-/** Map a GraphQL CheckRun to its state. An unfinished run is pending whatever its conclusion. */
-export function checkRunStatus(context: { status?: unknown; conclusion?: unknown; completedAt?: unknown }): GitHubCheckStatus {
-  if (!context.conclusion || (context.status !== 'COMPLETED' && !context.completedAt)) return 'pending';
-  switch (String(context.conclusion).toUpperCase()) {
-    case 'SUCCESS': return 'passed';
-    case 'SKIPPED': return 'skipped';
-    case 'NEUTRAL': return 'neutral';
-    case 'CANCELLED': return 'cancelled';
-    default: return 'failed';
-  }
-}
+export const nonBlockingCheckStates: readonly string[] = ['passed', 'skipped', 'neutral'];
 
 export interface GitHubCheckRollup {
   readonly state: 'passed' | 'failed' | 'pending';
@@ -444,7 +423,7 @@ export interface GitHubCheckRollup {
   readonly failing: readonly string[];
   readonly checks: readonly {
     readonly name: string;
-    readonly status: GitHubCheckStatus;
+    readonly status: 'passed' | 'failed' | 'pending' | 'cancelled' | 'skipped' | 'neutral';
     readonly conclusion?: string;
     readonly url?: string;
   }[];

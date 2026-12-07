@@ -3,7 +3,7 @@ import type { CornerLifecycleView } from "@beeline/api-contract/phone";
 import { realpathSync, existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve, dirname, basename } from "node:path";
 import { assertScratchWriteBudget } from "./scratch-lifecycle.js";
-import type { DaemonAttachment } from "@beeline/api-contract/daemon";
+import type { DaemonAttachment, DaemonOperationMap } from "@beeline/api-contract/daemon";
 import { attachmentId, safeAttachmentNames } from "./attachment-delivery.js";
 import { JsonObject, cornerCallText, requiredEnv, daemonExecute, activeCommandContext, asObject, stringArg, MAX_ATTACH_BYTES } from './read-only-mcp.js';
 import { bindBriefFiles, withinRoot } from './read-only-mcp-download-attachment.js';
@@ -200,109 +200,73 @@ export async function prChecksStatus(args: JsonObject = {}): Promise<string> {
     daemonExecute('getRoomAuthority', { roomId: cornerId, principalId: agentId }),
   ]);
   const lifecycle = restore.lifecycle as CornerLifecycleView | undefined;
-  let pullRequest: unknown = args.pullRequest ?? lifecycle?.pr?.url;
-  // An objective URL is a target hint only, never a check verdict.
-  if (pullRequest === undefined && typeof restore.objective === 'string')
-    pullRequest = restore.objective.match(
-      /https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/,
-    )?.[0];
-  const items = Array.isArray(conversation.items) ? conversation.items : [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const message = item as Record<string, unknown>;
-    const body = typeof message.body === 'string' ? message.body : '';
-    const url = body.match(/https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/)?.[0];
-    if (url && args.pullRequest === undefined && !lifecycle?.pr?.url) pullRequest = url;
+  let pullRequest = args.pullRequest ?? lifecycle?.pr?.url;
+  if (pullRequest === undefined) {
+    const prLink = /https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/;
+    if (typeof restore.objective === 'string') pullRequest = restore.objective.match(prLink)?.[0];
+    if (Array.isArray(conversation.items)) {
+      for (const message of conversation.items) {
+        if (typeof message?.body === 'string') pullRequest = message.body.match(prLink)?.[0] ?? pullRequest;
+      }
+    }
   }
-  const verdict =
-    pullRequest !== undefined
-      ? await daemonExecute('getPrChecksStatus', { cornerId, pullRequest })
-      : undefined;
-  if (verdict) pullRequest = verdict.pullRequest;
-  const checks =
-    verdict?.checks === 'passed' || verdict?.checks === 'failed' || verdict?.checks === 'pending'
-      ? verdict.checks
-      : 'unknown';
-  const headSha = typeof verdict?.headSha === 'string' ? verdict.headSha : lifecycle?.pr?.headSha;
-  const pullRequestNumber =
-    typeof pullRequest === 'number'
-      ? pullRequest
-      : typeof pullRequest === 'string'
-        ? Number(pullRequest.match(/(?:pull\/)?(\d+)(?:\D*)$/)?.[1]) || lifecycle?.pr?.number
-        : lifecycle?.pr?.number;
-  const checkCount = typeof verdict?.checkCount === 'number' ? verdict.checkCount : undefined;
-  const checkStates =
-    verdict?.checkStates && typeof verdict.checkStates === 'object'
-      ? (verdict.checkStates as {
-          passed: number;
-          pending: number;
-          failed: number;
-          cancelled?: number;
-          skipped?: number;
-          neutral?: number;
-          unlisted: number;
-          pendingNames: string[];
-          failedNames: string[];
-          cancelledNames?: string[];
-          skippedNames?: string[];
-          neutralNames?: string[];
-        })
-      : undefined;
+  const verdict = (pullRequest === undefined ? {} :
+    await daemonExecute('getPrChecksStatus', { cornerId, pullRequest })) as Partial<DaemonOperationMap['getPrChecksStatus']['output']>;
+  const { stage, checkCount, checkStates, checkResults, holds, blockedReason, reviewer = null, reviewerWake } = verdict;
+  const checks = verdict.checks ?? 'unknown';
+  const headSha = verdict.headSha ?? lifecycle?.pr?.headSha;
+  const pr = verdict.pullRequest ?? pullRequest;
   const named = (count: number, names: string[]) =>
     names.length
       ? ` (${names.join(', ')}${count > names.length ? `, and ${count - names.length} more` : ''})`
       : '';
-  // Cancelled, skipped and neutral are named only when present.
-  const extra = (word: string, count: number | undefined, names: string[] | undefined) =>
-    count ? `, ${count} ${word}${named(count, names ?? [])}` : '';
+  const otherResults = checkResults?.filter(({ status }) =>
+    status === 'cancelled' || status === 'skipped' || status === 'neutral');
   const tally =
     checkCount !== undefined && checkStates
       ? checkCount === 0
         ? `no checks have reported for head ${headSha ?? 'unknown'} yet`
-        : `${checkStates.passed} of ${checkCount} checks passed, ${checkStates.pending} pending${named(checkStates.pending, checkStates.pendingNames)}, ${checkStates.failed} failed${named(checkStates.failed, checkStates.failedNames)}${extra('cancelled', checkStates.cancelled, checkStates.cancelledNames)}${extra('skipped', checkStates.skipped, checkStates.skippedNames)}${extra('neutral', checkStates.neutral, checkStates.neutralNames)}${checkStates.unlisted ? `; ${checkStates.unlisted} more not listed` : ''}`
+        : [
+          `${checkStates.passed} of ${checkCount} checks passed`,
+          `${checkStates.pending} pending${named(checkStates.pending, checkStates.pendingNames)}`,
+          `${checkStates.failed} failed${named(checkStates.failed, checkStates.failedNames)}`,
+          ...(otherResults ?? []).map(({ name, status }) => `${name}: ${status}`),
+          ...(checkStates.unlisted ? [`${checkStates.unlisted} more not listed`] : []),
+        ].join(', ')
       : undefined;
   const reason =
     checks === 'unknown'
-      ? pullRequestNumber
-        ? `no checks are recorded for PR #${pullRequestNumber} (head ${headSha ?? 'unknown'}); the PR may have been opened from a branch that is not this thread's, or checks have not reported yet`
+      ? lifecycle?.pr
+        ? `no checks are recorded for PR #${lifecycle.pr.number} (head ${headSha ?? 'unknown'})`
         : 'no pull request or checks are recorded for this thread'
       : checks === 'passed'
-        ? tally && (checkStates?.skipped || checkStates?.neutral)
-          ? `no recorded check blocks this head; ${tally}`
-          : 'all recorded checks passed'
+        ? (otherResults?.length && tally ? tally : 'all recorded checks passed')
         : checks === 'failed'
           ? (tally ?? 'one or more recorded checks failed')
-          : tally && checkStates?.pending === 0 && checkStates.cancelled
-            ? `a cancelled check will not finish unless it is rerun; ${tally}`
-            : checkCount !== 0 && checkStates?.pending === 0
+          : checkCount !== 0 && checkStates?.pending === 0
             ? `Checks are still pending for this head, including any queued or running workflows or suites${tally ? `; ${tally}` : ''}`
             : (tally ?? 'recorded checks are still pending');
-  const reviewer = typeof verdict?.reviewer === 'string' ? verdict.reviewer : null;
-  const reviewerWake =
-    verdict?.reviewerWake && typeof verdict.reviewerWake === 'object'
-      ? verdict.reviewerWake
-      : undefined;
   // The merge gate is the server's: mergeAllowed = checks passed, approved
   // (a yes said on this head), and not held.
   return JSON.stringify({
-    ...(typeof verdict?.stage === 'string' ? { stage: verdict.stage } : {}),
+    stage,
     checks,
     reason,
-    ...(checkCount !== undefined ? { checkCount } : {}),
-    ...(checkStates ? { checkStates } : {}),
-    ...(Array.isArray(verdict?.checkResults) ? { checkResults: verdict.checkResults } : {}),
-    ...(headSha ? { headSha } : {}),
-    approved: verdict?.approved === true,
-    held: verdict?.held === true,
-    ...(verdict?.holds ? { holds: verdict.holds } : {}),
-    mergeAllowed: verdict?.mergeAllowed === true,
-    ...(typeof verdict?.blockedReason === 'string' ? { blockedReason: verdict.blockedReason } : {}),
+    checkCount,
+    checkStates,
+    checkResults,
+    headSha,
+    approved: verdict.approved === true,
+    held: verdict.held === true,
+    holds,
+    mergeAllowed: verdict.mergeAllowed === true,
+    blockedReason,
     reviewer,
-    reviewerExists: verdict?.reviewerExists === true,
-    ...(reviewerWake ? { reviewerWake } : {}),
+    reviewerExists: verdict.reviewerExists === true,
+    reviewerWake,
     archived: authority.archived === true,
-    ...(pullRequest ? { pullRequest } : {}),
-    ...(!pullRequest
+    ...(pr ? { pullRequest: pr } : {}),
+    ...(!pr
       ? {
           next: 'No PR is recorded for this thread yet. Continue the assigned work; when it is ready, push the thread branch and open a PR. If you already opened one, print its actual full URL as your final response so it can be recorded, then end the turn. Do not invent a PR URL or reread checks before a PR exists.',
         }
