@@ -42,12 +42,15 @@ const scope1 = fixtureScope1();
     await postWalletNotice(scope1.database, WORKSPACE, HUMAN, {
       walletNotice: true, status: 'pending', operation: 'swap', execution: true,
       amountText: '5 USDC→ETH', counterparty: 'Coinbase CDP', chain: 'base', agentId: HELPER,
-      agentName: '@bee', txUrl: walletExplorerTxUrl('base', hash),
+      txUrl: walletExplorerTxUrl('base', hash),
     });
     rows = await scope1.notices();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.card).toMatchObject({ status: 'confirmed', agentId: HELPER });
-    expect(rows[0]!.text).toContain('@bee');
+    expect(rows[0]!.text).not.toContain('@bee');
+    expect((await scope1.readNotice(rows[0]!))?.text).toContain('@bee');
+    await scope1.database.query('UPDATE workspace_handles SET handle=$2 WHERE identity_id=$1', [HELPER, 'worker']);
+    expect((await scope1.readNotice(rows[0]!))?.text).toContain('@worker');
   });
 
 

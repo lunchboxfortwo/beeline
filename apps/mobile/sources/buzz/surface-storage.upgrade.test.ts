@@ -96,6 +96,28 @@ describe('STATE-UPGRADE gate — server-indexed surface storage', () => {
       .toEqual(['saved before the upgrade']);
   });
 
+  it('removes old agent profiles from a saved surface while preserving people and conversation', async () => {
+    const responseStore = mmkv.stores.get('buzz-surface-responses')!;
+    const address = surfaceAddress('https://usebeeline.app', 'viewer', '/workspace/:id/chats');
+    const key = `surface.${encodeURIComponent(surfaceCacheKey(address))}`;
+    const human = { pubkey: 'person', kind: 'human', name: 'Ada', handle: 'ada' };
+    responseStore.delete('agent-profile-cache-version');
+    responseStore.set(key, JSON.stringify({
+      author: { pubkey: 'agent', kind: 'agent', name: 'Minerva', handle: 'minerva', avatar: '/old.webp' },
+      viewer: human,
+      text: 'Work in progress.',
+    }));
+
+    vi.resetModules();
+    await import('./surface-storage');
+
+    expect(JSON.parse(responseStore.get(key)!)).toEqual({
+      author: { pubkey: 'agent', kind: 'agent', name: 'Agent' },
+      viewer: human,
+      text: 'Work in progress.',
+    });
+  });
+
   it('boots beside the release-v3 WorkspaceSnapshot without reading or rewriting it', async () => {
     const legacy = mmkv.stores.get(LEGACY_STORE) ?? new Map<string, string>();
     legacy.set(LEGACY_KEY, legacyFixture);

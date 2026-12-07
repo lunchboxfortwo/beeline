@@ -82,7 +82,7 @@ describe('PhoneService Needs-you tray', () => {
   });
 
   it('Reproduction 7801081289: reads Needs You rows for a hyphenated viewer', async () => {
-    await database.query('UPDATE identities SET handle=$2 WHERE id=$1', [VIEWER, 'a-b']);
+    await database.query('UPDATE identities SET person_handle=$2 WHERE id=$1', [VIEWER, 'a-b']);
     const messageId = await report(ROOM, AGENT, '@a-b can you ask @c-d to review?');
     expect((await read()).items.find(item => item.messageId === messageId)?.text)
       .toBe('can you ask @c-d to review?');

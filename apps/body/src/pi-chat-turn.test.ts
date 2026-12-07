@@ -15,7 +15,7 @@ import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { installPiSystemPrompt } from './pi-session-instructions.js';
 import { itemPrompt, memberThreads } from './place-prompt.js';
 import { assembleSessionPrompt } from './prompt-assembly.js';
-import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
+import { identityFromKey, retireStoredPiProfileLabels, type AgentRuntimeRecord } from './runtime.js';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -39,8 +39,7 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   mkdirSync(checkout, { recursive: true });
   const session = assembleSessionPrompt({
     surface: 'room',
-    agentName: 'Grunt',
-    agentCommand: '/opt/adapters/pi/node_modules/.bin/pi-acp',
+        agentCommand: '/opt/adapters/pi/node_modules/.bin/pi-acp',
     repositoryPending: true,
     shell: { available: true },
     writableHome: join(root, 'agent-home', 'user'),
@@ -98,7 +97,16 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
   await installPiSystemPrompt(env, session.systemPrompt);
   const system = readFileSync(join(env.PI_CODING_AGENT_DIR, 'SYSTEM.md'), 'utf8');
   expect(system).toBe(session.systemPrompt);
-  expect(count(system, 'You are Grunt in Beeline')).toBe(1);
+  expect(count(system, 'Use your current Beeline identity')).toBe(1);
+  expect(system).not.toContain('Grunt');
+  const dormant = join(root, 'rooms', 'dormant', 'agent-home', 'pi', 'SYSTEM.md');
+  await mkdir(join(root, 'rooms', 'dormant', 'agent-home', 'pi'), { recursive: true });
+  await writeFile(dormant, 'You are Minerva in Beeline. Stay Minerva in every reply, including when a tool or permission blocks you.\nSoul (Minerva): Take care.\n');
+  await retireStoredPiProfileLabels(root);
+  const cleaned = readFileSync(dormant, 'utf8');
+  expect(cleaned).not.toContain('Minerva');
+  expect(cleaned).toContain('Soul: Take care.');
+
 });
 
 // BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.

@@ -1,3 +1,4 @@
+import { withoutStoredAgentProfiles } from './identity-records';
 import { QueryClient, hashKey, replaceEqualDeep, type InfiniteData, type QueryKey } from '@tanstack/react-query';
 import { experimental_createQueryPersister } from '@tanstack/query-persist-client-core';
 import equal from 'fast-deep-equal';
@@ -379,7 +380,7 @@ function persistedRoom(scope: string, roomId: string, view: RoomView, dataUpdate
   const queryKey = roomQueryKey(scope, roomId);
   return {
     queryKey, queryHash: hashKey(queryKey), buster: PERSIST_BUSTER,
-    state: { data: { pages: [{ kind: 'tail', view: persistableRoomView(view), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
+    state: { data: { pages: [{ kind: 'tail', view: withoutStoredAgentProfiles(persistableRoomView(view)), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
   };
 }
 

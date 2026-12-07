@@ -103,7 +103,7 @@ import { AGENT_OWNER_AUTHORITY_MESSAGE, ACCESS_POLICY_AUTHORITY_MESSAGE } from '
         viewer_handle: string | null;
         owner_handle: string | null;
       }>(
-        `SELECT a.owner_id,agent.name agent_name,viewer.handle viewer_handle,owner.handle owner_handle
+        `SELECT a.owner_id,agent.name agent_name,viewer.person_handle viewer_handle,owner.person_handle owner_handle
          FROM agents a
          JOIN identities agent ON agent.id=a.agent_id
          JOIN identities owner ON owner.id=a.owner_id

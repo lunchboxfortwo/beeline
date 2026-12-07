@@ -45,7 +45,7 @@ export async function postRepositoryOnboarding(database: SqlDatabase, _github: G
   input: { roomId: string; agentId: string; requesterId: string; kind?: 'repository'; repository?: string }): Promise<RepositoryOnboardingCard> {
   const room = (await database.query<{ repository_name: string | null; room_name: string | null; name: string; can_link: boolean; owner_handle: string | null; github_linked: boolean }>(
     `SELECT r.repository_name,r.name room_name,i.name,(w.role IN ('owner','admin')) can_link,
-     (SELECT owner.handle FROM memberships membership JOIN identities owner ON owner.id=membership.identity_id
+     (SELECT owner.person_handle FROM memberships membership JOIN identities owner ON owner.id=membership.identity_id
       WHERE membership.workspace_id=r.workspace_id AND membership.room_id IS NULL AND membership.role='owner'
       AND membership.removed_at IS NULL ORDER BY owner.id LIMIT 1) owner_handle,
      EXISTS(SELECT 1 FROM identity_external_links link WHERE link.identity_id=$3 AND link.provider='${githubProviderKey}') github_linked FROM rooms r

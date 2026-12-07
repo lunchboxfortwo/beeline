@@ -146,7 +146,7 @@ export async function renderAuditPrompts() {
         authorHandle: situation.author === 'system' ? undefined : situation.author,
         body: situation.text, createdAt: 0, attachments: [], conversationContext: context } };
     const session = source.assembly.assembleSessionPrompt({
-      ...saved.session, surface: saved.place, agentName: 'Jellybean', agentCommand: 'claude-agent-acp',
+      ...saved.session, surface: saved.place, agentCommand: 'claude-agent-acp',
       memoryMaxBytes: 32 * 1024 ** 3, squireAvailable: true,
     } as Parameters<typeof source.assembly.assembleSessionPrompt>[0]);
     const mention = { ...mentionRouting(command.agentId, situation.place, command.sourceMessageId, situation.author),

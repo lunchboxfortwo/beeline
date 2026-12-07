@@ -1,7 +1,8 @@
+import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { runOwnedFile } from './wait.js';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, glob, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { decodeNsec, getPublicKey } from '@beeline/nostr';
@@ -32,7 +33,7 @@ export interface Identity extends PublicAgentIdentity {
 }
 
 interface StoredIdentity extends PublicAgentIdentity {
-  name: string;
+  name?: string;
   secretKeyHex?: string;
 }
 
@@ -106,21 +107,20 @@ export function isIdentityKey(value: unknown): value is string {
 export function pairingIdentity(
   secretKeyHex: string | undefined,
   publicKey: string | undefined,
-  name: string,
 ): StoredIdentity {
   if (secretKeyHex !== undefined) {
     if (!/^[0-9a-f]{64}$/i.test(secretKeyHex)) throw new Error('invalid pairing secret key');
-    const derived = identityFromKey(secretKeyHex, name).publicKey;
+    const derived = getPublicKey(Buffer.from(secretKeyHex, 'hex'));
     if (publicKey !== undefined && publicKey !== derived) throw new Error('pairing public key mismatch');
-    return { name, publicKey: derived, secretKeyHex };
+    return { publicKey: derived, secretKeyHex };
   }
   if (!isIdentityKey(publicKey)) throw new Error('invalid pairing public key');
-  return { name, publicKey };
+  return { publicKey };
 }
 
 export function runtimeIdentity(identity: StoredIdentity): Identity {
   if (!identity.secretKeyHex) throw new Error('missing stored identity secret key');
-  const restored = identityFromKey(identity.secretKeyHex, identity.name);
+  const restored = identityFromKey(identity.secretKeyHex, 'Beeline agent');
   if (restored.publicKey !== identity.publicKey)
     throw new Error('stored identity public key mismatch');
   return restored;
@@ -150,10 +150,7 @@ export function runtimeAgentCommand(
 
 export async function writeRuntimeRecord(runtime: AgentRuntimeRecord): Promise<string> {
   const path = runtimeConfigPath(runtime.supervisorRoot, runtime.agent.publicKey);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const staged = `${path}.${process.pid}.tmp`;
-  await writeFile(staged, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 });
-  await rename(staged, path);
+  await writePrivateFileAtomically(path, `${JSON.stringify(runtime, null, 2)}\n`);
   return path;
 }
 
@@ -183,16 +180,17 @@ export async function readRuntimeRecord(path: string): Promise<AgentRuntimeRecor
  * Each agent runs this only against its OWN directory, never a sibling's.
  */
 export async function convergeRuntimeRecordFileModes(path: string): Promise<void> {
-  await chmod(dirname(path), 0o700).catch(() => undefined);
-  await chmod(path, 0o600).catch(() => undefined);
+  const directory = dirname(path);
+  await Promise.allSettled([chmod(directory, 0o700), chmod(path, 0o600), retireStoredPiProfileLabels(directory)]);
 }
 
 export async function migrateRuntimeRecordAccessPolicy(
   path: string,
 ): Promise<{ runtime: AgentRuntimeRecord; migrated: boolean }> {
   const runtime = await readRuntimeRecord(path);
-  if (runtime.accessPolicy) return { runtime, migrated: false };
-  runtime.accessPolicy = LEGACY_ACCESS_POLICY;
+  if (runtime.accessPolicy && !runtime.agent.name) return { runtime, migrated: false };
+  runtime.accessPolicy ??= LEGACY_ACCESS_POLICY;
+  delete runtime.agent.name;
   await writeRuntimeRecord(runtime);
   return { runtime, migrated: true };
 }
@@ -512,5 +510,16 @@ export async function runtimeDaemonPid(configPath: string): Promise<number | nul
     return null;
   } catch {
     return null;
+  }
+}
+
+/** Update only generated prompts in this helper agent's own saved Pi homes. */
+export async function retireStoredPiProfileLabels(runtimeDir: string): Promise<void> {
+  for await (const relative of glob('rooms/*/{agent-home,scratch/agent-home}/pi/SYSTEM.md', { cwd: runtimeDir })) {
+    const file = resolve(runtimeDir, relative);
+    if (await realpath(file) !== file || !(await stat(file)).isFile()) continue;
+    const source = await readFile(file, 'utf8');
+    const label = /^You are .+ in Beeline\. Stay .+ in every reply, including when a tool or permission blocks you\.\r?\n?/m;
+    if (label.test(source)) await writePrivateFileAtomically(file, source.replace(label, '').replace(/^Soul \([^\r\n]+\): /m, 'Soul: '));
   }
 }

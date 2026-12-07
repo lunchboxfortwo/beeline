@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { MCP_STARTER_ROUTINE } from '@beeline/api-contract/phone';
-import { migrate } from './database.js';
 import { bundledMcpLogo } from './rooms-mcp-logos.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { AGENT,CORNER,Client,FACE_SOULS,MCP_AGENT_EXCLUSIONS,MCP_APP_ROUTE_OPERATIONS,OTHER,PREREGISTERED_MCP_CLIENTS,PRIVATE,ROOM,StreamableHTTPClientTransport,USER,WORKSPACE,backfillMcpMemberAvatars,createAgentCommand,createHash,deliverMcpMemberWebhooks,describe,ensureMcpMember,expect,fixtureScope1,fixtureScope2,fixtureScope3,it,opaque,openSecrets,phoneFetch,randomBytes,randomUUID,readFileSync,routeAgentResult,routeHumanMessage,sharp,tokenHash,vi } from './test-support-rooms-mcp.test-support.js';
@@ -450,7 +449,7 @@ const scope1 = fixtureScope1();
     const flow = new URL(start.headers.get('location')!, scope1.origin).searchParams.get('flow')!;
     await phoneFetch(`${scope1.origin}/mcp/oauth/login?flow=${flow}&provider=google`, { headers: { cookie }, redirect: 'manual' });
     await phoneFetch(`${scope1.origin}/mcp/oauth/callback/google?state=${flow}&ticket=local-demo-ticket`, { headers: { cookie }, redirect: 'manual' });
-    await scope1.db.query(`UPDATE identities SET handle=$2 WHERE id=$1`, [AGENT, memberHandle]); await migrate(scope1.db);
+    await scope1.db.query('SELECT beeline_rename_agent_handle($1,$2,$3)', [AGENT, memberHandle, WORKSPACE]);
     const page = await (await phoneFetch(`${scope1.origin}/mcp/oauth/consent?flow=${flow}`, { headers: { cookie } })).text();
     expect(page).toContain(`Join Beeline with ${app}`);
     expect(page.includes('Would you like to run the following command?')).toBe(app === 'Codex');
@@ -460,7 +459,6 @@ const scope1 = fixtureScope1();
     expect(page.includes('user-level "crossSessionInbound": "accept" setting')).toBe(fallback);
     // Another member in the Workspace holds the plain handle already.
     expect(page).toContain(`@${memberHandle}_2`);
-    await scope1.db.query(`UPDATE identities SET handle='demo-agent' WHERE id=$1`, [AGENT]);
     const allowed = await scope1.post('/mcp/oauth/consent', { flow, decision: 'allow', trust_app: '1', workspace_selection: '1', workspace_ids: [WORKSPACE] }, { cookie, origin:scope1.origin });
     const target = new URL(allowed.headers.get('location')!);
     expect(target.origin + target.pathname).toBe(handoff);
@@ -477,7 +475,7 @@ const scope1 = fixtureScope1();
     const tokens = await scope1.post('/mcp/oauth/token', { grant_type: 'authorization_code', client_id: client.client_id, code: collected.code, code_verifier: verifier });
     expect(tokens.status).toBe(200);
     const member = (await scope1.db.query<{ member_id: string }>('SELECT member_id FROM rooms_mcp_members WHERE owner_id=$1 AND client_id=$2', [USER, client.client_id])).rows[0]!.member_id;
-    expect((await scope1.db.query('SELECT name,handle FROM identities WHERE id=$1', [member])).rows[0]).toEqual({ name: memberName, handle: `${memberHandle}_2` });
+    expect((await scope1.db.query('SELECT name,beeline_workspace_handle(id,$2) AS handle FROM identities WHERE id=$1', [member, WORKSPACE])).rows[0]).toEqual({ name: memberName, handle: `${memberHandle}_2` });
     expect((await phoneFetch(`${scope1.origin}/mcp/oauth/handoff?state=short&code=x`)).status).toBe(400);
   });
 

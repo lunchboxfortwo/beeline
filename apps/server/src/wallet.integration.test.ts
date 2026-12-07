@@ -575,7 +575,10 @@ const scope1 = fixtureScope1();
       expect(row.text).toContain('base');
     }
     expect(rows[0]!.text).toContain('you');
-    expect(rows.slice(1).every(row => row.text.includes('@bee') && row.card.agentId === HELPER)).toBe(true);
+    for (const row of rows.slice(1)) {
+      expect(row.card.agentId).toBe(HELPER);
+      expect((await scope1.readNotice(row))?.text).toContain('@bee');
+    }
     expect(rows[2]!.text).toContain('USDC');
     expect(rows[2]!.text).toContain('ETH');
     expect(rows[2]!.text).toContain('confirmed swap');
@@ -739,7 +742,7 @@ const scope1 = fixtureScope1();
     const hash = `0x${'3'.repeat(64)}`;
     const notice: WalletNotice = { walletNotice: true, status: 'pending', operation: 'swap', execution: true,
       amountText: '3 USDC→ETH', counterparty: 'Coinbase CDP', chain: 'base', agentId: HELPER,
-      agentName: '@bee', txUrl: walletExplorerTxUrl('base', hash) };
+      txUrl: walletExplorerTxUrl('base', hash) };
     await postWalletNotice(scope1.database, WORKSPACE, HUMAN, notice);
     const data = { address: wallet.address, transaction_hash: hash, network: 'base-mainnet' };
     expect((await scope1.deliverWalletEvent('wallet.transaction.failed', data)).status).toBe(200);
@@ -748,7 +751,7 @@ const scope1 = fixtureScope1();
     const rows = await scope1.notices();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.card).toMatchObject({ status: 'failed', agentId: HELPER, amountText: '3 USDC→ETH' });
-    expect(rows[0]!.text).toContain('@bee');
+    expect((await scope1.readNotice(rows[0]!))?.text).toContain('@bee');
   });
 
 

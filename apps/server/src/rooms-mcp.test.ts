@@ -492,7 +492,7 @@ const scope1 = fixtureScope1();
     expect(rows[0]!.subscription_id).toBe(mention.id);
     expect(JSON.parse(rows[0]!.body)).toMatchObject({ name: 'wake', cursor: null, data: {
       roomId: ROOM, address: ROOM, commandId: ordered.id, id:ordered.id,from:{agent:AGENT,place:ROOM},text,
-      next: (await pendingMcpWakes(scope1.db, member)).find(item => item.id === ordered.id)!.next,
+      next: (await pendingMcpWakes(scope1.db, member)).find(item => item.id === ordered.id)!.next.replace(/^From:.*\n/, 'From:\n'),
     } });
     expect((await scope1.db.query(`SELECT 1 FROM rooms_mcp_event_deliveries WHERE subscription_id=$1`, [wake.id])).rowCount).toBe(0);
     const retried = await place(text, member);
@@ -578,7 +578,7 @@ const scope1 = fixtureScope1();
       expect(next).toContain(reviewNext);
       expect(next).not.toMatch(/no_reply_needed|Reply\(id/);
     }
-    expect(pendingNext).toBe(queuedNext);
+    expect(pendingNext).toBe(queuedNext.replace(/^From:/, 'From: @renamed-sender in #Demo'));
   });
 
   it.each(['consent', 'profile'])('MCP-WAKE-SETUP: %s saves once, delivers tags and never reads the key back', async path => {

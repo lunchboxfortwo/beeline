@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentCommand } from './agent-command.js';
 import { DaemonService } from './daemon-service.js';
-import { migrate } from './database.js';
+
 import { LiveHub } from './live.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 
 const HUMAN = 'a'.repeat(64);
 const AGENT = 'b'.repeat(64);
@@ -18,7 +18,7 @@ describe('agent reply completion latency', () => {
 
   beforeEach(async () => {
     database = new PgliteDatabase();
-    await migrate(database);
+    await migrateFixture(database);
     await database.query(
       `INSERT INTO identities(id,kind,name,handle) VALUES
        ($1,'human','Human','human'),($2,'agent','Agent','agent')`,

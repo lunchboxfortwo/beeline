@@ -131,7 +131,6 @@ function briefFrom(value: unknown): Assembly.SessionPromptContext['brief'] {
 function assemble(source: PromptSource, testCase: PromptCase, withMemory = true) {
   const brief = briefFrom(testCase.session?.brief);
   const session = source.assembly.assembleSessionPrompt({
-    agentName: 'Ruby',
     agentCommand: 'claude-agent-acp',
     memoryMaxBytes: FIXED_MEMORY_MAX_BYTES,
     ...testCase.session,

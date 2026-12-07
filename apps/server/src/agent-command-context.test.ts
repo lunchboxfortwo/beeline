@@ -144,7 +144,7 @@ it('queues only what a live session has not seen for agent requests: new message
   expect(fresh).not.toContain('Members (exact tag spellings):');
 
   await rootFixture.db.query(
-    `INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Quill','quill') ON CONFLICT DO NOTHING`,
+    `INSERT INTO identities(id,kind,name,person_handle) VALUES($1,'human','Quill','quill') ON CONFLICT DO NOTHING`,
     [Q],
   );
   await rootFixture.db.query(

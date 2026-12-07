@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
-import { PgliteDatabase } from './test-support.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { TokenAuth } from './auth.js';
 import { PhoneService } from './phone-service.js';
 
@@ -84,7 +84,7 @@ describe('authorization follows current membership and credential lifetime', () 
       database = db;
       close = () => db.close();
     }
-    await migrate(database);
+    await migrateFixture(database);
     await database.query(
       `INSERT INTO identities(id,kind,name,handle)
       VALUES($1,'human','Owner','owner'),($2,'human','Issuer','issuer'),($3,'agent','Agent','agent')`,

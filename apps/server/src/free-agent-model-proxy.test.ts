@@ -100,7 +100,7 @@ describe('server-owned model execution and accounting', () => {
     const workspaceId = place === 'home' ? WORKSPACE : '33333333-3333-4333-8333-333333333333';
     const roomId = place === 'home' ? ROOM : '44444444-4444-4444-8444-444444444444';
     await db.query("UPDATE agent_commands SET state='complete',completed_at=now()");
-    await db.query("UPDATE identities SET handle='beebee' WHERE id=$1", [AGENT]);
+    await db.query("UPDATE workspace_handles SET handle='beebee' WHERE identity_id=$1", [AGENT]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [AGENT, OWNER]);
     if (place === 'another') {
       await db.query("INSERT INTO workspaces(id,name) VALUES($1,'Other workspace')", [workspaceId]);

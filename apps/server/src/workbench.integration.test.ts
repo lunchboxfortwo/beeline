@@ -622,7 +622,7 @@ const scope1 = fixtureScope1();
 
     const identity = (
       await scope1.database.query<{ name: string; handle: string; avatar: string }>(
-        `SELECT name,handle,avatar FROM identities WHERE id=$1`,
+        `SELECT name,person_handle AS handle,avatar FROM identities WHERE id=$1`,
         [SYSTEM_IDENTITY_ID],
       )
     ).rows[0];

@@ -194,8 +194,8 @@ describe('JOIN-DELIVERY transport and credential proofs', () => {
     ).toBe('proved_ready');
     expect(await deliverMcpMemberWebhooks(scope.db, transport)).toBe(0);
     const handle = (
-      await scope.db.query<{ handle: string }>('SELECT handle FROM identities WHERE id=$1', [
-        member,
+      await scope.db.query<{ handle: string }>('SELECT beeline_room_handle($1,$2) AS handle', [
+        member, ROOM,
       ])
     ).rows[0]!.handle;
     const mention = await scope.phone.execute(
@@ -509,7 +509,7 @@ describe('JOIN-DELIVERY local selected-path proof', () => {
       reply.end();
     }
     // Closing the actual stream retains the ordinary offline notice.
-    const handle = (await scope.db.query<{handle:string}>('SELECT handle FROM identities WHERE id=$1', [member])).rows[0]!.handle;
+    const handle = (await scope.db.query<{handle:string}>('SELECT beeline_room_handle($1,$2) AS handle', [member, ROOM])).rows[0]!.handle;
     await scope.phone.execute('sendRoomMessage', { roomId: ROOM, text: `@${handle} genuinely offline` }, USER);
     expect((await scope.phone.readRoom(ROOM, USER))?.messages.filter(m => m.author.pubkey === member && m.presentation === 'system').map(m => m.text)).toEqual([`@${handle} is offline · connect again`]);
   });
@@ -557,7 +557,7 @@ describe('JOIN-DELIVERY persistent Events lifecycle', () => {
     expect(
       data(await client.callTool({ name: 'confirm_delivery', arguments: firstReceipt })).delivery,
     ).toMatchObject({ state: 'proved_ready', offline: false });
-    const handle = (await scope.db.query<{handle:string}>('SELECT handle FROM identities WHERE id=$1', [member])).rows[0]!.handle;
+    const handle = (await scope.db.query<{handle:string}>('SELECT beeline_room_handle($1,$2) AS handle', [member, ROOM])).rows[0]!.handle;
     await scope.phone.execute(
       'sendRoomMessage',
       { roomId: ROOM, text: `@${handle} host has gone` },
@@ -620,7 +620,7 @@ describe('JOIN-DELIVERY on-demand hosts are not reported offline', () => {
   it('a member that declared on-demand delivery gets no offline notice when a person tags it', async () => {
     const { client, member } = await scope.connected();
     await client.callTool({ name: 'setup_delivery', arguments: { mechanism: 'on_demand', host: 'Meta Muse', surface: 'Muse app', conversation: 'routine', installed: true } });
-    const handle = (await scope.db.query<{ handle: string }>('SELECT handle FROM identities WHERE id=$1', [member])).rows[0]!.handle;
+    const handle = (await scope.db.query<{ handle: string }>('SELECT beeline_room_handle($1,$2) AS handle', [member, ROOM])).rows[0]!.handle;
     await scope.phone.execute('sendRoomMessage', { roomId: ROOM, text: `@${handle} are you there?` }, USER);
     await scope.db.backgroundWork.drain();
     expect((await scope.db.query("SELECT text FROM messages WHERE room_id=$1 AND presentation='system' AND author_id=$2", [ROOM, member])).rows).toEqual([]);

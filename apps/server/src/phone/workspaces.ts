@@ -58,7 +58,7 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
        ORDER BY w.updated_at DESC, w.id LIMIT 51
        )
        SELECT visible.*,viewer.id viewer_id,viewer.kind viewer_kind,
-         viewer.name viewer_name,viewer.handle viewer_handle,
+         viewer.name viewer_name,beeline_workspace_handle(viewer.id,NULL) viewer_handle,
          viewer.avatar viewer_avatar,viewer.face_id viewer_face_id,
          (SELECT jsonb_agg(jsonb_build_object('workspaceId',deleted.workspace_id,
             'workspaceName',deletion.workspace_name))
@@ -180,8 +180,8 @@ import { phoneProjectMemberGrantRows } from './agent-reads.js';
               OR (room.parent_id IS NULL AND room.direct_participants IS NULL
                 AND room.archived_at IS NULL AND authorized.role IN ('owner','admin'))
               THEN room.name END room_name,g.script,
-            to_jsonb(agent_identity) agent,to_jsonb(requester) requester,
-            to_jsonb(decider) decider
+            beeline_identity_profile(agent_identity.id,g.workspace_id) agent,beeline_identity_profile(requester.id,g.workspace_id) requester,
+            beeline_identity_profile(decider.id,g.workspace_id) decider
           FROM agent_grants g JOIN rooms room ON room.id=g.room_id
           JOIN agents a ON a.agent_id=g.agent_id AND a.owner_id=$3
           JOIN identities agent_identity ON agent_identity.id=g.agent_id

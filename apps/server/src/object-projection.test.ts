@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { migrate } from './database.js';
-import { PgliteDatabase, type SqlDatabase } from './test-support.js';
+
+import { PgliteDatabase, type SqlDatabase, migrateFixture } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { ObjectService } from './object-service.js';
 import type { ObjectStorage } from './object-storage.js';
@@ -20,7 +20,7 @@ const storage = {
 
 async function fixture() {
   const database = new PgliteDatabase() as unknown as SqlDatabase;
-  await migrate(database);
+  await migrateFixture(database);
   await database.query(
     `INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Charles','lunchboxfortwo'),($2,'agent','Hoots','hoots')`,
     [VIEWER, AGENT],

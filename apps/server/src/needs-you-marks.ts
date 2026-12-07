@@ -18,7 +18,7 @@ function requestedSql(message = 'm'): string {
     OR (recipient.kind='human' AND ${message}.card_type='work-assignment' AND ${message}.card->>'assigneeId'=recipient.id)
     OR (recipient.kind='human' AND ${personTagMessageSql(message)} AND ${message}.created_at>=(SELECT completed_at
       FROM workflow_backfills WHERE name='needs-you-person-tags-v2')
-      AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.handle', 'recipient.kind', false)})
+      AND ${tagsKnownIdentitySql(message, 'recipient.id', 'recipient.person_handle', 'recipient.kind', false)})
   )`;
 }
 

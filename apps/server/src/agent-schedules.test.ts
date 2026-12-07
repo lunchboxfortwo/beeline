@@ -750,6 +750,7 @@ describe('agent tool schedule daemon operations', () => {
           title: 'Ping the Room',
           scheduleId: created.scheduleId,
           agentId: AGENT,
+          agentHandle: 'worker',
           prompt: 'Ping the Room.',
           cadence: { kind: 'interval', everyMinutes: 3 },
           maxRuns: 5,

@@ -4,12 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import { migrate, PostgresDatabase, postgresPoolConfig, type SqlDatabase } from './database.js';
+import { PostgresDatabase, postgresPoolConfig, type SqlDatabase } from './database.js';
 import { PushDeliveryLoop } from './background.js';
 import { PhoneService } from './phone-service.js';
 import { pushUnreadCount } from './push-outbox.js';
 import { messageSearchDocumentSql } from './message-search-document-sql.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { updateWorkItem } from './work-board.js';
 import * as sentry from './sentry.js';
 
@@ -17,7 +17,7 @@ const person = 'a'.repeat(64), author = 'b'.repeat(64);
 const workspace = '11111111-1111-4111-8111-111111111111';
 const room = '22222222-2222-4222-8222-222222222222';
 async function setup(db: SqlDatabase) {
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle,push_level)
     VALUES($1,'human','Owner','owner','full'),($2,'human','Peer','peer','full')`, [person, author]);
   await db.query(`INSERT INTO workspaces(id,name) VALUES($1,'Proof')`, [workspace]);

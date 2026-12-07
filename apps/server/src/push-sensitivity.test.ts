@@ -66,7 +66,6 @@ describe('push sensitivity service path', () => {
       counterparty: '0xrecipient',
       chain: 'base',
       agentId: agent,
-      agentName: '@bee',
       txUrl: `https://basescan.org/tx/0x${'1'.repeat(64)}`,
     });
     expect(await loop.runOnce()).toBe(1);

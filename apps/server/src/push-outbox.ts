@@ -90,7 +90,9 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION message_push_outbox_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM enqueue_message_push(NEW);
+  IF current_setting('beeline.profile_rewrite',true) IS DISTINCT FROM 'on' THEN
+    PERFORM enqueue_message_push(NEW);
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS message_push_outbox ON messages;

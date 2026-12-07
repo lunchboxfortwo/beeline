@@ -551,7 +551,7 @@ export async function needsYouItems(database: SqlDatabase, workspaceId: string, 
   }>(
     `${roomIds?needsYouCandidates('cells',true):NEEDS_YOU_CANDIDATES},
      visible AS MATERIALIZED (SELECT candidates.* FROM candidates WHERE ${VISIBLE_CANDIDATE})
-     SELECT visible.*,viewer.handle viewer_handle,access.authorized
+     SELECT visible.*,viewer.person_handle viewer_handle,access.authorized
      FROM (SELECT ${VIEWER_MEMBER} authorized) access
      LEFT JOIN visible ON true
      LEFT JOIN identities viewer ON viewer.id=$2`,

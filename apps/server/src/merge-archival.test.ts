@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { Pool, type QueryResultRow } from 'pg';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
-import { PgliteDatabase, insertCornerFacts } from './test-support.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
+import { PgliteDatabase, insertCornerFacts, migrateFixture } from './test-support.js';
 import { GitHubOperations } from './github-operations.js';
 import { createAgentCommand } from './agent-command.js';
 import { DaemonService } from './daemon-service.js';
@@ -54,7 +54,7 @@ beforeEach(async () => {
     db = pglite;
     close = () => pglite.close();
   }
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle)
     VALUES($1,'human','Owner','owner'),($2,'agent','Author','author'),($3,'agent','Peer','peer')`, [H,A,B]);
   await db.query(`INSERT INTO agents(agent_id,owner_id) VALUES($1,$3),($2,$3)`, [A,B,H]);

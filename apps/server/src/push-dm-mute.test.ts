@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
-import { migrate } from './database.js';
+
 import { PushDeliveryLoop } from './background.js';
-import { PgliteDatabase } from './test-support.js';
+import { PgliteDatabase, migrateFixture } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { directMessageRoomId, ensureSystemDirectMessageRoom, systemLine } from './system-line.js';
 
@@ -73,7 +73,7 @@ beforeEach(async () => {
   db = new PgliteDatabase();
   sequence = 0;
   send.mockClear();
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(
     `INSERT INTO identities(id,kind,name,handle,push_level)
      VALUES ($1,'human','Owner','owner','attention'),($2,'human','Teammate','teammate','attention'),

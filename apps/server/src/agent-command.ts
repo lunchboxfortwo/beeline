@@ -756,8 +756,8 @@ function refuseStoppedMessage(archived: boolean): never {
   throw wall('stop', archived ? {message:'address is archived',status:409} : 'command turn cancelled');
 }
 /** Every message adapter shares the queue owner's existing membership refusal. */
-export function refuseMessageMembership(message='address requires current membership'):never {
-  throw wall('membership',message);
+export function refuseMessageMembership(message='address requires current membership', status=403):never {
+  throw wall('membership',{message,status});
 }
 type AnswerReceipt = Partial<Pick<QueuedPostReceipt, 'id' | 'createdAt' | 'receipt' | 'woken' | 'notWoken' | 'stored' | 'visible'>> & {
   commandId?: string; messageId?: string; completed: boolean; published: boolean; superseded?: boolean;

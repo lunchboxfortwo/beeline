@@ -38,7 +38,7 @@ import { daemonRepositoryOnboardingRequester } from './grants.js';
         yolo_mode: boolean;
         reviewer_handle: string | null;
       }>(
-        `SELECT a.soul,a.selected_model,a.selected_effort,a.fast_mode,a.commands,
+        `SELECT a.soul || jsonb_build_object('name',self.name) soul,a.selected_model,a.selected_effort,a.fast_mode,a.commands,
                 CASE WHEN workspace.visibility='public' THEN false ELSE a.yolo_mode END yolo_mode,
                 CASE WHEN room.parent_id IS NULL THEN NULL
                      WHEN reviewer.id<>COALESCE(${cornerOwnerSql('room.id')},room.created_by)
@@ -101,7 +101,7 @@ import { daemonRepositoryOnboardingRequester } from './grants.js';
     const isReviewer =
       Boolean(roomId) && (await isCornerReviewer(ctx.database, roomId!, agentId));
     return {
-      ...(row?.soul ? { soul: { name: row.soul.name, instructions: row.soul.instructions } } : {}),
+      ...(row?.soul ? { soul: row.soul } : {}),
       ...(row?.selected_model ? { model: row.selected_model } : {}),
       ...(row?.selected_effort ? { effort: row.selected_effort } : {}),
       fastMode: row?.fast_mode ?? false,

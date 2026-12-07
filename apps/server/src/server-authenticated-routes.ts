@@ -34,7 +34,8 @@ export async function routeAuthenticated(request: IncomingMessage, response: Ser
       ? (
           await options.database.query<{ bytes: Uint8Array }>(
             agentAvatar
-              ? 'SELECT bytes FROM agent_avatars WHERE id=$1'
+              ? `SELECT portrait.bytes FROM agent_avatars portrait JOIN identities agent ON agent.id=portrait.agent_id
+                 WHERE portrait.id=$1 AND agent.avatar='/v1/agent-avatars/'||portrait.id::text`
               : personAvatar
                 ? 'SELECT bytes FROM person_avatars WHERE id=$1'
                 : 'SELECT bytes FROM avatars WHERE id=$1',
@@ -49,7 +50,7 @@ export async function routeAuthenticated(request: IncomingMessage, response: Ser
     response.writeHead(200, {
       'content-type': 'image/webp',
       'content-length': String(avatar.bytes.length),
-      'cache-control': 'public, max-age=31536000, immutable',
+      'cache-control': agentAvatar ? 'private, no-store' : 'public, max-age=31536000, immutable',
       'x-content-type-options': 'nosniff',
     });
     response.end(Buffer.from(avatar.bytes));

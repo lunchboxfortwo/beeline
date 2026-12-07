@@ -65,7 +65,7 @@ async function recordMarker(database: SqlDatabase, detail: Record<string, unknow
 async function readIdentity(database: SqlDatabase, id: string): Promise<RoomViewIdentity> {
   const row = (
     await database.query<{ id: string; kind: 'human' | 'agent'; name: string; handle: string | null }>(
-      `SELECT id,kind,name,handle FROM identities WHERE id=$1`,
+      `SELECT id,kind,name,beeline_workspace_handle(id,NULL) AS handle FROM identities WHERE id=$1`,
       [id],
     )
   ).rows[0];

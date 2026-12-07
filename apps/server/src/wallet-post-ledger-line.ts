@@ -18,7 +18,7 @@ export async function postLedgerLine(
   database: SqlDatabase,
   workspaceId: string,
   identityId: string,
-  entry: WalletLedgerEntry,
+  entry: Omit<WalletLedgerEntry, 'agentName' | 'createdAt'>,
   detail: Partial<Pick<WalletNotice, 'status' | 'operation' | 'agentId'>> = {},
 ): Promise<void> {
   await postWalletNotice(database, workspaceId, identityId, {
@@ -29,7 +29,6 @@ export async function postLedgerLine(
     counterparty: entry.counterparty,
     chain: entry.chain,
     balanceAfterUsd: entry.balanceAfterUsd,
-    agentName: entry.agentName,
     ...(entry.txUrl ? { txUrl: entry.txUrl } : {}),
     execution: entry.direction === 'out',
     ...detail,
@@ -184,7 +183,6 @@ export async function agentWalletTool(
           walletNotice: true, status: 'pending', operation: 'swap', execution: true,
           amountText: `${amount} ${fromAsset.toUpperCase()}→${toAsset.toUpperCase()}`,
           counterparty: venue, chain: swapChain, agentId,
-          agentName: await agentName(database, agentId,ctx.workspaceId),
           txUrl: walletExplorerTxUrl(swapChain, swapped.txId),
         });
         return {
@@ -201,13 +199,11 @@ export async function agentWalletTool(
       const txUrl = walletExplorerTxUrl(swapChain, swapped.txId);
       await postLedgerLine(database, ctx.workspaceId, ctx.ownerIdentityId, {
         direction: 'out',
-        agentName: await agentName(database, agentId,ctx.workspaceId),
         amountText: `${fromAmountText} ${toAmountText}`,
         counterparty: venue,
         chain: swapChain,
         balanceAfterUsd: formatUsd(totalUsd),
         txUrl,
-        createdAt: Date.now(),
       }, { operation: 'swap', status: 'confirmed', agentId });
       await recordTransaction(database, ctx.ownerIdentityId, {
         txId: swapped.txId,
@@ -289,12 +285,10 @@ async function agentSend(
   const txUrl = walletExplorerTxUrl(input.chain, sent.txId);
   await postLedgerLine(database, ctx.workspaceId, ctx.ownerIdentityId, {
     direction: 'out',
-    agentName: await agentName(database, agentId,ctx.workspaceId),
     amountText: `−${input.amount} ${symbol.toUpperCase()}`,
     counterparty: input.to,
     chain: input.chain,
     balanceAfterUsd: formatUsd(totalUsd),
-    createdAt: Date.now(),
     txUrl,
   }, { operation: 'send', agentId });
   await recordTransaction(database, ctx.ownerIdentityId, {
@@ -449,12 +443,10 @@ export async function agentContractCall(
   const txUrl = walletExplorerTxUrl(call.chain, sent.txId);
   await postLedgerLine(database, ctx.workspaceId, ctx.ownerIdentityId, {
     direction: 'out',
-    agentName: await agentName(database, agentId,ctx.workspaceId),
     amountText,
     counterparty: call.contract,
     chain: call.chain,
     balanceAfterUsd: formatUsd(totalUsd),
-    createdAt: Date.now(),
     txUrl,
   }, { operation: 'contract', agentId });
   await recordTransaction(database, ctx.ownerIdentityId, {
@@ -495,7 +487,7 @@ export async function handleSendFailure(
       counterparty: error.approval?.spender ?? counterparty,
       chain, reason: error.message,
       ...(txUrl ? { txUrl } : {}),
-      ...(agentId ? { agentId, agentName: await agentName(database, agentId,ctx.workspaceId) } : {}),
+      agentId,
     });
     return { outcome: 'pending', reason: error.message, ...(txUrl ? { txUrl } : {}) };
   }
@@ -506,7 +498,7 @@ export async function handleSendFailure(
     walletNotice: true, status: 'failed', operation, execution: true,
     amountText: `${amount} ${asset.toUpperCase()}`, counterparty, chain, reason,
     ...(hash ? { txUrl: walletExplorerTxUrl(chain, hash) } : {}),
-    ...(agentId ? { agentId, agentName: await agentName(database, agentId,ctx.workspaceId) } : {}),
+    agentId,
   });
   return { outcome: 'failed', reason };
 }

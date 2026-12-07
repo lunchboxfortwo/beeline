@@ -365,15 +365,12 @@ export async function runConnectWizard(
       bodyPubkey: grant.body_pubkey,
       agentSecretKey: grant.agent_secret_key,
       bodySecretKey: grant.body_secret_key,
-      agentName: grant.agent_name,
       harness: grant.harness,
       model: grant.model,
       // The server echoes back what it stored; the wizard's own answer is the
       // fallback for a server too old to carry the effort through.
       ...((grant.effort ?? selection.effort) ? { effort: grant.effort ?? selection.effort } : {}),
-      soul: grant.soul,
       workspaceId: grant.workspace_id,
-      workspaceName: grant.workspace_name,
       pairedBy: grant.paired_by,
       monolithBaseUrl: baseUrl,
       daemonExchangeToken: grant.daemon_exchange_token,
@@ -495,13 +492,10 @@ export function isDevicePairingGrant(value: unknown): value is DevicePairingGran
   return (
     isIdentityKey(grant.agentSecretKey ?? grant.agentPubkey) &&
     isIdentityKey(grant.bodySecretKey ?? grant.bodyPubkey) &&
-    typeof grant.agentName === 'string' &&
     CONNECT_HARNESSES.includes(grant.harness as (typeof CONNECT_HARNESSES)[number]) &&
     typeof grant.model === 'string' &&
     (grant.effort === undefined || typeof grant.effort === 'string') &&
-    typeof grant.soul === 'string' &&
     typeof grant.workspaceId === 'string' &&
-    typeof grant.workspaceName === 'string' &&
     isIdentityKey(grant.pairedBy) &&
     grant.monolithBaseUrl === monolithOrigin &&
     /^https?:\/\//.test(monolithOrigin) &&

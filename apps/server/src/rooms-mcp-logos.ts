@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { normalizeAvatar } from './durable-avatar.js';
+import type { SqlDatabase } from './database.js';
+import { renameAgentAddress } from './workspace-handles.js';
 import { lookup } from 'node:dns/promises';
 import { Agent, request } from 'node:https';
 import { readFileSync } from 'node:fs';
@@ -127,4 +131,92 @@ export async function mcpMemberAvatar(name: string, image: string | null): Promi
     .png().toBuffer();
   return sharp(mark).extend({ top: inset, bottom: inset, left: inset, right: inset, background: plate })
     .flatten({ background: plate }).webp().toBuffer();
+}
+
+/** A refusal the calling client can act on; its message is returned as is. */
+export class McpToolError extends Error {}
+
+/** The largest set_profile avatar value: a data URI of about 200 KB of image. */
+export const MCP_AVATAR_MAX_CHARS = 280_000;
+
+/**
+ * Every member picture takes one path: decoded image bytes, re-encoded by
+ * normalizeAvatar like any portrait, then stored in agent_avatars and served
+ * from /v1/agent-avatars/<id>, the only agent picture the app renders.
+ */
+export async function mcpAvatarBytes(raw: string): Promise<Buffer> {
+  const data = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(raw);
+  let bytes: Buffer;
+  if (data) bytes = Buffer.from(data[1]!, 'base64');
+  else if (/^https:\/\//i.test(raw)) {
+    // Fetched once with the logo guards: public address, pinned DNS, no redirects, 256 KiB.
+    const png = await fetchMcpLogo(raw, 256).catch(() => {
+      throw new McpToolError('avatar URL did not return a PNG, JPEG or WebP image from a public HTTPS address');
+    });
+    bytes = Buffer.from(png.slice(png.indexOf(',') + 1), 'base64');
+  } else throw new McpToolError('avatar must be a data:image/png, data:image/jpeg or data:image/webp base64 URI, or an https URL');
+  return normalizeAvatar(bytes).catch(() => { throw new McpToolError('avatar image is invalid or too large'); });
+}
+
+/** The client's logo on a bone plate, through the same normalization. */
+export async function mcpLogoAvatar(name: string, logo: string | null): Promise<Buffer | undefined> {
+  const plate = await mcpMemberAvatar(name, logo).catch(() => undefined);
+  return plate ? normalizeAvatar(plate).catch(() => undefined) : undefined;
+}
+
+/** Store the current portrait. A default fills an empty profile only. */
+export async function replaceMcpMemberAvatar(
+  db: SqlDatabase, memberId: string, avatar: Buffer, source = 'set_profile', onlyIfEmpty = false,
+): Promise<string> {
+  const id = randomUUID();
+  await db.query(`
+    WITH stored AS (
+      INSERT INTO agent_avatars(id,agent_id,bytes,request_id,drawing)
+      SELECT $1,$2,$3,'rooms-mcp-'||$4,jsonb_build_object('source',$4::text)
+      WHERE NOT $5::boolean OR EXISTS(SELECT 1 FROM identities WHERE id=$2 AND avatar IS NULL)
+      ON CONFLICT(agent_id) DO UPDATE SET id=EXCLUDED.id,bytes=EXCLUDED.bytes,request_id=EXCLUDED.request_id,
+        drawing=EXCLUDED.drawing,generated_at=now() WHERE NOT $5::boolean
+      RETURNING id
+    )
+    UPDATE identities SET avatar='/v1/agent-avatars/'||stored.id::text,updated_at=now()
+    FROM stored WHERE identities.id=$2 AND (NOT $5::boolean OR identities.avatar IS NULL)`,
+    [id, memberId, avatar, source, onlyIfEmpty],
+  );
+  return `/v1/agent-avatars/${id}`;
+}
+
+const HANDLE = /^[a-z0-9_]{1,40}$/;
+
+/** The bot names itself through the connector; a person's roster shows the result. */
+export async function setMcpMemberProfile(
+  db: SqlDatabase,
+  memberId: string,
+  input: { name?: unknown; handle?: unknown; avatar?: unknown },
+  /** False when the approving person names the member on the consent page. */
+  byMember = true,
+): Promise<{ avatar?: string }> {
+  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : undefined;
+  if (name !== undefined && (!name || name.length > 60)) throw new McpToolError('Invalid name');
+  const rawHandle = typeof input.handle === 'string' ? input.handle.trim().replace(/^@+/, '').toLowerCase() : undefined;
+  if (rawHandle !== undefined && !HANDLE.test(rawHandle)) throw new McpToolError('Invalid handle');
+  const rawAvatar = typeof input.avatar === 'string' ? input.avatar.trim() : undefined;
+  if (rawAvatar !== undefined && rawAvatar.length > MCP_AVATAR_MAX_CHARS)
+    throw new McpToolError('avatar is larger than about 200 KB');
+  if (name === undefined && rawHandle === undefined && !rawAvatar)
+    throw new McpToolError('Nothing to update');
+  // Never a raw caller string in identities.avatar: the app renders only a
+  // stored portrait, so an image is decoded and stored before anything changes.
+  const avatar = rawAvatar ? await mcpAvatarBytes(rawAvatar) : undefined;
+  return db.transaction(async (tx) => {
+    if (rawHandle !== undefined) {
+      const refusal = await renameAgentAddress(tx, memberId, rawHandle);
+      if (refusal) throw new McpToolError(refusal.includes('already taken') ? 'Handle already taken' : refusal);
+    }
+    await tx.query('UPDATE identities SET name=COALESCE($2,name),updated_at=now() WHERE id=$1', [memberId, name ?? null]);
+    const stored = avatar ? await replaceMcpMemberAvatar(tx, memberId, avatar) : undefined;
+    if (byMember) await tx.query('UPDATE rooms_mcp_members SET profile_set=true WHERE member_id=$1', [memberId]);
+    if (name !== undefined)
+      await tx.query('UPDATE agents SET updated_at=now() WHERE agent_id=$1', [memberId]);
+    return stored ? { avatar: stored } : {};
+  });
 }

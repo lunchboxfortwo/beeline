@@ -1,7 +1,7 @@
 import { migrate } from './database.js';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { migratedDatabase, type PgliteDatabase } from './test-support.js';
+import { PgliteDatabase } from './test-support.js';
 
 // The storage registry (`storage` in docs/architecture/invariants.json) must match
 // the schema the real migrations build: every table, column and jsonb column.
@@ -14,7 +14,8 @@ const HOW = 'Register it in docs/architecture/invariants.json under storage.tabl
 let db: PgliteDatabase;
 let schema: { table_name: string; column_name: string; data_type: string }[];
 beforeAll(async () => {
-  db = await migratedDatabase();
+  db = new PgliteDatabase();
+  await migrate(db);
   schema = (await db.query<{ table_name: string; column_name: string; data_type: string }>(
     `SELECT c.table_name,c.column_name,c.data_type FROM information_schema.columns c
      JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name AND t.table_type='BASE TABLE'

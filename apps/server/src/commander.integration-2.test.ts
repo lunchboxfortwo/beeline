@@ -671,7 +671,7 @@ it('Reproduction R1: each agent post receipt truthfully reports no wake', async 
 
 it('Reproduction R1: exact original posts do not wake the quoted member', async () => {
   const opened = await open(), turn = await worker(opened.cornerId);
-  await rootFixture.db.query(`UPDATE identities SET handle='nerd' WHERE id=$1`, [RUBY]);
+  await rootFixture.db.query(`UPDATE workspace_handles SET handle='nerd' WHERE identity_id=$1`, [RUBY]);
   try {
     const receipts = [];
     for (const text of quotedTagPosts) {
@@ -684,7 +684,7 @@ it('Reproduction R1: exact original posts do not wake the quoted member', async 
       expect(receipt.woken).toEqual([]);
       expect((await rootFixture.db.query(`SELECT id FROM agent_commands WHERE source_message_id=$1 AND agent_id=$2`, [receipt.id, RUBY])).rowCount).toBe(0);
     }
-  } finally { await rootFixture.db.query(`UPDATE identities SET handle='ruby' WHERE id=$1`, [RUBY]); }
+  } finally { await rootFixture.db.query(`UPDATE workspace_handles SET handle='ruby' WHERE identity_id=$1`, [RUBY]); }
 });
 
 

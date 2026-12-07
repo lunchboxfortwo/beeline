@@ -93,7 +93,7 @@ const fixture = monolithFixture();
               beeline_workspace_handle(identity.id,NULL) base
        FROM identities identity JOIN agents agent ON agent.agent_id=identity.id WHERE identity.id=$1`,
       [AGENT, WORKSPACE],
-    )).rows).toEqual([{ name: 'Code Bot', soul_name: 'Code Bot', handle: 'code_bot', base: 'code_bot' }]);
+    )).rows).toEqual([{ name: 'Code Bot', soul_name: null, handle: 'code_bot', base: 'code_bot' }]);
 
     // A tag of the new handle reaches the agent at once; the old one reaches nobody.
     await fixture.database.query(
@@ -359,7 +359,7 @@ const fixture = monolithFixture();
     const phone = new PhoneService(fixture.database, 'http://placeholder');
     const view = await phone.readAgent(WORKSPACE, AGENT, HUMAN);
     expect(view?.soul).toEqual({
-      name: 'Scout',
+      name: 'Bee',
       instructions: 'Be brisk and kind.',
       avatarSeed: AGENT,
     });

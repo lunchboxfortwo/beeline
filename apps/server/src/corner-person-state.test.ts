@@ -2,9 +2,9 @@ import { VoiceService } from './voice-service.js';
 import { systemLine } from './system-line.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { migrate } from './database.js';
+
 import { setRoomEventSubscriptions } from './agent-subscriptions.js';
-import { PgliteDatabase, insertCornerFacts } from './test-support.js';
+import { PgliteDatabase, insertCornerFacts, migrateFixture } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
@@ -13,7 +13,7 @@ import { resolveCurrentMemberMentions } from './message-mentions.js';
 it('derives thread access from its chat and applies sparse corner preferences', async () => {
   const db = new PgliteDatabase();
   try {
-    await migrate(db);
+    await migrateFixture(db);
     const workspace = randomUUID(),
       room = randomUUID(),
       corner = randomUUID();

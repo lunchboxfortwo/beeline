@@ -623,7 +623,7 @@ const fixture = monolithFixture();
 
   it('projects every agent message with the current name and face and its stable workspace handle', async () => {
     await fixture.database.query(
-      `UPDATE identities SET name='Lumen',handle='lumen',face_id='owl' WHERE id=$1`,
+      `UPDATE identities SET name='Lumen',face_id='owl' WHERE id=$1`,
       [AGENT],
     );
     const id = '9'.repeat(64);
@@ -684,8 +684,8 @@ const fixture = monolithFixture();
       soul: expect.objectContaining({ name: 'Honeybee', avatarSeed: 'honeybee-seed' }),
     }));
     expect(
-      (await fixture.database.query(`SELECT name,handle FROM identities WHERE id=$1`, [AGENT])).rows,
-    ).toEqual([{ name: 'Honeybee', handle: 'bee' }]);
+      (await fixture.database.query(`SELECT name,beeline_workspace_handle(id,$2) AS handle FROM identities WHERE id=$1`, [AGENT, WORKSPACE])).rows,
+    ).toEqual([{ name: 'Honeybee', handle: 'honeybee' }]);
 
     await fixture.database.query(`UPDATE agents SET model_catalog=$2::jsonb WHERE agent_id=$1`, [
       AGENT,
@@ -827,7 +827,8 @@ const fixture = monolithFixture();
     const secondWorkspace = '66666666-6666-4666-8666-666666666666';
     const lumen = 'f'.repeat(64);
     const agentAccessToken = 'bat_agent_handle_pairing';
-    await fixture.database.query(`UPDATE identities SET name='Lumen',handle='nora' WHERE id=$1`, [AGENT]);
+    await fixture.database.query(`UPDATE identities SET name='Lumen' WHERE id=$1`, [AGENT]);
+    await fixture.database.query('SELECT beeline_rename_agent_handle($1,$2,$3)', [AGENT, 'nora', WORKSPACE]);
     await fixture.database.query(`INSERT INTO workspaces(id,name) VALUES($1,'Second')`, [secondWorkspace]);
     await fixture.database.query(
       `INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Lumen','lumen')`,
@@ -858,7 +859,7 @@ const fixture = monolithFixture();
 
     expect(claimed.status).toBe(200);
     expect(
-      (await fixture.database.query(`SELECT handle FROM identities WHERE id=$1`, [AGENT])).rows,
-    ).toEqual([{ handle: 'nora' }]);
+      (await fixture.database.query(`SELECT workspace_id,handle FROM workspace_handles WHERE identity_id=$1 ORDER BY workspace_id`, [AGENT])).rows,
+    ).toEqual([{ workspace_id: WORKSPACE, handle: 'nora' }, { workspace_id: secondWorkspace, handle: 'nora' }]);
   });
 });

@@ -400,16 +400,16 @@ export async function phoneUpdateProfile(
               : undefined,
           );
     const updated = await database.query<IdentityRow>(
-      `WITH target AS MATERIALIZED (SELECT id FROM identities WHERE id=$1 FOR UPDATE),
+      `WITH target AS MATERIALIZED (SELECT id FROM identities WHERE id=$1 AND kind='human' FOR UPDATE),
          claimed AS MATERIALIZED (
            SELECT CASE WHEN $3::text IS NULL THEN NULL ELSE beeline_identity_handle($1,$3,true) END handle FROM target
          ) UPDATE identities
          SET name=CASE WHEN $2::text IS NULL THEN name ELSE $2 END,
-             handle=CASE WHEN $3::text IS NULL THEN identities.handle ELSE claimed.handle END,
+             person_handle=CASE WHEN $3::text IS NULL THEN identities.person_handle ELSE claimed.handle END,
              avatar=CASE WHEN $4::text IS NULL THEN avatar ELSE NULLIF($4,'') END,
              updated_at=now()
          FROM claimed WHERE id=$1 AND ($3::text IS NULL OR claimed.handle=$3)
-         RETURNING id,kind,name,identities.handle,avatar`,
+         RETURNING id,kind,name,identities.person_handle AS handle,avatar`,
       [viewerId, input.name ?? null, input.handle ?? null, avatar],
     );
     const profile = updated.rows[0];

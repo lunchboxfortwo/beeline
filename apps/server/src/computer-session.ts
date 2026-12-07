@@ -163,7 +163,7 @@ export async function recordComputerActivity(
     handback: { verb: 'returned', object: 'control of the shared browser' },
   };
   const viewer = viewerId ? (await database.query<{ name: string; handle: string | null }>(
-    'SELECT name,handle FROM identities WHERE id=$1', [viewerId],
+    'SELECT name,person_handle AS handle FROM identities WHERE id=$1', [viewerId],
   )).rows[0] : undefined;
   const phrase = words[name];
   void systemLine(database, {

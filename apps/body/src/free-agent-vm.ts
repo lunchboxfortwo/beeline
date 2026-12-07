@@ -30,7 +30,6 @@ export interface FreeAgentGrant {
   agentSecretKey?: string;
   bodySecretKey?: string;
   body_pubkey?: string;
-  agentName: string;
   harness: 'pi' | 'opencode';
   model: string;
   soul: string;
@@ -159,8 +158,8 @@ export async function stageFreeAgent(
     modelSelection: { model: grant.model },
     accessPolicy: LEGACY_ACCESS_POLICY,
     mcpBinary: localConfig.mcpBinary,
-    agentIdentity: pairingIdentity(grant.agentSecretKey, grant.agentId, grant.agentName || 'beeline-agent'),
-    bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.body_pubkey, 'beeline-body'),
+    agentIdentity: pairingIdentity(grant.agentSecretKey, grant.agentId),
+    bodyIdentity: pairingIdentity(grant.bodySecretKey, grant.body_pubkey),
     supervisorRoot,
   });
   if (!(await activateDaemonTransport(staged.configPath)))

@@ -1,7 +1,8 @@
-/** Identity handles remain global fallback addresses during serving overlap.
- * Workspace reservations survive renaming and migration replay, until departure. */
+import type { SqlDatabase } from './database.js';
+import { notifyLive } from './postgres-live.js';
+
+/** Workspace reservations are the only source of agent addresses. */
 export const WORKSPACE_HANDLE_SCHEMA = `
-ALTER TABLE identities ADD COLUMN IF NOT EXISTS workspace_handle_base text;
 CREATE TABLE IF NOT EXISTS workspace_handles (
   workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   identity_id text NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
@@ -11,28 +12,33 @@ CREATE TABLE IF NOT EXISTS workspace_handles (
 );
 CREATE INDEX IF NOT EXISTS workspace_handles_identity ON workspace_handles(identity_id);
 
--- Old addresses are preserved exactly, including numbered ones. Human handles
--- remain global and are read from identities, so explicit human edits still work.
-INSERT INTO workspace_handles(workspace_id,identity_id,handle)
-SELECT DISTINCT member.workspace_id,identity.id,identity.handle
-FROM memberships member JOIN identities identity ON identity.id=member.identity_id
-WHERE identity.kind='agent' AND identity.handle IS NOT NULL
-  AND member.removed_at IS NULL
-  AND identity.workspace_handle_base IS NULL
-ON CONFLICT DO NOTHING;
-
 CREATE OR REPLACE FUNCTION beeline_workspace_handle(who text,place uuid)
 RETURNS text LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN identity.kind='agent' THEN COALESCE(
-    (SELECT handle FROM workspace_handles WHERE workspace_id=place AND identity_id=who),CASE WHEN place IS NULL THEN COALESCE(identity.workspace_handle_base,identity.handle) ELSE identity.handle END)
-    ELSE identity.handle END FROM identities identity WHERE identity.id=who;
+  SELECT CASE
+    WHEN identity.kind='human' THEN identity.person_handle
+    WHEN place IS NOT NULL THEN
+      (SELECT address.handle FROM workspace_handles address
+        WHERE address.identity_id=who AND address.workspace_id=place)
+    ELSE (SELECT address.handle FROM workspace_handles address
+      WHERE address.identity_id=who
+      ORDER BY (SELECT min(member.joined_at) FROM memberships member
+        WHERE member.workspace_id=address.workspace_id
+          AND member.identity_id=who AND member.removed_at IS NULL),address.workspace_id
+      LIMIT 1)
+    END FROM identities identity WHERE identity.id=who;
+$$;
+CREATE OR REPLACE FUNCTION beeline_identity_profile(who text, place uuid)
+RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object('id',person.id,'kind',person.kind,'name',person.name,
+    'handle',beeline_workspace_handle(person.id,place),'avatar',person.avatar,'face_id',person.face_id)
+  FROM identities person WHERE person.id=who;
 $$;
 CREATE OR REPLACE FUNCTION beeline_room_handle(who text,place uuid)
 RETURNS text LANGUAGE sql STABLE AS $$
   SELECT beeline_workspace_handle(who,(SELECT workspace_id FROM rooms WHERE id=place));
 $$;
 
-CREATE OR REPLACE FUNCTION beeline_assign_workspace_handle(who text,place uuid)
+CREATE OR REPLACE FUNCTION beeline_allocate_workspace_handle(who text,place uuid,requested text)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE preferred text; stem text; candidate text; suffix numeric := 1;
 BEGIN
@@ -44,9 +50,11 @@ BEGIN
   PERFORM id FROM workspaces WHERE id=place FOR UPDATE;
   SELECT handle INTO candidate FROM workspace_handles WHERE workspace_id=place AND identity_id=who;
   IF candidate IS NOT NULL THEN RETURN candidate; END IF;
-  SELECT COALESCE(workspace_handle_base,handle) INTO preferred
-    FROM identities WHERE id=who FOR UPDATE;
-  IF preferred IS NULL THEN RETURN NULL; END IF;
+  PERFORM id FROM identities WHERE id=who FOR UPDATE;
+  SELECT COALESCE(requested,beeline_workspace_handle(who,NULL),
+    NULLIF(trim(both '_' from regexp_replace(
+      regexp_replace(lower(normalize(name,NFKD)),'[[:space:]]+','_','g'),'[^a-z0-9_]','','g')),''),
+    'agent') INTO preferred FROM identities WHERE id=who;
   candidate := preferred;
   stem := regexp_replace(preferred,'_[0-9]+$','');
   IF preferred ~ '_[0-9]+$' THEN suffix := substring(preferred from '([0-9]+)$')::numeric; END IF;
@@ -60,17 +68,18 @@ BEGIN
     EXIT WHEN candidate NOT IN ('channel','system','review','play-review','scheduler') AND NOT EXISTS(
       SELECT 1 FROM workspace_handles WHERE workspace_id=place AND handle=candidate
       UNION ALL SELECT 1 FROM identities identity
-        WHERE identity.kind='human' AND lower(identity.handle)=candidate
+        WHERE identity.kind='human' AND lower(identity.person_handle)=candidate
     );
     suffix := suffix+1;
     candidate := stem||'_'||suffix::text;
   END LOOP;
-  IF NOT EXISTS(SELECT 1 FROM workspace_handles WHERE identity_id=who) THEN
-    UPDATE identities SET workspace_handle_base=candidate WHERE id=who AND workspace_handle_base IS NOT NULL;
-  END IF;
   INSERT INTO workspace_handles(workspace_id,identity_id,handle) VALUES(place,who,candidate);
   RETURN candidate;
 END;
+$$;
+CREATE OR REPLACE FUNCTION beeline_assign_workspace_handle(who text,place uuid)
+RETURNS text LANGUAGE sql AS $$
+  SELECT beeline_allocate_workspace_handle(who,place,NULL);
 $$;
 CREATE OR REPLACE FUNCTION beeline_reserve_workspace_handle()
 RETURNS trigger LANGUAGE plpgsql AS $$
@@ -103,3 +112,61 @@ CREATE OR REPLACE TRIGGER beeline_workspace_handle_release
 AFTER DELETE OR UPDATE OF workspace_id,identity_id,removed_at ON memberships
 FOR EACH ROW EXECUTE FUNCTION beeline_release_workspace_handle();
 `;
+
+/** Counter rows reserve numbers permanently; changing a display name or roster
+ * never changes an identity's address. Existing addresses only seed counters.
+ */
+export const IDENTITY_HANDLE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS identity_handle_counters (
+  name text PRIMARY KEY,
+  n numeric NOT NULL
+);
+WITH existing AS (
+  SELECT lower(person_handle) handle FROM identities WHERE person_handle IS NOT NULL
+), numbered AS (
+  SELECT handle name,1::numeric n FROM existing
+  UNION ALL
+  SELECT regexp_replace(handle,'_?[0-9]+$','') name,
+    substring(handle from '([0-9]+)$')::numeric n FROM existing WHERE handle ~ '[0-9]+$'
+)
+INSERT INTO identity_handle_counters(name,n)
+SELECT name,max(n) FROM numbered WHERE name<>'' GROUP BY name
+ON CONFLICT(name) DO UPDATE SET n=greatest(identity_handle_counters.n,excluded.n);
+
+INSERT INTO identity_handle_counters(name,n)
+VALUES('channel',1),('system',1),('play-review',1),('review',1),('scheduler',1)
+ON CONFLICT(name) DO UPDATE SET n=greatest(identity_handle_counters.n,excluded.n);
+
+CREATE OR REPLACE FUNCTION beeline_next_handle_number(base_name text)
+RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT COALESCE((SELECT n FROM identity_handle_counters WHERE name=base_name),0)+1;
+$$;
+
+CREATE OR REPLACE FUNCTION beeline_identity_handle(who text,base text,explicit_choice boolean DEFAULT false)
+RETURNS text LANGUAGE sql VOLATILE AS $$
+  WITH known AS MATERIALIZED (
+    SELECT person_handle handle FROM identities WHERE id=who AND (NOT explicit_choice OR lower(person_handle)=lower(base))
+  ), naming AS MATERIALIZED (
+    SELECT CASE WHEN explicit_choice THEN regexp_replace(lower(base),'_[0-9]+$','')
+      ELSE regexp_replace(trim(both '_' from lower(base)),'(_[0-9]+)+$','') END name,
+      CASE WHEN explicit_choice AND base ~ '_[0-9]+$' THEN substring(base from '([0-9]+)$')::numeric ELSE 1 END n
+  ), reserved AS (
+    INSERT INTO identity_handle_counters AS counter(name,n)
+    SELECT name,CASE WHEN explicit_choice THEN n ELSE beeline_next_handle_number(name) END
+    FROM naming WHERE NOT EXISTS(SELECT 1 FROM known)
+      AND (NOT explicit_choice OR NOT EXISTS(SELECT 1 FROM identities WHERE id<>who AND lower(person_handle)=lower(base))
+        AND NOT EXISTS(SELECT 1 FROM workspace_handles WHERE identity_id<>who AND handle=lower(base)))
+    ON CONFLICT(name) DO UPDATE SET n=CASE WHEN explicit_choice THEN excluded.n ELSE counter.n+1 END
+      WHERE NOT explicit_choice OR counter.n<excluded.n
+    RETURNING CASE WHEN explicit_choice THEN lower(base) WHEN n=1 THEN name ELSE name||'_'||n::text END handle
+  ) SELECT handle FROM known UNION ALL SELECT handle FROM reserved LIMIT 1;
+$$;
+`;
+
+export async function renameAgentAddress(db: SqlDatabase, agentId: string, handle: string, workspaceId?: string) {
+  const { rows: [result] } = await db.query<{ changed: boolean; denial: string | null }>(
+    'SELECT * FROM beeline_rename_agent_handle($1,$2,$3)', [agentId, handle, workspaceId ?? null],
+  );
+  if (result?.changed) await notifyLive(db, { table: 'identities', operation: 'UPDATE', roomId: '', identityId: agentId });
+  return result?.denial;
+}

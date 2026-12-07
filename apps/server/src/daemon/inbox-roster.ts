@@ -74,18 +74,16 @@ import { daemonExpiredMediaIds } from './message-reads.js';
       name: string;
       handle: string | null;
       role: 'owner' | 'admin' | 'member';
-      owner_id: string | null;
       soul: {
-        name?: string;
-        instructions?: string;
-        avatarSeed?: string;
-        avatar?: string;
+        name: string; instructions: string; avatarSeed: string; avatar?: string; authoredBy: string; updatedAt: number;
       } | null;
-      agent_updated_at: Date | null;
     }>(
       `SELECT m.identity_id,
-         i.kind,i.name,beeline_workspace_handle(i.id,m.workspace_id) handle,
-         m.role,a.owner_id,a.soul,a.updated_at agent_updated_at
+         i.kind,i.name,beeline_workspace_handle(i.id,m.workspace_id) handle,m.role,
+         CASE WHEN i.kind='agent' AND jsonb_typeof(a.soul->'instructions')='string' AND a.owner_id IS NOT NULL
+           THEN jsonb_strip_nulls(jsonb_build_object('name',i.name,'instructions',a.soul->>'instructions',
+             'avatarSeed',COALESCE(a.soul->>'avatarSeed',i.id),'avatar',i.avatar,'authoredBy',a.owner_id,
+             'updatedAt',floor(extract(epoch FROM a.updated_at)))) END soul
        FROM memberships m
        JOIN identities i ON i.id=m.identity_id
        LEFT JOIN agents a ON a.agent_id=i.id
@@ -101,22 +99,7 @@ import { daemonExpiredMediaIds } from './message-reads.js';
         name: row.name,
         ...(row.handle ? { handle: row.handle } : {}),
         role: row.role,
-        ...(row.kind === 'agent' &&
-        row.soul?.name &&
-        typeof row.soul.instructions === 'string' &&
-        row.owner_id &&
-        row.agent_updated_at
-          ? {
-              soul: {
-                name: row.soul.name,
-                instructions: row.soul.instructions,
-                avatarSeed: row.soul.avatarSeed ?? row.identity_id,
-                ...(row.soul.avatar ? { avatar: row.soul.avatar } : {}),
-                authoredBy: row.owner_id,
-                updatedAt: seconds(row.agent_updated_at),
-              },
-            }
-          : {}),
+        ...(row.soul ? { soul: row.soul } : {}),
       }))),
     };
   }

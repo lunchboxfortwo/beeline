@@ -157,9 +157,9 @@ import { unix } from './values.js';
       throw new Error('invalid reserved handle');
     await ctx.database.transaction(async (database) => {
       const claimed = await database.query(
-        `WITH target AS MATERIALIZED (SELECT id FROM identities WHERE id=$1 FOR UPDATE),
+        `WITH target AS MATERIALIZED (SELECT id FROM identities WHERE id=$1 AND kind='human' FOR UPDATE),
          chosen AS MATERIALIZED (SELECT beeline_identity_handle($1,$2,true) handle FROM target)
-         UPDATE identities SET handle=chosen.handle,updated_at=now() FROM chosen
+         UPDATE identities SET person_handle=chosen.handle,updated_at=now() FROM chosen
          WHERE identities.id=$1 AND chosen.handle=$2`,[viewerId,handle]);
       if (claimed.rowCount === 0) throw new Error('managed handle is already claimed');
     });
@@ -180,7 +180,7 @@ import { unix } from './values.js';
 
   export async function phoneIdentityRecovery(ctx: PhoneContext, viewerId: string) {
     const rows = await ctx.database.query<{ id: string; handle: string | null }>(
-      `WITH RECURSIVE predecessors(id) AS (SELECT old_identity_id FROM identity_successions WHERE new_identity_id=$1 UNION ALL SELECT s.old_identity_id FROM identity_successions s JOIN predecessors p ON s.new_identity_id=p.id) SELECT i.id,i.handle FROM predecessors p JOIN identities i ON i.id=p.id`,
+      `WITH RECURSIVE predecessors(id) AS (SELECT old_identity_id FROM identity_successions WHERE new_identity_id=$1 UNION ALL SELECT s.old_identity_id FROM identity_successions s JOIN predecessors p ON s.new_identity_id=p.id) SELECT i.id,i.person_handle AS handle FROM predecessors p JOIN identities i ON i.id=p.id`,
       [viewerId],
     );
     return {

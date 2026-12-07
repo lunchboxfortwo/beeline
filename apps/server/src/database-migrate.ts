@@ -9,8 +9,8 @@ import { WORK_BOARD_SCHEMA } from './work-board-schema.js';
 import { DIAGNOSTIC_COMMAND_SCHEMA } from './diagnostics-schema.js';
 import { SQUIRE_MACHINE_SCHEMA } from './squire-machine.js';
 import { backfillSquireMachines } from './squire-machine.js';
-import { IDENTITY_HANDLE_SCHEMA } from './identity-handles.js';
-import { WORKSPACE_HANDLE_SCHEMA } from './workspace-handles.js';
+import { AGENT_PROFILE_SCHEMA, migrateAgentProfiles } from './migrations/agent-profiles.js';
+import { IDENTITY_HANDLE_SCHEMA, WORKSPACE_HANDLE_SCHEMA } from './workspace-handles.js';
 import { CHAT_SEQ_INDEX, CHAT_SEQ_SCHEMA } from './chat-seq.js';
 import { OWNED_MODEL_ATTEMPT_SCHEMA } from './owned-model-attempt.js';
 import { RETIRED_OWNED_MODEL_CREDENTIAL_SCHEMA } from './owned-model-credential.js';
@@ -143,9 +143,9 @@ export async function migrate(
   await ddlScript('stable identity handles', IDENTITY_HANDLE_SCHEMA);
   await runMigrationStep('scheduled message author', async () => {
     await database.query(
-      `INSERT INTO identities(id,kind,name,handle,hidden_from_roster) VALUES($1,'human',$2,$3,true)
-       ON CONFLICT(id) DO UPDATE SET handle=EXCLUDED.handle
-       WHERE identities.handle IS DISTINCT FROM EXCLUDED.handle`,
+      `INSERT INTO identities(id,kind,name,person_handle,hidden_from_roster) VALUES($1,'human',$2,$3,true)
+       ON CONFLICT(id) DO UPDATE SET person_handle=EXCLUDED.person_handle
+       WHERE identities.person_handle IS DISTINCT FROM EXCLUDED.person_handle`,
       [SCHEDULE_SCHEDULER_ID, SCHEDULE_SCHEDULER_NAME, SCHEDULE_SCHEDULER_HANDLE],
     );
   });
@@ -163,7 +163,7 @@ export async function migrate(
       `CREATE UNIQUE INDEX CONCURRENTLY live_outputs_one_presence ON live_outputs(agent_id) WHERE kind='presence'`);
   });
   await ddlScript('identity handle lookup',
-    `CREATE INDEX CONCURRENTLY identities_handle_lookup ON identities(lower(handle))`);
+    `CREATE INDEX CONCURRENTLY identities_person_handle_lookup ON identities(lower(person_handle))`);
   await ddlScript('one GitHub account per identity',
     `CREATE UNIQUE INDEX CONCURRENTLY identity_github_owner_unique
       ON identity_external_links(identity_id) WHERE provider='github'`);
@@ -483,6 +483,7 @@ CREATE INDEX CONCURRENTLY objects_message_bump_pending_idx
   await ddlScript('push outbox', PUSH_OUTBOX_SCHEMA);
   await ddlScript('Needs you open items', needsYouMarksSchema(), true);
   await ddlScript('Background obligation sources', BACKGROUND_DUE_SOURCE_SCHEMA);
+  await ddlScript('agent profile references', AGENT_PROFILE_SCHEMA, true);
   // Retired Tray clock and background storage remains through the serving and
   // rollback overlap. A later release owns its contract, after its readers drain.
   if (!options.deferData) await migrateData(database);
@@ -500,6 +501,7 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
     });
     return result;
   };
+  await dataStep('current agent profiles', () => migrateAgentProfiles(database));
   await dataStep('standing Sentry digest authority', () => workflowBackfillOnce(
     database, 'sentry-digest-authority-v1', seedSentryDigestAuthority));
   await dataStep('archived corner holds', () => releaseArchivedCornerHolds(database));

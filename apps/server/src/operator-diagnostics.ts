@@ -2,7 +2,7 @@ import type { SqlDatabase } from './database.js';
 
 export async function readPersonDiagnostics(db: SqlDatabase, person: string) {
   const identity = (await db.query<{ id: string; handle: string | null }>(
-    `SELECT id,handle FROM identities WHERE kind='human' AND (id=$1 OR handle=$1)`,[person])).rows[0];
+    `SELECT id,person_handle AS handle FROM identities WHERE kind='human' AND (id=$1 OR person_handle=$1)`,[person])).rows[0];
   if (!identity) return null;
   // Only the private dashboard authority calls this owner; no phone/Room permission grants access.
   await db.query(`INSERT INTO diagnostic_reads(user_id,authority) VALUES($1,'private_operator_dashboard')`,[identity.id]);

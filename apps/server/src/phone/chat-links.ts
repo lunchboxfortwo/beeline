@@ -258,7 +258,7 @@ async function readMessageCandidates(
        SELECT DISTINCT handle_key,seq FROM unnest($2::text[],$3::integer[]) wanted(handle_key,seq)
      ), authors AS (
        SELECT DISTINCT wanted.handle_key,identity.id FROM (SELECT DISTINCT handle_key FROM wanted) wanted
-       JOIN identities identity ON lower(identity.handle)=wanted.handle_key
+       JOIN identities identity ON lower(identity.person_handle)=wanted.handle_key
          OR identity.id IN (SELECT reserved.identity_id FROM workspace_handles reserved
            WHERE reserved.workspace_id=$1::uuid AND lower(reserved.handle)=wanted.handle_key)
      )

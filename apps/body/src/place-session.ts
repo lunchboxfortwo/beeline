@@ -610,7 +610,6 @@ export class PlaceSession {
       squireAvailable: true,
       surface: this.surface,
       repositoryPending,
-      agentName: self?.name ?? agent.name,
       machineHost: { hostname: hostname() },
       ...(soul ? { soul } : {}),
       agentCommand: command,

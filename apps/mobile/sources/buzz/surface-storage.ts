@@ -1,3 +1,4 @@
+import { withoutStoredAgentProfiles } from './identity-records';
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import { selectIdentities } from './identity-records';
@@ -37,23 +38,44 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-// Tasks now observes the held Work board. Retire the old independent badge cache.
-// Rooms now keep their own saved page: move earlier builds' Room responses there.
+const avatarCacheVersion = 'agent-profile-cache-version';
+const profileCacheUpgrade = responses.getString(avatarCacheVersion) !== '1';
+
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
-  if (decoded === null) continue;
+  if (decoded === null && !(profileCacheUpgrade && key.startsWith('room-'))) continue;
   try {
-    const address = JSON.parse(decoded) as unknown;
-    if (!Array.isArray(address)) continue;
-    if (address[3] === '/workspace/:id/needs-you') responses.delete(key);
-    const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
-    if (!roomId) continue;
-    if (address[0] === CONTRACT_VERSION && typeof address[1] === 'string' && typeof address[2] === 'string')
-      adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
-    responses.delete(key);
+    if (decoded !== null) {
+      const address = JSON.parse(decoded) as unknown;
+      if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
+      if (address[3] === '/workspace/:id/needs-you') {
+        responses.delete(key);
+        continue;
+      }
+      const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
+      if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
+        adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
+        responses.delete(key);
+        continue;
+      }
+    }
+    if (profileCacheUpgrade) {
+      const raw = responses.getString(key);
+      if (!raw) continue;
+      const stored: unknown = JSON.parse(raw);
+      const scrubbed = withoutStoredAgentProfiles(stored);
+      if (scrubbed !== stored) responses.set(key, JSON.stringify(scrubbed));
+    }
   } catch {
-    // An unrelated malformed key is not part of this retirement.
+    // Restore already evicts invalid responses under a known address.
   }
+}
+
+if (profileCacheUpgrade) {
+  void import('expo-image').then(async ({ Image }) => {
+    await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
+    responses.set(avatarCacheVersion, '1');
+  }).catch(() => undefined);
 }
 
 const durableSurfaceCache = new SurfaceResponseCache(

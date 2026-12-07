@@ -266,7 +266,7 @@ export class RoomsMcp {
   }
   private async setupNote(member: string) {
     const row = (await this.oauth.database.query<{ default_profile: boolean; model_label:string; name: string | null; handle: string | null }>(
-      `SELECT NOT member.profile_set AND member_identity.name=member.model_label default_profile,member.model_label,owner.name,owner.handle FROM rooms_mcp_members member
+      `SELECT NOT member.profile_set AND member_identity.name=member.model_label default_profile,member.model_label,owner.name,owner.person_handle AS handle FROM rooms_mcp_members member
        JOIN identities owner ON owner.id=member.owner_id JOIN identities member_identity ON member_identity.id=member.member_id WHERE member.member_id=$1`, [member])).rows[0];
     const delivery=await readMemberDelivery(this.oauth.database,member);
     const setup = row && [row.default_profile ? DEFAULT_PROFILE_NOTE : '',

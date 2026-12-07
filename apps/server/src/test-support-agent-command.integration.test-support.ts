@@ -8,11 +8,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { Pool } from 'pg';
 
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
 
 import { taggedIdentityIdsSql } from './message-mentions.js';
 
-import { PgliteDatabase, seedCornerOpening, insertCornerFacts } from './test-support.js';
+import { PgliteDatabase, seedCornerOpening, insertCornerFacts, migrateFixture } from './test-support.js';
 
 import { PhoneService } from './phone-service.js';
 
@@ -149,7 +149,7 @@ beforeAll(async () => {
     db = pglite;
     closeDatabase = () => pglite.close();
   }
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(
     `INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Human','human'),($2,'agent','Hoots','hoots'),($3,'agent','Goosy','goosy'),($4,'human','Person','person')`,
     [H, A, B, P],

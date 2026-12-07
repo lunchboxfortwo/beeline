@@ -70,12 +70,12 @@ it('S3: a stopped task cannot issue a new tuple message',async()=>{
 });
 
 it('S3: thread role addresses resolve the recorded role even when a peer has that handle',async()=>{
-  await db.query("UPDATE identities SET handle='implementer' WHERE id=$1",[C]);
+  await db.query("UPDATE workspace_handles SET handle='implementer' WHERE identity_id=$1",[C]);
   try {
     const sent=await sendMessage(db,{route:{from:{agent:A,place:CHAT},to:{agent:'implementer',place:THREAD}},text:'For the recorded worker'});
     expect((await db.query('SELECT agent_id,room_id FROM agent_commands WHERE id=$1',[sent.id])).rows)
       .toEqual([{agent_id:B,room_id:THREAD}]);
-  } finally {await db.query("UPDATE identities SET handle='sol' WHERE id=$1",[C]);}
+  } finally {await db.query("UPDATE workspace_handles SET handle='sol' WHERE identity_id=$1",[C]);}
 });
 
 it('S3: the MCP claim_thread path refuses the thread reviewer',async()=>{

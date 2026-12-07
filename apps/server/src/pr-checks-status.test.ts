@@ -384,14 +384,12 @@ describe('PR-scoped check gate', () => {
     await rootFixture.db.query(`DELETE FROM agent_commands WHERE room_id=$1 AND reason IN ('corner_objective','human_tag')`, [AUTHOR]);
     await seedCornerOpening(rootFixture.db, { cornerId: AUTHOR, agentId: A });
     await rootFixture.db.query(`UPDATE rooms SET created_by=$2 WHERE id=$1`, [AUTHOR, A]);
-    await rootFixture.db.query(`UPDATE identities SET handle='reviewer' WHERE id=$1`, [A]);
     await rootFixture.db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [R, A]);
     // An opener with no separate worker is the effective implementer.
     expect(await gate(AUTHOR)).toMatchObject({
       checks: 'passed',
       approved: false,
       mergeAllowed: false,
-      // The assigned workspace address survives a later global handle edit.
       reviewer: '@author',
       reviewerExists: true,
       reviewerWake: { status: 'waiting' },

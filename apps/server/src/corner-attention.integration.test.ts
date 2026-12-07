@@ -11,10 +11,10 @@ import { cornerOwedAnswerTimesSql } from './corner-owed.js';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { systemLine } from './system-line.js';
 import { cornerOwedSchemaSql } from './corner-owed.js';
-import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
+import { PostgresDatabase, type SqlDatabase } from './database.js';
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { seedCornerOpening, PgliteDatabase, insertCornerFacts } from './test-support.js';
+import { seedCornerOpening, PgliteDatabase, insertCornerFacts, migrateFixture } from './test-support.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { PhoneService } from './phone-service.js';
 import { LiveHub } from './live.js';
@@ -45,7 +45,7 @@ beforeAll(async () => {
   } else {
     const pg = new PgliteDatabase(); db = pg; closeDatabase = () => pg.close();
   }
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(
     `INSERT INTO identities(id,kind,name,handle) VALUES
     ($1,'human','Owner','owner'),($2,'agent','Commander','commander'),

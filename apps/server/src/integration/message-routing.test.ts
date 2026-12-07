@@ -455,7 +455,7 @@ const fixture = monolithFixture();
     );
     const peerExchange = await fixture.auth.createDaemonExchange(peer);
     const peerToken = (await fixture.auth.exchangeDaemonToken(peerExchange.exchangeToken))!.daemonToken;
-    await fixture.database.query(`UPDATE identities SET handle='fuckface' WHERE id=$1`, [peer]);
+    await fixture.database.query(`UPDATE identities SET person_handle='fuckface' WHERE id=$1`, [peer]);
     const spoofed = await fixture.daemonOperation('postRoomMessage', {
       roomId: ROOM,
       text: 'Peer should not receive this untagged message.',

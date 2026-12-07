@@ -21,9 +21,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import { migrate } from './database.js';
 
-import { assignCornerWorker,insertCornerFacts,MemoryObjectStorage,PgliteDatabase } from './test-support.js';
+import { assignCornerWorker,insertCornerFacts,MemoryObjectStorage,migratedDatabase,PgliteDatabase } from './test-support.js';
 
 import { ObjectService } from './object-service.js';
 
@@ -76,7 +75,7 @@ export function fixtureScope1(memberStreamReady = false) {
   let eventTransport: typeof postMcpWebhook = postMcpWebhook;
 
   beforeAll(async () => {
-    db = new PgliteDatabase(); await migrate(db);
+    db = await migratedDatabase();
     releaseCompletions = await db.client.listen(COMMAND_COMPLETION_CHANNEL, notifyCommandCompletion);
     await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Demo','demo'),($2,'human','Other','other'),($3,'agent','Demo Agent','demo-agent')`, [USER, OTHER, AGENT]);
     await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [AGENT, USER]);

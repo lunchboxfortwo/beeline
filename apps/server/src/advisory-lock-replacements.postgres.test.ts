@@ -678,13 +678,14 @@ describe.skipIf(!url)('atomic claims replace advisory serialization', () => {
   });
   it.each([['confirmed',false],['confirmed',true],['failed',false],['failed',true]] as const)(
     'wallet %s verdict survives concurrent attribution (provider first: %s)',async(status,providerFirst)=>{
-      const owner=randomUUID().replaceAll('-','').repeat(2),txUrl='https://basescan.org/tx/'+randomUUID();
-      await first.query(`INSERT INTO identities(id,kind,name) VALUES($1,'human','Wallet owner')`,[owner]);
+      const owner=randomUUID().replaceAll('-','').repeat(2),actor=randomUUID().replaceAll('-','').repeat(2);
+      const txUrl='https://basescan.org/tx/'+randomUUID();
+      await first.query(`INSERT INTO identities(id,kind,name) VALUES($1,'human','Wallet owner'),($2,'agent','Writer')`,[owner,actor]);
       const base:WalletNotice={walletNotice:true,status:'pending',operation:'transfer',amountText:'Unknown',
         counterparty:'Unknown',chain:'base',txUrl};
       await postWalletNotice(first,workspace,owner,base);
       const execution:WalletNotice={...base,status:'submitted',execution:true,operation:'swap',
-        amountText:'5 USDC → ETH',counterparty:'Execution venue',agentName:'Writer',reason:'Submitting',transfers:{outgoing:'−5 USDC'}};
+        amountText:'5 USDC → ETH',counterparty:'Execution venue',agentId:actor,reason:'Submitting',transfers:{outgoing:'−5 USDC'}};
       const provider:WalletNotice={...base,status,amountText:'+7 ETH',counterparty:'Provider venue',
         reason:'Provider '+status,transfers:{incoming:'+7 ETH'}};
       let writer=0;
@@ -694,10 +695,10 @@ describe.skipIf(!url)('atomic claims replace advisory serialization', () => {
         'SELECT card,text,durable_fact FROM messages WHERE id=$1',[walletNoticeId(owner,'base',txUrl)])).rows;
       expect(rows).toHaveLength(1);
       expect(rows[0]!.card).toMatchObject({status,execution:true,operation:'swap',amountText:'5 USDC → ETH',
-        counterparty:'Execution venue',agentName:'Writer',reason:'Provider '+status,
+        counterparty:'Execution venue',agentId:actor,reason:'Provider '+status,
         transfers:{outgoing:'−5 USDC',incoming:'+7 ETH'}});
       expect(rows[0]!.text).toContain('5 USDC → ETH');
-      expect(rows[0]!.text).toContain('Writer');
+      expect(rows[0]!.text).not.toContain('Writer');
       expect(rows[0]!.durable_fact).toBe(status==='failed'?'failure':'action');
     });
 

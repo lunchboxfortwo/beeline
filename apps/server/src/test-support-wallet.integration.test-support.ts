@@ -236,6 +236,8 @@ harmlessTypedData,
 notices,
 deliverWalletEvent,
 fundChain,
+readNotice: async (row: { id: string; room_id: string }) =>
+  (await new PhoneService(database, origin).readRoom(row.room_id, HUMAN))?.messages.find(message => message.id === row.id),
 };
 }
 export { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';

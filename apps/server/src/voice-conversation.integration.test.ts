@@ -7,11 +7,11 @@ import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
 import { phoneFetch } from '../../../packages/test-helpers/helpers/phone-operation.js';
 import { TokenAuth } from './auth.js';
-import { migrate } from './database.js';
+
 import { LiveHub } from './live.js';
 import { PhoneService } from './phone-service.js';
 import { createBeelineServer } from './server.js';
-import { PgliteDatabase, migratedDatabase } from './test-support.js';
+import { PgliteDatabase, migratedDatabase, migrateFixture } from './test-support.js';
 import type { DaemonApiClient } from '../../body/src/daemon-api-client.js';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { HelperDaemonService } from './test-fixtures/helper-daemon.js';
@@ -57,7 +57,7 @@ it('starts an agent DM call over the phone socket, speaks a reply, and speaks a 
       const text = order ? 'I’ll check it now.' : 'Hello. I can hear you.';
       onText(text); return { text, order };
     } } });
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Caller','caller'),($2,'agent','Ruby','ruby')`, [human, agent]);
   await db.query(`INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)`, [agent, human]);
   await db.query(`INSERT INTO workspaces(id,name) VALUES($1,'Voice conversation proof')`, [workspaceId]);

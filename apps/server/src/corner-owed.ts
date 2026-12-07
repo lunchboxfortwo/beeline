@@ -201,7 +201,7 @@ function cornerOwedRowsSql(where: string, bulk: boolean, corner?: string, parent
           : ''
       }
       -- Historical callers retain only answerable rows, so approval-card rules cannot apply.
-      AND ${historical ? addressedToPersonSql('item', 'person.id', 'person.handle', 'person.kind') : `CASE
+      AND ${historical ? addressedToPersonSql('item', 'person.id', 'person.person_handle', 'person.kind') : `CASE
         WHEN item.card_type='permission' THEN EXISTS (
           SELECT 1 FROM permission_authority permission
           JOIN rooms permission_room ON permission_room.id=permission.room_id
@@ -235,8 +235,8 @@ function cornerOwedRowsSql(where: string, bulk: boolean, corner?: string, parent
         )
         WHEN item.card_type='${CHOICE_CARD_TYPE}'
           THEN item.card->>'mode'='question' AND COALESCE(item.card->>'status','open')='open'
-            AND ${addressedToPersonSql('item', 'person.id', 'person.handle', 'person.kind')}
-        ELSE ${addressedToPersonSql('item', 'person.id', 'person.handle', 'person.kind')}
+            AND ${addressedToPersonSql('item', 'person.id', 'person.person_handle', 'person.kind')}
+        ELSE ${addressedToPersonSql('item', 'person.id', 'person.person_handle', 'person.kind')}
           AND ${historical ? 'true' : answered}
       END`}`;
 }
@@ -508,8 +508,8 @@ BEGIN
 END
 $corner_owed$;
 DROP TRIGGER IF EXISTS corner_owed_handle_update ON identities;
-CREATE TRIGGER corner_owed_handle_update AFTER UPDATE OF handle,kind ON identities
-  FOR EACH ROW WHEN ((OLD.handle,OLD.kind) IS DISTINCT FROM (NEW.handle,NEW.kind))
+CREATE TRIGGER corner_owed_handle_update AFTER UPDATE OF person_handle,kind ON identities
+  FOR EACH ROW WHEN ((OLD.person_handle,OLD.kind) IS DISTINCT FROM (NEW.person_handle,NEW.kind))
   EXECUTE FUNCTION corner_owed_handle_changed();
 
 -- The commissioner and owner decide whose deliverables and finished

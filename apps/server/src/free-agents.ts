@@ -6,7 +6,7 @@ import { FREE_AGENT_ACCOUNTING_SCHEMA } from './free-agent-accounting.js';
 import { setRoomEventSubscriptions } from './agent-subscriptions.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createCipheriv, createDecipheriv, createECDH, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { assignSeededAgentIdentity, resolveFace, agentHandleFromName } from '@beeline/api-contract/phone';
+import { assignSeededAgentIdentity, resolveFace } from '@beeline/api-contract/phone';
 import { createAgentCommand } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import type { FreeAgentMachines } from './fly-machines.js';
@@ -243,10 +243,10 @@ export function currentFreeAgentInstructions(instructions: string): string {
   return [...retained, BEELINE_PRODUCT_GUIDE, FREE_AGENT_CONNECT_GUIDE, FREE_AGENT_APP_CONNECT_GUIDE, FREE_AGENT_BROWSER_GUIDE, FREE_AGENT_TEAM_GUIDE].join('\n\n');
 }
 
-export function freeAgentInstructions(seededSoul: string, name: string, config: FreeAgentConfig): string {
+export function freeAgentInstructions(seededSoul: string, config: FreeAgentConfig): string {
   return `${seededSoul}
 
-You are ${name}, the free starter agent of this Beeline Workspace. Beeline gave you to the person who created it so they can try real work right away, without connecting their own agent first.
+You are the free starter agent of this Beeline Workspace. Beeline gave you to the person who created it so they can try real work right away, without connecting their own agent first.
 
 You run on your own small Linux cloud computer (${config.cpus} shared CPU, ${config.memoryMb} MB memory). It sleeps after a minute without work and wakes when someone writes to you, so a first reply after a pause can take a few seconds. Files you create in your home folder stay there between wakes. Never use the person's own computer; you cannot reach it.
 
@@ -300,8 +300,8 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
   }
   const agent = generateAgentKeypair();
   const body = generateAgentKeypair();
-  const roster = await database.query<{ id: string; name: string; face_id: string | null; handle: string | null }>(
-    `SELECT i.id,i.name,i.face_id,i.handle FROM memberships m JOIN identities i ON i.id=m.identity_id
+  const roster = await database.query<{ id: string; name: string; face_id: string | null }>(
+    `SELECT i.id,i.name,i.face_id FROM memberships m JOIN identities i ON i.id=m.identity_id
      WHERE m.workspace_id=ANY($1::uuid[]) AND m.room_id IS NULL AND m.removed_at IS NULL
        AND i.hidden_from_roster=false`,
     [[input.workspaceId]],
@@ -311,9 +311,9 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
     takenFaces: roster.rows.map((row) => resolveFace(row.face_id, row.id)),
     takenNames: roster.rows.map((row) => row.name),
   });
-  await database.query<{handle:string}>(
-    `INSERT INTO identities(id,kind,name,handle,face_id,workspace_handle_base) VALUES($1,'agent',$2,beeline_identity_handle($1,$3),$4,$3) RETURNING handle`,
-    [agent.publicKey, name, agentHandleFromName(name), seeded.face],
+  await database.query(
+    `INSERT INTO identities(id,kind,name,face_id) VALUES($1,'agent',$2,$3)`,
+    [agent.publicKey, name, seeded.face],
   );
   await database.query(
     `INSERT INTO agents(agent_id,owner_id,soul,selected_model,machine_id,machine_name,harness)
@@ -322,9 +322,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
       agent.publicKey,
       input.creatorId,
       JSON.stringify({
-        name,
-        instructions: freeAgentInstructions(seeded.soul, name, config),
-        avatarSeed: agent.publicKey,
+        instructions: freeAgentInstructions(seeded.soul, config),
       }),
       freeAgentHarnessModel(config),
       `free-agent:${agent.publicKey}`,
@@ -372,7 +370,7 @@ async function createReservedFreeAgent(database:SqlDatabase,config:FreeAgentConf
     ],
   );
   const owner = (await database.query<{ handle: string }>(
-    `SELECT COALESCE(handle,id) handle FROM identities WHERE id=$1`, [input.creatorId],
+    `SELECT COALESCE(person_handle,id) AS handle FROM identities WHERE id=$1`, [input.creatorId],
   )).rows[0]!;
   const handle = (await database.query<{handle:string}>(
     `SELECT beeline_workspace_handle($1,$2) handle`, [agent.publicKey,input.workspaceId],

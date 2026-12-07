@@ -97,7 +97,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
           ? 'c.archived_at DESC,c.id DESC' : 'c.created_at DESC,c.id DESC'})
           FROM selected_corners c),'[]'::jsonb) corner_rows,
         jsonb_build_object('id',viewer.id,'kind',viewer.kind,'name',viewer.name,
-          'handle',viewer.handle,'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row,
+          'handle',beeline_workspace_handle(viewer.id,authorized.workspace_id),'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row,
         ${deck ? `CASE WHEN authorized.parent_id IS NULL AND authorized.archived_at IS NULL
           THEN jsonb_build_object(
             'needs_you',${roomNeedsYouSql('authorized', '$2')},
@@ -257,7 +257,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            FROM authorized_room room
            JOIN LATERAL (
              SELECT ${messageColumns('m', openingActivitySql('m'))} FROM (
-               SELECT DISTINCT ON (m.author_id,active_key) m.*,COALESCE(m.turn_id,m.request_id,turn.request_id) active_key
+               SELECT DISTINCT ON (m.author_id,active_key) ${messageColumns('m')},COALESCE(m.turn_id,m.request_id,turn.request_id) active_key
                FROM active_turn_rows turn JOIN messages m ON m.room_id=room.id AND turn.agent_id=m.author_id
                  AND m.created_at>=date_trunc('second',turn.created_at)
                WHERE m.presentation='activity' AND m.durable_fact IS NULL AND ${visiblePageStatusSql('m')}

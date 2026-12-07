@@ -354,7 +354,7 @@ describe('mounted monolith auth', () => {
     expect(
       (
         await database.query(
-          'SELECT name,handle,avatar,github_subject FROM identities WHERE id=$1',
+          'SELECT name,person_handle AS handle,avatar,github_subject FROM identities WHERE id=$1',
           [session.identityId],
         )
       ).rows[0],
@@ -544,7 +544,7 @@ describe('mounted monolith auth', () => {
       () => new Date(), token => mount.verifyGoogleTicket(token));
     await auth.linkGoogleOidc(id, ticket);
     expect((await database.query(`SELECT identity_id FROM identity_external_links WHERE provider='google' AND subject='google-owner'`)).rows[0]?.identity_id).toBe(id);
-    expect((await database.query(`SELECT name,handle FROM identities WHERE id=$1`, [id])).rows[0]).toEqual({name:'Chosen Name',handle:'chosen'});
+    expect((await database.query(`SELECT name,person_handle AS handle FROM identities WHERE id=$1`, [id])).rows[0]).toEqual({name:'Chosen Name',handle:'chosen'});
   });
 
   it('E4/E5/E6/E7/E8/E15: binds and installs for a Google identity without changing its profile', async () => {
@@ -579,7 +579,7 @@ describe('mounted monolith auth', () => {
     const completed = await mountedRequest(callback(await begin()));
     expect(completed.status, completed.body).toBe(302);
     expect(completed.headers.location).toBe('beeline://beeline/github-installation?installed=1');
-    expect((await database.query(`SELECT name,handle,avatar FROM identities WHERE id=$1`, [id])).rows[0]).toEqual({name:'Alex Chen',handle:'alex.chen',avatar:'google-photo'});
+    expect((await database.query(`SELECT name,person_handle AS handle,avatar FROM identities WHERE id=$1`, [id])).rows[0]).toEqual({name:'Alex Chen',handle:'alex.chen',avatar:'google-photo'});
     expect((await database.query(`SELECT identity_id FROM identity_external_links WHERE provider='github' AND subject='42'`)).rows[0]?.identity_id).toBe(id);
     const refreshed = await postRepositoryOnboarding(database, githubOperations, {roomId,agentId:agent,requesterId:id,kind:'repository'});
     expect(refreshed.state).toBe('no_repo_linked');
@@ -708,7 +708,7 @@ describe('mounted monolith auth', () => {
     const session = (await response.json()) as { accessToken: string; identityId: string };
     expect(session.accessToken).toMatch(/^bat_/);
     const identity = await database.query<{ github_subject: string; handle: string; name: string }>(
-      `SELECT github_subject, handle, name FROM identities WHERE id = $1`,
+      `SELECT github_subject, person_handle AS handle, name FROM identities WHERE id = $1`,
       [session.identityId],
     );
     expect(identity.rows[0]).toEqual({

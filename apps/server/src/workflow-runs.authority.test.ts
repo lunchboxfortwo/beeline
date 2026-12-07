@@ -54,7 +54,7 @@ describe('list roles', () => {
   });
 
   it('rejects a human chat member as a binding, alone or on a list, before any card is written', async () => {
-    await database.query(`UPDATE identities SET handle='owner' WHERE id=$1`, [OWNER]);
+    await database.query(`UPDATE identities SET person_handle='owner' WHERE id=$1`, [OWNER]);
     const command = await commandFor(IMPLEMENTER);
     await saveWorkflow(database, command, { contract: describedWorkflow(LIST_CONTRACT)});
     const start = (worker: unknown) =>
@@ -74,7 +74,7 @@ describe('list roles', () => {
   });
 
   it('rejects a bare human handle in the member-handle path, before any card is written', async () => {
-    await database.query(`UPDATE identities SET handle='owner' WHERE id=$1`, [OWNER]);
+    await database.query(`UPDATE identities SET person_handle='owner' WHERE id=$1`, [OWNER]);
     await expect(startedListRun('owner')).rejects.toThrow('current agent member');
     const cards = await database.query(
       `SELECT 1 FROM messages WHERE room_id=$1 AND card_type='workflow-handoff'`,
@@ -84,7 +84,7 @@ describe('list roles', () => {
   });
 
   it('resolves @handles on a list to the Room members with those handles', async () => {
-    await database.query(`UPDATE identities SET handle='wb' WHERE id=$1`, [WORKER_B]);
+    await database.query(`UPDATE workspace_handles SET handle='wb' WHERE identity_id=$1`, [WORKER_B]);
     await reportPresence(WORKER_A, 'offline');
     const { runId } = await startedListRun([WORKER_A, '@wb']);
     const card = await listRunCard(runId);
@@ -161,7 +161,7 @@ describe('list roles', () => {
   });
 
   it('assign_workflow_role binds the chat member a handle from the member list names', async () => {
-    await database.query(`UPDATE identities SET handle='rev' WHERE id=$1`, [REVIEWER]);
+    await database.query(`UPDATE workspace_handles SET handle='rev' WHERE identity_id=$1`, [REVIEWER]);
     await reportPresence(WORKER_A, 'offline');
     await reportPresence(WORKER_B, 'offline');
     const { runId } = await startedListRun();
@@ -195,8 +195,8 @@ describe('list roles', () => {
 
 describe('member handles as workflow role bindings', () => {
   it('binds a bare member handle, alone or on a list, to that member', async () => {
-    await database.query(`UPDATE identities SET handle='candy' WHERE id=$1`, [WORKER_A]);
-    await database.query(`UPDATE identities SET handle='wb' WHERE id=$1`, [WORKER_B]);
+    await database.query(`UPDATE workspace_handles SET handle='candy' WHERE identity_id=$1`, [WORKER_A]);
+    await database.query(`UPDATE workspace_handles SET handle='wb' WHERE identity_id=$1`, [WORKER_B]);
     const singleRun = (await startedListRun('candy')).runId;
     const single = await listRunCard(singleRun);
     expect(single.roleBindings.worker).toBe(WORKER_A);
@@ -290,7 +290,7 @@ describe('agent workflow run reads and cancellation', () => {
   });
 
   it('allows a human Workspace admin and records that human as the actor', async () => {
-    await database.query(`UPDATE identities SET handle='owner' WHERE id=$1`, [OWNER]);
+    await database.query(`UPDATE identities SET person_handle='owner' WHERE id=$1`, [OWNER]);
     const { runId } = await startedRun();
     const command = await commandFor(IMPLEMENTER, await rootMessage(OWNER));
     await cancelWorkflowRun(database, command, { runId, reason: 'Admin stopped' });

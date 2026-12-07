@@ -21,7 +21,7 @@ describe('assembled prompts', () => {
   it('states the computed memory cap on every surface and in harness turn fallbacks', () => {
     const gib = Number((ACP_SESSION_MEMORY_MAX_BYTES / 1024 ** 3).toFixed(2));
     for (const surface of PROMPT_SURFACES) {
-      const session = assembleSessionPrompt({ surface, agentName: 'Bee', agentCommand: 'codex-acp' });
+      const session = assembleSessionPrompt({ surface, agentCommand: 'codex-acp' });
       expect(session.systemPrompt).not.toMatch(/Answer every queued request|Separately reply to the task message/);
       expect(session.systemPrompt).not.toContain('end silently');
       expect(session.systemPrompt).toContain(`Memory cap: ${gib} GiB per session.`);

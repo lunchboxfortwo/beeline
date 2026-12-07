@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { GitHubHttpError } from './auth/github.js';
 import { isValidRepositoryName } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
-import { migrate } from './database.js';
-import { seedCornerOpening, PgliteDatabase } from './test-support.js';
+
+import { seedCornerOpening, PgliteDatabase, migrateFixture } from './test-support.js';
 import { PhoneService } from './phone-service.js';
 import type { GitHubOperations } from './github-operations.js';
 import { postRepositoryOnboarding, sanitizeRepositoryName, validateRepositoryName } from './repository-onboarding.js';
@@ -26,7 +26,7 @@ const github = { refresh: vi.fn(async () => ({})),
 beforeAll(async () => {
   db = new PgliteDatabase();
 
-  await migrate(db);
+  await migrateFixture(db);
   await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Test','tester'),($2,'agent','Beebee','beebee'),($3,'agent','Helper','helper'),($4,'human','Other','other')`, [H,A,A2,OTHER]);
   await db.query(`UPDATE identities SET github_subject=CASE WHEN id=$1 THEN '296966200' ELSE '123' END WHERE id IN ($1,$2)`, [H,OTHER]);
   await db.query(`INSERT INTO workspaces(id,name) VALUES($1,'Onboarding test')`, [W]);

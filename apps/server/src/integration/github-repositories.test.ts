@@ -212,8 +212,8 @@ const fixture = monolithFixture();
     ).toBe(200);
     expect(
       (
-        await fixture.database.query<{ handle: string }>(`SELECT handle FROM identities WHERE id=$1`, [
-          AGENT,
+        await fixture.database.query<{ handle: string }>(`SELECT beeline_workspace_handle($1,$2) AS handle`, [
+          AGENT, WORKSPACE,
         ])
       ).rows[0]?.handle,
     ).toBe('bee');
@@ -228,8 +228,8 @@ const fixture = monolithFixture();
     ).toBe(200);
     expect(
       (
-        await fixture.database.query<{ handle: string }>(`SELECT handle FROM identities WHERE id=$1`, [
-          AGENT,
+        await fixture.database.query<{ handle: string }>(`SELECT beeline_workspace_handle($1,$2) AS handle`, [
+          AGENT, WORKSPACE,
         ])
       ).rows[0]?.handle,
     ).toBe('bee');
@@ -242,15 +242,15 @@ const fixture = monolithFixture();
     await renamedLogin.exchangeGitHubOidc('owner-renamed-login');
     expect(
       (
-        await fixture.database.query<{ handle: string }>(`SELECT handle FROM identities WHERE id=$1`, [
+        await fixture.database.query<{ handle: string }>(`SELECT person_handle AS handle FROM identities WHERE id=$1`, [
           HUMAN,
         ])
       ).rows[0]?.handle,
     ).toBe('owner');
     expect(
       (
-        await fixture.database.query<{ handle: string }>(`SELECT handle FROM identities WHERE id=$1`, [
-          AGENT,
+        await fixture.database.query<{ handle: string }>(`SELECT beeline_workspace_handle($1,$2) AS handle`, [
+          AGENT, WORKSPACE,
         ])
       ).rows[0]?.handle,
     ).toBe('bee');

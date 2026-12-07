@@ -2,11 +2,11 @@ import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { QueryResultRow } from 'pg';
 import { ROOM_VIEW_TOOL_ROW_LIMIT } from '@beeline/api-contract/phone';
-import { migrate, type QueryResult, type SqlDatabase } from './database.js';
+import { type QueryResult, type SqlDatabase } from './database.js';
 import { PhoneService } from './phone-service.js';
 import { taggedIdentityIdsSql } from './message-mentions.js';
 import type { CommittedMessageLiveRow } from './live.js';
-import { PgliteDatabase, insertCornerFacts } from './test-support.js';
+import { PgliteDatabase, insertCornerFacts, migrateFixture } from './test-support.js';
 
 // A delivered item remains pending while its working status is projected.
 async function deliverWorkingTurn(
@@ -101,7 +101,7 @@ describe('PhoneService.readRoom latency', () => {
   const database = new PgliteDatabase();
 
   beforeAll(async () => {
-    await migrate(database);
+    await migrateFixture(database);
     await database.query(
       `INSERT INTO identities(id,kind,name,handle) VALUES($1,'human','Viewer','viewer')`,
       [VIEWER],

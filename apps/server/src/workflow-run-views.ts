@@ -116,7 +116,7 @@ const RUN_HEADS_SQL = `WITH scope AS (
               pinned.markdown contract_markdown,
               actors.actor_rows,
               jsonb_build_object('id',viewer.id,'name',viewer.name,'kind',viewer.kind,
-                'handle',viewer.handle,'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row
+                'handle',beeline_workspace_handle(viewer.id,scope.workspace_id),'avatar',viewer.avatar,'face_id',viewer.face_id) viewer_row
        FROM starts start
        JOIN scope ON scope.id=start.room_id
        JOIN LATERAL (

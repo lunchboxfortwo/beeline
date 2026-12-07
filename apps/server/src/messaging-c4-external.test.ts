@@ -1,6 +1,7 @@
 import { queueMessage } from './agent-command.js';
 import { SYSTEM_AUTHOR_ID, systemText } from './message-origin.js';
 import { MCP_RETIRED_TOOLS } from './rooms-mcp-agent.js';
+import { PhoneService } from './phone-service.js';
 import { AGENT, PRIVATE, PUBLIC_CORNER, ROOM, USER, WORKSPACE, beforeAll, beforeEach, describe, expect, fixtureScope1, fixtureScope3, it } from './test-support-rooms-mcp.test-support.js';
 
 const REVIEWER = 'e'.repeat(64);
@@ -122,6 +123,22 @@ describe('C4: external agents route like native agents', () => {
     }
     expect(await pending(member)).toEqual([]);
     expect(await pending(AGENT)).toEqual([]);
+  });
+
+  it('refuses the previous handle as unknown after a phone rename', async () => {
+    const { client } = await external();
+    const phone = new PhoneService(db(), 'http://local.test');
+    await phone.updateAgentSoul({
+      workspaceId: WORKSPACE, agentId: AGENT, handle: 'renamed_demo',
+      instructions: '', avatarSeed: AGENT,
+    }, USER);
+
+    const send = (agent: string) => tools.call(client, 'message', {
+      to: { agent, place: THREAD }, text: 'Please review this thread',
+    });
+    expect(await send('demo-agent')).toEqual({ error: true, text: 'Request refused: unknown agent.' });
+    expect((await send('renamed_demo')).error).toBe(false);
+    expect(await pending(AGENT)).toHaveLength(1);
   });
 
   it('a host with a stale cached tool list learns each replacement, can read its wakes, and cannot answer them until refreshed', async () => {

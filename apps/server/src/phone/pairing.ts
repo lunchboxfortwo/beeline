@@ -233,14 +233,17 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
       // freshly-paired value. A key that belongs to a person is never
       // overwritten into an agent.
       const identityRow = await database.query(
-        `INSERT INTO identities(id,kind,name,handle,face_id,workspace_handle_base) VALUES($1,'agent',$2,beeline_identity_handle($1,$3),$4,$3)
+        `INSERT INTO identities(id,kind,name,face_id) VALUES($1,'agent',$2,$3)
          ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,face_id=EXCLUDED.face_id,
            avatar=NULL,hidden_from_roster=false,updated_at=now()
          WHERE identities.kind='agent'
          RETURNING id`,
-        [input.agentPubkey, seeded.name, agentHandleFromName(seeded.name), seeded.face],
+        [input.agentPubkey, seeded.name, seeded.face],
       );
       if (!identityRow.rowCount) throw new Error('pairing key belongs to a person');
+      await database.query('SELECT beeline_allocate_workspace_handle($1,$2,COALESCE(beeline_workspace_handle($1,NULL),$3))',
+        [input.agentPubkey, pairing.workspace_id, agentHandleFromName(seeded.name)]);
+      await database.query('DELETE FROM agent_avatars WHERE agent_id=$1', [input.agentPubkey]);
       await database.query(
         `INSERT INTO agents(agent_id,owner_id,soul,selected_model,selected_effort,machine_id,machine_name,registered_machine_id,registered_machine_key)
          VALUES($1,$2,$3::jsonb,$4,$5,$6,$7,$6,$8)
@@ -253,11 +256,7 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
         [
           input.agentPubkey,
           pairing.created_by,
-          JSON.stringify({
-            name: seeded.name,
-            instructions: seeded.soul,
-            avatarSeed: input.avatarSeed || input.agentPubkey,
-          }),
+          JSON.stringify({ instructions: seeded.soul, avatarSeed: input.avatarSeed || input.agentPubkey }),
           input.model,
           input.effort || null,
           input.machineId || null,
@@ -361,23 +360,8 @@ import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
         return { status: 'not_found' };
       if (Date.now() - pairing.claimed_at.getTime() > CONNECT_RENAME_WINDOW_MS)
         return { status: 'expired' };
-      // The wizard's final name owns the first address. Later app renames keep
-      // their established address; only this fresh pairing can replace its seed.
-      await database.query(`DELETE FROM workspace_handles WHERE workspace_id=$1 AND identity_id=$2`,
-        [pairing.workspace_id, pairing.claimed_by]);
-      await database.query(`UPDATE identities SET workspace_handle_base=$2 WHERE id=$1`,
-        [pairing.claimed_by, agentHandleFromName(name)]);
-      await database.query(`SELECT beeline_assign_workspace_handle($1,$2)`,
-        [pairing.claimed_by, pairing.workspace_id]);
-      await database.query(`UPDATE identities SET name=$2,updated_at=now() WHERE id=$1`, [
-        pairing.claimed_by,
-        name,
-      ]);
-      await database.query(
-        `UPDATE agents SET soul=jsonb_set(soul,'{name}',to_jsonb($2::text)),updated_at=now()
-         WHERE agent_id=$1 AND soul IS NOT NULL`,
-        [pairing.claimed_by, name],
-      );
+      await database.query('SELECT beeline_rename_paired_agent($1,$2,$3,$4)',
+        [pairing.claimed_by, pairing.workspace_id, agentHandleFromName(name), name]);
       return { status: 'renamed', agentName: name };
     });
   }

@@ -660,7 +660,7 @@ export async function readWorkBoard(
       publicOrigin,
     ),
     db.query<PhoneIdentityRow>(
-      `SELECT i.*,beeline_workspace_handle(i.id,$1) handle FROM identities i
+      `SELECT i.id,i.kind,i.name,i.avatar,i.face_id,beeline_workspace_handle(i.id,$1) AS handle FROM identities i
       JOIN memberships m ON m.identity_id=i.id AND m.workspace_id=$1 AND m.room_id IS NULL AND m.removed_at IS NULL
       WHERE COALESCE(i.hidden_from_roster,false)=false ORDER BY i.kind,i.name`,
       [workspaceId],

@@ -1,3 +1,4 @@
+import { LEGACY_PROFILE_SEEDS } from './test-fixtures/legacy-profile-seeds.js';
 import { becomeThreadImplementer } from './corner-lifecycle.js';
 import { assignCornerWorker, seedCornerOpening, seedCornerFactsRow } from './test-fixtures/corner-commands.js';
 export { assignCornerWorker, seedCornerOpening };
@@ -126,12 +127,19 @@ async function loadMigratedSnapshot(): Promise<Blob> {
   }
 }
 
+/** Seed pre-cutover identity fixture inputs through the current profile stores. */
+export async function migrateFixture(database: SqlDatabase): Promise<void> {
+  await migrate(database);
+  await database.query(LEGACY_PROFILE_SEEDS);
+}
+
 /** A new database with the current schema; each call is an independent copy. */
 export async function migratedDatabase(): Promise<PgliteDatabase> {
   migratedSnapshot ??= loadMigratedSnapshot();
   const database = PgliteDatabase.fromSnapshot(await migratedSnapshot);
   // Some callers snapshot or close it before any query; both need it loaded.
   await (database.client as PGlite).waitReady;
+  await database.query(LEGACY_PROFILE_SEEDS);
   return database;
 }
 

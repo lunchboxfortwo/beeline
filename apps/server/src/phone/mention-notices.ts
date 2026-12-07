@@ -45,11 +45,11 @@ import { phoneProjectPendingAgentCommands } from './message-enrichment.js';
          JOIN identities identity ON identity.id=external.member_id
          WHERE $3::boolean AND membership.room_id=(SELECT COALESCE(parent_id,id) FROM rooms WHERE id=$1)
            AND membership.removed_at IS NULL
-           AND NULLIF(identity.handle,'') IS NOT NULL
+           AND NULLIF(beeline_room_handle(identity.id,$1),'') IS NOT NULL
            AND EXISTS(SELECT 1 FROM rooms_mcp_mentions mention
              WHERE mention.member_id=external.member_id AND mention.message_id=$2
                AND mention.room_id=$1)
-         ORDER BY handle
+         ORDER BY beeline_room_handle(identity.id,$1)
        ) external_agent_handles`,
       [roomId, messageIdValue, mayRoute],
     )).rows[0];
@@ -57,7 +57,7 @@ import { phoneProjectPendingAgentCommands } from './message-enrichment.js';
       ? (await database.query<{member_id:string;handle:string}>(`SELECT m.member_id,beeline_room_handle(i.id,$2) handle FROM rooms_mcp_members m
           JOIN identities i ON i.id=m.member_id
           JOIN room_access member ON member.identity_id=i.id AND member.room_id=$2 AND member.removed_at IS NULL
-          WHERE beeline_room_handle(i.id,$2)=ANY($1::text[]) ORDER BY handle`,[routing.external_agent_handles,roomId])).rows : [];
+          WHERE beeline_room_handle(i.id,$2)=ANY($1::text[]) ORDER BY beeline_room_handle(i.id,$2)`,[routing.external_agent_handles,roomId])).rows : [];
     const delivery=await readMemberDeliveries(database,externalMembers.map(member=>member.member_id));
     const externalAgentDelivery=externalMembers.map(member=>({memberId:member.member_id,handle:member.handle,...delivery.get(member.member_id)!}));
     return {

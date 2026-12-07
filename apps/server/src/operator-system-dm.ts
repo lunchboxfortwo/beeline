@@ -94,7 +94,7 @@ export async function sendOperatorSystemDm(database: SqlDatabase, config: Feedba
     if (!all) {
       const missing = await db.query(`SELECT selector FROM unnest($1::text[]) selector
         WHERE NOT EXISTS (SELECT 1 FROM identities i WHERE i.kind='human' AND NOT i.hidden_from_roster
-          AND (i.id=selector OR i.handle=selector))`, [selectors]);
+          AND (i.id=selector OR i.person_handle=selector))`, [selectors]);
       if (missing.rowCount) throw new CommandRefusalError('Every recipient must resolve to an exact human user id or handle', 400);
     }
     await db.query(`INSERT INTO operator_system_dm_sends(id,caller_id,owner_id,source_message_id,recipients,text)
@@ -107,7 +107,7 @@ export async function sendOperatorSystemDm(database: SqlDatabase, config: Feedba
           AND m.removed_at IS NULL ORDER BY m.joined_at,m.workspace_id LIMIT 1
       ) w ON true
       WHERE i.kind='human' AND NOT i.hidden_from_roster
-        AND ($2::boolean OR i.id=ANY($3::text[]) OR i.handle=ANY($3::text[]))`, [sendId, all, selectors]);
+        AND ($2::boolean OR i.id=ANY($3::text[]) OR i.person_handle=ANY($3::text[]))`, [sendId, all, selectors]);
     return operatorSystemDmStatus(db, sendId);
   });
 }

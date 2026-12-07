@@ -358,15 +358,13 @@ it('commits the reply and cleans up the turn when its activity write fails', asy
 });
 
 
-it('preserves an ambiguous legacy tag and queues both addressed members', async () => {
-  // An overlapping old writer can leave an agent without a workspace reservation.
-  // A reservation collision cannot silently discard either addressed request.
+it('routes tags through the current reservation when a legacy identity has the same handle', async () => {
   await rootFixture.db.query(`DELETE FROM workspace_handles WHERE workspace_id=$1 AND identity_id=$2`, [W, B]);
   await rootFixture.db.query(`UPDATE identities SET handle='hoots' WHERE id=$1`, [B]);
   try {
     const source = await send('@hoots who is this?');
     expect(await commands(A)).toHaveLength(1);
-    expect(await commands(B)).toHaveLength(1);
+    expect(await commands(B)).toHaveLength(0);
     expect(
       (await rootFixture.db.query(`SELECT text FROM messages WHERE id=$1`, [source.messageId])).rows[0]?.text,
     ).toBe('@hoots who is this?');

@@ -23,7 +23,7 @@ export type LunaBackfillTarget = {
 };
 
 export const LUNA_BACKFILL_TARGET_SQL = `SELECT DISTINCT ON (w.id)
-  w.id workspace_id,w.name workspace_name,f.owner_id,person.handle owner_handle,
+  w.id workspace_id,w.name workspace_name,f.owner_id,person.person_handle owner_handle,
   CASE WHEN room.id=$2 THEN 'explicit Room' ELSE 'free-Beebee sweep' END target_kind,
   room.id room_id,f.agent_id beebee_id,
   (SELECT luna.agent_id FROM free_agents luna JOIN memberships member ON member.identity_id=luna.agent_id
@@ -32,7 +32,7 @@ export const LUNA_BACKFILL_TARGET_SQL = `SELECT DISTINCT ON (w.id)
 FROM workspaces w JOIN memberships member ON member.workspace_id=w.id AND member.room_id IS NULL AND member.removed_at IS NULL
 JOIN free_agents f ON f.agent_id=member.identity_id AND f.removed_at IS NULL
   AND (f.starter_role='beebee' OR f.starter_role IS NULL)
-JOIN identities person ON person.id=f.owner_id AND person.kind='human' AND person.handle IS NOT NULL
+JOIN identities person ON person.id=f.owner_id AND person.kind='human' AND person.person_handle IS NOT NULL
 JOIN memberships owner ON owner.workspace_id=w.id AND owner.room_id IS NULL
   AND owner.identity_id=f.owner_id AND owner.removed_at IS NULL
 JOIN rooms room ON room.workspace_id=w.id AND room.parent_id IS NULL AND room.direct_participants IS NULL

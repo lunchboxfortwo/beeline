@@ -388,8 +388,8 @@ const fixture = monolithFixture();
     });
     expect(
       (
-        await fixture.database.query<{ handle: string }>(`SELECT handle FROM identities WHERE id=$1`, [
-          AGENT,
+        await fixture.database.query<{ handle: string }>(`SELECT beeline_workspace_handle($1,$2) AS handle`, [
+          AGENT, WORKSPACE,
         ])
       ).rows[0]?.handle,
     ).toBe('bee');

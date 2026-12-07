@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { migratedDatabase, type PgliteDatabase } from './test-support.js';
 import { removeWorkspaceMemberships } from './membership-join.js';
+import { migrateAgentProfiles } from './migrations/agent-profiles.js';
 import { WORKSPACE_HANDLE_SCHEMA } from './workspace-handles.js';
 import { resolveCurrentMemberMentions, taggedIdentityIdsSql, tagsKnownIdentitySql } from './message-mentions.js';
 import { PhoneService } from './phone-service.js';
@@ -68,9 +69,10 @@ it('reserves a local collision address for an arriving agent without changing it
 it('migrates legacy numbered handles unchanged, twice, and continues resolving old tags', async () => {
   const w = await workspace(), x = 'b'.repeat(64);
   await agent(x,'luna_10',false);
-  await db.query(`DROP TRIGGER beeline_workspace_handle ON memberships`);
+  await db.query(`DROP TRIGGER beeline_workspace_handle ON memberships; DROP TRIGGER aa_seed_agent_fixture_handle ON memberships`);
   await join(w,x);
-  await db.query(WORKSPACE_HANDLE_SCHEMA); await db.query(WORKSPACE_HANDLE_SCHEMA);
+  await db.query("DELETE FROM workflow_backfills WHERE name='current-agent-profiles-v1'");
+  await migrateAgentProfiles(db); await migrateAgentProfiles(db);
   expect(await handle(w,x)).toBe('luna_10');
   await tags(w.room,'@luna_10',[x]);
 });
@@ -125,8 +127,8 @@ it('keeps chat-list author, peer and reaction handles scoped while human handles
 
   await db.query(`DELETE FROM workspace_handles WHERE workspace_id=$1 AND identity_id=$2`, [w.id, x]);
   const fallback = await read();
-  expect(fallback.latestMessage?.author.handle).toBe('x_9');
-  expect(fallback.directMessage?.peer.handle).toBe('x_9');
+  expect(fallback.latestMessage?.author.handle).toBeUndefined();
+  expect(fallback.directMessage?.peer.handle).toBeUndefined();
 
   await db.query(`UPDATE identities SET handle='renamed-owner' WHERE id=$1`, [owner]);
   await db.query(`UPDATE messages SET author_id=$1,text='hello',reactions='{}'::jsonb WHERE id='chat-handle-proof'`, [owner]);
