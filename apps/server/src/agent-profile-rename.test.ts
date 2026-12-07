@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { migrate, type SqlDatabase } from './database.js';
 import { migrateAgentProfiles } from './migrations/agent-profiles.js';
@@ -73,7 +74,9 @@ it('rewrites exact mentions and keeps only the current agent profile when the ow
   await expect(send('grunt')).resolves.toMatchObject({ queued: true });
 });
 
-it('migrates legacy mention and card copies while preserving untagged text and human addresses', async () => {
+it('migrates legacy profile copies before dropping the old columns and replays after the drop', async () => {
+  await db.query(`ALTER TABLE identities ADD COLUMN handle text;
+    ALTER TABLE identities ADD COLUMN workspace_handle_base text`);
   await db.query(`UPDATE identities SET handle='minerva',name='Grunt' WHERE id=$1`, [grunt]);
   await db.query(`UPDATE workspace_handles SET handle='grunt' WHERE identity_id=$1`, [grunt]);
   const other = 'd'.repeat(64);
@@ -92,6 +95,20 @@ it('migrates legacy mention and card copies while preserving untagged text and h
   await db.query("DELETE FROM workflow_backfills WHERE name='current-agent-profiles-v1'");
   await migrateAgentProfiles(db);
   await migrateAgentProfiles(db);
+  expect(await currentProfile(db)).toMatchObject({
+    text: '@grunt, minerva, @minerva2, mail@minerva.test, @other_agent',
+    card: { recipient: { name: 'Grunt', handle: 'grunt' } },
+  });
+  expect((await db.query('SELECT person_handle FROM identities WHERE id=$1', [owner])).rows)
+    .toEqual([{ person_handle: 'owner' }]);
+  const contract = await readFile(new URL('../contracts/agent-profile.sql', import.meta.url), 'utf8');
+  await db.query(contract);
+  await db.query(contract);
+  await migrate(db);
+
+  const columns = await db.query(`SELECT column_name FROM information_schema.columns
+    WHERE table_name='identities' AND column_name IN ('handle','workspace_handle_base')`);
+  expect(columns.rows).toEqual([]);
   expect(await currentProfile(db)).toMatchObject({
     text: '@grunt, minerva, @minerva2, mail@minerva.test, @other_agent',
     card: { recipient: { name: 'Grunt', handle: 'grunt' } },
