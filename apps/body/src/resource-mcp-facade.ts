@@ -631,12 +631,10 @@ export async function authorizeResourceMessage(
     fetchImpl,
     signal,
   );
-  const refusal = String(result.error ?? '');
   if (
     status === 403 &&
-    (['command output authority rejected', 'command already completed'].includes(refusal) ||
-      // The server appends why the turn was cancelled after this prefix.
-      refusal.startsWith('command turn cancelled'))
+    // The server appends why the turn was cancelled after "command turn cancelled".
+    /^(command output authority rejected|command already completed)$|^command turn cancelled/.test(String(result.error ?? ''))
   )
     throw new TurnStoppedError(String(result.error));
   if (!ok || result.allowed !== true) return false;

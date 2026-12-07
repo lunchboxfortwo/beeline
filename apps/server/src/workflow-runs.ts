@@ -2,7 +2,7 @@ import { claimWorkflowTransition } from './workflow-transition.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { CommandRefusalError, ExpectedRefusalError } from './command-refusal.js';
 import { createHash } from 'node:crypto';
-import { shortRunId, type WorkflowReadContract, type WorkflowReadState, type WorkflowRunReadResult, type WorkflowReceipt } from '@beeline/api-contract/daemon';
+import { type WorkflowReadContract, type WorkflowReadState, type WorkflowRunReadResult, type WorkflowReceipt } from '@beeline/api-contract/daemon';
 import { workflowRunStatus } from '@beeline/api-contract/phone';
 import type { WorkflowRunStatus } from '@beeline/api-contract/phone';
 import { createAgentCommand, type CommandRow } from './agent-command.js';

@@ -75,7 +75,6 @@ const FEEDBACK_SECRET_PATTERNS: readonly RegExp[] = [
   ...PROHIBITED_SECRET_PATTERNS,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
 ];
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
 
 export function containsSecret(text: string): boolean {
   return FEEDBACK_SECRET_PATTERNS.some((pattern) => pattern.test(text));
@@ -116,7 +115,7 @@ function feedbackItemId(): string {
 /** The helper release and the phone's reported release share this shape. */
 const RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 const HARNESS_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
-const APP_PLATFORMS = new Set(['ios', 'android', 'web', 'macos', 'windows', 'linux']);
+const APP_PLATFORM = /^(?:ios|android|web|macos|windows|linux)$/;
 
 type ReportVersions = {
   helperVersion: string | null;
@@ -134,19 +133,9 @@ const UNKNOWN_VERSIONS: ReportVersions = {
   harnessVersion: null,
 };
 
-function releaseVersionOrNull(value: string | null | undefined): string | null {
+function matchingOrNull(value: string | null | undefined, pattern: RegExp): string | null {
   const trimmed = value?.trim();
-  return trimmed && RELEASE_VERSION.test(trimmed) ? trimmed : null;
-}
-
-function harnessOrNull(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed && HARNESS_NAME.test(trimmed) ? trimmed : null;
-}
-
-function platformOrNull(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed && APP_PLATFORMS.has(trimmed) ? trimmed : null;
+  return trimmed && pattern.test(trimmed) ? trimmed : null;
 }
 
 /**
@@ -174,8 +163,8 @@ async function agentReportVersions(
   ).rows[0];
   return {
     ...UNKNOWN_VERSIONS,
-    helperVersion: releaseVersionOrNull(row?.helper_version),
-    harness: harnessOrNull(row?.harness),
+    helperVersion: matchingOrNull(row?.helper_version, RELEASE_VERSION),
+    harness: matchingOrNull(row?.harness, HARNESS_NAME),
   };
 }
 
@@ -216,8 +205,8 @@ async function humanReportVersions(
   ).rows[0];
   return {
     ...UNKNOWN_VERSIONS,
-    appVersion: releaseVersionOrNull(row?.app_version),
-    appPlatform: platformOrNull(row?.app_platform),
+    appVersion: matchingOrNull(row?.app_version, RELEASE_VERSION),
+    appPlatform: matchingOrNull(row?.app_platform, APP_PLATFORM),
   };
 }
 
@@ -300,8 +289,7 @@ export async function reportAgentFeedback(
       [input.roomId, agentId, requestId],
     )
   ).rows[0];
-  // A cancelled turn's tool refusals are expected, not Beeline faults: answer a report about one
-  // with the reason and stop. Other reports from the turn are still stored.
+  // A cancelled turn's refusals are expected, not faults: refuse a report about one with the reason.
   if (command?.state === 'cancelled' && /turn cancell?ed/i.test([summary, detail, errorExcerpt].join('\n')))
     throw new ExpectedRefusalError(cancelledTurnMessage(command.cancellation_reason));
   const triggerMessageId = command?.source_message_id ?? null;

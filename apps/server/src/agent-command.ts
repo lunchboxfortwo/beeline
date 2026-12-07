@@ -260,8 +260,6 @@ export type CommandRow = {
   root_source_message_id: string;
   agent_depth: number;
   state: 'pending' | 'complete' | 'cancelled';
-  /** Why a cancelled item was cancelled (stop, corner_close, ...); null on older rows. */
-  cancellation_reason?: string | null;
   /** Where the answer goes. */
   return_room_id: string | null;
   result_message_id: string | null;
@@ -614,14 +612,11 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
 async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, chat: Chat): Promise<CommandRow | undefined> {
   const sender = chat.members.find(member => member.id === (input.privatePayload?.authorId ?? chat.source?.author_id));
   const target = chat.members.find(member => member.id === input.agentId);
-  let cancelled: { reason: string | null } | undefined; if (input.reason === 'mcp_call' && input.parent?.id) {
-    const claimed = (await db.query<{ state: string; cancellation_reason: string | null }>(`SELECT command.state,command.cancellation_reason FROM agent_commands command WHERE command.id=$1
-      AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id) FOR UPDATE OF command`, [input.parent.id])).rows[0];
-    if (claimed?.state === 'cancelled') cancelled = { reason: claimed.cancellation_reason };
-  }
+  const cancelled = input.reason === 'mcp_call' && input.parent?.id ? (await db.query<{ state: string; cancellation_reason: string | null }>(`SELECT command.state,command.cancellation_reason FROM agent_commands command WHERE command.id=$1
+    AND EXISTS(SELECT 1 FROM rooms_mcp_members member WHERE member.member_id=command.agent_id) FOR UPDATE OF command`, [input.parent.id])).rows.find(row => row.state === 'cancelled') : undefined;
   if (cancelled || sender?.kind === 'human' && input.reason !== 'tagged_lifecycle_restart' && input.reason !== 'tagged_lifecycle_retry' && target?.access_policy != null &&
     !senderMayAddressAgent(parseAgentAccessPolicy(target.access_policy), sender.id, target.owner_id ?? undefined))
-    throw wall('access', cancelled ? cancelledTurnMessage(cancelled.reason) : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
+    throw wall('access', cancelled ? cancelledTurnMessage(cancelled.cancellation_reason) : 'the agent owner’s creator-only or people-allowlist policy does not allow this sender to address the agent');
   if (input.avatarJob && sender?.kind === 'human' && target?.access_policy != null && target.owner_id !== sender.id)
     throw wall('membership', 'only the agent owner may generate its avatar (access denied)');
   const id = input.id ?? (input.sourceMessageId
@@ -826,7 +821,7 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
   let suppressedFinal = false;
   const providerNotice = harnessEnded && invocationId ? providerFailureNotice(input.providerError) : undefined;
   const published = await database.transaction<AnswerReceipt>(async db => {
-    const item = (await db.query<CommandRow & { public_reply_id: string | null;
+    const item = (await db.query<CommandRow & { public_reply_id: string | null; cancellation_reason: string | null;
       name: string; stop_requested_at: Date | null; public_reply_at: Date | null; room_archived: boolean; self_closed: boolean; invocation_replied: boolean; reply_target: string | null }>(
       `SELECT item.*,identity.name,posted.id public_reply_id,posted.created_at public_reply_at,${queuedReplyTargetSql('item','$6')} reply_target,
          room.archived_at IS NOT NULL room_archived,

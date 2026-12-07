@@ -12,7 +12,6 @@ export const GROQ_TRANSCRIPTION_MODEL = 'whisper-large-v3-turbo';
 export const TRANSCRIPTION_MAXIMUM_BYTES = 25 * 1024 * 1024;
 // Whisper reads at most 224 prompt tokens; longer lexicons are cut, not refused.
 const PROMPT_MAXIMUM_CHARACTERS = 600;
-const GROQ_TIMEOUT_MS = 15_000;
 
 export class SpeechTranscriber {
   constructor(

@@ -127,7 +127,6 @@ function stripSecrets(value: unknown, depth = 0): unknown {
 /** The largest Room file the server stages for an app tool; it is held in memory while it uploads. */
 export const APP_FILE_MAXIMUM_BYTES = 128 * 1024 * 1024;
 /** The presigned PUT carries up to the cap, so it gets far longer than a JSON request. */
-const APP_FILE_UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 /** A Room object the calling agent may hand to an app tool; `read` fetches its bytes. */
 export interface AppFile {

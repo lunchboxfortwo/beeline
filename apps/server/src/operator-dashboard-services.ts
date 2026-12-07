@@ -74,7 +74,6 @@ type Reading = OperatorFinancesDetails['services'][number]['readings'][number];
 type ServiceRow = Pick<OperatorFinancesDetails['services'][number],
   'id' | 'name' | 'powers' | 'envVars' | 'billing' | 'billingUrl' | 'balanceNote' | 'state' | 'balanceHealth' | 'readings'>;
 const CACHE_MS = 10 * 60 * 1000;
-const TIMEOUT_MS = 5000;
 class BalanceReadError extends Error {}
 
 function finite(value: unknown): number {

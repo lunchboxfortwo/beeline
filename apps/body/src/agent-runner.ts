@@ -404,10 +404,8 @@ export class AgentRunner {
       if (!listed.has(id) && !this.stored.has(id)) this.answered.delete(id);
     void this.resendStoredAnswers(listed);
     for (const place of this.places.values()) {
-      // A reply tool completes the queue item while its harness is still
-      // running. Any other removal is a cancel (Stop, stale review, thread
-      // close): end that harness now instead of letting it call tools the
-      // server will refuse.
+      // A reply tool completes the queue item while its harness is still running.
+      // Any other removal is a cancel (Stop, stale review, close): end the harness now.
       if (
         place.running &&
         !listed.has(place.running.id) &&

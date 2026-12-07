@@ -82,7 +82,7 @@ export async function authorizeCommandOutput(
   requestId: unknown,
 ): Promise<CommandRow> {
   const row = typeof requestId === 'string'
-    ? (await db.query<CommandRow>(
+    ? (await db.query<CommandRow & { cancellation_reason: string | null }>(
         `SELECT command.* FROM agent_commands command
          WHERE command.room_id=$1 AND command.agent_id=$2 AND command.turn_request_id=$3
          ORDER BY command.created_at DESC,command.id DESC LIMIT 1 FOR UPDATE OF command`,
