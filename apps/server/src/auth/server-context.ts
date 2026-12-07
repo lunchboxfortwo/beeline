@@ -136,6 +136,8 @@ export interface AuthServerOptions {
     machineId?: string;
     /** Human-readable machine name (e.g. hostname). */
     machineName?: string;
+    /** The machine's Ed25519 public key (SPKI DER, base64); its live sockets prove the private half. */
+    machinePublicKey?: string;
   }) => Promise<
     | {
         status: 'claimed';

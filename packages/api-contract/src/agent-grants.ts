@@ -35,8 +35,8 @@ export function isRequestableAgentGrantKind(
 export const AGENT_GRANT_STATUSES = ['pending', 'approved', 'once', 'denied', 'revoked'] as const;
 export type AgentGrantStatus = (typeof AGENT_GRANT_STATUSES)[number];
 
-/** The owner's three taps on the card. */
-export type AgentGrantDecision = 'always' | 'once' | 'deny';
+/** The owner's taps on the card; 'thread' covers a command card's open thread. */
+export type AgentGrantDecision = 'always' | 'once' | 'deny' | 'thread';
 
 export const AGENT_GRANT_TARGET_MAX_LENGTH = 512;
 export const AGENT_GRANT_REASON_MAX_LENGTH = 1_000;
@@ -209,14 +209,14 @@ export type GrantDecisionLine = {
   readonly target: string;
 };
 
-const DECISION_VERBS: Readonly<Record<AgentGrantDecision, string>> = {
+const DECISION_VERBS: Readonly<Record<Exclude<AgentGrantDecision, 'thread'>, string>> = {
   always: 'approved',
   once: 'approved once',
   deny: 'declined',
 };
 
 export function formatGrantDecisionLine(line: GrantDecisionLine): string {
-  return `${line.deciderName} ${DECISION_VERBS[line.decision]} ${line.kind} ${line.target}`;
+  return `${line.deciderName} ${DECISION_VERBS[line.decision === 'thread' ? 'always' : line.decision]} ${line.kind} ${line.target}`;
 }
 
 const DECISION_LINE = new RegExp(

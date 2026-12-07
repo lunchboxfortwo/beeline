@@ -1,8 +1,7 @@
 import { readMemberDelivery } from './mcp-delivery.js';
 import { readAgentUsage } from './agent-usage.js';
 import { isAgentSignInHarness, isAgentSignInKeyProvider } from './agent-sign-in.js';
-import { type AgentGrantView, type ChoiceCardView, type GrantRequestCardView, type RoomViewActivity, type RoomViewIdentity, type RoomViewMessage, type RoomViewer, type SurfaceWatchFilter, type WorkspaceAgentView, type WorkspaceMemberGrantView } from './phone-types.js';
-import { isAgentGrantKind, isAgentGrantStatus, isCommandGrantScript } from './agent-grants.js';
+import { type ChoiceCardView, type RoomViewActivity, type RoomViewIdentity, type RoomViewMessage, type RoomViewer, type SurfaceWatchFilter, type WorkspaceAgentView } from './phone-types.js';
 import { isConnectorOfferIntent, isConnectorOfferStatus, type ConnectorOfferCardView } from './connector-offers.js';
 import { optional, required, view, type Align } from './phone-view.js';
 import { isConnectorKind } from './workbench.js';
@@ -10,6 +9,7 @@ import { CHOICE_LETTERS } from './room-choices.js';
 export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
 export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
 export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';
+export { readAgentGrantView, readWorkspaceMemberGrantView, readGrantRequest } from './agent-grant-views.js';
 
 
 
@@ -556,87 +556,6 @@ export function readPlan(value: unknown): RoomViewActivity['plan'] | undefined {
   return {
     items,
     ...field('objective', typeof item.objective === 'string' ? item.objective : undefined),
-  };
-}
-
-
-export function readAgentGrantView(value: unknown): AgentGrantView | null {
-  const item = record(value);
-  const requestedBy = readIdentity(item?.requestedBy);
-  if (
-    !item ||
-    !nonempty(item.grantId) ||
-    !isAgentGrantKind(item.kind) ||
-    typeof item.target !== 'string' ||
-    typeof item.reason !== 'string' ||
-    !isAgentGrantStatus(item.status) ||
-    !requestedBy ||
-    !uuid(item.roomId) ||
-    !integer(item.createdAt) ||
-    typeof item.auto !== 'boolean'
-  ) {
-    return null;
-  }
-  const decidedBy = readIdentity(item.decidedBy);
-  return {
-    grantId: item.grantId,
-    kind: item.kind,
-    target: item.target,
-    ...field('appName', nonempty(item.appName) ? item.appName : undefined),
-    ...field('action', nonempty(item.action) ? item.action : undefined),
-    ...field('purpose', nonempty(item.purpose) && item.purpose.length <= 240 ? item.purpose : undefined),
-    ...field('touches', nonempty(item.touches) && item.touches.length <= 240 ? item.touches : undefined),
-    ...field('capabilities', nonempty(item.capabilities) && item.capabilities.length <= 240 ? item.capabilities : undefined),
-    ...field('machine', nonempty(item.machine) ? item.machine : undefined),
-    reason: item.reason,
-    status: item.status,
-    requestedBy,
-    roomId: item.roomId,
-    createdAt: item.createdAt,
-    auto: item.auto,
-    ...field('decidedBy', decidedBy ?? undefined),
-    ...field('decidedAt', integer(item.decidedAt) ? item.decidedAt : undefined),
-    ...field('expiresAt', integer(item.expiresAt) ? item.expiresAt : undefined),
-    ...field('script', isCommandGrantScript(item.script) ? item.script : undefined),
-  };
-}
-
-
-export function readWorkspaceMemberGrantView(value: unknown): WorkspaceMemberGrantView | null {
-  const item = record(value);
-  const grant = readAgentGrantView(value);
-  const agent = readIdentity(item?.agent);
-  if (!grant || !agent || agent.kind !== 'agent') return null;
-  return { ...grant, agent, ...field('roomName', typeof item?.roomName === 'string' ? item.roomName : undefined) };
-}
-
-
-export function readGrantRequest(value: unknown): GrantRequestCardView | null {
-  const item = record(value);
-  const agent = readIdentity(item?.agent);
-  const owner = readIdentity(item?.owner);
-  const requester = readIdentity(item?.requester);
-  const grants = readList(item?.grants, readAgentGrantView);
-  if (
-    !item ||
-    !agent ||
-    agent.kind !== 'agent' ||
-    !owner ||
-    owner.kind !== 'human' ||
-    !requester ||
-    !grants ||
-    grants.length === 0
-  ) {
-    return null;
-  }
-  return {
-    agent,
-    owner,
-    requester,
-    grants,
-    ...(uuid(item.sourceRoomId) && hex64(item.sourceMessageId)
-      ? { sourceRoomId: item.sourceRoomId, sourceMessageId: item.sourceMessageId }
-      : {}),
   };
 }
 

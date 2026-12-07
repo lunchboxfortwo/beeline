@@ -6,6 +6,7 @@ import { normalizeAgentPairingCode } from '@beeline/api-contract/phone';
 import { agentBehavior } from './agent-command.js';
 import { defaultSupervisorRoot, findAgentRuntimeConfigPaths, isIdentityKey } from './runtime.js';
 import { runOwned } from './wait.js';
+import { readMachineKey } from './machine-key.js';
 import * as clack from '@clack/prompts';
 import { clackPromptOutput } from './clack-support.js';
 import { type AgentAccessPolicy, isAgentAccessPolicy } from './access-policy.js';
@@ -87,7 +88,7 @@ export function requestConnectGrant(
   pairingCode: string,
   selection: ConnectWizardResult,
   fetchImpl: typeof fetch,
-  machineInfo?: { machineId: string; machineName: string },
+  machineInfo?: { machineId: string; machineName: string; machinePublicKey?: string },
   step?: SpinnerStep,
 ): Promise<DeviceGrantResponse> {
   const normalizedPairingCode = normalizeAgentPairingCode(pairingCode);
@@ -113,7 +114,8 @@ export function requestConnectGrant(
       // join Rooms or announce yet.
       defer_join: true,
       ...(machineInfo
-        ? { machine_id: machineInfo.machineId, machine_name: machineInfo.machineName }
+        ? { machine_id: machineInfo.machineId, machine_name: machineInfo.machineName,
+            ...(machineInfo.machinePublicKey ? { machine_public_key: machineInfo.machinePublicKey } : {}) }
         : {}),
     },
     fetchImpl,
@@ -332,7 +334,9 @@ export async function runConnectWizard(
     (step) => installCurrentRelease(fetchImpl, step),
     (release) => `Installed Beeline helper ${release.version}`,
   );
-  const machineInfo = await readMachineId(process.env);
+  // The machine key's public half is registered with the pairing, so thread
+  // approvals can later require this machine to prove itself.
+  const machineInfo = { ...(await readMachineId(process.env)), machinePublicKey: (await readMachineKey(process.env))?.publicKey };
   const claimed = await brassSpinner(
     'Connecting to your Beeline Workspace…',
     (step) => requestConnectGrant(baseUrl, pairingCode, selection, fetchImpl, machineInfo, step),

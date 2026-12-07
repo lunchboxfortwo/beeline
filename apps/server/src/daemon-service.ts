@@ -16,7 +16,8 @@ import { daemonApproveCornerMerge,daemonCheckReviewerAuthors,daemonCornerRestore
 import { daemonBriefAttachmentRooms,daemonCornerPlan,daemonCornerRemote,daemonRenameCorner,daemonTargetProposal,daemonWatchCorner } from './daemon/corner-reports.js';
 import { daemonArchiveCorner,daemonCreateCorner,daemonEnsureMembership,daemonReviseCornerBrief } from './daemon/corner-writes.js';
 import { daemonExecute } from './daemon/execute.js';
-import { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonListAgentGrants,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './daemon/grants.js';
+import { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './daemon/grants.js';
+import { daemonListAgentGrants } from './daemon/grant-lists.js';
 import { daemonBootstrap,daemonInbox,daemonWorkspaceRoster } from './daemon/inbox-roster.js';
 import { daemonExpiredMediaIds,daemonRoomAttachment,daemonRoomMessage,daemonWithStoredDigests } from './daemon/message-reads.js';
 import { daemonCompletion,daemonLiveOutput,daemonPersistTurnTrace,daemonPostAgentAttachment,daemonPostRoomMessage,daemonRetract } from './daemon/messages.js';
@@ -105,6 +106,9 @@ export class DaemonService {
 
   /** Collects network work that must wait for the command transaction to commit. */
    afterCommit: AfterCommit | undefined;
+
+  /** The live helper connection a connection-bound operation arrived on. */
+   helperConnection: DaemonContext['helperConnection'];
   async execute<Name extends keyof DaemonOperationMap>(...args: CommandArguments<typeof daemonExecute<Name>>): ReturnType<typeof daemonExecute<Name>> {
     const [name, input] = args;
     if (name === 'postRoomMessage' &&
@@ -228,7 +232,7 @@ export class DaemonService {
 /** Command-local state is installed together before any handler runs. */
 export function createDaemonCommandService(
   dependencies: DaemonDependencies,
-  scope: Pick<DaemonContext, 'database' | 'live' | 'starterOnboarding' | 'memoryEmbed' | 'afterCommit'> & { authorizedCommand: CommandRow },
+  scope: Pick<DaemonContext, 'database' | 'live' | 'starterOnboarding' | 'memoryEmbed' | 'afterCommit' | 'helperConnection'> & { authorizedCommand: CommandRow },
 ): DaemonService {
   const service = DaemonService.fromDependencies({
     ...dependencies, database: scope.database, live: scope.live,
@@ -237,5 +241,6 @@ export function createDaemonCommandService(
   service.starterOnboarding = scope.starterOnboarding;
   service.memoryEmbed = scope.memoryEmbed;
   service.afterCommit = scope.afterCommit;
+  service.helperConnection = scope.helperConnection;
   return service;
 }

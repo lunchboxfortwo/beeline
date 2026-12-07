@@ -123,6 +123,8 @@ export function monolithFixture() {
 
   let roomTokenFailure: Error | undefined;
 
+  let daemonService: DaemonService;
+
   // Export only migrated schema; every test owns a new database and fresh seed rows.
   let databaseSnapshot: Blob | File;
 
@@ -224,7 +226,7 @@ export function monolithFixture() {
       undefined,
     );
     live = new LiveHub();
-    const daemon = new DaemonService(
+    const daemon = daemonService = new DaemonService(
       database,
       live,
       async () => ({
@@ -325,7 +327,9 @@ export function monolithFixture() {
     await database.query(`UPDATE agent_turns SET status='complete' WHERE room_id=$1`, [cornerId]);
   };
 
-  const daemonOperation = async (name: string, payload: unknown, token = daemonToken) => {
+  /** `helperConnection` runs the operation as the live machine socket does, bound to that connection. */
+  const daemonOperation = async (name: string, payload: unknown, token = daemonToken,
+    helperConnection?: { connectionId: string; epoch: number }) => {
     const input = { ...(payload as Record<string, unknown>) };
     if (name === 'requestAgentGrant' && !Object.hasOwn(input, 'purpose')) input.purpose = input.reason;
     if (['requestAgentGrant', 'postSquireApproval', 'postPermissionRequest', 'offerConnector', 'connect', 'connectApp', 'createLinkSpendRequest'].includes(name)) {
@@ -428,6 +432,14 @@ export function monolithFixture() {
         }
       }
     }
+    if (helperConnection) {
+      const agentId = (await auth.authenticateDaemon(token))!;
+      try {
+        return Response.json(await daemonService.execute(name as never, input as never, agentId, helperConnection));
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+      }
+    }
     return request(`/v1/daemon/operations/${name}`, 'POST', input, token);
   };
 
@@ -461,6 +473,7 @@ get origin(){ return origin; }, set origin(value: typeof origin) { origin=value;
 get server(){ return server; }, set server(value: typeof server) { server=value; },
 get accessToken(){ return accessToken; }, set accessToken(value: typeof accessToken) { accessToken=value; },
 get daemonToken(){ return daemonToken; }, set daemonToken(value: typeof daemonToken) { daemonToken=value; },
+get daemonService(){ return daemonService; },
 get sendPushTest(){ return sendPushTest; }, set sendPushTest(value: typeof sendPushTest) { sendPushTest=value; },
 get mountedAuth(){ return mountedAuth; }, set mountedAuth(value: typeof mountedAuth) { mountedAuth=value; },
 get completeInstallation(){ return completeInstallation; }, set completeInstallation(value: typeof completeInstallation) { completeInstallation=value; },

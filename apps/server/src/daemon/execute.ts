@@ -221,7 +221,7 @@ import { sendSessionMessage } from '../session-message.js';
             !(await db.query('SELECT 1 FROM corner_facts WHERE corner_id=$1', [scopedRoom])).rowCount)
           return daemonWriteResult(ctx) as Output<Name>;
         const scoped = createDaemonCommandService(ctx.dependencies, {
-          database: db, live: buffered, authorizedCommand: command,
+          database: db, live: buffered, authorizedCommand: command, helperConnection: ctx.helperConnection,
           starterOnboarding: ctx.starterOnboarding, memoryEmbed,
           afterCommit: (task) => { committedTasks.push(task); },
         });
@@ -310,7 +310,7 @@ import { sendSessionMessage } from '../session-message.js';
 /** Conversational operations have one queue entry and one answer exit. */
 export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: DaemonContext,
   name: Name, input: Input<Name>, agentId: string,
-  helperConnection?: { connectionId: string; epoch: number },
+  helperConnection?: { connectionId: string; epoch: number; machineChallenge?: string },
 ): Promise<Output<Name>> {
   input = normalizePlaceAddresses(name, input);
   const value = input as Record<string, unknown>;

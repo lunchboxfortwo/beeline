@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, X } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
+import { namesThreadAndMachine, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
@@ -12,7 +13,7 @@ import { AgentApprovalCard, approvalAudience } from './AgentApprovalCard';
 import { approvalDecisionTone, grantOutcomeLine } from './approval-decision-copy';
 import { TranscriptCard, type TranscriptCardAction } from './TranscriptCard';
 
-export type GrantDecision = 'always' | 'once' | 'deny';
+export type GrantDecision = 'always' | 'once' | 'deny' | 'thread';
 
 export interface GrantRequestCardProps {
   message: ChatDisplayMessage;
@@ -83,7 +84,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             <SettledGrantLine
               key={grant.grantId}
               grantId={grant.grantId}
-              line={grantOutcomeLine(grant.status, title, grant.decidedBy, viewerPubkey)}
+              line={grantOutcomeLine(grant.status, title, grant.decidedBy, viewerPubkey, grant.scope)}
               // Without the request's source there is nothing to open: the line is plain text.
               opens={Boolean(openSource)}
               failed={approvalDecisionTone(grant.status) === 'failed'}
@@ -109,17 +110,37 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             />
           );
         }
+        // A command asked from an open thread offers "This thread"; workspace-wide Always moves into Details.
+        // Without the machine's name the card cannot say where, so the choice is withheld.
+        const thread = canDecide && grant.kind === 'command' && namesThreadAndMachine(grant.thread, grant.machine)
+          ? grant.thread : undefined;
+        const threadLine = thread
+          ? threadGrantChoiceLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine!, thread })
+          : undefined;
+        const always: TranscriptCardAction = {
+          label: grant.kind === 'command' ? 'Always' : 'Approve',
+          primary: !thread,
+          secondary: Boolean(thread),
+          disabled: actionId !== null,
+          loading: busy && !thread,
+          onPress: () => onDecision(grant.grantId, 'always'),
+          testID: `grant-${grant.grantId}-always`,
+          inDetails: Boolean(thread),
+        };
         const actions: TranscriptCardAction[] =
           canDecide
             ? [
-                {
-                  label: grant.kind === 'command' ? 'Always' : 'Approve',
-                  primary: true,
-                  disabled: actionId !== null,
-                  loading: busy,
-                  onPress: () => onDecision(grant.grantId, 'always'),
-                  testID: `grant-${grant.grantId}-always`,
-                },
+                thread
+                  ? {
+                      label: 'This thread',
+                      primary: true,
+                      disabled: actionId !== null,
+                      loading: busy,
+                      onPress: () => onDecision(grant.grantId, 'thread'),
+                      testID: `grant-${grant.grantId}-thread`,
+                    }
+                  : always,
+                ...(thread ? [always] : []),
                 ...(!sharedAssetRequest ? [{
                   label: 'Once',
                   secondary: true,
@@ -152,7 +173,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             title={
               <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
-            lead={risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
+            lead={risk || threadLine ? (
+              <>
+                {risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : null}
+                {threadLine ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-thread-line`}>{threadLine}</T> : null}
+              </>
+            ) : undefined}
             stamp={ledgerStamp(message.timestamp)}
             // The person who decides needs no "for you"; anyone else sees whose ask it is.
             subline={canDecide && request.owner.pubkey === viewerPubkey ? undefined : approvalAudience(request.owner, viewerPubkey)}

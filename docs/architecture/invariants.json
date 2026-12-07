@@ -631,16 +631,16 @@
           "maxTokens": 765060
         },
         "apps/server": {
-          "maxFiles": 534,
-          "maxTokens": 756556
+          "maxFiles": 535,
+          "maxTokens": 757744
         },
         "apps/body": {
-          "maxFiles": 235,
-          "maxTokens": 388849
+          "maxFiles": 237,
+          "maxTokens": 389634
         },
         "packages/api-contract": {
-          "maxFiles": 98,
-          "maxTokens": 115267
+          "maxFiles": 99,
+          "maxTokens": 115575
         },
         "packages/scripts": {
           "maxFiles": 249,
@@ -807,6 +807,9 @@
           "instance_id": "existing before the registry; weekly audit reviews",
           "connected_at": "existing before the registry; weekly audit reviews",
           "released_at": "existing before the registry; weekly audit reviews",
+          "machine_id": "The machine this live connection reported over itself; thread approvals trust only this, and a reconnect clears it.",
+          "verified_machine_key": "The paired machine key this live connection proved by signing its socket challenge; a reconnect clears it.",
+          "machine_name": "The display name from that same report, shown on the thread approval card for the bound machine.",
           "turn_connection_id": {
             "reason": "retired: a running turn has no owning connection; kept for serving and rollback overlap",
             "drop": "docs/agent-server-surfaces.md#turn-transport-storage-retirement (no unreleased registration holds a value, and rollback floor passes 4267)"
@@ -867,7 +870,9 @@
           "touches": "existing before the registry; weekly audit reviews",
           "capabilities": "existing before the registry; weekly audit reviews",
           "app_id": "existing before the registry; weekly audit reviews",
-          "command_id": "existing before the registry; weekly audit reviews"
+          "command_id": "existing before the registry; weekly audit reviews",
+          "scope": "Whether the owner approved this command row for its exact rule or for its whole thread; a decision, not derivable from other columns.",
+          "machine_id": "The agent's machine when it asked; agents.machine_id changes when the agent moves, so it cannot be read back later."
         }
       },
       "agent_mandates": {
@@ -1046,6 +1051,8 @@
         "module": "Agent types",
         "reason": "existing before the registry; weekly audit reviews",
         "columns": {
+          "registered_machine_id": "The machine recorded when the owner paired the agent; only pairing writes it, so later reports cannot move thread approvals.",
+          "registered_machine_key": "The paired machine's Ed25519 public key from pairing; a live socket must prove it before thread approvals apply.",
           "agent_id": "existing before the registry; weekly audit reviews",
           "owner_id": "existing before the registry; weekly audit reviews",
           "access_policy": "existing before the registry; weekly audit reviews",

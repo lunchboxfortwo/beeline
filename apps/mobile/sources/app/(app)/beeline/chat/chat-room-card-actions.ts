@@ -77,7 +77,7 @@ export function createChatRoomCardActions(ref: { current: ChatRoomCardContext })
         s.setPermissionActionId(null);
       }
     },
-    handleGrantDecision: async (grantId: string, decision: 'always' | 'once' | 'deny') => {
+    handleGrantDecision: async (grantId: string, decision: 'always' | 'once' | 'deny' | 'thread') => {
       const s = ref.current;
       if (s.viewerIsAgent || s.grantActionId) return;
       s.setGrantActionId(grantId);
