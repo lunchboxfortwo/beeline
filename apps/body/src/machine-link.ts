@@ -309,6 +309,7 @@ export class MachineLink {
   #vaultSnapshot: { content?: string } = {};
   #vaultRefresh: Promise<void> | undefined;
   #vaultRefreshRequested = false;
+  #machineChallenge: string | undefined;
 
   constructor(
     private readonly options: {
@@ -337,6 +338,7 @@ export class MachineLink {
       },
       onMessage: (data) => this.#message(data),
       onClose: () => {
+        this.#machineChallenge = undefined;
         this.#reconciledOnSocket = false;
         this.#pendingRelease = undefined;
         for (const channel of this.#channels.values()) channel.socketClosed();
@@ -520,8 +522,14 @@ export class MachineLink {
       this.#channels.get(event.agentId)?.receive(event);
       return;
     }
-    // hello is informational; a malformed force-update never authorizes an update.
+    // Agents sign this socket's challenge in their machine report; nothing else in hello authorizes.
+    if (event.type === 'hello') this.#machineChallenge = typeof event.machineChallenge === 'string' ? event.machineChallenge : undefined;
     if (event.type !== 'hello' && event.type !== 'force-update') this.#logUnknown(event.type);
+  }
+
+  /** The current socket's machine challenge, from its hello. */
+  machineChallenge(): string | undefined {
+    return this.#machineChallenge;
   }
 
   #broadcast(event: Record<string, unknown>): void {

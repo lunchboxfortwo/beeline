@@ -6,7 +6,7 @@ import { normalizeAgentAsk } from '../tray-approval-ask.js';
 import { authorizeCommandOutput } from '../agent-command.js';
 import { randomUUID } from 'node:crypto';
 import { cornerImplementerSql } from '../corner-worker.js';
-import { AGENT_GRANT_REASON_MAX_LENGTH, AGENT_GRANT_TARGET_MAX_LENGTH, commandRuleEscalations, isRequestableAgentGrantKind, isSharedAssetCategory, isCommandGrantScript, parseCommandGrantTarget, type AgentGrantEscalation, type AgentGrantKind, type CommandGrantRule, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
+import { AGENT_GRANT_REASON_MAX_LENGTH, AGENT_GRANT_TARGET_MAX_LENGTH, commandRuleEscalations, isRequestableAgentGrantKind, isSharedAssetCategory, parseCommandGrantTarget, type AgentGrantEscalation, type AgentGrantKind, type CommandGrantRule } from '@beeline/api-contract/agent-grants';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { restateSystemLine, ensureSystemDirectMessageRoom, ensureSystemIdentity, systemLine } from '../system-line.js';
 import { postRoomChoice } from '../room-choice.js';
@@ -15,6 +15,9 @@ import type { DaemonContext } from './context.js';
 import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './values.js';
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
+import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
+import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
+export { daemonListAgentGrants } from './grant-lists.js';
 
 
 
@@ -79,6 +82,7 @@ import { daemonWriteResult } from './corner-messages.js';
         owner_id: string;
         yolo_mode: boolean;
         machine_name: string | null;
+        open_thread_name: string | null;
         agent_name: string;
         agent_handle: string | null;
         agent_avatar: string | null;
@@ -87,6 +91,9 @@ import { daemonWriteResult } from './corner-messages.js';
         owner_avatar: string | null;
       }>(
         `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,
+                CASE WHEN room.parent_id IS NOT NULL AND room.archived_at IS NULL
+                  AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)
+                  THEN room.name END open_thread_name,
                 CASE WHEN workspace.visibility='public' THEN false ELSE a.yolo_mode END yolo_mode,
                 agent.name agent_name,beeline_workspace_handle(agent.id,room.workspace_id) agent_handle,agent.avatar agent_avatar,
                 owner.name owner_name,beeline_workspace_handle(owner.id,room.workspace_id) owner_handle,owner.avatar owner_avatar
@@ -102,13 +109,25 @@ import { daemonWriteResult } from './corner-messages.js';
     if (!context) throw new Error('agent not found');
     const source = await daemonApprovalSource(ctx, 'grant-request');
     const requesterRow = await daemonGrantRequester(ctx);
+    // Thread approvals bind to the machine this helper connection reported over itself.
+    const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
     if (rule && !requireOwnerApproval) {
-      const live = await daemonListAgentGrants(ctx, agentId, input.roomId);
+      // The same authenticated turn lookup as execution: a "This thread" row is
+      // listed only in its own open thread, for this requester and machine.
+      const live = await daemonListAgentGrants(ctx, agentId, input.roomId, {
+        turnScope: { roomId: input.roomId, requesterId: requesterRow.id, connection: ctx.helperConnection },
+      });
+      // A thread approval covers any argv and script, but never a secret or a
+      // credential file: those still need their own approval.
+      const thread = rule.secrets.length === 0 && !escalations.includes('credential')
+        ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope === 'thread')
+        : undefined;
+      if (thread) return { grantId: thread.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       for (const grant of live.grants) {
-        if (grant.kind !== 'command' || grant.status !== 'approved') continue;
+        if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope === 'thread') continue;
         let approved: CommandGrantRule;
         try { approved = parseCommandGrantTarget(grant.target); } catch { continue; }
         if (!commandGrantMatches(approved, rule.argv) || approved.stdin !== rule.stdin ||
@@ -205,11 +224,11 @@ import { daemonWriteResult } from './corner-messages.js';
       const inserted = await database.query<{ created_at: Date; expires_at: Date | null }>(
         `INSERT INTO agent_grants(
            id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,
-           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities
+           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities,machine_id
          ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
            CASE WHEN $10::boolean THEN now() END,
            CASE WHEN $11::integer IS NULL THEN NULL ELSE now()+make_interval(secs=>$11::integer) END,
-           $10,$12::jsonb,$13::uuid,$14,$15,$16)
+           $10,$12::jsonb,$13::uuid,$14,$15,$16,$17)
          RETURNING created_at,expires_at`,
         [
           grantId,
@@ -228,6 +247,7 @@ import { daemonWriteResult } from './corner-messages.js';
           intent.purpose,
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
+          machine?.machine_id ?? null,
         ],
       );
       const row = inserted.rows[0]!;
@@ -240,7 +260,11 @@ import { daemonWriteResult } from './corner-messages.js';
         ...intent,
         ...(input.touches ? { touches: input.touches.trim() } : {}),
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
-        ...(context.machine_name ? { machine: context.machine_name } : {}),
+        // "This thread" is offered only from an open thread, named on the card by the
+        // machine the asking connection reported; with no machine name it is withheld.
+        ...(machine && namesThreadAndMachine(context.open_thread_name, machine.machine_name)
+          ? { machine: machine.machine_name!.trim(), thread: context.open_thread_name! }
+          : context.machine_name ? { machine: context.machine_name } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
@@ -409,86 +433,6 @@ import { daemonWriteResult } from './corner-messages.js';
   }
 
 
-  /** Workspace-wide turn authority matching `daemonRequestAgentGrant` reuse. */
-  function grantsTurnWorkspaceCapability(row: {
-    kind: AgentGrantKind;
-    status: 'approved' | 'once';
-    auto: boolean;
-    target: string;
-  }): boolean {
-    if (row.kind === 'command') return true;
-    if (row.status !== 'approved' || row.auto) return false;
-    if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
-    return row.kind === 'path';
-  }
-
-  /** Every live rule for this agent: approved or once, unexpired, not revoked. */
-  export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
-    options: { personDecidedOnly?: boolean; turnScope?: { roomId: string; requesterId: string } } = {}) {
-    const rows = await ctx.database.query<{
-      id: string;
-      workspace_id: string;
-      room_id: string;
-      kind: AgentGrantKind;
-      target: string;
-      status: 'approved' | 'once';
-      auto: boolean;
-      requested_by: string;
-      requester_name: string | null;
-      expires_at: Date | null;
-      script: CommandGrantScript | null;
-      capabilities: string | null;
-    }>(
-      `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
-              requester.name requester_name,g.expires_at,g.script,g.capabilities
-       FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
-       WHERE g.agent_id=$1 AND g.status IN ('approved','once')
-         AND (g.expires_at IS NULL OR g.expires_at>now())
-         AND (NOT g.auto OR EXISTS (
-           SELECT 1 FROM agents a JOIN workspaces w ON w.id=g.workspace_id
-           WHERE a.agent_id=g.agent_id AND a.yolo_mode AND w.visibility<>'public'
-             AND (g.kind<>'mcp' OR g.target<>'wallet' OR g.requested_by=a.owner_id)
-             AND (g.app_id IS NULL OR EXISTS (SELECT 1 FROM workspace_apps app
-               WHERE app.id=g.app_id AND app.state='active' AND app.owner_identity_id=a.owner_id))
-         ))
-         AND g.kind<>'shared_asset'
-         AND NOT (g.kind='host' AND g.auto)
-         AND (g.kind IN ('repository','shared_asset') OR g.auto OR g.decided_by=(
-           SELECT owner_id FROM agents WHERE agent_id=g.agent_id
-         ) OR (g.app_id IS NOT NULL AND EXISTS (
-           SELECT 1 FROM workspace_apps app WHERE app.id=g.app_id
-             AND app.state='active' AND g.decided_by=app.owner_identity_id
-         )))
-         AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
-         AND NOT ($3::boolean AND g.auto)
-       ORDER BY g.created_at DESC,g.id`,
-      [agentId, roomId ?? null, options.personDecidedOnly === true],
-    );
-    const turnScope = options.turnScope;
-    const matched = turnScope
-      ? rows.rows.filter(
-          (row) =>
-            grantsTurnWorkspaceCapability(row) ||
-            (row.room_id === turnScope.roomId && row.requested_by === turnScope.requesterId),
-        )
-      : rows.rows;
-    return {
-      grants: matched.filter(row => row.kind !== 'host' || parseHostGrantTarget(row.target)).map((row) => ({
-        grantId: row.id,
-        workspaceId: row.workspace_id,
-        roomId: row.room_id,
-        kind: row.kind,
-        target: row.target,
-        ...(row.capabilities ? { capabilities: row.capabilities } : {}),
-        status: row.status,
-        requestedBy: row.requested_by,
-        ...(row.requester_name ? { requestedByName: row.requester_name } : {}),
-        ...(row.expires_at ? { expiresAt: seconds(row.expires_at) } : {}),
-        ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
-      })),
-    };
-  }
-
   /**
    * Live grants for a turn's tool execution. Standing commands and
    * owner-approved Always host logins / paths carry across rooms in the same
@@ -499,7 +443,7 @@ import { daemonWriteResult } from './corner-messages.js';
   export async function daemonListTurnAgentGrants(ctx: DaemonContext, agentId: string, roomId: string) {
     const requester = await daemonGrantRequester(ctx);
     return daemonListAgentGrants(ctx, agentId, roomId, {
-      turnScope: { roomId, requesterId: requester.id },
+      turnScope: { roomId, requesterId: requester.id, connection: ctx.helperConnection },
     });
   }
 
@@ -548,7 +492,7 @@ import { daemonWriteResult } from './corner-messages.js';
          WHERE corner.id=$2 AND g.room_id=corner.id
            AND g.agent_id=${cornerImplementerSql('fact', 'corner')}
            AND ${cornerReviewerSql()}=$1
-       )) AND g.superseded_at IS NULL
+       )) AND g.superseded_at IS NULL AND g.scope='exact'
          AND ((g.status IN ('pending','approved','once') AND (g.expires_at IS NULL OR g.expires_at>now()))
            OR (g.kind='command' AND g.agent_id=$1 AND g.status IN ('approved','once','revoked','denied'))
            OR (g.kind='host' AND g.status IN ('denied','revoked')))

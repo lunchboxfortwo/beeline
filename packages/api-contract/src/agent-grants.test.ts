@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { threadGrantChoiceLine } from './agent-grant-views.js';
 import {
   grantPresentation,
   hostGrantSshArgv,
@@ -396,5 +397,13 @@ describe('host grants', () => {
         { label: 'Touches', value: 'do@100.126.74.60' },
         { label: 'Can', value: 'Run any command on 100.126.74.60 as do' },
       ]);
+  });
+});
+
+
+describe('threadGrantChoiceLine', () => {
+  it('names the agent, machine and thread, and says new scripts are covered', () => {
+    expect(threadGrantChoiceLine({ agentName: 'jellybean', machine: 'squire', thread: 'appimage-smoke' }))
+      .toBe('Allow @jellybean to run other commands, including new scripts, on squire in appimage-smoke until it closes.');
   });
 });

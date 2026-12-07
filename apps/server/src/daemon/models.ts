@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { DaemonContext } from './context.js';
 import { Input, id } from './values.js';
 import { daemonWriteResult } from './corner-messages.js';
+import { recordConnectionMachine } from './grant-lists.js';
 
 
   export async function daemonPostMandate(ctx: DaemonContext, input: Input<'postAgentToolMandate'>, agentId: string) {
@@ -111,5 +112,9 @@ import { daemonWriteResult } from './corner-messages.js';
        WHERE agent_id=$1`,
       [agentId, input.machineId, input.machineName],
     );
-    return ctx.writeResult();
+    // The same report, bound to the live connection it came over: thread
+    // approvals trust only this, not the shared agent row above. The ID, the
+    // name and whether this report proved the paired machine land in one write.
+    if (ctx.helperConnection) await recordConnectionMachine(ctx.database, agentId, ctx.helperConnection, input);
+    return daemonWriteResult(ctx);
   }

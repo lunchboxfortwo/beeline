@@ -12,6 +12,8 @@ import { type SqlDatabase } from '../database.js';
 import { type AgentGrantDecision, type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
+import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
+import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -268,7 +270,8 @@ import { effortCatalogAxis } from './read-projection.js';
   export async function phoneDecideAgentGrant(ctx: PhoneContext, input: Input<'decideAgentGrant'>, viewerId: string,
     defer?: (notification: () => void) => void) {
     const decision: AgentGrantDecision | undefined =
-      input.decision === 'always' || input.decision === 'once' || input.decision === 'deny'
+      input.decision === 'always' || input.decision === 'once' || input.decision === 'deny' ||
+      input.decision === 'thread'
         ? input.decision
         : undefined;
     if (!decision) throw new Error('grant decision is invalid');
@@ -276,6 +279,8 @@ import { effortCatalogAxis } from './read-projection.js';
     if (grant.kind === 'shared_asset' && decision === 'once')
       throw new Error('shared asset isolation: a standing approval is required');
     if (grant.status !== 'pending') throw new Error('grant decision conflict: already decided');
+    if (decision === 'thread' && grant.kind !== 'command')
+      throw new Error('grant decision is invalid: "This thread" covers commands only');
     // Existing pending Squire cards may still live in the source Room. Find
     // the card by its exact grant id so an upgrade settles either placement.
     const cardRoomIds =
@@ -294,19 +299,44 @@ import { effortCatalogAxis } from './read-projection.js';
       ).rows.map((row) => row.room_id);
     if (!cardRoomIds.length) cardRoomIds.push(grant.room_id);
     const status: AgentGrantStatus =
-      decision === 'always' ? 'approved' : decision === 'once' ? 'once' : 'denied';
+      decision === 'always' || decision === 'thread' ? 'approved' : decision === 'once' ? 'once' : 'denied';
     const decider = await phoneRequireIdentity(ctx, viewerId);
     await ctx.database.transaction(async (database) => {
+      if (decision === 'thread') {
+        // The same lock archiveCorner takes, so a tap that races the close
+        // either lands first and is revoked with the thread, or is refused.
+        // Lock first, then read the room in its own statement: a read joined to
+        // the lock wait would use a snapshot taken before archive committed.
+        await lockCornerLifecycle(database, grant.room_id);
+        const thread = (await database.query<{ archived_at: Date | null; parent_id: string | null }>(
+          `SELECT room.archived_at,room.parent_id FROM rooms room
+           WHERE room.id=$1 AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)`,
+          [grant.room_id],
+        )).rows[0];
+        if (!thread?.parent_id) throw new Error('grant decision is invalid: "This thread" needs a request from a thread');
+        if (thread.archived_at) throw new Error('grant decision conflict: this thread is closed');
+        // The same eligibility the card used: a bound machine, and a card that
+        // offered the choice because it could name that machine.
+        const offered = (await database.query<{ machine_id: string | null; thread: unknown; machine: unknown }>(
+          `SELECT g.machine_id,entry->'thread' thread,entry->'machine' machine FROM agent_grants g
+           LEFT JOIN messages card ON card.card_type='grant-request'
+           LEFT JOIN LATERAL jsonb_array_elements(card.card->'grants') entry ON true
+           WHERE g.id::text=$1 AND entry->>'grantId'=$1`, [input.grantId],
+        )).rows;
+        if (!offered.some(row => row.machine_id && namesThreadAndMachine(row.thread, row.machine)))
+          throw new Error('grant decision is invalid: "This thread" needs the machine the request came from');
+      }
       const updated = await database.query<{ decided_at: Date }>(
-        `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now()
+        `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4
          WHERE id::text=$1 AND status='pending' AND superseded_at IS NULL RETURNING decided_at`,
-        [input.grantId, status, viewerId],
+        [input.grantId, status, viewerId, decision === 'thread' ? 'thread' : 'exact'],
       );
       const decidedAt = updated.rows[0]?.decided_at;
       if (!decidedAt) throw new Error('grant decision conflict: already decided or superseded; open the current card');
       for (const roomId of new Set(cardRoomIds))
         await settleGrantCard(database, {
           roomId, grantId: input.grantId, status, decidedBy: decider, decidedAt,
+          ...(decision === 'thread' ? { scope: 'thread' as const } : {}),
         });
       // The text this composes is exactly `formatGrantDecisionLine`'s shape
       // (`<decider> approved command npm test`): the daemon recognises the
@@ -322,7 +352,7 @@ import { effortCatalogAxis } from './read-projection.js';
         authorId: viewerId,
         subject: identitySubject({ id: decider.pubkey, kind: decider.kind, name: decider.name }),
         verb:
-          decision === 'always' ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
+          decision === 'always' || decision === 'thread' ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
         // A resume kind: it answers a turn already paused on the ask, and must
         // never start a second one (`RESUME_KINDS`).
         kind: 'grant-decided',

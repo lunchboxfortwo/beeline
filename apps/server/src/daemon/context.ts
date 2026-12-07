@@ -22,7 +22,8 @@ import type { daemonPostCornerMessage,daemonReach,daemonReactToRoomMessage,daemo
 import type { daemonApproveCornerMerge,daemonCheckReviewerAuthors,daemonCornerRestore,daemonCorners,daemonListCornerBriefRevisions,daemonMergeCorner,daemonRepository,daemonTargetBranch } from './corner-reads.js';
 import type { daemonBriefAttachmentRooms,daemonCornerPlan,daemonCornerRemote,daemonRenameCorner,daemonTargetProposal,daemonWatchCorner } from './corner-reports.js';
 import type { daemonArchiveCorner,daemonCreateCorner,daemonEnsureMembership,daemonReviseCornerBrief } from './corner-writes.js';
-import type { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonListAgentGrants,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './grants.js';
+import type { daemonAskRoomChoice,daemonAuthorizeScopedGrant,daemonAuthorizeSquireCall,daemonConsumeAgentGrant,daemonFindGrantRequester,daemonGrantRequester,daemonListAgentGrantRequests,daemonOpenRoomPoll,daemonRepositoryOnboardingRequester,daemonRequestAgentGrant,daemonWriteRoomChoice } from './grants.js';
+import type { daemonListAgentGrants } from './grant-lists.js';
 import type { daemonBootstrap,daemonInbox,daemonWorkspaceRoster } from './inbox-roster.js';
 import type { daemonExpiredMediaIds,daemonRoomAttachment,daemonRoomMessage,daemonWithStoredDigests } from './message-reads.js';
 import type { daemonCompletion,daemonLiveOutput,daemonPersistTurnTrace,daemonPostAgentAttachment,daemonPostRoomMessage,daemonRetract } from './messages.js';
@@ -35,7 +36,7 @@ import type { daemonAgentWorkbench,daemonAppCardMark,daemonOfferContext,daemonSe
 
 /** Named service dependencies shared by ordinary and command-scoped handlers. */
 export interface DaemonDependencies {
-  readonly helperConnection?: { connectionId: string; epoch: number };
+  readonly helperConnection?: { connectionId: string; epoch: number; machineChallenge?: string };
   readonly database: SqlDatabase;
   readonly live: LiveHub;
   readonly roomGitHubToken?: (

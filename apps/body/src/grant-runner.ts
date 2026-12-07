@@ -1,4 +1,5 @@
 import { runOwned } from './wait.js';
+import { matchCommandGrant, matchThreadCommandGrant } from './grant-command-match.js';
 import { grantOutputLines, scrubSecrets, type GrantOutputLine } from './grant-runner-output.js';
 import {
   installedGrantExecutable,
@@ -54,7 +55,6 @@ import {
  * from its output; they never reach the transcript, the ledger, or the model.
  */
 import {
-  commandGrantMatches,
   grantScriptKey,
   interpreterScriptArgument,
   parseCommandGrantTarget,
@@ -183,25 +183,6 @@ export function validateGrantArgv(value: unknown): string[] {
     }
     return word;
   });
-}
-
-/** Pick the rule that matches: the approved argv equals the request, word for word. */
-export function matchCommandGrant(
-  grants: readonly LiveGrant[],
-  workspaceId: string,
-  argv: readonly string[],
-): { grant: LiveGrant; rule: CommandGrantRule } | undefined {
-  for (const grant of grants) {
-    if (grant.kind !== 'command' || grant.workspaceId !== workspaceId) continue;
-    let rule: CommandGrantRule;
-    try {
-      rule = parseCommandGrantTarget(grant.target);
-    } catch {
-      continue;
-    }
-    if (commandGrantMatches(rule, argv)) return { grant, rule };
-  }
-  return undefined;
 }
 
 function capOutput(value: string, cap: number): string {
@@ -346,6 +327,7 @@ export class GrantCommandRunner {
     let bindingFailure: Error | undefined;
     // A newer legacy or broad grant must not shadow an approval whose bytes match.
     for (const candidate of live.grants) {
+      if (candidate.scope === 'thread') continue;
       const possible = matchCommandGrant([candidate], room.workspaceId, argv);
       if (!possible) continue;
       try {
@@ -371,8 +353,15 @@ export class GrantCommandRunner {
       match = possible;
       break;
     }
-    // An exact command grant wins; otherwise `ssh user@host <command>` may run
-    // under an approved host grant for exactly that login.
+    // Otherwise a "This thread" approval covers any argv and script bytes.
+    const threadMatch = match
+      ? undefined
+      : matchThreadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin);
+    if (threadMatch) {
+      match = threadMatch;
+      bindingFailure = undefined;
+    }
+    // Otherwise `ssh user@host <command>` may run under that login's host grant.
     const hostMatch =
       match || bindingFailure ? undefined : matchHostGrant(live.grants, room.workspaceId, argv);
     if (!match && !hostMatch) {
@@ -394,7 +383,7 @@ export class GrantCommandRunner {
     }
     const grant = match?.grant ?? hostMatch!.grant;
     // Use the same surface policy for the entire run.
-    if (match) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
+    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, checkEnv, argv, stdin);
     const execArgv = hostMatch ? hostGrantSshArgv(hostMatch.login, argv.slice(2)) : argv;
     if (hostMatch && requestedSecrets.length)
       throw new Error(
@@ -463,7 +452,7 @@ export class GrantCommandRunner {
           grantedSandboxDevices(live),
         );
     // Re-check after secret resolution and Once consumption, immediately before exec.
-    if (match) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
+    if (match && !threadMatch) await this.checkScriptBinding(grant, room.cwd, env, argv, stdin);
     if (this.rooms.get(roomId) !== room) throw new Error('this daemon is not serving that chat');
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];

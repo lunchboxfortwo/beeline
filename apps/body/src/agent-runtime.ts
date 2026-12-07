@@ -30,6 +30,7 @@ import {
 } from './runtime.js';
 import { retireRemovedAgent } from './agent-retirement.js';
 import { readMachineId } from './connect-command.js';
+import { readMachineKey } from './machine-key.js';
 import type { BeelineInstallLayout } from './self-update.js';
 import type { InstalledBundleIdentity } from './self-update-manifest.js';
 import { clearDaemonStartFailures } from './daemon-failure.js';
@@ -220,6 +221,7 @@ export async function runAgentRuntime(
   // Join this agent to its plan account now, so it shows its siblings' reads while idle.
   void refreshUsage.attach();
   let connectorLoop: ConnectorAssignmentLoop | undefined;
+  let releaseMachineReport: (() => void) | undefined;
   let agentSignIn: AgentSignIn | undefined;
   let registryMcpBroker: RegistryMcpHostBroker | undefined;
   let browserShareHost: BrowserShareHost | undefined;
@@ -312,11 +314,20 @@ export async function runAgentRuntime(
           log: (message) => console.log(`[body] connector: ${message}`),
         });
         daemonApi.setConnectorAssignmentListener(() => connectorLoop?.wake());
-        void readMachineId(process.env)
-          .then(({ machineId, machineName }) =>
-            daemonApi.execute('postAgentMachineReport', { machineId, machineName }))
-          .catch((error) => console.warn('[body] machine report failed:', error))
-          .finally(() => connectorLoop?.start());
+        // Each new socket reports again: the server binds the machine to that
+        // connection, and thread approvals trust only that binding.
+        const machine = Promise.all([readMachineId(process.env), readMachineKey(process.env)]);
+        // The report signs this socket's challenge with the machine key the owner paired.
+        const reportMachine = () => machine
+          .then(([{ machineId, machineName }, key]) => {
+            const challenge = host.machineLink(runtime.transport!.baseUrl).machineChallenge();
+            return daemonApi.execute('postAgentMachineReport', { machineId, machineName,
+              ...(key && challenge ? { machineProof: { publicKey: key.publicKey, signature: key.prove(challenge) } } : {}) });
+          })
+          .catch((error) => console.warn('[body] machine report failed:', error));
+        releaseMachineReport?.();
+        releaseMachineReport = daemonApi.onLiveOpen(() => void reportMachine());
+        void reportMachine().finally(() => connectorLoop?.start());
         // `@agent /login`: the owner's Room card relays each step over the
         // live socket; the login lands where this harness reads it.
         const signInHarness = agentSignInHarness(agent.kind);
@@ -359,6 +370,7 @@ export async function runAgentRuntime(
     signal.removeEventListener('abort', abortFromHost);
     leaveHost?.();
     connectorLoop?.stop();
+    releaseMachineReport?.();
     agentSignIn?.stop();
     await registryMcpBroker?.stop();
     await browserShareHost?.stop();

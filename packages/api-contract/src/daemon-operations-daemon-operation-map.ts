@@ -378,7 +378,7 @@ export type DaemonOperationMap = {
   /** The model a live session runs, so the app never shows only the stored choice. */
   postAgentRunningModel: Operation<PostAgentRunningModelInput, WriteResult>;
   postAgentMachineReport: Operation<
-    { readonly machineId: string; readonly machineName: string },
+    { readonly machineId: string; readonly machineName: string; readonly machineProof?: { readonly publicKey: string; readonly signature: string } },
     WriteResult
   >;
   postCornerRemoteState: Operation<PostCornerRemoteStateInput, WriteResult>;
