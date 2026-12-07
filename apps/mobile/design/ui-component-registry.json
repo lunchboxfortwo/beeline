@@ -849,7 +849,11 @@
       "ProfileHead"
     ],
     "ui/screens/profiles/RoutineBody.tsx": [
-      "RoutineBody"
+      "Action",
+      "CopyNote",
+      "RoutineBody",
+      "RoutineWebhook",
+      "Value"
     ],
     "ui/screens/profiles/usage-cell.ts": [],
     "ui/screens/profiles/useAgentProfile.ts": [],

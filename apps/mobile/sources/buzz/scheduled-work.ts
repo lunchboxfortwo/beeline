@@ -265,3 +265,15 @@ export async function stopSubscription(roomId: string, subscriptionId: string): 
   }, isScheduledWork);
   return outcome;
 }
+
+/**
+ * Reads, or with `rotate` replaces, a webhook routine's bearer token. The
+ * server checks authority on the chat, so a thread's routine passes the
+ * parent chat's ID (the Routines page's room), never the thread ID in
+ * `subscription.roomId`. The token is returned to the caller and never cached.
+ */
+export async function webhookToken(chatId: string, subscriptionId: string, rotate = false): Promise<string> {
+  const { token } = await monolithPhoneOperation(rotate ? 'rotateWebhookToken' : 'revealWebhookToken',
+    { roomId: chatId, subscriptionId });
+  return token;
+}

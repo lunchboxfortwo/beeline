@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({}));
 vi.mock('tamagui', () => ({ YStack: 'YStack' }));
 vi.mock('expo-haptics', () => ({}));
-vi.mock('expo-router', () => ({ router: {} }));
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('expo-router', () => ({ router }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/sync/transport', () => ({}));
 vi.mock('@/buzz/app-error-copy', () => ({ appErrorCopy: vi.fn() }));
@@ -30,6 +31,7 @@ vi.mock('@/ui/grammar', () => ({ T: 'T' }));
 const clipboard = vi.hoisted(() => ({ setStringAsync: vi.fn(async (_text: string) => true) }));
 vi.mock('expo-clipboard', () => clipboard);
 import { ChatSurfaceOverlays } from './ChatSurfaceOverlays';
+import { openPlace } from '@/ui/shell/panel';
 
 it('OPEN-SHEET-1: skips unopened sheets and retains an opened sheet through dismissal', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -157,5 +159,22 @@ it('saves a top-level chat message to Backlog with originMessageId and hides Sav
   expect(tree.root.findAllByProps({ testID: 'message-save-backlog-action' })).toHaveLength(0);
   act(() => tree.update(<ChatSurfaceOverlays {...props} isDirectMessage />));
   expect(tree.root.findAllByProps({ testID: 'message-save-backlog-action' })).toHaveLength(0);
+  act(() => tree.unmount());
+});
+
+it('opens a thread\'s own routines on its parent chat\'s Routines page', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const props = { memberManagement: {}, outbox: { states: new Map() }, renameDraft: '', cornerActionsVisible: true,
+    decodedId: 'corner-1', activeCommunityId: 'ws', setCornerActionsVisible: vi.fn(),
+    roomSurface: { room: { parentId: 'chat-1' } } } as unknown as React.ComponentProps<typeof ChatSurfaceOverlays>;
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(<ChatSurfaceOverlays {...props} />); });
+  act(() => tree.root.findByType('CornerActionsSheet').props.onRoutines());
+  expect(openPlace).toHaveBeenCalledExactlyOnceWith({ kind: 'routines', roomId: 'chat-1', workspaceId: 'ws', cornerId: 'corner-1' }, false);
+  // Agents get no Routines entry, and neither does a surface with no parent chat.
+  act(() => tree.update(<ChatSurfaceOverlays {...props} viewerIsAgent />));
+  expect(tree.root.findByType('CornerActionsSheet').props.onRoutines).toBeUndefined();
+  act(() => tree.update(<ChatSurfaceOverlays {...props} roomSurface={{ room: {} } as never} />));
+  expect(tree.root.findByType('CornerActionsSheet').props.onRoutines).toBeUndefined();
   act(() => tree.unmount());
 });
