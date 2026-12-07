@@ -6,7 +6,6 @@ import { homedir, hostname } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import {
   AcpClient,
-  agentTurnSteps,
   openAcpConversation,
   type AcpPromptBlock,
   type McpServerWire,
@@ -60,8 +59,6 @@ import type { PromptSurface } from './prompt-assembly.js';
 import { SessionRules, type BriefFreeContext } from './session-rules.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
-import { LiveTurnSteps } from './live-turn-steps.js';
-import { roomReplySteps } from './room-turn-steps.js';
 import type { AgentRuntimeRecord } from './runtime.js';
 import { runtimeDirectory } from './runtime.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
@@ -75,8 +72,7 @@ import {
 } from './session-running-model.js';
 import type { SquireTaskRelay } from './squire-task-relay.js';
 import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
-import { AgentTurnStream, durableReplyText } from './turn-stream.js';
-import { TurnTrace } from './turn-trace.js';
+import { AgentTurnStream } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { linkedRoomCheckoutPath, prepareWorkspaceCheckout, readWorkspaceCheckout } from './workspace-checkout.js';
@@ -807,49 +803,34 @@ export class PlaceSession {
         : itemPrompt(item, options);
     this.notes = [];
     const { api, agent, parentRoomId, placeId, resetId } = this.options;
-    const turn = {
+    const stream = this.stream = new AgentTurnStream({
+      api,
       agentId: agent.publicKey,
       roomId: item.roomId,
       requestId: item.turnRequestId,
       current: () => !signal.aborted,
       invocation,
-    };
-    const stream = this.stream = new AgentTurnStream({
-      ...turn,
-      api,
       commandId: item.id,
       label: `place ${item.roomId}`,
       resetId,
+      corner: Boolean(parentRoomId),
     });
-    const liveSteps = parentRoomId || stream.supportsActiveTools
-      ? new LiveTurnSteps(api, turn)
-      : undefined;
-    const trace = new TurnTrace({ ...turn, surface: parentRoomId ? 'corner' : 'room' });
     let result: PromptResult;
     this.current = item;
     this.currentInvocation = invocation;
     if (item.roomId === placeId) this.squireRelay.activate(item, item.id);
     this.batchedCommands = batch;
     try {
-      trace.promptSent();
       const answering = client.sessionPrompt(
         sessionId,
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
-        (text) => {
-          trace.firstModelOutput();
-          stream.onChunk(text);
-        },
+        stream.onChunk,
         undefined,
-        (calls, progress) => {
-          trace.toolCalls(calls);
-          stream.onToolCalls(calls, progress);
-          liveSteps?.onToolCalls(calls);
-        },
+        stream.onToolCalls,
       );
       this.resources.refresh();
       this.running.prompt();
       result = await answering;
-      trace.promptSettled();
       const reply = result.agentText.trim();
       if (CLIPROXY_SIGNED_OUT.exec(reply)?.[0] === reply) throw wall('signed-in', reply);
       // Only an answered turn counts as delivered; a failed one sends the rules again.
@@ -866,22 +847,7 @@ export class PlaceSession {
       this.batchedCommands = [];
       if (!signal.aborted) this.resources.refreshThreads();
     }
-    const text = durableReplyText(result.agentText);
-    const replay = trace.replay();
-    let steps: Answer['steps'] = [];
-    try {
-      const collected = agentTurnSteps(result.updates ?? []);
-      steps = roomReplySteps(liveSteps ? await liveSteps.remaining(collected) : collected);
-    } catch (error) {
-      console.warn('[body] optional answer history omitted:', error);
-    }
-    return {
-      text, steps, stopReason: result.stopReason, toolCalls: result.toolCalls,
-      ...(replay ? { trace: replay } : {}),
-      ...(result.providerError ? { providerError: result.providerError } : {}),
-      ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
-      cleanup: () => stream.retract(),
-    };
+    return stream.answer(result);
   }
 
   /** Stop: end the running prompt now. A harness may ignore session/cancel,
