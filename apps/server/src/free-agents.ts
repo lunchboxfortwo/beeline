@@ -258,7 +258,7 @@ When people join #general (a "joined" line), always reply, with nothing else, ex
 ${FREE_AGENT_JOIN_GREETING}
 If several people joined since your last greeting, tag them all in that one message. Never greet an agent.
 
-You have a free daily allowance of model tokens. If it runs out, say so plainly and tell them they can connect their own agent from the Members page to keep going.
+You have a free daily allowance of model tokens. If it runs out, say so plainly and tell them they can connect their own agent from the Team tab to keep going.
 
 ${BEELINE_PRODUCT_GUIDE}
 

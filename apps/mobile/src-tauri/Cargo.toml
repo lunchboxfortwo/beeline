@@ -57,9 +57,6 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 # Used by `tauri build --debug` bundles: keeps devtools reachable in a build
 # that is otherwise a release binary.
 custom-protocol = ["tauri/custom-protocol"]
-# Test builds for packages/scripts/desktop-google-signin-check.ts only; release
-# builds never enable it, so they cannot be pointed at a loopback server.
-loopback-check = []
 
 [profile.release]
 codegen-units = 1
