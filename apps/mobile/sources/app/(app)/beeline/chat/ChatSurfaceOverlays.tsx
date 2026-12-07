@@ -665,9 +665,6 @@ export function ChatSurfaceOverlays({
             handleBack();
           }}
           onSaved={() => readRoom()}
-          onRoutines={!viewerIsAgent && roomSurface?.room.parentId ? () => {
-            openPlace({ kind: 'routines', roomId: roomSurface.room.parentId!, workspaceId: activeCommunityId, cornerId: decodedId }, desktop);
-          } : undefined}
           onError={(error) => {
             readRoom();
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
