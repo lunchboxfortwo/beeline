@@ -8,8 +8,7 @@ app="$1"
 dir="$2/$app"
 mkdir -p "$dir" || exit 1
 errors="$dir/collector.err"
-# Write a failure to the journal and to <raw>/<app>/collector.err, which the
-# daily log walk reads. Keep the file to the newest 1000 lines past 1 MB.
+# Keep the file to the newest 1000 lines past 1 MB.
 report() {
   local size
   printf '%s\n' "$1" >&2
@@ -19,6 +18,7 @@ report() {
     tail -n 1000 -- "$errors" > "$errors.tmp" && mv -f -- "$errors.tmp" "$errors"
   fi
 }
+
 auth_failed() {
   report "Fly authentication failed for $app: $1"
   exit 77
@@ -35,7 +35,12 @@ flyctl="${LOG_COLLECT_FLYCTL:-flyctl}"
 window="${LOG_COLLECT_WINDOW_SECONDS:-600}"
 grace="${LOG_COLLECT_KILL_AFTER_SECONDS:-30}"
 pause="${LOG_COLLECT_PAUSE_SECONDS:-5}"
-max_age=900
+max_age="${LOG_COLLECT_MAX_AGE_SECONDS:-900}"
+machine_poll="${LOG_COLLECT_MACHINE_POLL_SECONDS:-60}"
+if [[ ! $max_age =~ ^[1-9][0-9]*$ || ! $machine_poll =~ ^[1-9][0-9]*$ ]]; then
+  report 'The log freshness limit and machine poll interval must be positive integers.'
+  exit 1
+fi
 started_at="$(date +%s)"
 
 stream_logs() {
@@ -43,8 +48,9 @@ stream_logs() {
   # Pass stdout through fd 3 and classify stderr without storing Fly's response.
   # Keep Fly in the worker's process group so the parent can stop it on failure.
   failure=$(
-    CI=1 FLY_ACCESS_TOKEN="$token" timeout --foreground -k "$grace" "$window" "$flyctl" logs -a "$app" 2>&1 >&3 3>&- |
+    CI=1 FLY_ACCESS_TOKEN="$token" LC_ALL=C timeout --foreground --verbose -k "$grace" "$window" "$flyctl" logs -a "$app" 2>&1 >&3 3>&- |
       awk '
+        /^timeout: sending signal TERM to command / { timed_out = 1 }
         {
           line = tolower($0)
           if (line ~ /session (has )?expired|unauthorized|unauthenticated|forbidden/ ||
@@ -52,36 +58,18 @@ stream_logs() {
               line ~ /invalid (access |api )?token|token (is )?(invalid|expired|revoked)|no (access |auth )?token/ ||
               line ~ /fly(ctl)? auth login|(^|[^[:alnum:]])(401|403)([^[:alnum:]]|$)/) auth = 1
         }
-        END { if (auth) print "auth" }'
+        END { if (auth) print "auth"; else if (timed_out) print "timeout" }'
     exit "${PIPESTATUS[0]}"
   )
   status=$?
   if [[ $failure == auth ]]; then
     return 77
   fi
-  # A timeout is expected when rotating a live stream. Anything else means the
-  # stream ended or failed: exit so systemd restarts the collector.
-  case "$status" in
-    124|137) ;;
-    0)
-      report "Fly log stream for $app ended; exiting so systemd restarts the collector."
-      return 1 ;;
-    *)
-      report "Fly log stream for $app exited with status $status; exiting so systemd restarts the collector."
-      return 1 ;;
-  esac
-}
-
-# Succeeds when a machine of the app is started, or when Fly cannot say.
-# Fails only when Fly lists the app's machines and none is started.
-machines_running() {
-  local machines
-  machines=$(
-    CI=1 FLY_ACCESS_TOKEN="$token" timeout -k 5 60 "$flyctl" machines list -a "$app" --json 2>/dev/null
-  ) || return 0
-  grep -Eq '"state": *"started"' <<<"$machines" && return 0
-  # Idle only for an empty list or machines whose states are all listed.
-  grep -Eq '"state"|^[[:space:]]*\[[[:space:]]*\][[:space:]]*$' <<<"$machines" || return 0
+  # Only the collector's own deadline makes a disconnect an expected rotation.
+  if [[ $failure == timeout && ( $status == 124 || $status == 137 ) ]]; then
+    return 0
+  fi
+  report "Fly log stream for $app ended with status $status."
   return 1
 }
 
@@ -97,8 +85,16 @@ latest_raw_timestamp() {
   done
 }
 
+running_machines() {
+  local inventory
+  inventory=$(CI=1 FLY_ACCESS_TOKEN="$token" timeout --foreground -k 2 10 \
+    "$flyctl" machine list --app "$app" --json 2>/dev/null) || return 1
+  jq -er 'if type == "array" and all(.[]; (.state | type) == "string")
+          then any(.[]; .state == "started") | tostring else empty end' <<< "$inventory" 2>/dev/null
+}
+
 watch_freshness() {
-  local first_check=true last='' last_at="$started_at" timestamp age remaining
+  local first_check=true idle=false last='' last_at="$started_at" timestamp age remaining running
   while true; do
     timestamp="$(latest_raw_timestamp)"
     if [[ -n $timestamp && $timestamp != "$last" ]]; then
@@ -107,19 +103,37 @@ watch_freshness() {
     fi
     age=$(( $(date +%s) - last_at ))
     remaining=$(( max_age - age + 1 ))
-    if (( remaining <= 0 )); then
-      if [[ $first_check == false ]]; then
-        if ! machines_running; then
-          # No machine is running, so silence is expected. Start the clock over.
-          last_at="$(date +%s)"
-          sleep "$max_age" || return 1
-          continue
-        fi
-        report "Raw logs for $app are stale: $age seconds without a fresh entry (limit $max_age seconds, last timestamp: ${last:-none})."
-        return 1
-      fi
+    if (( remaining > 0 )); then
+      idle=false
+    elif [[ $first_check == true ]]; then
       # Give Fly up to 30 seconds to catch up after starting with stale files.
       remaining="$(awk -v window="$window" 'BEGIN { print (window > 0 && window < 30 ? window : 30) }')"
+    else
+      running=$(running_machines) || running=unknown
+      # A log may have arrived while the machine inventory was loading.
+      if [[ $(latest_raw_timestamp) != "$last" ]]; then
+        continue
+      fi
+      case "$running" in
+        false)
+          idle=true
+          remaining="$machine_poll"
+          ;;
+        true)
+          if [[ $idle == false ]]; then
+            report "Raw logs for $app are stale: $age seconds without a fresh entry while Fly Machines are running (limit $max_age seconds, last timestamp: ${last:-none})."
+            return 1
+          fi
+          # Start a new freshness window when an idle app wakes up.
+          idle=false
+          last_at=$(date +%s)
+          remaining="$max_age"
+          ;;
+        *)
+          report "Raw logs for $app are stale (last timestamp: ${last:-none}); could not check whether Fly Machines are running."
+          remaining="$machine_poll"
+          ;;
+      esac
     fi
     first_check=false
     sleep "$remaining" || return 1
@@ -132,7 +146,8 @@ awk -W version 2>&1 | grep -q mawk && awk_flags=(-W interactive)
 shopt -s nullglob
 
 collect_forever() {
-  local last result
+  local last
+  local -a result
   while true; do
     # Skip timestamps already written when Fly replays its buffered logs.
     last="$(latest_raw_timestamp)"
@@ -145,11 +160,16 @@ collect_forever() {
           f == "" { next }
           # Lines without a timestamp (proxy error details) go to the current day file.
           { print >> f; fflush(f) }'
-    result=${PIPESTATUS[0]}
-    if [[ $result == 77 ]]; then
+    result=("${PIPESTATUS[@]}")
+    if [[ ${result[0]} == 77 ]]; then
       auth_failed 'Fly rejected the stored deploy token for this app'
-    elif [[ $result != 0 ]]; then
-      exit 1
+    fi
+    if (( result[1] != 0 || result[2] != 0 )); then
+      report "Could not write raw logs for $app (sed status ${result[1]}, awk status ${result[2]})."
+      return 1
+    fi
+    if (( result[0] != 0 )); then
+      return 1
     fi
     # Keep 8 days.
     find "$dir" -name '*.log' -mtime +8 -delete
