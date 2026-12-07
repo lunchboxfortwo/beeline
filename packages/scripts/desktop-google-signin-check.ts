@@ -25,6 +25,7 @@
  * Exit 0 on pass; 1 with the last step reached on failure; 2 on bad usage.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
@@ -231,6 +232,11 @@ async function main(): Promise<void> {
     }
     rmSync(unpacked, { recursive: true, force: true });
     reach('AppImage accepts a loopback server');
+    // Build the test AppImage from this same checkout, so server and app share the release commit.
+    const commit = run('git', ['-C', repo, 'rev-parse', 'HEAD']).trim();
+    const dirty = run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=no']).trim() !== '';
+    const digest = createHash('sha256').update(readFileSync(options.appimage)).digest('hex');
+    console.log(`[check] commit ${commit}${dirty ? ' (uncommitted changes)' : ''}; AppImage sha256 ${digest}`);
 
     // A private PostgreSQL on a socket inside the work directory; no TCP.
     const pgDir = join(work, 'pg');
