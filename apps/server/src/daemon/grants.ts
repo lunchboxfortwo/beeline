@@ -1,5 +1,5 @@
 import { normalizeAgentApprovalIntent } from '../tray-approval-ask.js';
-import { agentGrantAutoApproves, commandGrantMatches, grantScriptKey, parseHostGrantTarget, pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
+import { agentGrantAutoApproves, parseHostGrantTarget, pathGrantAllowsWrite } from '@beeline/api-contract/agent-grants';
 import { resourceRequester } from '../resource-requester.js';
 import { cornerReviewerSql } from '../corner-reviewer.js';
 import { normalizeAgentAsk } from '../tray-approval-ask.js';
@@ -16,7 +16,7 @@ import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './valu
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
-import { daemonTurnScope, machineGrantOffer } from './machine-grants.js';
+import { daemonTurnScope, machineGrantOffer, standingCommandGrant } from './machine-grants.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 export { daemonListAgentGrants } from './grant-lists.js';
 
@@ -118,20 +118,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
       // The same authenticated turn lookup as execution: a "This thread" row is
       // listed only in its own open thread, for this requester and machine.
       const live = await daemonListAgentGrants(ctx, agentId, input.roomId, { turnScope });
-      // A thread or machine approval covers any argv and script, but never a
-      // secret or a credential file: those still need their own approval.
-      const covering = broad ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope) : undefined;
-      if (covering) return { grantId: covering.grantId, status: 'approved' as const, auto: true, messageId: undefined };
-      for (const grant of live.grants) {
-        if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope) continue;
-        let approved: CommandGrantRule;
-        try { approved = parseCommandGrantTarget(grant.target); } catch { continue; }
-        if (!commandGrantMatches(approved, rule.argv) || approved.stdin !== rule.stdin ||
-            approved.secrets.length !== rule.secrets.length ||
-            approved.secrets.some(name => !rule!.secrets.includes(name))) continue;
-        if (grantScriptKey(script) !== grantScriptKey(grant.script)) continue;
-        return { grantId: grant.grantId, status: 'approved' as const, auto: true, messageId: undefined };
-      }
+      const standing = standingCommandGrant(live.grants, rule, script, broad);
+      if (standing) return { grantId: standing, status: 'approved' as const, auto: true, messageId: undefined };
     }
     // The same holds for a machine login or a path: one Always covers the
     // capability until it expires or is revoked. A write request needs an

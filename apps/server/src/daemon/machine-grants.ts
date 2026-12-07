@@ -1,4 +1,5 @@
-import { commandGrantEscalations, parseCommandGrantTarget, type CommandGrantRule } from '@beeline/api-contract/agent-grants';
+import { commandGrantEscalations, commandGrantMatches, grantScriptKey, parseCommandGrantTarget, type CommandGrantRule, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
+import type { AgentGrantListResult } from '@beeline/api-contract/agent-grant-views';
 import type { SqlDatabase } from '../database.js';
 import { resourceRequester } from '../resource-requester.js';
 import type { DaemonContext } from './context.js';
@@ -117,4 +118,29 @@ export async function machineGrantOffer(ctx: DaemonContext, agentId: string, roo
   const broad = rule ? broadGrantMayCover(rule) : false;
   const machineName = machine?.machine_name?.trim() || undefined;
   return { broad, machineName, offerMachine: Boolean(turnScope.machineRequesterId && machineName && broad), turnScope };
+}
+
+/**
+ * The live approval that already covers a command ask, if any. A thread or
+ * machine approval covers any argv and script, but never a secret or a
+ * credential file (`broad` is false then): those still need their own
+ * approval. An exact approval must match argv, stdin, secrets and script.
+ */
+export function standingCommandGrant(
+  grants: AgentGrantListResult['grants'],
+  rule: CommandGrantRule, script: CommandGrantScript | undefined, broad: boolean,
+): string | undefined {
+  const covering = broad ? grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope) : undefined;
+  if (covering) return covering.grantId;
+  for (const grant of grants) {
+    if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope) continue;
+    let approved: CommandGrantRule;
+    try { approved = parseCommandGrantTarget(grant.target); } catch { continue; }
+    if (!commandGrantMatches(approved, rule.argv) || approved.stdin !== rule.stdin ||
+        approved.secrets.length !== rule.secrets.length ||
+        approved.secrets.some(name => !rule.secrets.includes(name))) continue;
+    if (grantScriptKey(script) !== grantScriptKey(grant.script)) continue;
+    return grant.grantId;
+  }
+  return undefined;
 }

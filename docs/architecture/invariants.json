@@ -632,7 +632,7 @@
         },
         "apps/server": {
           "maxFiles": 536,
-          "maxTokens": 759327
+          "maxTokens": 759361
         },
         "apps/body": {
           "maxFiles": 237,
