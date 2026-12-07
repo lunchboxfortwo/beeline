@@ -413,7 +413,11 @@ it('keeps a cold repository thread able to check out and push after session cont
   await f.session.start();
   expect(f.execute).not.toHaveBeenCalled();
   await f.session.deliver(f.item, []);
-  await vi.waitFor(() => expect(f.session.resources.read(true)).toMatchObject({ repository, restore }));
+  await vi.waitFor(() => expect(f.session.resources.read(true)).toMatchObject({
+    checkout: { branch: restore.featureBranch, targetBranch: repository.targetBranch },
+    repository: { resolution: repository.resolution, key: repository.key, remote: repository.remote },
+    restore: { lifecycle: restore.lifecycle },
+  }));
   const systemPrompt = vi.mocked(f.session.client!.sessionNew).mock.calls[0]![0].systemPrompt!;
   expect(systemPrompt).not.toContain('repo-less thread');
   expect(systemPrompt).not.toContain('Do not initialize a repository');
@@ -449,6 +453,9 @@ it('keeps a cold repository thread able to check out and push after session cont
   ]);
   const head = await execFileAsync('git', ['-C', checkout, 'rev-parse', 'HEAD']);
   expect(pushed.stdout).toBe(head.stdout);
+  expect(await f.session.resources.readForTool('details', undefined, false)).toMatchObject({
+    checkout: { path: checkout, branch: 'feature/corner-room', headSha: head.stdout.trim() },
+  });
   await f.session.dispose();
 });
 
@@ -571,11 +578,12 @@ it('session prepare makes the Room checkout before it reports setup ready', asyn
   const { prepareRoomAgentHome } = await import('./agent-home.js');
   vi.mocked(prepareRoomAgentHome).mockResolvedValueOnce({});
   await f.session.resources.prepare();
-  const { status } = f.session.resources.read() as { status: Record<string, string> };
+  const { status, checkout } = f.session.resources.read() as {
+    status: Record<string, string>; checkout: { path: string; readOnly: boolean; targetBranch: string };
+  };
   expect(status.setup).toBe('ready');
-  const path = /Checkout ready at (\S+) on main \(read-only\)/.exec(status.checkout ?? '')?.[1];
-  expect(path).toBeDefined();
-  expect(await readFile(join(path!, 'README.md'), 'utf8')).toBe('Room repository contents');
+  expect(checkout).toMatchObject({ readOnly: true, targetBranch: 'main' });
+  expect(await readFile(join(checkout.path, 'README.md'), 'utf8')).toBe('Room repository contents');
   await f.session.dispose();
 });
 

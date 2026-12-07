@@ -6,6 +6,7 @@ import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
 import { compactPreparationText, textToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
+import type { PreparedCheckout, WorkspaceCheckout } from './workspace-checkout.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -16,6 +17,121 @@ type Context = {
   grants: DaemonOperationMap['listAgentGrants']['output'];
   threads: DaemonOperationMap['listRoomCorners']['output'];
 };
+
+const PAGE_SIZE = 12;
+const PREVIEW_BYTES = 4_096;
+const DETAIL_PREFIX = 'details:';
+const SESSION_DETAILS_BUDGET_BYTES = Math.floor(TOOL_OUTPUT_CAP_BYTES * 0.75);
+
+function fitsSessionTool(value: unknown, cap = TOOL_OUTPUT_CAP_BYTES): boolean {
+  // Reserve the error flag for preparation failures as part of the MCP envelope.
+  return Buffer.byteLength(JSON.stringify({ ...textToolResult(JSON.stringify(value)), isError: true })) <= cap;
+}
+
+function detailRead(path: string, offset = 0) {
+  return { facet: 'session', name: `${DETAIL_PREFIX}${path}`, ...(offset ? { cursor: { offset } } : {}) };
+}
+
+type DetailNotes = Record<string, {
+  count?: number;
+  counts?: Record<string, number>;
+  read: ReturnType<typeof detailRead>;
+}>;
+
+function listPreview(values: unknown[], path: string, offset: number, cap: number): unknown[] {
+  const items: unknown[] = [];
+  for (const value of values.slice(offset, offset + PAGE_SIZE)) {
+    const end = offset + items.length + 1;
+    if (!fitsSessionTool({ items: [...items, value], count: values.length, offset, next: detailRead(path, end) }, cap)) break;
+    items.push(value);
+  }
+  return items;
+}
+
+function preview(value: unknown, path: string, notes: DetailNotes, counts: Record<string, number>,
+  offsets: Record<string, number>, duplicates: Record<string, unknown>): unknown {
+  if (value === duplicates[path]) return undefined;
+  if (Array.isArray(value)) {
+    const offset = offsets[path] ?? 0;
+    counts[path] = value.length;
+    const items = listPreview(value, path, offset, PREVIEW_BYTES);
+    const end = offset + items.length;
+    if (end < value.length) notes[path] = { count: value.length, read: detailRead(path, end) };
+    return items;
+  }
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, preview(child, `${path}.${key}`, notes, counts, offsets, duplicates)]));
+}
+
+function boundedSession<T extends { checkout?: Partial<WorkspaceCheckout>; thread: { pullRequest?: object } }>(essentials: T,
+  context: Record<string, unknown>, offset: number, details: boolean, duplicates: Record<string, unknown>) {
+  const sections = Object.entries(context).filter(([, value]) => value !== undefined).map(([key, value]) => {
+    const notes: DetailNotes = {};
+    const counts: Record<string, number> = {};
+    return { key, value: preview(value, key, notes, counts, { 'grants.grants': offset }, duplicates), notes, counts };
+  });
+  // Reserve the links first so a large section cannot crowd out the way to read another.
+  let more: DetailNotes = Object.fromEntries(sections.map(({ key, counts }) => [key, {
+    read: detailRead(key === 'grants' ? 'grants.grants' : key),
+    ...(Object.keys(counts).length ? { counts } : {}),
+  }]));
+  const result: Record<string, unknown> = { ...essentials };
+  const budget = details && fitsSessionTool({ ...result, more }, SESSION_DETAILS_BUDGET_BYTES)
+    ? SESSION_DETAILS_BUDGET_BYTES : TOOL_OUTPUT_CAP_BYTES;
+  // Keep a way to retrieve the exact value when the essentials and links alone fill the envelope.
+  const pageable = [
+    ['thread.pullRequest', 'targetBranch', essentials.thread.pullRequest],
+    ['checkout', 'targetBranch', essentials.checkout],
+    ['thread.pullRequest', 'url', essentials.thread.pullRequest],
+    ['checkout', 'branch', essentials.checkout],
+    ['checkout', 'path', essentials.checkout],
+  ] as const;
+  for (const [section, key, fields] of pageable) {
+    if (fitsSessionTool({ ...result, more }, budget)) break;
+    if (!fields || Reflect.get(fields, key) === undefined) continue;
+    Reflect.deleteProperty(fields, key);
+    more[`${section}.${key}`] = { read: detailRead(`${section}.${key}`) };
+  }
+  for (const { key, value, notes } of sections) {
+    const { [key]: _omitted, ...remaining } = more;
+    const next = { ...remaining, ...notes };
+    if (fitsSessionTool({ ...result, [key]: value, more: next }, budget)) {
+      result[key] = value;
+      more = next;
+    }
+  }
+  return { result: Object.keys(more).length ? { ...result, more } : result, budget };
+}
+
+function readSessionDetail(context: Record<string, unknown>, name: string, offset: number): unknown {
+  const path = name.slice(DETAIL_PREFIX.length);
+  if (!/^[a-zA-Z0-9.]{1,200}$/.test(path)) throw new Error('Use a session detail name returned by read');
+  let value: unknown = context;
+  for (const key of path.split('.')) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return { unavailable: path };
+    value = (value as Record<string, unknown>)[key];
+  }
+  if (Array.isArray(value)) {
+    const items = listPreview(value, path, offset, SESSION_DETAILS_BUDGET_BYTES);
+    const oversized = !items.length && offset < value.length;
+    const end = offset + (oversized ? 1 : items.length);
+    return {
+      items, count: value.length, offset,
+      ...(oversized ? { readItem: detailRead(`${path}.${offset}`) } : {}),
+      ...(end < value.length ? { next: detailRead(path, end) } : {}),
+    };
+  }
+  if (!offset && fitsSessionTool({ value }, SESSION_DETAILS_BUDGET_BYTES)) return { value };
+  if (typeof value === 'string') {
+    const text = value.slice(offset, offset + 3_072);
+    const end = offset + text.length;
+    return { text, offset, count: value.length, ...(end < value.length ? { next: detailRead(path, end) } : {}) };
+  }
+  if (value && typeof value === 'object') {
+    return { fields: Object.keys(value), readField: detailRead(`${path}.<field>`) };
+  }
+  return { value };
+}
 
 /** Exact tool names take precedence so unrelated descriptions do not inflate discovery. */
 function toolsMatching(result: unknown, query: unknown): unknown {
@@ -44,6 +160,7 @@ export class SessionResources {
   private commandThreads?: { value: Context['threads']; receivedAt: number };
   private commandTasks?: { value: AgentCommand['tasks']; receivedAt: number };
   readonly status: Partial<Record<keyof Context | 'setup' | 'checkout', string>> = {};
+  private preparedCheckout?: WorkspaceCheckout;
   private preparation?: Promise<void>;
   private readonly connections = new Map<string, Promise<string>>();
   private writes = Promise.resolve();
@@ -60,7 +177,9 @@ export class SessionResources {
       brokerSocket?: string;
       configured(): Promise<void>;
       /** Register the shared checkout now and start it once the home is ready. */
-      checkout?(homeReady: Promise<void>): Promise<string>;
+      checkout?(homeReady: Promise<void>): Promise<PreparedCheckout>;
+      checkoutStatus?(): Promise<WorkspaceCheckout | undefined>;
+      threadRole?(): AgentCommand['threadRole'];
       squireMcp?(input: { tool?: unknown; args?: unknown }): Promise<unknown>;
       /** A fresh configuration read landed. */
       onConfiguration?(value: Context['configuration'] | undefined): void;
@@ -187,11 +306,15 @@ export class SessionResources {
 
   private async prepareResources(): Promise<void> {
     this.status.setup = 'loading';
+    this.preparedCheckout = undefined;
     if (this.options.checkout) this.status.checkout = 'loading';
     try {
       const homeReady = Promise.resolve().then(() => this.options.configured());
-      const [, checkout] = await Promise.all([homeReady, this.options.checkout?.(homeReady)]);
-      if (checkout !== undefined) this.status.checkout = checkout;
+      const [, prepared] = await Promise.all([homeReady, this.options.checkout?.(homeReady)]);
+      this.preparedCheckout = prepared?.checkout;
+      if (prepared) this.status.checkout = prepared.checkout
+        ? prepared.checkout.diagnostic ?? 'ready' : 'This place has no repository; there is nothing to check out.';
+      if (prepared?.failure) throw new Error(prepared.checkout?.diagnostic, prepared.failure);
       this.status.setup = 'ready';
     } catch (error) {
       const message = compactPreparationText(error);
@@ -214,33 +337,101 @@ export class SessionResources {
       .catch(error => console.warn('[body] optional context cache not written:', error));
   }
 
-  read(details = false): unknown {
-    const { checkout, setup, ...optional } = this.status;
-    const { roster } = this.context;
-    if (details) return {
-      status: { checkout, setup, ...optional },
-      ...this.context,
+  private checkoutAndThread(live?: WorkspaceCheckout) {
+    const { restore, configuration, repository } = this.context;
+    const pr = restore?.lifecycle?.pr;
+    const saved = this.preparedCheckout;
+    const { diagnostic: _diagnostic, ...location } = { ...saved, ...live };
+    const branch = location.branch ?? restore?.featureBranch;
+    const targetBranch = location.targetBranch ?? repository?.targetBranch ?? pr?.targetBranch;
+    const current = this.options.threadRole?.();
+    const review = current?.review;
+    const role = current?.role ?? (restore?.implementerAgentId === this.options.agentId ? 'implementer'
+      : configuration?.isReviewer ? 'reviewer' : restore ? 'member' : undefined);
+    const number = review?.pullRequestNumber ?? pr?.number;
+    const headSha = review?.headSha ?? pr?.headSha;
+    const prBase = pr?.number === number ? pr?.targetBranch : undefined;
+    const pullRequest = number === undefined ? undefined : {
+      number, headSha: headSha === location.headSha ? undefined : headSha,
+      url: pr?.number === number ? pr.url : undefined,
+      targetBranch: prBase === targetBranch ? undefined : prBase,
+    };
+    return {
+      checkout: location.path || branch || targetBranch ? { ...location, branch, targetBranch } : undefined,
+      thread: { role, pullRequest },
+    };
+  }
+
+  /** Grants asked for in this thread or its chat. */
+  private localGrants() {
+    const { placeId, parentRoomId, workspaceId } = this.options;
+    return this.context.grants?.grants.filter(grant => grant.workspaceId === workspaceId &&
+      (grant.roomId === placeId || (grant.roomId === parentRoomId && grant.scope !== 'thread'))) ?? [];
+  }
+
+  private detailContext(local = this.localGrants()) {
+    const { roster, grants, ...other } = this.context;
+    return {
+      // The approval card shows the script; the hash and size identify it here.
+      grants: grants && { grants: local.map(({ script, ...grant }) => script ? {
+        ...grant, script: { path: script.path, bytes: script.bytes, sha256: script.sha256 },
+      } : grant) },
+      ...other,
       roster: roster && { ...roster, members: roster.members.filter(member => member.identityId !== this.options.agentId) },
     };
-    const status: Record<string, string | undefined> = { checkout };
-    const summary = {
-      status,
-      counts: {
-        grants: this.context.grants?.grants.length,
-        resources: Object.keys(this.context).length,
-      },
+  }
+
+  async readForTool(name: unknown, cursor: unknown, prepare: boolean): Promise<unknown> {
+    const failure = prepare ? await this.prepare().then(() => undefined, compactPreparationText) : undefined;
+    const requestedOffset = (cursor as { offset?: number } | undefined)?.offset ?? 0;
+    const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
+    let result: unknown;
+    if (typeof name === 'string' && name.startsWith('details:')) {
+      const live = /^details:(checkout|thread)(\.|$)/.test(name) ? await this.options.checkoutStatus?.() : undefined;
+      result = readSessionDetail({ ...this.detailContext(), ...this.checkoutAndThread(live) }, name, offset);
+    } else {
+      const details = name === 'details';
+      const needsCheckout = details || (failure !== undefined && !this.preparedCheckout);
+      result = this.read(details, offset, needsCheckout ? await this.options.checkoutStatus?.() : undefined, failure);
+    }
+    if (!fitsSessionTool(result)) throw new Error('Session response exceeds the tool output cap. Read a smaller session section.');
+    if (failure !== undefined) throw new Error(JSON.stringify(result));
+    return result;
+  }
+
+  read(details = false, offset = 0, liveCheckout?: WorkspaceCheckout, failure?: string): unknown {
+    const status: Record<string, string> = failure === undefined ? {} : { setup: compactPreparationText(failure, 128) };
+    const essentials = this.checkoutAndThread(liveCheckout);
+    const grants = this.localGrants();
+    const otherGrants = (this.context.grants?.grants.length ?? 0) - grants.length;
+    const grantCount = otherGrants > 0 ? { otherGrants: { count: otherGrants, read: 'request_grant(mode:list)' } } : {};
+    const summary = details ? grantCount : {
+      counts: { grants: this.context.grants && grants.length, resources: Object.keys(this.context).length },
       details: 'read(facet:session,name:details)',
     };
+    // The initial page already has the checkout facts. The full records are still available on demand.
+    const { checkout, thread: { pullRequest } } = essentials;
+    const duplicates = {
+      'repository.targetBranch': checkout?.targetBranch,
+      'restore.featureBranch': checkout?.branch,
+      'restore.lifecycle.branch': checkout?.branch,
+      'restore.lifecycle.pr.number': pullRequest?.number,
+      'restore.lifecycle.pr.url': pullRequest?.url,
+      'restore.lifecycle.pr.headSha': pullRequest?.headSha ?? checkout?.headSha,
+      'restore.lifecycle.pr.targetBranch': pullRequest?.targetBranch ?? checkout?.targetBranch,
+    };
+    const { result, budget } = boundedSession({ ...essentials, status, ...summary },
+      details ? this.detailContext(grants) : {}, offset, details, duplicates);
     // Measure the MCP text envelope because it escapes the serialized session JSON again.
-    for (const [key, value] of Object.entries({ setup, ...optional })) {
-      if (!value) continue;
+    for (const [key, value] of Object.entries(this.status)) {
+      if (!value || (failure !== undefined && (key === 'setup' || key === 'checkout'))) continue;
       for (const limit of [key === 'setup' ? 512 : 128, 32]) {
         status[key] = compactPreparationText(value, limit);
-        if (Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(summary)))) <= TOOL_OUTPUT_CAP_BYTES) break;
+        if (fitsSessionTool(result, budget)) break;
         delete status[key];
       }
     }
-    return summary;
+    return result;
   }
 
   /** Registry routes join the existing app_tool surface as soon as they load. */

@@ -465,7 +465,7 @@ async function executeResourceTool(
         case 'usage':
           return execute('read_agent_usage', {});
         case 'session':
-          return execute('read_session_context', { prepare: args.name === 'prepare', name: args.name });
+          return execute('read_session_context', { prepare: args.name === 'prepare', name: args.name, cursor: args.cursor });
         default:
           throw new Error('unknown read facet');
       }

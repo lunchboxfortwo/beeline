@@ -584,7 +584,7 @@
       },
       "name": {
        "type": "string",
-       "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for full context and grants."
+       "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for session context. Follow its read links for more."
       },
       "limit": {
        "type": "integer",

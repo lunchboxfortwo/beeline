@@ -69,7 +69,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
         "messageId": {"type": "string"},
         "attachmentId": {"type": "string"},
         "slug": {"type": "string"},
-        "name": {"type": "string", "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for full context and grants."},
+        "name": {"type": "string", "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for session context. Follow its read links for more."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Requested count, 1–100. messages returns at most 8, fewer when limit is smaller."},
         "from": {"type": "string", "enum": ["oldest", "newest"]},
         "activeOnly": {"type": "boolean"},

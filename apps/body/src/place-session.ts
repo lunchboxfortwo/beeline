@@ -78,7 +78,7 @@ import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
 import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
-import { prepareWorkspace, roomCheckoutPath } from './workspace-checkout.js';
+import { linkedRoomCheckoutPath, prepareWorkspaceCheckout, readWorkspaceCheckout } from './workspace-checkout.js';
 import { workspaceDependenciesDir } from './dependency-generation.js';
 
 /** Results that did not reach an answer, so this turn's rule changes are sent again. */
@@ -174,7 +174,7 @@ export class PlaceSession {
       brokerSocket: config.registryMcpBrokerSocket,
       configured: () => prepareOptionalHome(this.homeInput()),
       checkout: (homeReady) =>
-        prepareWorkspace(
+        prepareWorkspaceCheckout(
           {
             api,
             config,
@@ -186,6 +186,9 @@ export class PlaceSession {
           },
           homeReady,
         ),
+      checkoutStatus: () => readWorkspaceCheckout((!parentRoomId &&
+        linkedRoomCheckoutPath(runtime.supervisorRoot, placeId, this.resources.context.repository)) || this.folder()),
+      threadRole: () => this.current?.threadRole,
       squireMcp: (input) => this.requestSquire(input),
       onConfiguration: (configuration) => this.selectionRead(configuration),
     });
@@ -520,16 +523,8 @@ export class PlaceSession {
       undefined,
     );
     if (agentTools) servers.push(agentTools);
-    const codegraphFolder =
-      !corner && repository?.resolution === 'repository' && repository.remote
-        ? roomCheckoutPath({
-            roomId: placeId,
-            supervisorRoot: runtime.supervisorRoot,
-            remote: repository.remote,
-            targetBranch,
-          })
-        : folder;
-    const codegraph = codegraphMcpServer(config, codegraphFolder, { readonly: !corner });
+    const codegraph = codegraphMcpServer(config,
+      (!corner && linkedRoomCheckoutPath(runtime.supervisorRoot, placeId, repository)) || folder, { readonly: !corner });
     if (codegraph) servers.push(codegraph);
     // Operator-imported host MCP servers join as routes; the resource façade
     // authorizes every call. Squire has its own registry-mcp:squire route.
