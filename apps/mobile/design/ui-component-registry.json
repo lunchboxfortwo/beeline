@@ -849,10 +849,8 @@
       "ProfileHead"
     ],
     "ui/screens/profiles/RoutineBody.tsx": [
-      "RoutineBody"
-    ],
-    "ui/screens/profiles/RoutineWebhook.tsx": [
       "Action",
+      "RoutineBody",
       "RoutineWebhook",
       "Value"
     ],
