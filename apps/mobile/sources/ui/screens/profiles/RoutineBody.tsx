@@ -8,6 +8,7 @@ import { scheduleTitle, scheduleTrigger, subscriptionTitle, subscriptionWhen, we
 import { Btn, Copy, Glyph, HEIGHT, Row, Section, T, useStep } from '@/ui/grammar';
 import { openPlace } from '@/ui/shell/panel';
 import { useIsDesktop } from '@/utils/responsive';
+import { useSurfaceFocus } from '@/buzz/use-surface-focus';
 import { ProfileHead } from './ProfileParts';
 
 /** The approved profile anatomy, shared by timers and event routines. */
@@ -89,6 +90,13 @@ function Value({ label, actions, children, last, testID }: {
     </>;
 }
 
+/** Says whether a Copy reached the clipboard. */
+function CopyNote({ ok }: { ok: boolean }) {
+    return ok
+        ? <T v="code" color="secondary" testID="routine-webhook-copied">Copied</T>
+        : <T v="meta" color="removed" testID="routine-webhook-copy-failed">Couldn't copy. Select the text and copy it instead.</T>;
+}
+
 function Action({ label, primary, onPress, disabled, testID }: {
     label: string; primary?: boolean; onPress: () => void; disabled?: boolean; testID: string;
 }) {
@@ -99,9 +107,11 @@ function Action({ label, primary, onPress, disabled, testID }: {
 
 /**
  * The URL and bearer token of a webhook routine. The token stays masked to its
- * last four characters until Show; it lives only in this component's state, so
- * leaving the page drops it. Show and Reset appear only for people the server
- * lets read the token. `chatId` is the parent chat, also for a thread's routine.
+ * last four characters until Show; it lives only in this component's state.
+ * Leaving the page (blur or unmount) or losing permission masks it again,
+ * closes a pending Reset confirmation and discards answers still on the way.
+ * Show and Reset appear only for people the server lets read the token.
+ * `chatId` is the parent chat, also for a thread's routine.
  */
 export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, created, onRotated }: {
     webhook: Webhook;
@@ -115,32 +125,45 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [copied, setCopied] = useState<'url' | 'token' | null>(null);
-    const alive = useRef(true);
-    useEffect(() => () => { alive.current = false; }, []);
+    const [copied, setCopied] = useState<{ what: 'url' | 'token'; ok: boolean } | null>(null);
+    // Each blur, permission loss or unmount starts a new epoch; answers from an older one are dropped.
+    const epoch = useRef(0);
+    const active = useSurfaceFocus() && canManage;
+    useEffect(() => {
+        if (active) return;
+        epoch.current += 1;
+        setToken(null);
+        setConfirming(false);
+        setBusy(false);
+        setError(null);
+        setCopied(null);
+    }, [active]);
+    useEffect(() => () => { epoch.current += 1; }, []);
     useEffect(() => {
         if (!copied) return;
         const timer = setTimeout(() => setCopied(null), 2000);
         return () => clearTimeout(timer);
     }, [copied]);
+    const shown = active ? token : null;
 
     const load = async (rotate: boolean) => {
-        if (busy) return;
+        if (busy || !active) return;
+        const mine = epoch.current;
         setBusy(true);
         setError(null);
         setCopied(null);
         try {
             const value = await webhookToken(chatId, subscriptionId, rotate);
-            if (!alive.current) return;
+            if (epoch.current !== mine) return;
             setToken(value);
             setConfirming(false);
             if (rotate) onRotated();
         } catch {
-            if (!alive.current) return;
+            if (epoch.current !== mine) return;
             setToken(null);
             setError(rotate ? 'Couldn\'t reset the token.' : 'Couldn\'t show the token.');
         } finally {
-            if (alive.current) setBusy(false);
+            if (epoch.current === mine) setBusy(false);
         }
     };
     const hide = () => {
@@ -152,16 +175,20 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
         setConfirming(true);
     };
     const copy = (what: 'url' | 'token', value: string) => {
-        void Clipboard.setStringAsync(value).then(() => { if (alive.current) setCopied(what); }, () => undefined);
+        const mine = epoch.current;
+        setCopied(null);
+        void Clipboard.setStringAsync(value).then((ok) => ok === true, () => false).then((ok) => {
+            if (epoch.current === mine) setCopied({ what, ok });
+        });
     };
 
     return <Section title="Webhook" testID="routine-webhook">
         <Value label="URL" testID="routine-webhook-url"
             actions={<Action label="Copy" onPress={() => copy('url', webhook.url)} testID="routine-webhook-copy-url" />}>
             <T v="code">{webhook.url}</T>
-            {copied === 'url' ? <T v="code" color="secondary" testID="routine-webhook-copied">Copied</T> : null}
+            {copied?.what === 'url' ? <CopyNote ok={copied.ok} /> : null}
         </Value>
-        {confirming ? <Value label="Reset the token?" last testID="routine-webhook-reset-confirm">
+        {active && confirming ? <Value label="Reset the token?" last testID="routine-webhook-reset-confirm">
             <Copy small quiet>The current token stops working right away. Anything calling this webhook needs the new one.</Copy>
             <XStack gap="2">
                 <Action label="Reset token" primary disabled={busy} onPress={() => void load(true)} testID="routine-webhook-reset-confirm-button" />
@@ -169,15 +196,15 @@ export function RoutineWebhook({ webhook, chatId, subscriptionId, canManage, cre
             </XStack>
             {error ? <T v="meta" color="removed" testID="routine-webhook-error">{error}</T> : null}
         </Value> : <Value label="Bearer token" last testID="routine-webhook-token"
-            actions={!canManage ? undefined : token ? <>
-                <Action label="Copy" primary onPress={() => copy('token', token)} testID="routine-webhook-copy-token" />
+            actions={!canManage ? undefined : shown ? <>
+                <Action label="Copy" primary onPress={() => copy('token', shown)} testID="routine-webhook-copy-token" />
                 <Action label="Hide" onPress={hide} testID="routine-webhook-hide" />
             </> : <>
                 <Action label="Show" disabled={busy} onPress={() => void load(false)} testID="routine-webhook-show" />
                 <Action label="Reset" disabled={busy} onPress={askReset} testID="routine-webhook-reset" />
             </>}>
-            <T v="code" testID="routine-webhook-token-value">{token ?? `••••••••••••${webhook.tokenSuffix}`}</T>
-            {copied === 'token' ? <T v="code" color="secondary" testID="routine-webhook-copied">Copied</T> : <Copy small quiet>Created {created}</Copy>}
+            <T v="code" testID="routine-webhook-token-value">{shown ?? `••••••••••••${webhook.tokenSuffix}`}</T>
+            {copied?.what === 'token' ? <CopyNote ok={copied.ok} /> : <Copy small quiet>Created {created}</Copy>}
             {error ? <T v="meta" color="removed" testID="routine-webhook-error">{error}</T> : null}
         </Value>}
     </Section>;

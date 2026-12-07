@@ -5,7 +5,7 @@ vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-ho
 vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).lucideHosts());
 vi.mock('@/sync/storage', () => ({ useLocalSetting: () => 'medium' }));
 vi.mock('@/utils/responsive', () => ({ useIsDesktop: () => false }));
-vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => undefined) }));
+vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async (_text: string) => true) }));
 vi.mock('expo-haptics', () => ({ ImpactFeedbackStyle: { Light: 'Light' }, impactAsync: async () => undefined }));
 vi.mock('react-native-keyboard-controller', async () => { const R = await import('react'); return { KeyboardAvoidingView: (props: any) => R.createElement('View', props, props.children) }; });
 
@@ -424,6 +424,63 @@ it('resets the token only after the inline confirmation, then shows the new one'
     expect(tokenText(tree)).toBe('bl_whk_fresh_9b1c');
     // The new suffix is read back from the server.
     expect(operation.mock.calls.filter(([name]) => name === 'readScheduledWork').length).toBeGreaterThan(reads);
+  } finally { restore(); await act(async () => tree.unmount()); }
+});
+
+it.each([
+  ['the screen loses focus', () => { focus.active = false; }],
+  ['the viewer loses manage permission', () => { roomView.manage = false; }],
+] as const)('masks the token, closes Reset and drops answers on the way when %s', async (_when, lose) => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = true;
+  let answer!: (value: { token: string }) => void;
+  const restore = serveWebhook((name) => name === 'revealWebhookToken' && !answer
+    ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({ token: 'bl_whk_secret_a7f2' }));
+  const tree = await render(<Subscription />);
+  const regain = async () => { focus.active = true; roomView.manage = true; await act(async () => tree.update(<Subscription />)); };
+  try {
+    // A Show still waiting for the server when the screen goes away is dropped.
+    await act(async () => press(tree, 'routine-webhook-show'));
+    lose();
+    await act(async () => tree.update(<Subscription />));
+    await act(async () => answer({ token: 'bl_whk_late_a7f2' }));
+    await regain();
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    // A shown token and an open Reset confirmation are both gone after it.
+    await act(async () => press(tree, 'routine-webhook-show'));
+    expect(tokenText(tree)).toBe('bl_whk_secret_a7f2');
+    lose();
+    await act(async () => tree.update(<Subscription />));
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    await regain();
+    expect(tokenText(tree)).toBe('••••••••••••a7f2');
+    await act(async () => press(tree, 'routine-webhook-reset'));
+    lose();
+    await act(async () => tree.update(<Subscription />));
+    await regain();
+    expect(has(tree, 'routine-webhook-reset-confirm')).toBe(false);
+  } finally { restore(); focus.active = true; roomView.manage = true; await act(async () => tree.unmount()); }
+});
+
+it.each([
+  ['URL', 'routine-webhook-copy-url'],
+  ['token', 'routine-webhook-copy-token'],
+] as const)('says Copied for the %s only when the clipboard write succeeds', async (_what, button) => {
+  params.value = { roomId: 'room', subscriptionId: 'hook' };
+  roomView.manage = true;
+  const restore = serveWebhook(async () => ({ token: 'bl_whk_secret_a7f2' }));
+  const tree = await render(<Subscription />);
+  try {
+    await act(async () => press(tree, 'routine-webhook-show'));
+    for (const failure of [async () => false, async () => { throw new Error('denied'); }]) {
+      vi.mocked(Clipboard.setStringAsync).mockImplementationOnce(failure);
+      await act(async () => press(tree, button));
+      expect(has(tree, 'routine-webhook-copied')).toBe(false);
+      expect(words(tree)).toContain("Couldn't copy.");
+    }
+    await act(async () => press(tree, button));
+    expect(has(tree, 'routine-webhook-copied')).toBe(true);
+    expect(has(tree, 'routine-webhook-copy-failed')).toBe(false);
   } finally { restore(); await act(async () => tree.unmount()); }
 });
 
