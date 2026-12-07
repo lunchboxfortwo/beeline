@@ -26,7 +26,9 @@ function readCheck(
     (item.status !== 'pending' &&
       item.status !== 'passed' &&
       item.status !== 'failed' &&
-      item.status !== 'cancelled')
+      item.status !== 'cancelled' &&
+      item.status !== 'skipped' &&
+      item.status !== 'neutral')
   ) {
     return null;
   }

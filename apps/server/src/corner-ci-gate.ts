@@ -1,4 +1,4 @@
-import type { GitHubCheckRollup } from './auth/github.js';
+import { checkSucceeded, type GitHubCheckRollup } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerCheckSummary } from './corner-machine.js';
 
@@ -27,7 +27,7 @@ export function ciGateChecks(rollup: GitHubCheckRollup): GitHubCheckRollup['stat
   const required = rollup.required;
   if (!required?.length) return rollup.state;
   const passed = rollup.passedContexts ??
-    rollup.checks.filter((check) => check.status === 'passed').map((check) => ({ name: check.name, appId: null }));
+    rollup.checks.filter((check) => checkSucceeded(check.status)).map((check) => ({ name: check.name, appId: null }));
   let pending = false;
   for (const check of required) {
     if (passed.some((item) => item.name === check.name && (check.appId === null || item.appId === check.appId)))

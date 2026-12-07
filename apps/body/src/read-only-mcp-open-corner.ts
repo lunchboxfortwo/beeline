@@ -237,20 +237,29 @@ export async function prChecksStatus(args: JsonObject = {}): Promise<string> {
           passed: number;
           pending: number;
           failed: number;
+          cancelled?: number;
+          skipped?: number;
+          neutral?: number;
           unlisted: number;
           pendingNames: string[];
           failedNames: string[];
+          cancelledNames?: string[];
+          skippedNames?: string[];
+          neutralNames?: string[];
         })
       : undefined;
   const named = (count: number, names: string[]) =>
     names.length
       ? ` (${names.join(', ')}${count > names.length ? `, and ${count - names.length} more` : ''})`
       : '';
+  // Cancelled, skipped and neutral are named only when present.
+  const extra = (word: string, count: number | undefined, names: string[] | undefined) =>
+    count ? `, ${count} ${word}${named(count, names ?? [])}` : '';
   const tally =
     checkCount !== undefined && checkStates
       ? checkCount === 0
         ? `no checks have reported for head ${headSha ?? 'unknown'} yet`
-        : `${checkStates.passed} of ${checkCount} checks passed, ${checkStates.pending} pending${named(checkStates.pending, checkStates.pendingNames)}, ${checkStates.failed} failed${named(checkStates.failed, checkStates.failedNames)}${checkStates.unlisted ? `; ${checkStates.unlisted} more not listed` : ''}`
+        : `${checkStates.passed} of ${checkCount} checks passed, ${checkStates.pending} pending${named(checkStates.pending, checkStates.pendingNames)}, ${checkStates.failed} failed${named(checkStates.failed, checkStates.failedNames)}${extra('cancelled', checkStates.cancelled, checkStates.cancelledNames)}${extra('skipped', checkStates.skipped, checkStates.skippedNames)}${extra('neutral', checkStates.neutral, checkStates.neutralNames)}${checkStates.unlisted ? `; ${checkStates.unlisted} more not listed` : ''}`
       : undefined;
   const reason =
     checks === 'unknown'
@@ -258,10 +267,14 @@ export async function prChecksStatus(args: JsonObject = {}): Promise<string> {
         ? `no checks are recorded for PR #${pullRequestNumber} (head ${headSha ?? 'unknown'}); the PR may have been opened from a branch that is not this thread's, or checks have not reported yet`
         : 'no pull request or checks are recorded for this thread'
       : checks === 'passed'
-        ? 'all recorded checks passed'
+        ? tally && (checkStates?.skipped || checkStates?.neutral)
+          ? `no recorded check blocks this head; ${tally}`
+          : 'all recorded checks passed'
         : checks === 'failed'
           ? (tally ?? 'one or more recorded checks failed')
-          : checkCount !== 0 && checkStates?.pending === 0
+          : tally && checkStates?.pending === 0 && checkStates.cancelled
+            ? `a cancelled check will not finish unless it is rerun; ${tally}`
+            : checkCount !== 0 && checkStates?.pending === 0
             ? `Checks are still pending for this head, including any queued or running workflows or suites${tally ? `; ${tally}` : ''}`
             : (tally ?? 'recorded checks are still pending');
   const reviewer = typeof verdict?.reviewer === 'string' ? verdict.reviewer : null;

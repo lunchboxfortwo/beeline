@@ -5,7 +5,7 @@ import { cornerOwnerSql } from './corner-worker.js';
 import { cornerRunOutcomeSql } from './corner-run.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
-import { GitHubAppClient, GitHubHttpError } from './auth/github.js';
+import { GitHubAppClient, GitHubHttpError, type GitHubCheckStatus } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
@@ -204,7 +204,10 @@ function reviewerWakeFromFacts(input: {
     }
     const checks = source ? ('passed' as const) : rollup.state;
     const gateChecks = rollup.required?.length ? ciGateChecks(rollup) : checks;
-    const failedNames = rollup.checks.filter((check) => check.status === 'failed').slice(0, 10).map((check) => check.name);
+    const count = (status: GitHubCheckStatus) => rollup.checks.filter((check) => check.status === status).length;
+    const names = (status: GitHubCheckStatus) =>
+      rollup.checks.filter((check) => check.status === status).slice(0, 10).map((check) => check.name);
+    const failedNames = names('failed');
     // A confirmed zero-check completion records its own green after this read.
     const observedGate = cornerCiGate(rollup, pr.headSha);
     const storedGate = storedCornerCiGate(corner.lifecycle, pr.headSha);
@@ -303,15 +306,18 @@ function reviewerWakeFromFacts(input: {
       checks,
       checkCount: rollup.total,
       checkStates: {
-        passed: rollup.checks.filter((check) => check.status === 'passed').length,
-        pending: rollup.checks.filter((check) => check.status === 'pending').length,
-        failed: rollup.checks.filter((check) => check.status === 'failed').length,
+        passed: count('passed'),
+        pending: count('pending'),
+        failed: count('failed'),
+        cancelled: count('cancelled'),
+        skipped: count('skipped'),
+        neutral: count('neutral'),
         unlisted: Math.max(0, rollup.total - rollup.checks.length),
-        pendingNames: rollup.checks
-          .filter((check) => check.status === 'pending')
-          .slice(0, 10)
-          .map((check) => check.name),
+        pendingNames: names('pending'),
         failedNames,
+        cancelledNames: names('cancelled'),
+        skippedNames: names('skipped'),
+        neutralNames: names('neutral'),
       },
       pullRequest: pr.url,
       headSha: pr.headSha,

@@ -297,6 +297,7 @@ describe('PR-scoped check gate', () => {
     });
     rootFixture.rollupContexts = {
       totalCount: 104,
+      pageInfo: { endCursor: 'page-2' },
       nodes: [
         run('Detect changes', 'COMPLETED', 'SUCCESS'),
         run('Mobile', 'COMPLETED', 'SKIPPED'),
@@ -307,16 +308,22 @@ describe('PR-scoped check gate', () => {
         ...Array.from({ length: 11 }, (_, index) => run(`shard ${index}`, 'IN_PROGRESS', null)),
       ],
     };
+    rootFixture.rollupPages['page-2'] = {
+      totalCount: 104,
+      nodes: Array.from({ length: 87 }, (_, index) => run(`unit ${index}`, 'COMPLETED', 'SUCCESS')),
+    };
     const status = await gate();
     expect(status).toMatchObject({
       checks: 'pending',
       checkCount: 104,
       checkStates: {
-        passed: 3,
+        passed: 89,
         pending: 13,
         failed: 1,
-        unlisted: 87,
+        skipped: 1,
+        unlisted: 0,
         failedNames: ['LINT'],
+        skippedNames: ['Mobile'],
       },
     });
     expect(status.checkStates.pendingNames).toEqual([
@@ -324,6 +331,79 @@ describe('PR-scoped check gate', () => {
       'DESKTOP BUILD (macos-universal)',
       ...Array.from({ length: 8 }, (_, index) => `shard ${index}`),
     ]);
+  });
+
+
+  it.each([
+    ['COMPLETED', 'SUCCESS', 'passed'],
+    ['COMPLETED', 'FAILURE', 'failed'],
+    ['COMPLETED', 'TIMED_OUT', 'failed'],
+    ['COMPLETED', 'ACTION_REQUIRED', 'failed'],
+    ['COMPLETED', 'STARTUP_FAILURE', 'failed'],
+    ['COMPLETED', 'CANCELLED', 'cancelled'],
+    ['COMPLETED', 'SKIPPED', 'skipped'],
+    ['COMPLETED', 'NEUTRAL', 'neutral'],
+    ['QUEUED', null, 'pending'],
+    ['IN_PROGRESS', null, 'pending'],
+    ['WAITING', null, 'pending'],
+    ['PENDING', null, 'pending'],
+  ])('Reproduction CHECK-CONCLUSION-1: a %s run concluded %s reads %s', async (runStatus, conclusion, state) => {
+    rootFixture.rollupState = 'PENDING';
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [
+      { __typename: 'CheckRun', name: 'acceptance', status: runStatus, conclusion,
+        ...(conclusion ? { completedAt: '2026-12-06T19:57:00Z' } : {}) },
+    ] };
+    const status = await gate();
+    const states = status.checkStates as unknown as Record<string, unknown>;
+    for (const word of ['passed', 'pending', 'failed', 'cancelled', 'skipped', 'neutral'])
+      expect(states[word], word).toBe(word === state ? 1 : 0);
+    expect(states[`${state}Names`] ?? ['acceptance']).toEqual(['acceptance']);
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-2: lists all 31 checks GitHub returns over two pages', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = 'SUCCESS';
+    const run = (name: string, conclusion: string) =>
+      ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: '2026-12-06T19:57:00Z' });
+    rootFixture.rollupContexts = { totalCount: 31, pageInfo: { endCursor: 'page-2' },
+      nodes: Array.from({ length: 30 }, (_, index) => run(`check ${index}`, 'SUCCESS')) };
+    rootFixture.rollupPages['page-2'] = { totalCount: 31, nodes: [run('opt-in acceptance', 'SKIPPED')] };
+    const status = await gate();
+    expect(status).toMatchObject({
+      checks: 'passed', checkCount: 31,
+      checkStates: { passed: 30, skipped: 1, unlisted: 0, skippedNames: ['opt-in acceptance'] },
+    });
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-3: skipped and success roll up to passed with the skipped check named', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = 'SUCCESS';
+    rootFixture.rollupContexts = { totalCount: 2, nodes: [
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'opt-in acceptance', status: 'COMPLETED', conclusion: 'SKIPPED', completedAt: '2026-12-06T19:57:00Z' },
+    ] };
+    expect(await gate()).toMatchObject({
+      checks: 'passed', mergeAllowed: true,
+      checkStates: { passed: 1, skipped: 1, skippedNames: ['opt-in acceptance'] },
+    });
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-4: a cancelled check keeps the roll-up from passing and is named, not pending', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = 'SUCCESS';
+    rootFixture.rollupContexts = { totalCount: 2, nodes: [
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'e2e', status: 'COMPLETED', conclusion: 'CANCELLED', completedAt: '2026-12-06T19:57:00Z' },
+    ] };
+    const status = await gate();
+    expect(status.checks).not.toBe('passed');
+    expect(status).toMatchObject({
+      mergeAllowed: false,
+      checkStates: { passed: 1, pending: 0, cancelled: 1, cancelledNames: ['e2e'] },
+    });
   });
 
 

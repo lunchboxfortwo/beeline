@@ -233,16 +233,23 @@ export type DaemonOperationMap = {
       checkCount: number;
       /**
        * Per-state counts and names from the same rollup that decides `checks`.
-       * `unlisted` counts contexts beyond the rollup's first page; names list at
-       * most 10 entries each, so a longer list is cut short.
+       * Skipped and neutral checks do not block; cancelled is not a pass.
+       * `unlisted` counts contexts GitHub reported but the read could not list;
+       * names list at most 10 entries each, so a longer list is cut short.
        */
       checkStates: {
         passed: number;
         pending: number;
         failed: number;
+        cancelled: number;
+        skipped: number;
+        neutral: number;
         unlisted: number;
         pendingNames: string[];
         failedNames: string[];
+        cancelledNames: string[];
+        skippedNames: string[];
+        neutralNames: string[];
       };
       pullRequest: string;
       headSha: string;

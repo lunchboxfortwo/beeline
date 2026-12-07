@@ -79,7 +79,7 @@ export type CornerLifecycleView = {
     readonly failing: readonly string[];
     readonly checks: readonly {
       readonly name: string;
-      readonly status: 'pending' | 'passed' | 'failed' | 'cancelled';
+      readonly status: 'pending' | 'passed' | 'failed' | 'cancelled' | 'skipped' | 'neutral';
       readonly conclusion?: string;
       readonly url?: string;
     }[];

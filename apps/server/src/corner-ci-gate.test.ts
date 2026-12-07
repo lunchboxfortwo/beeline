@@ -1,6 +1,7 @@
 import { ciGateChecks } from './corner-ci-gate.js';
 import { advanceCorner } from './corner-lifecycle.js';
 import { readAgentCommands } from './agent-command.js';
+import { queuedWakeBody } from './agent-command-read-agent-commands.js';
 import {
   cornerFeatureBranch, describe, expect, it, vi, C, R, REVIEWER, URL, SHA, gate, rootFixture,
 } from './test-support-pr-checks-status.test-support.js';
@@ -124,6 +125,24 @@ describe('CI gate from base-branch protection', () => {
     expect(wake?.source.body).toContain('Checks: pending');
     expect(wake?.source.body).toContain('test');
     expect(wake?.source.body).not.toContain('Checks passed');
+  });
+
+  it('Reproduction CHECK-CONCLUSION-5: the review handoff lists skipped and cancelled checks by their own state', async () => {
+    await openPr();
+    rootFixture.rollupState = 'FAILURE';
+    rootFixture.rollupContexts = { totalCount: 3, nodes: [
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'opt-in acceptance', status: 'COMPLETED', conclusion: 'SKIPPED', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'e2e', status: 'COMPLETED', conclusion: 'CANCELLED', completedAt: '2026-12-06T19:57:00Z' },
+    ] };
+    await gate();
+    const rollup = await rootFixture.operations.lifecycle(C);
+    expect(rollup.checksSummary?.checks.map((check) => [check.name, check.status])).toEqual([
+      ['test', 'passed'], ['opt-in acceptance', 'skipped'], ['e2e', 'cancelled'],
+    ]);
+    const body = queuedWakeBody({ review_rollup: rollup } as Parameters<typeof queuedWakeBody>[0], '');
+    expect(body).toContain('- opt-in acceptance: skipped');
+    expect(body).toContain('- e2e: cancelled');
   });
 
   it.each(['passing', null])('NO-CI-3: a legacy cached %s gate waits for an explicit green checks read', async checks => {

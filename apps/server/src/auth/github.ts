@@ -416,6 +416,26 @@ export function checkRunAppId(context: Record<string, unknown>): number | null {
   return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+/** One check's state, word for word from GitHub's conclusion. */
+export type GitHubCheckStatus = 'passed' | 'failed' | 'pending' | 'cancelled' | 'skipped' | 'neutral';
+
+/** Skipped and neutral do not block a merge on GitHub, so they count as done and green. */
+export function checkSucceeded(status: string): boolean {
+  return status === 'passed' || status === 'skipped' || status === 'neutral';
+}
+
+/** Map a GraphQL CheckRun to its state. An unfinished run is pending whatever its conclusion. */
+export function checkRunStatus(context: { status?: unknown; conclusion?: unknown; completedAt?: unknown }): GitHubCheckStatus {
+  if (!context.conclusion || (context.status !== 'COMPLETED' && !context.completedAt)) return 'pending';
+  switch (String(context.conclusion).toUpperCase()) {
+    case 'SUCCESS': return 'passed';
+    case 'SKIPPED': return 'skipped';
+    case 'NEUTRAL': return 'neutral';
+    case 'CANCELLED': return 'cancelled';
+    default: return 'failed';
+  }
+}
+
 export interface GitHubCheckRollup {
   readonly state: 'passed' | 'failed' | 'pending';
   readonly total: number;
@@ -424,7 +444,7 @@ export interface GitHubCheckRollup {
   readonly failing: readonly string[];
   readonly checks: readonly {
     readonly name: string;
-    readonly status: 'passed' | 'failed' | 'pending' | 'cancelled';
+    readonly status: GitHubCheckStatus;
     readonly conclusion?: string;
     readonly url?: string;
   }[];
