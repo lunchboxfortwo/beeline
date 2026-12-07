@@ -352,8 +352,10 @@ test('Room-open setup waits for the actual destination row before the action clo
   assert.equal(typeof prepared.act, 'function');
 });
 
-test('the attachment tap starts after file preparation and sends the same selected file', async () => {
+test('the attachment clock stays idle while the selected file still says Uploading', async () => {
   const actions = [];
+  let showReady;
+  const ready = new Promise((resolve) => { showReady = resolve; });
   const chooser = {
     setFiles: async (file) => {
       assert.equal(file.name, 'selected-fixture.txt');
@@ -369,12 +371,16 @@ test('the attachment tap starts after file preparation and sends the same select
     },
     getByLabel(label, options) {
       assert.equal(id, 'pending-chat-attachment-0');
-      assert.equal(label, 'Remove selected-fixture.txt');
       assert.equal(options.exact, true);
+      if (label === 'Remove selected-fixture.txt') return target('remove');
+      assert.equal(label, 'selected-fixture.txt, ready');
       return target('selected-attachment');
     },
     waitFor: async () => {
-      if (id === 'selected-attachment') actions.push('selected');
+      if (id === 'selected-attachment') {
+        await ready;
+        actions.push('ready');
+      }
     },
     click: async () => {
       if (id === 'chat-send') actions.push('send');
@@ -396,15 +402,20 @@ test('the attachment tap starts after file preparation and sends the same select
       assert.equal(matches({ ...response, ok: () => false }), false);
       return response;
     },
-    evaluate: async () => { actions.push('settled'); },
+    evaluate: async () => {},
   };
-  const prepared = await steps['send-attachment'](
+  const complete = steps['send-attachment'](
     page,
     fixture('send-attachment'),
     'selected-fixture',
-  );
-  assert.deepEqual(actions, ['upload', 'uploaded', 'selected', 'settled']);
-  assert.ok(Number.isFinite(prepared.uploadMs));
-  await prepared.act();
-  assert.deepEqual(actions, ['upload', 'uploaded', 'selected', 'settled', 'send']);
+  ).then(async (prepared) => {
+    actions.push('clock');
+    assert.ok(Number.isFinite(prepared.uploadMs));
+    await prepared.act();
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['upload', 'uploaded']);
+  showReady();
+  await complete;
+  assert.deepEqual(actions, ['upload', 'uploaded', 'ready', 'clock', 'send']);
 });

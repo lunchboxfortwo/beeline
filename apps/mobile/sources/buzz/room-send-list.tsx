@@ -8,7 +8,6 @@ import { WebTranscriptCell } from '@/ui/grammar-root';
 import type { ChatDisplayMessage } from './room-view-presentation';
 import type { RoomTranscriptStore } from './room-transcript-store';
 import { observeAttachmentRows } from './artifact-viewport';
-import { messageBoundaryIds } from './room-new-message-boundary';
 import { TranscriptRowIdentity } from './transcript-row-identity';
 import { hasCardBody, isPillMessage } from './transcript-pills';
 import { TranscriptCellPart, transcriptHeadOwner, transcriptListIds, transcriptListIndex } from './transcript-row-part';
@@ -89,34 +88,32 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
   const report = useRef(onViewableItemsChanged);
   report.current = onViewableItemsChanged;
 
-  const visibleRows = useCallback((tokens: ViewToken<string>[]) => {
+  const visibleBodyRows = useCallback((tokens: ViewToken<string>[]) => {
     const rows = store.getState().rowsById;
     const node = list.current;
     const bottom = offset.current + (node?.getWindowSize().height ?? 0) - inset.current;
     const top = node ? node.getFirstItemOffset() : 0;
-    const viewableItems: ViewToken<ChatDisplayMessage>[] = [];
-    for (const token of tokens) {
-      const row = rows.get(token.item);
-      if (!row) continue;
+    return tokens.filter(token => {
+      if (!rows.has(token.item)) return false;
       const box = inset.current > 0 && token.index != null ? node?.getLayout(token.index) : undefined;
-      if (box && top + box.y >= bottom) continue;
-      viewableItems.push({ ...token, item: row });
-    }
-    return viewableItems;
+      return !box || top + box.y < bottom;
+    });
   }, [store]);
 
   const publishVisible = useCallback(() => {
-    report.current?.({ viewableItems: visibleRows(viewable.current) });
-  }, [visibleRows]);
+    if (!report.current) return;
+    const rows = store.getState().rowsById;
+    const viewableItems = visibleBodyRows(viewable.current).map(token => ({
+      ...token, item: rows.get(token.item)!,
+    }));
+    report.current({ viewableItems });
+  }, [store, visibleBodyRows]);
 
   const publishAttachmentVisibility = useCallback(() => {
     if (!roomId) return;
-    // Use body row ids even when their attachment is still uploading. A
-    // visible row can gain its attachment without a new viewability event.
-    observeAttachmentRows(roomId, visibleRows(attachmentViewable.current).flatMap(
-      token => messageBoundaryIds(token.item),
-    ));
-  }, [roomId, visibleRows]);
+    // A provisional send keeps its row key when the upload supplies its message ID.
+    observeAttachmentRows(roomId, visibleBodyRows(attachmentViewable.current).map(token => token.item));
+  }, [roomId, visibleBodyRows]);
 
   useLayoutEffect(() => {
     if (isEmpty || !roomId) return;

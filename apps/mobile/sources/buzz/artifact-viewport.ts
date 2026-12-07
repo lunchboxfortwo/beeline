@@ -1,4 +1,5 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useSyncExternalStore } from 'react';
+import { TranscriptRowIdentity } from './transcript-row-identity';
 
 type Owner = { ids: ReadonlySet<string>; active: boolean };
 
@@ -61,10 +62,12 @@ export function setArtifactViewportActive(owner: string, active: boolean): void 
 
 export function useArtifactRowVisible(messageId: string, enabled: boolean, kind: 'artifact' | 'attachment' = 'artifact'): boolean {
   const viewport = kind === 'attachment' ? attachmentViewport : artifactViewport;
+  const rowKey = useContext(TranscriptRowIdentity);
+  const id = kind === 'attachment' ? rowKey ?? messageId : messageId;
   const subscribe = useCallback((listener: () => void) => {
     if (!enabled) return () => {};
-    return viewport.subscribe(messageId, listener);
-  }, [messageId, enabled, viewport]);
-  const snapshot = useCallback(() => enabled && viewport.visible(messageId), [messageId, enabled, viewport]);
+    return viewport.subscribe(id, listener);
+  }, [id, enabled, viewport]);
+  const snapshot = useCallback(() => enabled && viewport.visible(id), [id, enabled, viewport]);
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }

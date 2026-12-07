@@ -144,9 +144,7 @@ export const steps = {
     ]);
     const uploadFailure = await upload.finished();
     if (uploadFailure) throw uploadFailure;
-    await visible(id(p, 'pending-chat-attachment-0').getByLabel(`Remove ${fileName}`, { exact: true }));
-    // Give the upload response time to settle in the client before timing Send.
-    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await visible(id(p, 'pending-chat-attachment-0').getByLabel(`${fileName}, ready`, { exact: true }));
     const uploadMs = performance.now() - uploadStarted;
     return {
       uploadMs,

@@ -314,6 +314,12 @@ it('does not report rows under the keyboard as read, and reports them again when
   expect(visible.mock.lastCall?.[0].viewableItems.map((t: any) => t.item.id)).toEqual(['upper', 'lower']);
 });
 
+function AttachmentPreview({ item }: { item: ChatDisplayMessage }) {
+  const isBody = React.useContext(TranscriptCellPart) === 'body';
+  const visible = useArtifactRowVisible(item.id, isBody && Boolean(item.attachments?.length), 'attachment');
+  return visible && !item.attachmentUploadPending ? <span>{item.attachments?.[0]?.name}</span> : null;
+}
+
 it('shows the sent attachment on its first visible frame while the badge and read marker wait', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
@@ -338,11 +344,6 @@ it('shows the sent attachment on its first visible frame while the badge and rea
   const noArrivals = new Set<string>();
   const arrivingIds = new Set(['unread']);
   let pinned = false;
-  function Row({ item }: { item: ChatDisplayMessage }) {
-    const isBody = React.useContext(TranscriptCellPart) === 'body';
-    const visible = useArtifactRowVisible(item.id, isBody && Boolean(item.attachments?.length), 'attachment');
-    return visible ? <span>{item.attachments?.[0]?.name}</span> : null;
-  }
   function Chat({ arrived = false }: { arrived?: boolean }) {
     const unread = useNewMessageControl({
       roomId, queueableMessages: rows, arrivingIds: arrived ? arrivingIds : noArrivals,
@@ -350,7 +351,7 @@ it('shows the sent attachment on its first visible frame while the badge and rea
     });
     return <>
       <output>{unread.badgeCount}</output>
-      <RoomSendList store={store} followThreshold={0} renderItem={({ item }) => <Row item={item} />}
+      <RoomSendList store={store} followThreshold={0} renderItem={({ item }) => <AttachmentPreview item={item} />}
         onViewableItemsChanged={({ viewableItems }) => {
           const visible = viewableItems.map(token => token.item);
           unread.observeVisibleMessages(visible);
@@ -395,6 +396,47 @@ it('shows the sent attachment on its first visible frame while the badge and rea
     manager.dispose();
   } finally {
     cursor.cancel();
+    act(() => setArtifactViewportActive(roomId, false));
+  }
+});
+
+it('shows the preview after sending during upload without a new visibility report', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const roomId = 'attachment-upload-handoff';
+  const store = createRoomTranscriptStore(roomId);
+  const earlier = message('earlier');
+  const file = { name: 'sent.txt', mimeType: 'text/plain', size: 10 };
+  const uploading = {
+    ...message('provisional'), timestamp: 2, attachmentUploadPending: true,
+    attachments: [{ ...file, url: 'blob:local' }],
+  };
+  const uploaded = {
+    ...message('durable'), timestamp: 2,
+    attachments: [{ ...file, url: 'https://example.test/sent.txt' }],
+  };
+  store.projectTranscriptRows([earlier]);
+  setArtifactViewportActive(roomId, true);
+  try {
+    act(() => {
+      renderer = create(<RoomSendList store={store} followThreshold={0}
+        renderItem={({ item }) => <AttachmentPreview item={item} />} />);
+    });
+    act(() => store.append([uploading]));
+    const list = renderer!.root.findByType('flash-list' as never);
+    const data = list.props.data;
+    const index = data.indexOf(uploading.id);
+    const token = { item: uploading.id, key: uploading.id, index, isViewable: true };
+    act(() => list.props.viewabilityConfigCallbackPairs[0].onViewableItemsChanged({ viewableItems: [token] }));
+    expect(renderer!.root.findAllByType('span')).toHaveLength(0);
+
+    act(() => {
+      store.remove(uploading.id);
+      store.append([{ ...uploaded, transcriptKey: uploading.id }]);
+      store.projectTranscriptRows([earlier, uploaded]);
+    });
+    expect(list.props.data).toBe(data);
+    expect(renderer!.root.findByType('span').props.children).toBe(file.name);
+  } finally {
     act(() => setArtifactViewportActive(roomId, false));
   }
 });
