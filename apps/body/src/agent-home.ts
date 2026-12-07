@@ -37,8 +37,9 @@
  * are rewritten there like Claude's `.claude.json`. The Pi installer chooses
  * that native inventory only when the executable proves it can load it;
  * otherwise `pi-mcp-bridge.ts` republishes the filtered stdio inventory.
- * Isolated homes exclude operator `settings.json`; Pi receives generated
- * stream-liveness settings. This does NOT touch the #376
+ * Isolated homes exclude operator `settings.json` except for validated Pi
+ * `compaction` settings; Pi receives generated stream-liveness and retry
+ * settings merged with those validated `compaction` settings. This does NOT touch the #376
  * credential armor: masked stores (`~/.ssh`, `~/.netrc`, `~/.config/gh`,
  * `~/.config/trusty-squire`, `~/.git-credentials`) are never linked. Imported
  * MCP declarations are classified `local` (copied as-is) or `host` (rewritten
@@ -76,6 +77,7 @@ import {
   provisionPiUserExtensions,
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
+import { provisionPiSettings } from './pi-retry-settings.js';
 import {
   BEELINE_ONBOARDING_SKILL_NAME,
   BEELINE_REVIEW_SKILL_NAME,
@@ -214,10 +216,11 @@ export const HARNESS_MCP_CONFIGS = [
 
 /**
  * Pi custom providers live outside auth.json and may carry inline API keys.
- * Copy only this exact file into PI_CODING_AGENT_DIR. `settings.json` is
- * deliberately excluded: Body applies the paired or human-selected model via
- * ACP, while Pi's theme, package, extension, and default behavior are ambient
- * operator preferences rather than credentials required by that selection.
+ * Copy only this exact file into PI_CODING_AGENT_DIR. Operator `settings.json`
+ * stays isolated except for validated `compaction` settings: Body applies the
+ * paired or human-selected model via ACP, while Pi's theme, package,
+ * extension, retry, and default behavior remain ambient operator preferences
+ * rather than isolated room settings.
  */
 export const PI_CUSTOM_MODEL_CONFIG = {
   source: '.pi/agent/models.json',
@@ -528,7 +531,8 @@ async function provisionConfiguredRoomAgentCredentials(
       input.cliProxy,
       input.agentEnv,
     );
-    // Pi loads extensions when it starts, so they must be in place before ACP.
+    // Pi loads settings and extensions when it starts, so they must be in place before ACP.
+    if (seedLoginCopies) await provisionPiSettings(root, operatorHome, false);
     await provisionPiUserExtensions(root, operatorHome, false);
   }
   const env = roomAgentHomeEnv(root);

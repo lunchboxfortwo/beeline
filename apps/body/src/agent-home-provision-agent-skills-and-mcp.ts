@@ -1,4 +1,4 @@
-import { piRetrySettings } from './pi-retry-settings.js';
+import { provisionPiSettings } from './pi-retry-settings.js';
 /**
  * Per-room-instance harness state directories.
  *
@@ -34,8 +34,9 @@ import { piRetrySettings } from './pi-retry-settings.js';
  * are rewritten there like Claude's `.claude.json`. The Pi installer chooses
  * that native inventory only when the executable proves it can load it;
  * otherwise `pi-mcp-bridge.ts` republishes the filtered stdio inventory.
- * Isolated homes exclude operator `settings.json`; Pi receives generated
- * stream-liveness settings. This does NOT touch the #376
+ * Isolated homes exclude operator `settings.json` except for validated Pi
+ * `compaction` settings; Pi receives generated stream-liveness and retry
+ * settings merged with those validated `compaction` settings. This does NOT touch the #376
  * credential armor: masked stores (`~/.ssh`, `~/.netrc`, `~/.config/gh`,
  * `~/.config/trusty-squire`, `~/.git-credentials`) are never linked. Imported
  * MCP declarations are classified `local` (copied as-is) or `host` (rewritten
@@ -296,16 +297,9 @@ export async function provisionAgentSkillsAndMcp(
     agentEnv,
   );
   // Keep the transport deadline and let Pi retry a temporary model failure twice.
-  // Generate isolated settings rather than inheriting operator retry defaults.
+  // Generate isolated settings carrying only validated operator compaction settings.
   if (appliesToHarness(agentKind, 'pi')) {
-    const settings = {
-      httpIdleTimeoutMs: 300_000,
-      ...piRetrySettings(),
-    };
-    await writeIsolatedHarnessFile(
-      resolve(root, 'pi', 'settings.json'),
-      `${JSON.stringify(settings, null, 2)}\n`,
-    );
+    await provisionPiSettings(root, operatorHome, failClosed);
   }
 }
 
