@@ -231,7 +231,7 @@
       "id": "apps/body/src/resource-mcp-facade.ts::fetch",
       "file": "apps/body/src/resource-mcp-facade.ts",
       "kind": "fetch",
-      "count": 3,
+      "count": 2,
       "compatibility": "legacy-only",
       "phase": "M5"
     },

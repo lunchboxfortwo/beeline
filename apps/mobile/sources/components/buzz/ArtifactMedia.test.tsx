@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArtifactByteError } from '@/buzz/artifact-byte-error';
+import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -247,6 +247,16 @@ describe('text byte demand', () => {
     await act(async () => { tree = create(renderText()); });
     await act(async () => host.purge!());
     expect(tree!.root.findByProps({ testID: 'artifact-text-failed' })).toBeDefined();
+    host.recovery++;
+    await act(async () => tree!.update(renderText({ ...attachment })));
+    expect(host.text).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles ArtifactPreviewUnavailable to Preview unavailable without retrying on recovery', async () => {
+    host.text.mockRejectedValue(new ArtifactPreviewUnavailable());
+    await act(async () => { tree = create(renderText()); });
+    const failed = tree!.root.findByProps({ testID: 'artifact-text-failed' });
+    expect(failed.findByType('IndexRow').props.title).toBe('Preview unavailable');
     host.recovery++;
     await act(async () => tree!.update(renderText({ ...attachment })));
     expect(host.text).toHaveBeenCalledTimes(1);

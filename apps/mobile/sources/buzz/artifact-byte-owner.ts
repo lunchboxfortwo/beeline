@@ -1,10 +1,11 @@
 import type { AttachmentReference } from '@beeline/api-contract/phone';
 import { artifactByteDigest } from './artifact-byte-digest';
-import { ArtifactByteError } from './artifact-byte-error';
+import { ArtifactByteError, ArtifactPreviewUnavailable } from './artifact-byte-error';
+export { ArtifactPreviewUnavailable };
 import * as buzzIdentityStorage from '@/auth/buzz-identity-storage';
 import { clientResetGeneration } from '@/sync/client-reset';
 import { getBuzzRuntimeConfig } from './runtime-config';
-import { mediaIdFromUrl } from './artifact';
+import { artifactFormat, mediaIdFromUrl } from './artifact';
 import { createArtifactByteStore } from './artifact-byte-store';
 import { ImmutableByteCache, type ImmutableByteAddress } from './immutable-byte-cache';
 import * as mediaCacheConnection from './media-cache-connection';
@@ -20,13 +21,6 @@ export type ArtifactObjectTarget = Readonly<{
   maxBytes: number;
 }>;
 
-export class ArtifactPreviewUnavailable extends Error {
-  constructor() {
-    super('A bounded preview is unavailable.');
-    this.name = 'ArtifactPreviewUnavailable';
-  }
-}
-
 /**
  * Derive the immutable media target directly from AttachmentReference.
  * No server media permission RPC is performed; if the viewer can see the
@@ -39,9 +33,14 @@ export function resolveArtifactObjectTarget(
 ): ArtifactObjectTarget {
   const objectId = mediaIdFromUrl(attachment.url);
   if (!objectId) throw new Error('attachment is not a monolith media URL');
+  const format = artifactFormat(attachment.mimeType);
   const raster = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(attachment.mimeType);
+  const textLike = format === 'text' || format === 'markdown';
   const rawThumbnailId = attachment.thumbnailUrl ? mediaIdFromUrl(attachment.thumbnailUrl) : null;
-  const thumbnailId = rawThumbnailId && rawThumbnailId !== objectId ? rawThumbnailId : null;
+  const distinctThumbnailId = rawThumbnailId && rawThumbnailId !== objectId ? rawThumbnailId : null;
+  const thumbnailId = options.thumbnail === false || (textLike && !options.thumbnail)
+    ? null
+    : distinctThumbnailId;
   if (options.thumbnail && !thumbnailId) throw new ArtifactPreviewUnavailable();
   if (
     options.preview &&
@@ -90,7 +89,7 @@ function formatOf(mime: string): string {
   return mime.startsWith('text/') ? 'txt' : 'bin';
 }
 
-function sniffRasterMime(bytes: Uint8Array): string | null {
+export function sniffRasterMime(bytes: Uint8Array): string | null {
   if (bytes.byteLength >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return 'image/png';
   }
@@ -108,6 +107,11 @@ function sniffRasterMime(bytes: Uint8Array): string | null {
     return 'image/webp';
   }
   return null;
+}
+
+/** Reject raster magic headers or any NUL byte so binary data never decodes as UTF-8 text. */
+export function isBinaryArtifactBytes(bytes: Uint8Array): boolean {
+  return sniffRasterMime(bytes) !== null || bytes.includes(0x00);
 }
 
 function currentSessionEpoch(): number {

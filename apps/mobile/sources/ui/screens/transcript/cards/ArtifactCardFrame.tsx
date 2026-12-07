@@ -77,3 +77,76 @@ export function ArtifactFileRow({
         </ListItem>
     );
 }
+
+export interface ArtifactFileGroupItem {
+    key: string;
+    title: string;
+    kindLine: string;
+    onOpen(): void;
+}
+
+/** Two or more non-previewable files in one bordered card with hairline dividers and a fold row. */
+export function ArtifactFileGroup({
+    items,
+    hiddenCount = 0,
+    onShowMore,
+    testID,
+}: {
+    items: readonly ArtifactFileGroupItem[];
+    hiddenCount?: number;
+    onShowMore?: () => void;
+    testID?: string;
+}) {
+    return (
+        <Card
+            backgroundColor="raised"
+            borderWidth={1}
+            borderColor="stroke"
+            borderRadius="md"
+            overflow="hidden"
+            testID={testID}
+        >
+            {items.map((item, rowIndex) => (
+                <ListItem
+                    key={item.key}
+                    padding="3"
+                    gap="3"
+                    minHeight={HEIGHT.control}
+                    backgroundColor="raised"
+                    borderTopWidth={rowIndex > 0 ? 1 : 0}
+                    borderColor="stroke"
+                    onPress={item.onOpen}
+                    accessibilityRole="button"
+                    aria-label={`Open ${item.title}`}
+                    testID={`artifact-group-row-${rowIndex}`}
+                >
+                    <Glyph icon={FileText} />
+                    <YStack flex={1} minWidth={0}>
+                        <Copy numberOfLines={1} testID="artifact-title">{item.title}</Copy>
+                        <Copy small quiet numberOfLines={1} testID="artifact-kind-line">{item.kindLine}</Copy>
+                    </YStack>
+                    <Glyph icon={ChevronRight} size={16} />
+                </ListItem>
+            ))}
+            {hiddenCount > 0 && onShowMore ? (
+                <ListItem
+                    padding="3"
+                    gap="3"
+                    minHeight={HEIGHT.control}
+                    justifyContent="flex-start"
+                    backgroundColor="raised"
+                    borderTopWidth={1}
+                    borderColor="stroke"
+                    onPress={onShowMore}
+                    accessibilityRole="button"
+                    aria-label={`Show ${hiddenCount} more files`}
+                    testID="artifact-group-more"
+                >
+                    {/* Lines up with the file titles, past the row glyph. */}
+                    <YStack width={20} />
+                    <Copy small quiet>{`Show ${hiddenCount} more`}</Copy>
+                </ListItem>
+            ) : null}
+        </Card>
+    );
+}

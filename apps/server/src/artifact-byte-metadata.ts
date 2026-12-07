@@ -29,3 +29,23 @@ export function splitTitle(name: string, extensions: readonly string[]): [string
   const stem = name.slice(0, name.length - (existing?.length ?? 0));
   return [stem, name.slice(stem.length) || (extensions[0] ?? '')];
 }
+
+export type ReadyObjectRow = { id: string; kind: string; mime: string; title: string | null; size: string };
+
+/** SQL SET assignments for object dedupe: preserve active artifact MIMEs on
+ *  inert `text/plain` re-uploads and clear stale preview columns on MIME change. */
+export const OBJECT_DEDUPE_UPDATE_SQL = `mime=CASE WHEN kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain' THEN mime ELSE $4 END,
+  kind=CASE WHEN kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain' THEN kind ELSE $5 END,
+  preview_object_id=CASE WHEN mime IS DISTINCT FROM $4 AND NOT (kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain') THEN NULL ELSE preview_object_id END,
+  thumbhash=CASE WHEN mime IS DISTINCT FROM $4 AND NOT (kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain') THEN NULL ELSE thumbhash END,
+  width=CASE WHEN mime IS DISTINCT FROM $4 AND NOT (kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain') THEN NULL ELSE width END,
+  height=CASE WHEN mime IS DISTINCT FROM $4 AND NOT (kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain') THEN NULL ELSE height END,
+  preview_failed_at=CASE WHEN mime IS DISTINCT FROM $4 AND NOT (kind='artifact' AND mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND $4='text/plain') THEN NULL ELSE preview_failed_at END`;
+
+export const OBJECT_DEDUPE_CONFLICT_SQL = `mime=CASE WHEN objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain' THEN objects.mime ELSE EXCLUDED.mime END,
+  kind=CASE WHEN objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain' THEN objects.kind ELSE EXCLUDED.kind END,
+  preview_object_id=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime AND NOT (objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain') THEN NULL ELSE objects.preview_object_id END,
+  thumbhash=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime AND NOT (objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain') THEN NULL ELSE objects.thumbhash END,
+  width=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime AND NOT (objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain') THEN NULL ELSE objects.width END,
+  height=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime AND NOT (objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain') THEN NULL ELSE objects.height END,
+  preview_failed_at=CASE WHEN objects.mime IS DISTINCT FROM EXCLUDED.mime AND NOT (objects.kind='artifact' AND objects.mime IN ('text/html','application/vnd.beeline.game+html','image/svg+xml') AND EXCLUDED.mime='text/plain') THEN NULL ELSE objects.preview_failed_at END`;

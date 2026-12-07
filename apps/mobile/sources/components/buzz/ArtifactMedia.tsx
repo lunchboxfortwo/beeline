@@ -4,7 +4,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { thumbHashToDataURL } from 'thumbhash';
 import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { ArtifactByteError } from '@/buzz/artifact-byte-error';
+import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { base64ToBytes } from '@/buzz/byte-base64';
 import { getBuzzRuntimeConfig } from '@/buzz/runtime-config';
 import { Platform } from 'react-native';
@@ -264,14 +264,14 @@ export function ArtifactText({
 }) {
   const reread = useArtifactRecoveryRead();
   const [text, setText] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'file' | 'preview' | false>(false);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
     reread.current = undefined;
     const stopPurge = subscribeArtifactBytesPurge(attachment, () => {
       reread.current = undefined;
-      controller.abort(); setText(null); setFailed(true);
+      controller.abort(); setText(null); setFailed('file');
     });
     const read = (afterRecovery = false) => {
       setText(null); setFailed(false);
@@ -281,7 +281,13 @@ export function ArtifactText({
         })
         .catch((cause) => {
           if (!live || controller.signal.aborted) return;
-          setFailed(cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause)));
+          if (cause instanceof ArtifactPreviewUnavailable) {
+            setFailed('preview');
+            return;
+          }
+          if (cause instanceof ArtifactByteError || Boolean(appReadErrorCopy(cause))) {
+            setFailed('file');
+          }
           if (!afterRecovery) reread.current = () => read(true);
         });
     };
@@ -294,7 +300,7 @@ export function ArtifactText({
   if (failed) {
     return (
       <YStack paddingHorizontal="5" testID="artifact-text-failed">
-        <IndexRow inset="flush" title="File unavailable" />
+        <IndexRow inset="flush" title={failed === 'preview' ? 'Preview unavailable' : 'File unavailable'} />
       </YStack>
     );
   }

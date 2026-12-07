@@ -50,7 +50,7 @@ import {
 } from './read-only-mcp-read-tools.js';
 import { READ_ONLY_TOOL_NAMES } from './read-only-policy.js';
 import { assertScratchWriteBudget } from './scratch-lifecycle.js';
-import { sessionCommandContext, sessionToolRequest, transportCause, type SessionCommandContext } from './session-tool-connection.js';
+import { asCallingTurn, sessionCommandContext, sessionToolRequest, transportCause, type SessionCommandContext } from './session-tool-connection.js';
 import { squireReachCause } from './squire-status.js';
 import { boundToolResult, textToolResult } from './tool-output-budget.js';
 import { ask } from './wait.js';
@@ -862,7 +862,7 @@ async function handleLine(line: string): Promise<void> {
       if (typeof params.name !== 'string') throw new Error('tool name must be a string');
       // A tool that refuses answers with an MCP tool RESULT carrying isError,
       // not a JSON-RPC protocol error (C90).
-      const result = await withToolResult(async () => {
+      const result = await asCallingTurn(() => withToolResult(async () => {
         const definition = TOOLS.find(tool => tool.name === params.name);
         if (!definition) throw new Error(`unknown or unavailable tool: ${params.name}`);
         if (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))
@@ -871,7 +871,7 @@ async function handleLine(line: string): Promise<void> {
         return agentSurface
           ? callAgentTool(params.name as string, asObject(params.arguments), toolCallId(params, request.id))
           : callTool(params.name as string, asObject(params.arguments));
-      });
+      }));
       success(request.id, await boundToolResult(result));
       return;
     }

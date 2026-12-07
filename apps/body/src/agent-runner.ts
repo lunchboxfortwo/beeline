@@ -5,7 +5,6 @@ import { dirname, resolve } from 'node:path';
 import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
 import { answer, ask } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
-import { writePrivateFileAtomically } from './atomic-private-file.js';
 import { startHostedBrowserShare } from './browser-share-host.js';
 import type { ChromiumPage } from './browser-share.js';
 import type { BodyConfig } from './config.js';
@@ -15,7 +14,6 @@ import {
   GrantCommandRunner,
   GrantRunnerServer,
   type GrantRunnerEndpoint,
-  type HostMcpRole,
 } from './grant-runner.js';
 import {
   authorizeHostBrowserShare,
@@ -37,6 +35,8 @@ import { prepareWorkspace } from './workspace-checkout.js';
 const SESSION_IDLE_MS = resolveSessionIdleMs();
 const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
+const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
+
 function isCancelledTurn(error: unknown): boolean {
   return error instanceof DaemonApiError && error.status === 409 && error.code === 'command turn cancelled';
 }
@@ -52,6 +52,10 @@ interface Place {
   /** The running item from its turn start request until its harness returns. */
   turnStarted?: AgentCommand;
   idleTimer?: NodeJS.Timeout;
+  /** Aborted when a person stops the running turn; a stopped turn must not regain tools or start. */
+  stop?: AbortController;
+  /** The harness client its session key was issued to; a new harness gets a new key. */
+  keyClient?: object;
 }
 
 /**
@@ -294,7 +298,8 @@ export class AgentRunner {
     const resetId = this.resetIds.get(placeId);
     const retirement = new AbortController();
     const config = this.placeConfig(placeId, Boolean(parentRoomId));
-    const capabilityFile = resolve(config.workspaceRoot!, 'session-capability.json');
+    // Each reset generation has its own file, so a retired one's late write cannot touch the next.
+    const capabilityFile = resolve(config.workspaceRoot!, `session-capability${resetId ? `-${resetId}` : ''}.json`);
     const created: Place = {
       waiting: [],
       capabilityFile,
@@ -350,8 +355,8 @@ export class AgentRunner {
     // queue absence cannot carry the Stop. Its closing receipt still follows.
     for (const [placeId, place] of this.places)
       if (place.running && stopped.includes(place.running.id)) {
-        this.grantRunnerServer.revokeCapability(placeId);
-        void rm(place.capabilityFile, { force: true }).catch(() => undefined);
+        place.stop?.abort(STOPPED);
+        this.grantRunnerServer.unbindCapability(placeId);
         place.session.cancel();
       }
     // An older serving image may still include a pending restart control.
@@ -435,8 +440,8 @@ export class AgentRunner {
       if (this.places.get(item.roomId) === place && place.running === item &&
           !this.archived.has(item.roomId) && !this.answered.has(item.id) &&
           !this.completed.has(item.id) && !this.latest.some(command => command.id === item.id)) {
-        this.grantRunnerServer.revokeCapability(item.roomId);
-        void rm(place.capabilityFile, { force: true }).catch(() => undefined);
+        place.stop?.abort(STOPPED);
+        this.grantRunnerServer.unbindCapability(item.roomId);
         place.session.cancel();
       }
     } finally {
@@ -467,6 +472,7 @@ export class AgentRunner {
 
   private async deliver(placeId: string, place: Place, item: AgentCommand): Promise<void> {
     place.running = item;
+    const { signal: stop } = (place.stop = new AbortController());
     HostPlaces.enter(placeId);
     // Input arriving during a prompt belongs to the next prompt. Steering
     // acceptance does not prove the running answer covered that new request.
@@ -488,32 +494,11 @@ export class AgentRunner {
       });
       retirement.throwIfAborted();
       started = true;
-      const endpoint = await this.grantRunnerEndpoint();
-      if (endpoint && !this.archived.has(placeId) && !retirement.aborted) {
-        const role: HostMcpRole = !item.parentRoomId
-          ? 'room'
-          : item.threadRole?.role === 'reviewer'
-            ? 'reviewer'
-            : 'corner';
-        const cap = this.grantRunnerServer.mintCapability({
-          agentId: this.agent.publicKey,
-          placeId,
-          ...(item.parentRoomId ? { parentRoomId: item.parentRoomId } : {}),
-          role,
-          invocationId: invocation.id,
-          requestId: item.turnRequestId,
-          ...(place.resetId ? { resetId: place.resetId } : {}),
-          ...(item.operatorAgent === true ? { operatorAgent: true } : {}),
-        });
-        await writePrivateFileAtomically(
-          place.capabilityFile,
-          JSON.stringify({ url: cap.url, token: cap.token, invocationId: invocation.id }),
-        );
-        if (this.archived.has(placeId) || retirement.aborted) {
-          this.grantRunnerServer.revokeCapability(placeId, invocation.id);
-          await rm(place.capabilityFile, { force: true }).catch(() => undefined);
-        }
-      }
+      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted;
+      if (place.keyClient !== (place.keyClient = place.session.client)) this.grantRunnerServer.revokeCapability(placeId);
+      if (await this.grantRunnerEndpoint())
+        await this.grantRunnerServer.publishTurn(place, this.agent.publicKey, item, invocation.id, current);
+      stop.throwIfAborted();
       retirement.throwIfAborted();
       const answer = await place.session.deliver(item, batch, invocation);
       retirement.throwIfAborted();
@@ -635,13 +620,12 @@ export class AgentRunner {
         }
       }
     } finally {
-      this.grantRunnerServer.revokeCapability(placeId, invocation.id);
+      this.grantRunnerServer.unbindCapability(placeId, invocation.id);
       place.running = undefined;
       place.turnStarted = undefined;
       HostPlaces.leave(placeId);
       const state = this.archived.get(placeId);
       if (state && this.places.get(placeId) === place) void this.finishArchivedPlace(state, place);
-      else void rm(place.capabilityFile, { force: true }).catch(() => undefined);
     }
     if (started && !retirement.aborted) void this.pump(placeId);
   }

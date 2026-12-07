@@ -1,6 +1,8 @@
+import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { GrantCommandRunner } from './grant-runner.js';
 import { HostMcpAuthError } from './host-mcp-authority.js';
 import { compactPreparationText } from './tool-output-budget.js';
@@ -49,7 +51,7 @@ export type SessionToolInput = {
 /**
  * The loopback door the in-sandbox MCP server knocks on. bubblewrap shares the
  * network namespace (see `bwrap-sandbox.ts`), so 127.0.0.1 reaches the daemon;
- * per-invocation capability tokens keep turns isolated by
+ * per-place session keys, bound to one invocation at a time, keep turns isolated by
  * (agentId, placeId, role, invocationId) without exposing BEELINE_DAEMON_TOKEN.
  */
 export class GrantRunnerServer {
@@ -71,30 +73,58 @@ export class GrantRunnerServer {
     private readonly options?: { requireCapability?: boolean },
   ) {}
 
-  /** Mint a per-invocation capability bound to (agentId, placeId, role, invocationId),
-   *  immediately revoking any prior invocation for the same place. */
-  mintCapability(scope: Omit<HostMcpCapability, 'token'>): GrantRunnerEndpoint & { capability: HostMcpCapability } {
+  /** Bind the place's session key to a new turn. The key lasts until `revokeCapability`
+   *  (a new harness session, chat reset, archive), so a session that keeps running
+   *  between turns keeps working; only the invocation it acts for changes. */
+  bindCapability(
+    scope: Omit<HostMcpCapability, 'token'>,
+  ) {
     if (!this.endpoint) throw new Error('Grant runner server is not listening');
-    this.revokeCapability(scope.placeId);
-    const token = randomBytes(32).toString('base64url');
-    const capability: HostMcpCapability = { ...scope, token };
-    this.capabilities.set(token, capability);
+    const token = this.activePlaceToken.get(scope.placeId) ?? randomBytes(32).toString('base64url');
+    this.capabilities.set(token, { ...scope, token });
     this.activePlaceToken.set(scope.placeId, token);
-    return {
-      url: this.endpoint.url,
-      token,
-      invocationId: capability.invocationId,
-      capability,
-    };
+    return { url: this.endpoint.url, token, invocationId: scope.invocationId };
   }
 
-  /** Revoke the active capability for a place (optionally scoped to one invocation). */
-  revokeCapability(placeId: string, invocationId?: string): void {
-    const token = this.activePlaceToken.get(placeId);
-    if (!token) return;
-    const current = this.capabilities.get(token);
-    if (invocationId && current && current.invocationId !== invocationId) return;
-    this.capabilities.delete(token);
+  /**
+   * Bind the place's session key to one turn and hand it to the harness through
+   * the place's capability file. `current` says whether the turn should still be
+   * served (not stopped, reset or archived); it is checked before binding and after
+   * the write, and a turn that ended meanwhile releases only its own binding.
+   */
+  async publishTurn(
+    place: { capabilityFile: string; resetId?: string },
+    agentId: string,
+    item: AgentCommand,
+    invocationId: string,
+    current: () => boolean,
+  ) {
+    if (!current()) return;
+    const { parentRoomId, operatorAgent } = item;
+    const key = this.bindCapability({
+      agentId,
+      placeId: item.roomId,
+      ...(parentRoomId ? { parentRoomId } : {}),
+      role: !parentRoomId ? 'room' : item.threadRole?.role === 'reviewer' ? 'reviewer' : 'corner',
+      invocationId,
+      requestId: item.turnRequestId,
+      ...(place.resetId ? { resetId: place.resetId } : {}),
+      ...(operatorAgent && { operatorAgent }),
+    });
+    await writePrivateFileAtomically(place.capabilityFile, JSON.stringify(key));
+    if (!current()) this.unbindCapability(item.roomId, invocationId);
+  }
+
+  /** End or stop a turn: the place keeps its key, but the key acts for no
+   *  invocation until the next `bindCapability`, so calls between turns are refused. */
+  unbindCapability(placeId: string, invocationId?: string) {
+    const token = this.activePlaceToken.get(placeId) ?? '';
+    if (!invocationId || this.capabilities.get(token)?.invocationId === invocationId) this.capabilities.delete(token);
+  }
+
+  /** Drop the place's key (chat reset, archive, retire); the next turn gets a new key. */
+  revokeCapability(placeId: string) {
+    this.unbindCapability(placeId);
     this.activePlaceToken.delete(placeId);
   }
 
@@ -103,9 +133,7 @@ export class GrantRunnerServer {
     if (!bearer) return false;
     const live = this.capabilities.get(bearer);
     return (
-      live !== undefined &&
-      live.invocationId === expected.invocationId &&
-      live.placeId === expected.placeId &&
+      live?.invocationId === expected.invocationId &&
       this.activePlaceToken.get(expected.placeId) === bearer
     );
   }
@@ -184,7 +212,8 @@ export class GrantRunnerServer {
         if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
           return finish(403, { error: 'capability is bound to another place' });
         }
-        if (typeof body.invocationId === 'string' && body.invocationId !== capability.invocationId) {
+        // The key lasts the whole session; each call must name the turn it acts for.
+        if (body.invocationId !== capability.invocationId) {
           return finish(403, { error: 'capability invocation mismatch' });
         }
         const resetHeader = headers['x-beeline-place-reset'];
