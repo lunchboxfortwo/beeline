@@ -14,7 +14,7 @@ import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
-import { prepareMachineGrantDecision } from '../daemon/grant-lists.js';
+import { prepareMachineGrantDecision } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';

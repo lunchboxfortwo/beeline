@@ -1,6 +1,5 @@
 import { createPublicKey, verify } from 'node:crypto';
-import { commandGrantEscalations, parseCommandGrantTarget, parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantRule, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
-import { resourceRequester } from '../resource-requester.js';
+import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
 import { seconds } from './values.js';
 import type { SqlDatabase } from '../database.js';
@@ -223,100 +222,4 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
       ...(isCommandGrantScript(row.script) ? { script: row.script } : {}),
     })),
   };
-}
-
-/**
- * The agent owner's ID when this turn is provably the owner's own request,
- * else undefined. Only then may an "Allow on <machine>" approval be offered
- * or matched.
- *
- * The turn's stored root decides, never the event sender or the current
- * owner alone: the root must be a message a person wrote (an agent-ordered or
- * command-only root has no person behind it), in this workspace, and that
- * person must be the agent's owner. Delegated turns, schedules and GitHub
- * wakes carry the saved root of the person's command, so they inherit it. A
- * saved run whose latest gate another person answered resolves to that
- * person (`grantRequester`), and gets no match.
- */
-export async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, roomId: string,
-  grantRequesterId: string): Promise<string | undefined> {
-  const command = ctx.authorizedCommand;
-  if (!command) return undefined;
-  const resolved = await resourceRequester(ctx.database, command, { includeDeletedMessage: true });
-  if (!resolved || !resolved.source.message_backed || resolved.source.agent_order) return undefined;
-  if (resolved.requester.kind !== 'human' || resolved.requester.id !== grantRequesterId) return undefined;
-  const owner = (await ctx.database.query<{ owner_id: string }>(
-    `SELECT a.owner_id FROM agents a JOIN rooms room ON room.id=$2 AND room.workspace_id=$3
-     WHERE a.agent_id=$1`,
-    [agentId, roomId, resolved.source.workspace_id],
-  )).rows[0];
-  return owner?.owner_id === grantRequesterId ? grantRequesterId : undefined;
-}
-
-/**
- * A command a broad approval may cover: it names no secret and no credential
- * file. Those asks always get their own card.
- */
-export function broadGrantMayCover(rule: Pick<CommandGrantRule, 'argv' | 'secrets'>): boolean {
-  return rule.secrets.length === 0 && !commandGrantEscalations(rule.argv).includes('credential');
-}
-
-/**
- * Validates an "Allow on <machine>" decision inside the decision transaction
- * and makes it the one active approval for its agent, requester, machine and
- * workspace. Locks the agent row first, as pairing does, so a re-pair either
- * lands first and is refused here, or revokes this row after it.
- */
-export async function prepareMachineGrantDecision(database: SqlDatabase, grantId: string, viewerId: string) {
-  const grant = (await database.query<{
-    agent_id: string; workspace_id: string; kind: string; target: string; requested_by: string;
-    machine_id: string | null; machine_key: string | null; status: string;
-    owner_id: string; registered_machine_id: string | null; registered_machine_key: string | null;
-  }>(
-    `SELECT g.agent_id,g.workspace_id,g.kind,g.target,g.requested_by,g.machine_id,g.machine_key,g.status,
-            a.owner_id,a.registered_machine_id,a.registered_machine_key
-     FROM agent_grants g JOIN agents a ON a.agent_id=g.agent_id
-     WHERE g.id::text=$1 FOR UPDATE OF a`,
-    [grantId],
-  )).rows[0];
-  if (!grant) throw new Error('grant not found');
-  if (grant.kind !== 'command') throw new Error('grant decision is invalid: "Allow on this machine" covers commands only');
-  // Owner only: the person deciding is the agent owner, and the ask was theirs.
-  if (grant.owner_id !== viewerId || grant.requested_by !== viewerId)
-    throw new Error('grant decision is invalid: "Allow on this machine" covers only your own requests');
-  if (!grant.machine_id || !grant.machine_key || grant.machine_id !== grant.registered_machine_id ||
-      grant.machine_key !== grant.registered_machine_key)
-    throw new Error('grant decision is invalid: "Allow on this machine" needs the paired machine the request came from');
-  let rule: CommandGrantRule;
-  try { rule = parseCommandGrantTarget(grant.target); } catch {
-    throw new Error('grant decision is invalid: command target is invalid');
-  }
-  if (!broadGrantMayCover(rule))
-    throw new Error('grant decision is invalid: a command that names a secret or credential file needs its own approval');
-  // The same eligibility the card showed: the server offered it on this ask.
-  const offered = await database.query(
-    `SELECT 1 FROM messages card CROSS JOIN LATERAL jsonb_array_elements(card.card->'grants') entry
-     WHERE card.card_type='grant-request' AND entry->>'grantId'=$1 AND entry->'allowOnMachine'='true'::jsonb
-     LIMIT 1`, [grantId],
-  );
-  if (!offered.rowCount) throw new Error('grant decision is invalid: "Allow on this machine" was not offered for this request');
-  // One approval, one revoke: an earlier machine approval for the same tuple,
-  // including one bound to a replaced key, ends as this one starts.
-  await database.query(
-    `UPDATE agent_grants SET status='revoked',decided_by=$5,decided_at=now()
-     WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3 AND workspace_id=$4
-       AND scope='machine' AND status='approved' AND id::text<>$6`,
-    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, viewerId, grantId],
-  );
-}
-
-/** Pairing replaced the machine, its key or the owner: earlier machine approvals end. */
-export async function revokeReplacedMachineGrants(database: SqlDatabase, agentId: string) {
-  await database.query(
-    `UPDATE agent_grants g SET status='revoked',decided_at=now()
-     FROM agents a WHERE a.agent_id=g.agent_id AND g.agent_id=$1 AND g.scope='machine' AND g.status='approved'
-       AND (g.machine_id IS DISTINCT FROM a.registered_machine_id OR g.machine_key IS DISTINCT FROM a.registered_machine_key
-         OR g.requested_by<>a.owner_id)`,
-    [agentId],
-  );
 }

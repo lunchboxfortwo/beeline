@@ -7,7 +7,7 @@ import { GrantCommandRunner } from '../../../body/src/grant-runner.js';
 import { createAgentCommand, type CommandRow } from '../agent-command.js';
 import { archiveCorner } from '../corner-lifecycle.js';
 import { DATABASE_SCHEMA_AGENT_GRANT_SCOPE } from '../daemon/grant-lists.js';
-import { revokeReplacedMachineGrants } from '../daemon/grant-lists.js';
+import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
 import { insertCornerFacts } from '../test-support.js';
 import { startQueuedTurn } from '../test-fixtures/queued-turn.test-support.js';
 import { monolithFixture, HUMAN, AGENT, WORKSPACE, ROOM } from '../test-fixtures/test-support-monolith.js';

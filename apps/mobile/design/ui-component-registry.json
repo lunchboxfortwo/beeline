@@ -830,6 +830,7 @@
       "AgentProfileBody",
       "AgentProfileScreen",
       "AgentWake",
+      "MachineApprovals",
       "ModelSection",
       "unavailable"
     ],

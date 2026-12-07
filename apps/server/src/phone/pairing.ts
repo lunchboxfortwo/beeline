@@ -12,7 +12,7 @@ import { ensureInvitedWorkspaceMembership, restoreInvitedWorkspaceMembership, jo
 import { grantSquireToOwnerMachineAgents } from '../workbench.js';
 import type { PhoneContext } from './context.js';
 import { hash, unix, normalizeAgentName, CONNECT_RENAME_WINDOW_MS } from './values.js';
-import { revokeReplacedMachineGrants } from '../daemon/grant-lists.js';
+import { revokeReplacedMachineGrants } from '../daemon/machine-grants.js';
 
 
 

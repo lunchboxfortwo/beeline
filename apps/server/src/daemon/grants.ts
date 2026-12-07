@@ -15,9 +15,38 @@ import type { DaemonContext } from './context.js';
 import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './values.js';
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
-import { broadGrantMayCover, connectionMachine, daemonListAgentGrants, daemonMachineGrantRequester } from './grant-lists.js';
+import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
+import { broadGrantMayCover } from './machine-grants.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 export { daemonListAgentGrants } from './grant-lists.js';
+
+/**
+ * The agent owner's ID when this turn is provably the owner's own request,
+ * else undefined. Only then may an "Allow on <machine>" approval be offered
+ * or matched.
+ *
+ * The turn's stored root decides, never the event sender or the current
+ * owner alone: the root must be a message a person wrote (an agent-ordered or
+ * command-only root has no person behind it), in this workspace, and that
+ * person must be the agent's owner. Delegated turns, schedules and GitHub
+ * wakes carry the saved root of the person's command, so they inherit it. A
+ * saved run whose latest gate another person answered resolves to that
+ * person (`grantRequester`), and gets no match.
+ */
+async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, roomId: string,
+  grantRequesterId: string): Promise<string | undefined> {
+  const command = ctx.authorizedCommand;
+  if (!command) return undefined;
+  const resolved = await resourceRequester(ctx.database, command, { includeDeletedMessage: true });
+  if (!resolved || !resolved.source.message_backed || resolved.source.agent_order) return undefined;
+  if (resolved.requester.kind !== 'human' || resolved.requester.id !== grantRequesterId) return undefined;
+  const owner = (await ctx.database.query<{ owner_id: string }>(
+    `SELECT a.owner_id FROM agents a JOIN rooms room ON room.id=$2 AND room.workspace_id=$3
+     WHERE a.agent_id=$1`,
+    [agentId, roomId, resolved.source.workspace_id],
+  )).rows[0];
+  return owner?.owner_id === grantRequesterId ? grantRequesterId : undefined;
+}
 
 
 
