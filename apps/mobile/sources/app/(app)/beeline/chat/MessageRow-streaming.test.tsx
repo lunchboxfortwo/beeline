@@ -21,7 +21,10 @@ vi.mock('lucide-react-native', async () => (await import('@/ui/screens/transcrip
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 vi.mock('@/components/buzz/CodeHighlighter', () => ({ CodeHighlighter: 'CodeHighlighter' }));
 vi.mock('@/components/buzz/TranscriptSwipeable', () => ({ default: ({ children }: any) => children }));
-vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: () => null }));
+vi.mock('@/components/buzz/IdentityMark', async () => {
+  const ReactModule = await import('react');
+  return { IdentityMark: (props: any) => ReactModule.createElement('IdentityMark', props) };
+});
 vi.mock('@/components/buzz/ArtifactCard', () => ({ ArtifactCard: () => null, openArtifactViewer: vi.fn() }));
 vi.mock('@/components/buzz/ComputerSession', () => ({ openComputerSessionViewer: vi.fn() }));
 vi.mock('@/buzz/artifact-viewport', () => ({ useArtifactRowVisible: () => true }));
@@ -34,7 +37,11 @@ vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn() } }));
 vi.mock('@/sync/transport/monolith-operation', () => ({ monolithPhoneOperation: vi.fn(), phoneOperationFailureReason: vi.fn() }));
 
+import { continuedSpeakerIds, ledgerSpeakerKey } from '@/buzz/ledger-attribution';
+import { liveDraftMessages, projectActiveTurnStream } from '@/buzz/live-turn-stream';
+import { foldTranscriptRows } from '@/buzz/room-message-store';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { rendersTranscriptRow } from '@/buzz/transcript-presentation';
 import { CodeBlock } from '@/components/buzz/CodeBlock';
 import { OrdinaryRow } from './MessageRow-ordinary';
 
@@ -78,5 +85,58 @@ it('streams a live draft through the activity row, then settles it as Markdown w
   expect(tree.root.findByType(CodeBlock).props).toMatchObject({ code: 'const a = 1;', language: 'ts', blockIndex: 0 });
   expect(text(tree.toJSON())).toContain('Here is the fix:');
   expect(text(tree.toJSON())).not.toContain('```');
+  act(() => tree.unmount());
+});
+
+it('keeps avatar and name on a same-agent live turn projected after a hidden terminal handoff without showing the handoff', () => {
+  const agent = { pubkey: AGENT.pubkey, displayName: 'Ruby', handle: 'ruby', face: 'owl' };
+  const open: ChatDisplayMessage = {
+    id: 'open', text: 'Starting run', timestamp: 1000, orderAtMs: 1_000_000, isUser: false,
+    pubkey: AGENT.pubkey, authorIdentity: { ...AGENT, face: 'owl' }, isAgentAuthor: true,
+  };
+  const failedHandoff: ChatDisplayMessage = {
+    id: 'wf-failed', text: 'Ruby handed off escalate', timestamp: 1030, orderAtMs: 1_030_000, isUser: false,
+    isSystemNotice: true, presentation: 'card', workflowRunEnd: 'failed',
+    systemEvent: { kind: 'workflow-handoff', verb: 'handed off', subject: { kind: 'agent', name: 'Ruby' } },
+  };
+  const turn = {
+    agentPubkey: AGENT.pubkey, requestId: 'req-live', status: 'working' as const, startedAt: 1060, createdAt: 1060,
+  };
+  const drafts = liveDraftMessages([{
+    kind: 'draft', key: 'draft:ruby:req-live', stableId: 'draft:ruby:req-live',
+    agentPubkey: AGENT.pubkey, requestId: 'req-live', closed: false, createdAt: 1060,
+    activeTool: { kind: 'read', id: 'tool-1', progress: 1 },
+  }], [], [turn]);
+  const folded = foldTranscriptRows([open, failedHandoff, ...drafts]);
+  const projected = projectActiveTurnStream(
+    folded.rows.filter(rendersTranscriptRow),
+    [turn],
+    false,
+    folded.speakerBreakIds,
+  );
+  expect(projected.rows.map((row) => row.id)).toEqual(['open', `active-turn-stream:${AGENT.pubkey}:req-live`]);
+  const liveRow = projected.rows[1]!;
+  const continued = continuedSpeakerIds(projected.rows.map((m) => ({
+    id: m.id,
+    speaker: ledgerSpeakerKey(m, new Set([AGENT.pubkey])),
+    isMachine: m.isAgentActivity,
+    hasReplyReference: Boolean(m.replyToId),
+    breaksSpeakerRun: projected.speakerBreakIds.has(m.id),
+  })));
+  expect(continued.has(liveRow.id)).toBe(false);
+
+  const rowEnv = {
+    ...(env as Record<string, unknown>),
+    win: { ...(env as any).win, agentByPubkey: new Map([[AGENT.pubkey, agent]]) },
+  } as never;
+  let tree: any;
+  act(() => {
+    tree = create(<OrdinaryRow message={liveRow} ctx={{ continued: continued.has(liveRow.id) }} env={rowEnv} />);
+  });
+  expect(text(tree.toJSON())).toContain('Ruby');
+  expect(text(tree.toJSON())).not.toContain('handed off');
+  expect(tree.root.findByType('IdentityMark').props).toMatchObject({
+    seed: AGENT.pubkey, kind: 'agent', face: 'owl',
+  });
   act(() => tree.unmount());
 });

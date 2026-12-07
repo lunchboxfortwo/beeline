@@ -108,6 +108,15 @@ function belongsToActiveTurn(message: ChatDisplayMessage, turn: RoomViewAgentTur
   return Boolean(message.isAgentActivity && !message.isAgentLiveTurn);
 }
 
+const EMPTY_SPEAKER_BREAK_IDS: ReadonlySet<string> = new Set();
+
+function compareOrderKey(
+  left: { orderAtMs: number; id: string },
+  right: { orderAtMs: number; id: string },
+): number {
+  return left.orderAtMs - right.orderAtMs || left.id.localeCompare(right.id);
+}
+
 /**
  * Join each active turn's verified content lanes for presentation only.
  *
@@ -122,8 +131,9 @@ export function projectActiveTurnStream(
   messages: readonly ChatDisplayMessage[],
   turns: readonly RoomViewAgentTurn[],
   archived: boolean,
-): readonly ChatDisplayMessage[] {
-  if (archived) return messages;
+  speakerBreakIds: ReadonlySet<string> = EMPTY_SPEAKER_BREAK_IDS,
+): { rows: readonly ChatDisplayMessage[]; speakerBreakIds: ReadonlySet<string> } {
+  if (archived) return { rows: messages, speakerBreakIds };
 
   const consumed = new Set<string>();
   const lanes: ChatDisplayMessage[] = [];
@@ -137,7 +147,7 @@ export function projectActiveTurnStream(
     const draftId = liveDraftRowId(turn.agentPubkey, turn.requestId);
     if (!byRequest.has(draftId)) byRequest.set(draftId, turn);
   }
-  if (!byAuthor.size) return messages;
+  if (!byAuthor.size) return { rows: messages, speakerBreakIds };
   const groups = new Map<RoomViewAgentTurn, ChatDisplayMessage[]>();
   for (const message of messages) {
     if (!message.pubkey) continue;
@@ -151,15 +161,30 @@ export function projectActiveTurnStream(
     if (group) group.push(message);
     else groups.set(turn, [message]);
   }
+  const laneBreakIds: string[] = [];
+  const droppedBreaks: { orderAtMs: number; id: string }[] = [];
   for (const [turn, sources] of groups) {
     const overlay = sources.find((message) => message.id === liveDraftRowId(turn.agentPubkey, turn.requestId));
     const draftKey = overlay?.agentMessageDraftKey;
     const activeTool = overlay?.activeTool;
     const activity = sources.flatMap((message) => message.activity ?? []);
-    if (!draftKey && !activity.length && !activeTool) continue;
+    const breakingSources = speakerBreakIds.size
+      ? sources.filter((message) => speakerBreakIds.has(message.id))
+      : [];
+    if (!draftKey && !activity.length && !activeTool) {
+      if (breakingSources.length) {
+        const earliest = breakingSources
+          .map((message) => ({ orderAtMs: message.orderAtMs ?? message.timestamp * 1_000, id: message.id }))
+          .sort(compareOrderKey)[0]!;
+        droppedBreaks.push(earliest);
+      }
+      continue;
+    }
 
+    const laneId = joinedTurnRowId(turn.agentPubkey, turn.requestId);
+    if (breakingSources.length) laneBreakIds.push(laneId);
     lanes.push({
-      id: joinedTurnRowId(turn.agentPubkey, turn.requestId),
+      id: laneId,
       text: '',
       isUser: false,
       // The lane holds the slot the turn started in — the earliest row it
@@ -179,11 +204,30 @@ export function projectActiveTurnStream(
       ...(activeTool ? { activeTool } : {}),
     });
   }
-  if (!consumed.size) return messages;
+  if (!consumed.size) return { rows: messages, speakerBreakIds };
 
-  return [...messages.filter((message) => !consumed.has(message.id)), ...lanes].sort(
+  const rows = [...messages.filter((message) => !consumed.has(message.id)), ...lanes].sort(
     (left, right) =>
       (left.orderAtMs ?? left.timestamp * 1_000) - (right.orderAtMs ?? right.timestamp * 1_000) ||
       left.id.localeCompare(right.id),
   );
+  if (!laneBreakIds.length && !droppedBreaks.length) return { rows, speakerBreakIds };
+
+  const nextBreakIds = new Set(speakerBreakIds);
+  for (const id of consumed) nextBreakIds.delete(id);
+  for (const id of laneBreakIds) nextBreakIds.add(id);
+  if (droppedBreaks.length) {
+    droppedBreaks.sort(compareOrderKey);
+    let cursor = 0;
+    for (const row of rows) {
+      const key = { orderAtMs: row.orderAtMs ?? row.timestamp * 1_000, id: row.id };
+      let carriesBreak = false;
+      while (cursor < droppedBreaks.length && compareOrderKey(droppedBreaks[cursor]!, key) <= 0) {
+        carriesBreak = true;
+        cursor++;
+      }
+      if (carriesBreak) nextBreakIds.add(row.id);
+    }
+  }
+  return { rows, speakerBreakIds: nextBreakIds };
 }
