@@ -553,33 +553,7 @@ No step in a desktop release check asks a person to sign in. Google refuses
 sign-in from remotely controlled browsers, so release checks never open a
 browser share for Google.
 
-1. **Google sign-in path.** On squire, build a test AppImage from the release
-   commit and run the stand-in Google check against it:
-
-   ```sh
-   (cd apps/mobile && npx tauri build --bundles appimage --features loopback-check)
-   node --import tsx packages/scripts/desktop-google-signin-check.ts \
-     --appimage <target>/release/bundle/appimage/<name>.AppImage --out "$TMPDIR/google-check"
-   ```
-
-   It starts a private PostgreSQL and this checkout's server with Google's
-   endpoints pointed at a local stand-in provider, launches the AppImage on a
-   private X display against that server, taps Continue with Google, and lets
-   a stand-in system browser follow the redirects and hand
-   `beeline://beeline/google-callback` back to the OS. The app reaches the
-   server through a proxy that answers its held recovery request "pending",
-   so only the callback deep link can finish sign-in. The check passes once
-   the app has validated the callback and fetched its ticket, the server has
-   issued a session, and the app shows its signed-in profile step. On failure
-   it exits 1 and names the last step reached; screenshots and logs stay in
-   `--out`. `--break callback` sends the deep link to an unknown app route and
-   `--break server-callback` returns to the server's Google callback with the
-   wrong state; both must fail. Only `loopback-check` builds accept
-   `BEELINE_DESKTOP_LOOPBACK_SERVER`, and only as `http://127.0.0.1:<port>`.
-   Release builds never enable that feature, so the check refuses a published
-   AppImage before launch. The check needs the PostgreSQL server binaries
-   because the real server uses a PostgreSQL connection pool and LISTEN/NOTIFY.
-2. **Checks that need a signed-in app.** Notifications, the tray, artifact
+1. **Checks that need a signed-in app.** Notifications, the tray, artifact
    links, app sign-in links and any other check that needs an account sign in
    first as `play-review`. The reusable review link stays in the owner's Trusty
    Squire vault (service `beeline-reviewer-bypass`, label
@@ -608,7 +582,7 @@ browser share for Google.
    minutes. The credential's allowed hosts must include
    `server.usebeeline.app`; `usebeeline.app` and `web.usebeeline.app` are
    static sites and cannot answer this request.
-3. **Real Google sign-ins after release.** Two days after a desktop release
+2. **Real Google sign-ins after release.** Two days after a desktop release
    reaches users, compare Google sign-in completion on desktop for the new
    version with the previous version. Run this read-only query with the
    production database credential (as in the feedback loop's production
@@ -641,8 +615,8 @@ browser share for Google.
    Flag a drop when both versions have at least 20 tapped attempts and the new
    version's `completion_pct` is more than 15 points below the previous one.
    With fewer attempts, report the counts and check again two days later.
-   Only production builds are recorded, so dev, preview and the local check
-   above never appear here.
+   Only production builds are recorded, so dev and preview builds never
+   appear here.
 
 ## Routine release
 
