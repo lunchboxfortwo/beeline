@@ -117,32 +117,69 @@ it('R1: preserves sanitized operator compaction and modelOverrides while keeping
   expect(manager.getRetryEnabled()).toBe(true);
 });
 
-it.each([
-  { label: 'missing settings.json', content: undefined },
-  { label: 'malformed JSON', content: '{not valid json' },
-  { label: 'non-object JSON array', content: '["not", "an", "object"]' },
-])(
-  'falls back cleanly to Beeline defaults on $label without crashing room provisioning',
-  async ({ content }) => {
+it.each([true, false])(
+  'keeps missing operator settings.json optional when failClosed is %s',
+  async (failClosed) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { home, operatorHome } = await newPiRoom();
-    if (content !== undefined) {
-      await writeFile(join(operatorHome, '.pi', 'agent', 'settings.json'), content);
-    }
 
     await prepareRoomAgentHome({
       root: home,
       operatorHome,
       agentKind: 'pi',
-      failClosed: true,
+      failClosed,
     });
 
     expect(await readRoomPiSettings(home)).toEqual(defaultBeelinePiSettings);
-    if (content !== undefined) {
-      expect(warn).toHaveBeenCalled();
-    } else {
-      expect(warn).not.toHaveBeenCalled();
-    }
+    expect(warn).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { label: 'malformed JSON', content: '{not valid json' },
+  { label: 'non-object JSON array', content: '["not", "an", "object"]' },
+])(
+  'stops strict room provisioning on $label without writing defaults',
+  async ({ content }) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { home, operatorHome } = await newPiRoom();
+    await writeFile(join(operatorHome, '.pi', 'agent', 'settings.json'), content);
+
+    await expect(
+      prepareRoomAgentHome({
+        root: home,
+        operatorHome,
+        agentKind: 'pi',
+        failClosed: true,
+      }),
+    ).rejects.toThrow(/operator Pi settings\.json/i);
+
+    await expect(readFile(join(home, 'pi', 'settings.json'), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(warn).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { label: 'malformed JSON', content: '{not valid json' },
+  { label: 'non-object JSON array', content: '["not", "an", "object"]' },
+])(
+  'warns and writes Beeline defaults in permissive room provisioning on $label',
+  async ({ content }) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { home, operatorHome } = await newPiRoom();
+    await writeFile(join(operatorHome, '.pi', 'agent', 'settings.json'), content);
+
+    await prepareRoomAgentHome({
+      root: home,
+      operatorHome,
+      agentKind: 'pi',
+      failClosed: false,
+    });
+
+    expect(await readRoomPiSettings(home)).toEqual(defaultBeelinePiSettings);
+    expect(warn).toHaveBeenCalledTimes(1);
   },
 );
 

@@ -83,16 +83,21 @@ export async function provisionPiSettings(
   operatorHome: string,
   failClosed: boolean,
 ): Promise<void> {
+  const source = resolve(operatorHome, PI_SETTINGS_CONFIG.source);
+  let compaction: PiCompactionSettings | undefined;
   try {
-    const source = resolve(operatorHome, PI_SETTINGS_CONFIG.source);
-    const sourceExists = existsSync(source);
-    const parsed = sourceExists ? readJsonObject(source) : undefined;
-    if (sourceExists && !parsed) {
-      console.warn(
-        '[body] operator Pi settings.json is unreadable or not a JSON object; ignoring compaction settings',
-      );
+    if (existsSync(source)) {
+      const parsed = readJsonObject(source);
+      if (!parsed) {
+        throw new Error(`operator Pi settings.json is unreadable or not a JSON object: ${source}`);
+      }
+      compaction = sanitizePiCompactionSettings(parsed.compaction);
     }
-    const compaction = sanitizePiCompactionSettings(parsed?.compaction);
+  } catch (error) {
+    if (failClosed) throw error;
+    console.warn('[body] operator Pi settings.json ignored:', error);
+  }
+  try {
     const settings = {
       httpIdleTimeoutMs: 300_000,
       ...piRetrySettings(),

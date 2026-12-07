@@ -532,7 +532,7 @@ async function provisionConfiguredRoomAgentCredentials(
       input.agentEnv,
     );
     // Pi loads settings and extensions when it starts, so they must be in place before ACP.
-    await provisionPiSettings(root, operatorHome, false);
+    if (seedLoginCopies) await provisionPiSettings(root, operatorHome, false);
     await provisionPiUserExtensions(root, operatorHome, false);
   }
   const env = roomAgentHomeEnv(root);
