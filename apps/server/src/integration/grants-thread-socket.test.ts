@@ -142,4 +142,25 @@ describe('monolith integration: "This thread" approvals over the live machine so
     expect(await third.live()).not.toContain(asked.grantId);
     expect(await third.ask('node smoke5.js', 'console.log(5)\n')).toMatchObject({ status: 'pending', auto: false });
   });
+
+  it('keeps the machine name and its proof from one report when signed and unsigned reports overlap', async () => {
+    await fixture.database.query(
+      `UPDATE agents SET registered_machine_id='machine-a',registered_machine_key=$2 WHERE agent_id=$1`,
+      [AGENT, spki(machineA.publicKey)]);
+    await machineServer();
+    const machine = await helper(machineA);
+    const signed = machine.report('machine-a');
+    for (let round = 0; round < 8; round++) {
+      // Fire both without waiting, so the socket handles them concurrently.
+      const pair = [machine.report('machine-a'),
+        machine.op('postAgentMachineReport', { machineId: 'machine-a', machineName: `unsigned-${round}` })];
+      await Promise.all(pair);
+      const row = (await fixture.database.query<{ machine_name: string; verified_machine_key: string | null }>(
+        `SELECT machine_name,verified_machine_key FROM agent_connections WHERE agent_id=$1`, [AGENT])).rows[0]!;
+      // Whichever report wrote last decides both: a proof never sits beside an unsigned report's name.
+      if (row.verified_machine_key) expect(row.machine_name).toBe('squire');
+      else expect(row.machine_name).toBe(`unsigned-${round}`);
+    }
+    await signed;
+  });
 });

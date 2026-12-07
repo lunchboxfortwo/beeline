@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { DaemonContext } from './context.js';
 import { Input, id } from './values.js';
 import { daemonWriteResult } from './corner-messages.js';
-import { bindVerifiedMachine, verifiedMachineProof } from './grant-lists.js';
+import { recordConnectionMachine } from './grant-lists.js';
 
 
   export async function daemonPostMandate(ctx: DaemonContext, input: Input<'postAgentToolMandate'>, agentId: string) {
@@ -113,15 +113,8 @@ import { bindVerifiedMachine, verifiedMachineProof } from './grant-lists.js';
       [agentId, input.machineId, input.machineName],
     );
     // The same report, bound to the live connection it came over: thread
-    // approvals trust only this, not the shared agent row above.
-    if (ctx.helperConnection) await ctx.database.query(
-      `UPDATE agent_connections SET machine_id=$4,machine_name=$5,verified_machine_key=NULL
-       WHERE agent_id=$1 AND connection_id=$2 AND epoch=$3 AND released_at IS NULL`,
-      [agentId, ctx.helperConnection.connectionId, ctx.helperConnection.epoch, input.machineId, input.machineName],
-    );
-    // A signature over this socket's challenge by the paired machine key proves the machine.
-    const proven = ctx.helperConnection?.machineChallenge && input.machineProof
-      ? verifiedMachineProof(ctx.helperConnection.machineChallenge, input.machineProof) : undefined;
-    if (proven && ctx.helperConnection) await bindVerifiedMachine(ctx.database, agentId, ctx.helperConnection, proven, input.machineId);
+    // approvals trust only this, not the shared agent row above. The ID, the
+    // name and whether this report proved the paired machine land in one write.
+    if (ctx.helperConnection) await recordConnectionMachine(ctx.database, agentId, ctx.helperConnection, input);
     return daemonWriteResult(ctx);
   }

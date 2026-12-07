@@ -46,7 +46,7 @@ export function registeredMachineKey(value: unknown): string | undefined {
 }
 
 /** The key a machine socket proved by signing its challenge, or undefined. */
-export function verifiedMachineProof(challenge: string, frame: Record<string, unknown>): string | undefined {
+function verifiedMachineProof(challenge: string, frame: Record<string, unknown>): string | undefined {
   const key = registeredMachineKey(frame.publicKey);
   if (!key || typeof frame.signature !== 'string') return undefined;
   try {
@@ -59,16 +59,21 @@ export function verifiedMachineProof(challenge: string, frame: Record<string, un
 }
 
 /**
- * Marks a live connection as on the paired machine when one report both names
- * the paired machine ID and proves that machine's key over this socket.
+ * Records one machine report on its live connection in a single write: the
+ * ID, the name, and the paired key only when this same report names the
+ * paired machine ID and signs this socket's challenge with that key. An
+ * overlapping unsigned report replaces all three and clears the proof.
  */
-export async function bindVerifiedMachine(database: SqlDatabase, agentId: string, connection: HelperConnection,
-  key: string, machineId: string) {
+export async function recordConnectionMachine(database: SqlDatabase, agentId: string, connection: HelperConnection,
+  report: { machineId: string; machineName: string; machineProof?: Record<string, unknown> }) {
+  const proven = connection.machineChallenge && report.machineProof
+    ? verifiedMachineProof(connection.machineChallenge, report.machineProof) : undefined;
   await database.query(
-    `UPDATE agent_connections c SET verified_machine_key=$4 FROM agents a
-     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL AND c.machine_id=$5
-       AND a.agent_id=c.agent_id AND a.registered_machine_key=$4 AND a.registered_machine_id=$5`,
-    [agentId, connection.connectionId, connection.epoch, key, machineId],
+    `UPDATE agent_connections c SET machine_id=$4,machine_name=$5,verified_machine_key=(
+       SELECT a.registered_machine_key FROM agents a WHERE a.agent_id=c.agent_id
+         AND a.registered_machine_key=$6 AND a.registered_machine_id=$4)
+     WHERE c.agent_id=$1 AND c.connection_id=$2 AND c.epoch=$3 AND c.released_at IS NULL`,
+    [agentId, connection.connectionId, connection.epoch, report.machineId, report.machineName, proven ?? null],
   );
 }
 
