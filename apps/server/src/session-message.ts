@@ -110,22 +110,28 @@ async function resolveHumanCommander(
 }
 
 /**
- * A scheduled turn answers the person message its schedule recorded. The reply
- * stays in the schedule's chat; a deleted target posts there without a quote.
+ * A scheduled turn answers the message its wake recorded: the saved request,
+ * else the person message the schedule answered. The wake keeps that target,
+ * so editing or deleting the schedule cannot move the reply. Quoting the
+ * scheduler's message means the same target. A person is answered only in the
+ * schedule's chat; a deleted target posts there without a quote.
  */
-async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: string) {
-  const row = (await db.query<{ chat: string; agent: string | null; elsewhere: boolean; quote: string | null }>(
-    `SELECT COALESCE('#'||NULLIF(room.name,''),'this chat') chat,target.author_id agent,target.room_id<>room.id elsewhere,
-       CASE WHEN target.deleted_at IS NULL THEN target.id END quote
-     FROM rooms room
-     LEFT JOIN messages wake ON wake.id=$2
-     LEFT JOIN agent_schedules sched ON sched.id::text=wake.card->'trigger'->>'scheduleId' AND sched.room_id=room.id
-     LEFT JOIN messages target ON target.id=sched.human_command_message_id AND target.system_event IS NULL
-       AND EXISTS(SELECT 1 FROM identities author WHERE author.id=target.author_id AND author.kind='human')
-     WHERE room.id=$1`, [roomId, parent.source_message_id])).rows[0]!;
+async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: string, quoteMsgId: string | undefined) {
+  const wake = replyableWake(parent);
+  const root = parent.root_source_message_id !== parent.source_message_id ? parent.root_source_message_id : null;
+  const quote = quoteMsgId === undefined || quoteMsgId === parent.source_message_id ? wake?.id ?? root : quoteMsgId;
+  if (quote && quote !== wake?.id && quote !== root)
+    throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
+  const saved = quote === wake?.id ? wake?.from : undefined;
+  const row = (await db.query<{ chat: string; agent: string | null; place: string; elsewhere: boolean; live: boolean }>(
+    `SELECT COALESCE('#'||NULLIF(room.name,''),'this chat') chat,COALESCE($3,target.author_id) agent,COALESCE($4,target.room_id::text) place,
+       COALESCE($4,target.room_id::text)<>room.id::text AND (author.kind='human' OR $3 IS NULL) elsewhere,target.deleted_at IS NULL live
+     FROM rooms room LEFT JOIN messages target ON target.id=$2 AND target.system_event IS NULL
+     LEFT JOIN identities author ON author.id=COALESCE($3,target.author_id)
+     WHERE room.id=$1`, [roomId, quote, saved?.agent ?? null, saved?.place ?? null])).rows[0]!;
   if (!row.agent || row.elsewhere) throw new CommandRefusalError(`${row.agent ? 'The message this schedule answers is in another chat'
     : 'This scheduled turn has no message to reply to'}. End the turn with your text; it posts in ${row.chat}.`, 400);
-  return { to: { agent: row.agent, place: roomId }, quote: row.quote };
+  return { to: { agent: row.agent, place: row.place }, quote: row.live ? quote : null };
 }
 
 export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
@@ -167,11 +173,11 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
       const wake = replyableWake(parent);
-      // A scheduled turn answers its schedule's message; other system notices take no reply.
-      if (!wake && parent?.state === 'pending') {
-        if (parent.reason !== 'schedule')
-          throw new CommandRefusalError('This turn was started by a system notice, which takes no reply. End the turn with your text instead.', 400);
-        ({ to, quote } = await scheduleReplyTarget(db, parent, input.roomId));
+      // A scheduled turn answers its recorded message; other system notices take no reply.
+      if (parent?.reason === 'schedule' && parent.state === 'pending') {
+        ({ to, quote } = await scheduleReplyTarget(db, parent, input.roomId, input.quoteMsgId));
+      } else if (!wake && parent?.state === 'pending') {
+        throw new CommandRefusalError('This turn was started by a system notice, which takes no reply. End the turn with your text instead.', 400);
       } else {
         // Besides the wake, a reply may quote the request that started this chain;
         // it then goes to that request's author in that request's place.

@@ -62,9 +62,11 @@ it.each(['create', 'update'] as const)('Reproduction standing-ask-reply: success
     const rendered = itemPrompt(run, { names: new Map([[A, 'Ruby']]) });
     expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in #Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
     expect(rendered).toContain(`Reply with quoteMsgId "${ask.id}".`);
-    await expect(reply(run.source.id)).rejects.toThrow('woke this turn');
     await expect(reply(unrelated.id)).rejects.toThrow('woke this turn');
-    const saved = await reply(ask.id);
+    // A person's root request in another chat is not a scheduled reply target.
+    if (parent) await expect(reply(parent.root_source_message_id)).rejects.toThrow('in another chat');
+    // Quoting the scheduler's message replies to the saved request.
+    const saved = await reply(occurrence ? ask.id : run.source.id);
     expect((await db.query(`SELECT room_id,reply_to_message_id,card_type,card->'recipient'->>'id' recipient
       FROM messages WHERE id=$1`, [saved.id])).rows).toEqual([
       { room_id: CHAT, reply_to_message_id: ask.id, card_type: 'agent-command', recipient: A },

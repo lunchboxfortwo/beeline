@@ -50,12 +50,12 @@ describe('session-message blocked commander fallback and structured ask', () => 
     );
   }
 
-  async function fireSchedule(roomId: string, creatorId: string, ownerId?: string, repliesTo?: string) {
+  async function fireSchedule(roomId: string, creatorId: string, ownerId?: string, repliesTo?: string, maxRuns?: number) {
     const schedId = randomUUID();
     await db.query(
-      `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,next_run_at,human_command_message_id)
-       VALUES($1,$2,$3,$4,$5,$6,'{"kind":"interval","everyMinutes":60}','Run 06:00 triage',now()-interval '1 minute',$7)`,
-      [schedId, WS, roomId, RUBY, creatorId, ownerId ?? null, repliesTo ?? null],
+      `INSERT INTO agent_schedules(id,workspace_id,room_id,agent_id,creator_id,owner_id,cadence,message,next_run_at,human_command_message_id,max_runs)
+       VALUES($1,$2,$3,$4,$5,$6,'{"kind":"interval","everyMinutes":60}','Run 06:00 triage',now()-interval '1 minute',$7,$8)`,
+      [schedId, WS, roomId, RUBY, creatorId, ownerId ?? null, repliesTo ?? null, maxRuns ?? null],
     );
     expect(await new AgentScheduleLoop(db).runOnce()).toBe(1);
     const wakes = (await daemon.execute('getAgentCommands', { roomId }, RUBY)).commands.filter(
@@ -490,39 +490,50 @@ describe('session-message blocked commander fallback and structured ask', () => 
     expect(sent.destination).toEqual({ agent: PEER_AGENT, place: CHAT });
   });
 
-  it('Reproduction schedule-reply: a scheduled turn replies to the person message its schedule answers', async () => {
+  async function scheduledTurn(maxRuns?: number) {
     const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: OWNER, text: 'Check errors every morning' });
     await db.query('DELETE FROM agent_commands');
-    const wake = await fireSchedule(CHAT, OWNER, OWNER, asked.id);
+    const wake = await fireSchedule(CHAT, OWNER, OWNER, asked.id, maxRuns);
     await startTurn(RUBY, (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [wake.id])).rows[0]!);
     const reply = (quoteMsgId?: string) => daemon.execute('message',
       { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: 'No new errors', ...(quoteMsgId && { quoteMsgId }) }, RUBY);
-    const quoted = async (messageId: string) =>
-      (await db.query('SELECT reply_to_message_id FROM messages WHERE id=$1', [messageId])).rows[0]?.reply_to_message_id;
+    return { asked, wake, reply };
+  }
+  const quoted = async (messageId: string) =>
+    (await db.query('SELECT reply_to_message_id FROM messages WHERE id=$1', [messageId])).rows[0]?.reply_to_message_id;
 
-    const sent = await reply();
-    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
-    expect(await quoted(sent.messageId!)).toBe(asked.id);
-    expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
-      .toBe(sent.messageId);
-    // Quoting the scheduler's own message gives the same reply.
-    const viaWake = await reply(wake.sourceMessageId ?? wake.message!.id);
-    expect(await quoted(viaWake.messageId!)).toBe(asked.id);
+  it.each([false, true])('Reproduction schedule-reply: a one-shot scheduled turn replies once to the person message it answers (deleted: %s)', async deleted => {
+    const { asked, wake, reply } = await scheduledTurn(1);
+    // The final run deletes the schedule; the wake still knows its target.
+    expect((await db.query('SELECT 1 FROM agent_schedules')).rowCount).toBe(0);
+    if (deleted) await db.query('UPDATE messages SET deleted_at=now() WHERE id=$1', [asked.id]);
     const other = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: 'Unrelated' });
     await expect(reply(other.id)).rejects.toThrow('Quote a message that woke this turn');
 
-    // A deleted target still posts in the schedule's chat, without a quote.
-    await db.query('UPDATE messages SET deleted_at=now() WHERE id=$1', [asked.id]);
-    const unquoted = await reply();
-    expect(unquoted.destination).toEqual({ agent: OWNER, place: CHAT });
-    expect(await quoted(unquoted.messageId!)).toBeNull();
+    // Quoting the scheduler's own message replies to the person message.
+    const sent = await reply(wake.sourceMessageId ?? wake.message!.id);
+    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(sent.messageId!)).toBe(deleted ? null : asked.id);
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
-      .toBe(unquoted.messageId);
-    await db.query('UPDATE messages SET deleted_at=NULL WHERE id=$1', [asked.id]);
+      .toBe(sent.messageId);
 
-    // A target in another chat is refused.
+    // The closing text does not post a second reply.
+    await daemon.execute('postRoomMessage', { roomId: CHAT, requestId: wake.turnRequestId, text: 'No new errors today.',
+      harnessEnded: true, invocation: { id: wake.id, requestId: wake.turnRequestId } }, RUBY);
+    expect((await db.query(`SELECT id FROM messages WHERE room_id=$1 AND author_id=$2 AND deleted_at IS NULL
+      AND presentation='message'`, [CHAT, RUBY])).rows)
+      .toEqual([{ id: sent.messageId }]);
+  });
+
+  it('a scheduled reply without a quote answers the person message, and only in the schedule\'s chat', async () => {
+    const { asked, reply } = await scheduledTurn();
+    const sent = await reply();
+    expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(sent.messageId!)).toBe(asked.id);
+
     await db.query('UPDATE messages SET room_id=$2 WHERE id=$1', [asked.id, PRIVATE_CHAT]);
-    await expect(reply()).rejects.toThrow('The message this schedule answers is in another chat. End the turn with your text; it posts in #beeline.');
+    for (const quote of [undefined, asked.id])
+      await expect(reply(quote)).rejects.toThrow('The message this schedule answers is in another chat. End the turn with your text; it posts in #beeline.');
   });
 
   it('refuses a reply on a scheduled turn with no message to answer, and on other system wakes', async () => {
