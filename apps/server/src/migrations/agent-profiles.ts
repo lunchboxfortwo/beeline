@@ -6,7 +6,7 @@ import { clearAgentMembershipProfiles } from '../membership-join.js';
 /** Store message identity references by id and resolve profile fields on each read. */
 export const AGENT_PROFILE_SCHEMA = `
 CREATE OR REPLACE FUNCTION beeline_message_profiles(value jsonb, place uuid, reading boolean)
-RETURNS jsonb LANGUAGE plpgsql STABLE AS $profile$
+RETURNS jsonb LANGUAGE plpgsql STABLE STRICT AS $profile$
 DECLARE result jsonb; person identities%ROWTYPE; profile_id text;
 BEGIN
   CASE jsonb_typeof(value)
