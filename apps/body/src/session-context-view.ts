@@ -3,6 +3,7 @@ import { textToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 const PAGE_SIZE = 12;
 const PREVIEW_BYTES = 4_096;
 const DETAIL_PREFIX = 'details:';
+export const SESSION_DETAILS_BUDGET_BYTES = Math.floor(TOOL_OUTPUT_CAP_BYTES * 0.75);
 
 export function fitsSessionTool(value: unknown, cap = TOOL_OUTPUT_CAP_BYTES): boolean {
   return Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(value)))) <= cap;
@@ -41,7 +42,7 @@ function preview(value: unknown, path: string, notes: DetailNotes, counts: Recor
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, preview(child, `${path}.${key}`, notes, counts, offsets)]));
 }
 
-export function boundedSessionDetails(essentials: object, context: Record<string, unknown>, offsets: Record<string, number>): Record<string, unknown> {
+export function boundedSessionDetails(essentials: object, context: Record<string, unknown>, offsets: Record<string, number>, budget: number): Record<string, unknown> {
   const sections = Object.entries(context).filter(([, value]) => value !== undefined).map(([key, value]) => {
     const notes: DetailNotes = {};
     const counts: Record<string, number> = {};
@@ -56,7 +57,7 @@ export function boundedSessionDetails(essentials: object, context: Record<string
   for (const { key, value, notes } of sections) {
     const { [key]: _omitted, ...remaining } = more;
     const next = { ...remaining, ...notes };
-    if (fitsSessionTool({ ...result, [key]: value, more: next })) {
+    if (fitsSessionTool({ ...result, [key]: value, more: next }, budget)) {
       result[key] = value;
       more = next;
     }
@@ -73,7 +74,7 @@ export function readSessionDetail(context: Record<string, unknown>, name: string
     value = (value as Record<string, unknown>)[key];
   }
   if (Array.isArray(value)) {
-    const items = listPreview(value, path, offset, TOOL_OUTPUT_CAP_BYTES);
+    const items = listPreview(value, path, offset, SESSION_DETAILS_BUDGET_BYTES);
     const oversized = !items.length && offset < value.length;
     const end = offset + (oversized ? 1 : items.length);
     return {
@@ -82,7 +83,7 @@ export function readSessionDetail(context: Record<string, unknown>, name: string
       ...(end < value.length ? { next: detailRead(path, end) } : {}),
     };
   }
-  if (!offset && fitsSessionTool({ value })) return { value };
+  if (!offset && fitsSessionTool({ value }, SESSION_DETAILS_BUDGET_BYTES)) return { value };
   if (typeof value === 'string') {
     const text = value.slice(offset, offset + 3_072);
     const end = offset + text.length;

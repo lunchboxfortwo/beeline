@@ -5,8 +5,8 @@ import { writePrivateFileAtomically } from './atomic-private-file.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import type { AgentModelConfigOption } from './model-types.js';
 import { brokerRequest } from './registry-mcp.js';
-import { boundedSessionDetails, detailRead, fitsSessionTool, readSessionDetail } from './session-context-view.js';
-import { compactPreparationText } from './tool-output-budget.js';
+import { boundedSessionDetails, detailRead, fitsSessionTool, readSessionDetail, SESSION_DETAILS_BUDGET_BYTES } from './session-context-view.js';
+import { compactPreparationText, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 
 type Context = {
   modelCatalog: AgentModelConfigOption[];
@@ -289,6 +289,10 @@ export class SessionResources {
     const otherGrants = (this.context.grants?.grants.length ?? 0) - local.length;
     const thread = this.thread();
     const grantCount = otherGrants > 0 ? { otherGrants: { count: otherGrants, read: 'request_grant(mode:list)' } } : {};
+    const essentials = { status: { checkout }, thread, ...grantCount };
+    // Keep the full checkout even when JSON escaping makes the essentials exceed the details budget.
+    const budget = fitsSessionTool(essentials, SESSION_DETAILS_BUDGET_BYTES)
+      ? SESSION_DETAILS_BUDGET_BYTES : TOOL_OUTPUT_CAP_BYTES;
     // Read errors keep their full text unless they alone would overflow the cap.
     let statusLimit: number | undefined;
     const build = () => {
@@ -304,13 +308,12 @@ export class SessionResources {
         else delete omitted[key];
       }
       return {
+        ...essentials,
         status: {
           checkout,
           ...Object.fromEntries(Object.entries({ setup, ...optional })
             .map(([key, value]) => [key, value && statusLimit ? compactPreparationText(value, statusLimit) : value])),
         },
-        thread,
-        ...grantCount,
         ...(Object.keys(omitted).length ? { omitted } : {}),
         ...rest,
         configuration: configuration && { ...configuration, commands: lists.commands.slice(0, shown.commands) },
@@ -319,7 +322,7 @@ export class SessionResources {
         roster: roster && { ...roster, members: lists.members.slice(0, shown.members) },
       };
     };
-    const fits = () => fitsSessionTool(build());
+    const fits = () => fitsSessionTool(build(), budget);
     // Shorten the least useful lists first; each keeps the longest prefix that fits.
     const shorten = (key: keyof typeof lists) => {
       if (fits()) return;
@@ -339,10 +342,10 @@ export class SessionResources {
     }
     shorten('grants');
     const result = build();
-    if (fitsSessionTool(result) && (shown.grants || start === local.length)) return result;
+    if (fitsSessionTool(result, budget) && (shown.grants || start === local.length)) return result;
     // A large catalog, check rollup or individual grant can outgrow the main lists' budget.
     return boundedSessionDetails({ status: { checkout, setup: setup && compactPreparationText(setup, 32) }, thread, ...grantCount },
-      context, { 'grants.grants': start });
+      context, { 'grants.grants': start }, budget);
   }
 
   read(details = false, offset = 0, liveCheckout?: string): unknown {

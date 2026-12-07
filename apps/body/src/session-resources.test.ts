@@ -8,7 +8,7 @@ import { callAgentTool } from './read-only-mcp-open-poll.js';
 import { withToolResult } from './read-only-mcp.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
-import { boundToolResult } from './tool-output-budget.js';
+import { boundToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
 
 vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, request) => {
   const rpc = JSON.parse(request.line);
@@ -34,9 +34,9 @@ async function fixture(checkout?: () => Promise<string>, reviewer?: { checkout: 
 }
 
 it.each([
-  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example')],
-  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example')],
-])('keeps full checkout fields in both preparation tools with a %s path', async (label, path) => {
+  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example'), 24_576],
+  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example'), TOOL_OUTPUT_CAP_BYTES],
+] as const)('keeps full checkout fields in both preparation tools with a %s path', async (label, path, detailsBudget) => {
   const checkout = `Checkout ready at ${path} on branch feature/corner-example (target main). HEAD is ${'a'.repeat(40)}.`;
   const reviewHead = 'd'.repeat(40);
   const f = await fixture(async () => checkout, { checkout, headSha: reviewHead });
@@ -78,6 +78,7 @@ it.each([
   vi.stubEnv('BEELINE_CORNER_REPOSITORY', '1');
   try {
     const cold = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details' }, 'cold'));
+    expect(Buffer.byteLength(JSON.stringify(cold))).toBeLessThanOrEqual(detailsBudget);
     expect(await boundToolResult(cold, f.root)).toBe(cold);
     expect(JSON.parse(cold.content[0]!.text)).toMatchObject({
       status: { checkout }, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
@@ -85,7 +86,7 @@ it.each([
     const prepared = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'prepare' }, 'prepare'));
     const workspace = await withToolResult(() => callAgentTool('workspace', {}, 'workspace'));
     for (const result of [prepared, workspace]) {
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(32_768);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(TOOL_OUTPUT_CAP_BYTES);
       expect(await boundToolResult(result, f.root)).toBe(result);
     }
     const output = prepared.content[0]!.text;
@@ -105,7 +106,7 @@ it.each([
     let cursor: { offset: number } | undefined;
     for (let page = 0; page < 300; page++) {
       const details = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details', ...(cursor ? { cursor } : {}) }, 'details'));
-      expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(32_768);
+      expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(detailsBudget);
       expect(await boundToolResult(details, f.root)).toBe(details);
       const text = details.content[0]!.text;
       expect(text.startsWith(`{"status":{"checkout":${JSON.stringify(checkout)},`)).toBe(true);
@@ -129,11 +130,13 @@ it.each([
       options: Array.from({ length: 40 }, (_, index) => ({ id: `model-${index}`, description: 'A model description. '.repeat(100) })),
     }];
     const largeCatalog = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details' }, 'large-catalog'));
+    expect(Buffer.byteLength(JSON.stringify(largeCatalog))).toBeLessThanOrEqual(detailsBudget);
     expect(await boundToolResult(largeCatalog, f.root)).toBe(largeCatalog);
     const catalog = JSON.parse(largeCatalog.content[0]!.text);
     expect(catalog.status.checkout === checkout).toBe(true);
     expect(catalog.more.modelCatalog.count).toBe(1);
     const entry = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details:modelCatalog.0.options' }, 'catalog-page'));
+    expect(Buffer.byteLength(JSON.stringify(entry))).toBeLessThanOrEqual(24_576);
     expect(await boundToolResult(entry, f.root)).toBe(entry);
     expect(JSON.parse(entry.content[0]!.text)).toMatchObject({
       count: 40, items: expect.arrayContaining([expect.objectContaining({ id: 'model-0' })]),
