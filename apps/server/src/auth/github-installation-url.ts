@@ -1,6 +1,6 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
 import { importPKCS8, SignJWT } from 'jose';
-import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
+import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
 
 
 
@@ -487,7 +487,8 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
     const nodes: unknown[] = [...contexts.nodes];
     let page = contexts;
     const cursors = new Set<string>();
-    while (usesWholeRollup && nodes.length < contexts.totalCount) {
+    // Every page, so no check is dropped from the list or the required-check match.
+    while (nodes.length < contexts.totalCount) {
       const after = (page.pageInfo as { endCursor?: unknown } | undefined)?.endCursor;
       if (typeof after !== 'string' || !after || cursors.has(after))
         throw new Error('GitHub commit check rollup is incomplete');
@@ -497,30 +498,29 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
         throw new Error('GitHub commit check rollup is incomplete');
       nodes.push(...page.nodes);
     }
-    const reported: { name: string; appId: number | null }[] = [];
+    const reported: (RequiredCheck & { status: GitHubCheckRollup['checks'][number]['status'] })[] = [];
     const checks = nodes.flatMap((value) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
       const context = value as Record<string, unknown>;
       const isRun = context.__typename === 'CheckRun';
       const checkName = isRun ? context.name : context.context;
       if (typeof checkName !== 'string' || !checkName) return [];
+      const conclusion = isRun ? context.conclusion : context.description;
+      const result = String(conclusion).toLowerCase();
       const checkState = isRun
-        ? !context.conclusion || (context.status !== 'COMPLETED' && !context.completedAt)
+        ? !conclusion || (context.status !== 'COMPLETED' && !context.completedAt)
           ? 'pending'
-          : ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(String(context.conclusion))
-            ? 'passed'
-            : String(context.conclusion) === 'CANCELLED'
-              ? 'cancelled'
-              : 'failed'
+          : result === 'cancelled' || result === 'skipped' || result === 'neutral'
+            ? result
+            : result === 'success' ? 'passed' : 'failed'
         : context.state === 'SUCCESS'
           ? 'passed'
           : context.state === 'FAILURE' || context.state === 'ERROR'
             ? 'failed'
             : 'pending';
-      const conclusion = isRun ? context.conclusion : context.description;
       const url = isRun ? context.detailsUrl : context.targetUrl;
-      const appId = isRun ? checkRunAppId(context) : null;
-      if (checkState === 'passed') reported.push({ name: checkName, appId });
+      // Any reported result accounts for this context, regardless of its status.
+      reported.push({ name: checkName, appId: isRun ? checkRunAppId(context) : null, status: checkState });
       return [
         {
           name: checkName,
@@ -540,21 +540,21 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
       const missing = await ctx.service.missingRequiredChecks(
         accessToken, fullName, headSha, reported,
       );
-      if (missing.length) {
-        pending = true;
-        total += missing.length;
-        for (const name of missing) checks.push({ name, status: 'pending' });
-      }
+      pending = missing.length > 0;
+      total += missing.length;
+      for (const name of missing) checks.push({ name, status: 'pending' });
     }
     return {
-      state: pending || (usesWholeRollup && state === 'passed' && checks.some((check) => check.status !== 'passed'))
-        ? 'pending' : state,
+      state: pending || (usesWholeRollup && state === 'passed' &&
+        checks.some(check => check.status === 'pending' || check.status === 'failed'))
+        ? 'pending'
+        : state === 'passed' && checks.some(check => check.status === 'cancelled') ? 'failed' : state,
       pendingRegistrations: pending,
       total,
       failing: checks.filter((check) => check.status === 'failed').map((check) => check.name),
       checks,
       ...required,
-      passedContexts: reported,
+      passedContexts: reported.filter(({ status }) => nonBlockingCheckStates.includes(status)).map(({ name, appId }) => ({ name, appId })),
     };
   }
 
@@ -584,12 +584,12 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
   }
 
 
-  /** Branch-protection contexts whose required GitHub App has not passed on this head. */
+  /** Branch-protection contexts whose required GitHub App has not reported on this head. */
   export async function gitHubAppClientMissingRequiredChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
     accessToken: string,
     fullName: string,
     headSha: string,
-    reported: readonly { readonly name: string; readonly appId: number | null }[],
+    reported: readonly RequiredCheck[],
   ): Promise<string[]> {
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/commits/${headSha}/pulls?per_page=100`,
@@ -608,10 +608,10 @@ import { GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInst
     const missing = new Set<string>();
     for (const branch of bases) {
       for (const required of await ctx.service.readRequiredChecks(accessToken, fullName, branch)) {
-        const satisfied = reported.some((check) =>
+        const present = reported.some((check) =>
           check.name === required.name &&
           (required.appId === null || check.appId === required.appId));
-        if (!satisfied) missing.add(required.name);
+        if (!present) missing.add(required.name);
       }
     }
     return [...missing];

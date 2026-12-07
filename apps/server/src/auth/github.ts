@@ -408,13 +408,12 @@ export function requiredChecks(body: Record<string, unknown>): RequiredCheck[] {
 
 /** REST `app.id` is GraphQL `App.databaseId` on the check run's suite. */
 export function checkRunAppId(context: Record<string, unknown>): number | null {
-  const suite = context.checkSuite;
-  if (!suite || typeof suite !== 'object' || Array.isArray(suite)) return null;
-  const app = (suite as { app?: unknown }).app;
-  if (!app || typeof app !== 'object' || Array.isArray(app)) return null;
-  const id = (app as { databaseId?: unknown }).databaseId;
+  const id = (context.checkSuite as { app?: { databaseId?: unknown } })?.app?.databaseId;
   return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
+
+/** Skipped and neutral do not block a merge on GitHub, so they count as done and green. */
+export const nonBlockingCheckStates: readonly string[] = ['passed', 'skipped', 'neutral'];
 
 export interface GitHubCheckRollup {
   readonly state: 'passed' | 'failed' | 'pending';
@@ -424,7 +423,7 @@ export interface GitHubCheckRollup {
   readonly failing: readonly string[];
   readonly checks: readonly {
     readonly name: string;
-    readonly status: 'passed' | 'failed' | 'pending' | 'cancelled';
+    readonly status: 'passed' | 'failed' | 'pending' | 'cancelled' | 'skipped' | 'neutral';
     readonly conclusion?: string;
     readonly url?: string;
   }[];
@@ -626,7 +625,7 @@ export class GitHubAppClient {
   /** One admitted read of GitHub's combined verdict and registration pages. * Provider failure returns to the caller; no timer repeats the read. */ async readCommitCheckRollup(accessToken: string, fullName: string, headSha: string, baseBranch?: string): Promise<GitHubCheckRollup> { return gitHubAppClientReadCommitCheckRollup({ service: this, config: this.#config }, accessToken, fullName, headSha, baseBranch); }
   /** The base branch's required status checks; an unprotected branch has none. */ async readRequiredChecks(accessToken: string, fullName: string, branch: string): Promise<RequiredCheck[]> { return gitHubAppClientReadRequiredChecks({ service: this, config: this.#config }, accessToken, fullName, branch); }
   async hasUnfinishedChecks(accessToken: string, fullName: string, headSha: string): Promise<boolean> { return gitHubAppClientHasUnfinishedChecks({ service: this, config: this.#config }, accessToken, fullName, headSha); }
-  /** Branch-protection contexts whose required GitHub App has not passed on this head. */ async missingRequiredChecks(accessToken: string, fullName: string, headSha: string, reported: readonly { readonly name: string; readonly appId: number | null; }[]): Promise<string[]> { return gitHubAppClientMissingRequiredChecks({ service: this, config: this.#config }, accessToken, fullName, headSha, reported); }
+  /** Branch-protection contexts whose required GitHub App has not reported on this head. */ async missingRequiredChecks(accessToken: string, fullName: string, headSha: string, reported: readonly RequiredCheck[]): Promise<string[]> { return gitHubAppClientMissingRequiredChecks({ service: this, config: this.#config }, accessToken, fullName, headSha, reported); }
   /** Empty rollups can precede registration; establish absence independently. */ async confirmNoChecks(accessToken: string, fullName: string, headSha: string): Promise<boolean> { return gitHubAppClientConfirmNoChecks({ service: this, config: this.#config }, accessToken, fullName, headSha); }
   /** A completed Actions job's log is available before its workflow run finishes. */ async readJobLog(accessToken: string, fullName: string, jobId: number): Promise<string> { return gitHubAppClientReadJobLog({ service: this, config: this.#config }, accessToken, fullName, jobId); }
   async readRepositoryJson(accessToken: string, fullName: string, path: string): Promise<Record<string, unknown>> { return gitHubAppClientReadRepositoryJson({ service: this, config: this.#config }, accessToken, fullName, path); }

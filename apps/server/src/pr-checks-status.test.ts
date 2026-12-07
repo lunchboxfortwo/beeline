@@ -111,6 +111,7 @@ describe('PR-scoped check gate', () => {
     );
     expect(stored).toBe('passing');
     expect(commands).toHaveLength(1);
+    expect(commands[0]?.source.body).toContain('- TYPECHECK: skipped');
     expect(await gate(AUTHOR)).toMatchObject({ checks: 'passed', stage: 'checking' });
   });
 
@@ -297,6 +298,7 @@ describe('PR-scoped check gate', () => {
     });
     rootFixture.rollupContexts = {
       totalCount: 104,
+      pageInfo: { endCursor: 'page-2' },
       nodes: [
         run('Detect changes', 'COMPLETED', 'SUCCESS'),
         run('Mobile', 'COMPLETED', 'SKIPPED'),
@@ -307,23 +309,106 @@ describe('PR-scoped check gate', () => {
         ...Array.from({ length: 11 }, (_, index) => run(`shard ${index}`, 'IN_PROGRESS', null)),
       ],
     };
+    rootFixture.rollupPages['page-2'] = {
+      totalCount: 104,
+      nodes: Array.from({ length: 87 }, (_, index) => run(`unit ${index}`, 'COMPLETED', 'SUCCESS')),
+    };
     const status = await gate();
     expect(status).toMatchObject({
       checks: 'pending',
       checkCount: 104,
       checkStates: {
-        passed: 3,
+        passed: 89,
         pending: 13,
         failed: 1,
-        unlisted: 87,
+        unlisted: 0,
         failedNames: ['LINT'],
       },
+      checkResults: expect.arrayContaining([{ name: 'Mobile', status: 'skipped', conclusion: 'SKIPPED' }]),
     });
     expect(status.checkStates.pendingNames).toEqual([
       'SERVER SUITE',
       'DESKTOP BUILD (macos-universal)',
-      ...Array.from({ length: 8 }, (_, index) => `shard ${index}`),
+      ...Array.from({ length: 11 }, (_, index) => `shard ${index}`),
     ]);
+  });
+
+
+  it.each([
+    ['COMPLETED', 'SUCCESS', 'passed'],
+    ['COMPLETED', 'FAILURE', 'failed'],
+    ['COMPLETED', 'TIMED_OUT', 'failed'],
+    ['COMPLETED', 'ACTION_REQUIRED', 'failed'],
+    ['COMPLETED', 'STARTUP_FAILURE', 'failed'],
+    ['COMPLETED', 'CANCELLED', 'cancelled'],
+    ['COMPLETED', 'SKIPPED', 'skipped'],
+    ['COMPLETED', 'NEUTRAL', 'neutral'],
+    ['QUEUED', null, 'pending'],
+    ['IN_PROGRESS', null, 'pending'],
+    ['WAITING', null, 'pending'],
+    ['PENDING', null, 'pending'],
+  ])('Reproduction CHECK-CONCLUSION-1: a %s run concluded %s reads %s', async (runStatus, conclusion, state) => {
+    rootFixture.rollupState = 'PENDING';
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [
+      { __typename: 'CheckRun', name: 'acceptance', status: runStatus, conclusion,
+        ...(conclusion ? { completedAt: '2026-12-06T19:57:00Z' } : {}) },
+    ] };
+    const status = await gate();
+    expect(status).toMatchObject({ checkResults: [{ name: 'acceptance', status: state }] });
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-2: lists all 31 checks GitHub returns over two pages', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.requiredContexts = ['opt-in acceptance'];
+    rootFixture.rollupState = 'SUCCESS';
+    const run = (name: string, conclusion: string) =>
+      ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: '2026-12-06T19:57:00Z',
+        checkSuite: { app: { databaseId: 15368 } } });
+    rootFixture.rollupContexts = { totalCount: 31, pageInfo: { endCursor: 'page-2' },
+      nodes: Array.from({ length: 30 }, (_, index) => run(`check ${index}`, 'SUCCESS')) };
+    rootFixture.rollupPages['page-2'] = { totalCount: 31, nodes: [run('opt-in acceptance', 'SKIPPED')] };
+    const status = await gate();
+    expect(status).toMatchObject({
+      checks: 'passed', checkCount: 31, mergeAllowed: true,
+      checkStates: { passed: 30, unlisted: 0 },
+      checkResults: [
+        ...Array.from({ length: 30 }, (_, index) => ({ name: `check ${index}`, status: 'passed' })),
+        { name: 'opt-in acceptance', status: 'skipped' },
+      ],
+    });
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-3: skipped and success roll up to passed with the skipped check named', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = 'SUCCESS';
+    rootFixture.rollupContexts = { totalCount: 2, nodes: [
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'opt-in acceptance', status: 'COMPLETED', conclusion: 'SKIPPED', completedAt: '2026-12-06T19:57:00Z' },
+    ] };
+    expect(await gate()).toMatchObject({
+      checks: 'passed', mergeAllowed: true,
+      checkStates: { passed: 1 },
+      checkResults: [{ name: 'test', status: 'passed' }, { name: 'opt-in acceptance', status: 'skipped' }],
+    });
+  });
+
+
+  it('Reproduction CHECK-CONCLUSION-4: a cancelled check keeps the roll-up from passing and is named, not pending', async () => {
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    rootFixture.rollupState = 'SUCCESS';
+    rootFixture.rollupContexts = { totalCount: 2, nodes: [
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-06T19:57:00Z' },
+      { __typename: 'CheckRun', name: 'e2e', status: 'COMPLETED', conclusion: 'CANCELLED', completedAt: '2026-12-06T19:57:00Z' },
+    ] };
+    const status = await gate();
+    expect(status).toMatchObject({
+      checks: 'failed',
+      mergeAllowed: false,
+      checkStates: { passed: 1, pending: 0 },
+      checkResults: [{ name: 'test', status: 'passed' }, { name: 'e2e', status: 'cancelled' }],
+    });
   });
 
 
@@ -680,6 +765,8 @@ describe('PR-scoped check gate', () => {
       {
         env: {
           ...process.env,
+          BEELINE_GRANT_RUNNER_FILE: undefined,
+          BEELINE_GRANT_RUNNER_URL: undefined,
           BEELINE_MCP_SURFACE: 'agent',
           BEELINE_AGENT_DM: '0',
           BEELINE_DAEMON_BASE_URL: `http://127.0.0.1:${address.port}`,
@@ -775,7 +862,38 @@ describe('PR-scoped check gate', () => {
     rootFixture.requiredContexts = ['test'];
     expect(await callGate(8)).toMatchObject({ checks: 'passed', mergeAllowed: true, reason: 'all recorded checks passed' });
     console.info('Reproduction CHECK-HEAD-1: built helper read -> queued workflow/suite pending -> completed passed, stale restore text cleared');
+    rootFixture.requiredContexts = null;
+    rootFixture.pullBaseSha = rootFixture.mainHead;
+    const success = { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' };
+    const skipped = { ...success, name: 'Acceptance', conclusion: 'SKIPPED' };
+    const neutral = { ...success, name: 'Advisory', conclusion: 'NEUTRAL' };
+    rootFixture.rollupContexts = { totalCount: 3, nodes: [success, skipped, neutral] };
+    const green = await callGate(9);
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [{ ...success, name: 'Release', conclusion: 'CANCELLED' }] };
+    const cancelled = await callGate(10);
+    rootFixture.requiredContexts = ['test'];
+    rootFixture.associatedPulls = [{ state: 'open', base: { ref: 'main' } }];
+    rootFixture.rollupContexts = { totalCount: 1, nodes: [
+      { ...success, conclusion: 'CANCELLED', checkSuite: { app: { databaseId: 15368 } } },
+    ] };
+    const cancelledRequired = await callGate(11);
     child.kill();
+    console.info(`Reproduction CHECK-STATES: built helper green="${green.reason}" cancelled="${cancelled.reason}"`);
+    expect(green).toMatchObject({
+      checks: 'passed', mergeAllowed: true, reason: expect.stringContaining('Acceptance: skipped, Advisory: neutral'),
+      checkResults: [
+        { name: 'test', status: 'passed' }, { name: 'Acceptance', status: 'skipped' }, { name: 'Advisory', status: 'neutral' },
+      ],
+    });
+    expect(cancelled).toMatchObject({
+      checks: 'failed', mergeAllowed: false, reason: expect.stringContaining('Release: cancelled'),
+      checkResults: [{ name: 'Release', status: 'cancelled' }],
+    });
+    expect(cancelledRequired).toMatchObject({
+      checks: 'failed', mergeAllowed: false, checkCount: 1,
+      checkStates: { passed: 0, pending: 0 },
+      checkResults: [{ name: 'test', status: 'cancelled' }],
+    });
   });
 });
 describe('zero-check worker completion', () => {

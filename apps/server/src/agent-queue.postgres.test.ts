@@ -299,7 +299,9 @@ describe.skipIf(!url)('pending work reaches the helper on PostgreSQL', () => {
     await connect();
     const state = async () => (await phone.readLiveDelta(room,human,{type:'turn',agentId:agent,requestId:item.id}));
     const started = () => settled.filter(op => op.ok && op.name === 'startAgentTurn' && op.input.requestId === item.id).length;
-    await until(() => started() === 1);
+    // The server records the turn start before the harness begins the prompt.
+    await until(() => delivered().length === 1);
+    expect(started()).toBe(1);
     expect(await state()).toMatchObject({turn:{status:'working'}});
     const epoch = (await fixture.database.query('SELECT epoch FROM agent_connections WHERE agent_id=$1',[agent])).rows[0]!.epoch;
     const reopened = deferred<void>(), release = client!.onLiveOpen(() => reopened.resolve());

@@ -204,7 +204,8 @@ function reviewerWakeFromFacts(input: {
     }
     const checks = source ? ('passed' as const) : rollup.state;
     const gateChecks = rollup.required?.length ? ciGateChecks(rollup) : checks;
-    const failedNames = rollup.checks.filter((check) => check.status === 'failed').slice(0, 10).map((check) => check.name);
+    const failedNames = rollup.checks.filter(check => check.status === 'failed').map(check => check.name);
+    const pendingNames = rollup.checks.filter(check => check.status === 'pending').map(check => check.name);
     // A confirmed zero-check completion records its own green after this read.
     const observedGate = cornerCiGate(rollup, pr.headSha);
     const storedGate = storedCornerCiGate(corner.lifecycle, pr.headSha);
@@ -290,27 +291,19 @@ function reviewerWakeFromFacts(input: {
     });
     // Where the corner stands, from the live facts above: building ->
     // checking -> merged (or closed).
-    const stage = pr.merged
-      ? ('merged' as const)
-      : corner.archived
-        ? ('closed' as const)
-        : checks === 'failed'
-          ? ('building' as const)
-          : ('checking' as const);
     return {
       ...(confirmZeroChecks ? { zeroChecksConfirmed } : {}),
-      stage,
+      stage: (pr.merged ? 'merged' : corner.archived ? 'closed' : checks === 'failed' ? 'building' : 'checking') as
+        'merged' | 'closed' | 'building' | 'checking',
       checks,
       checkCount: rollup.total,
+      checkResults: rollup.checks,
       checkStates: {
-        passed: rollup.checks.filter((check) => check.status === 'passed').length,
-        pending: rollup.checks.filter((check) => check.status === 'pending').length,
-        failed: rollup.checks.filter((check) => check.status === 'failed').length,
+        passed: rollup.checks.filter(check => check.status === 'passed').length,
+        pending: pendingNames.length,
+        failed: failedNames.length,
         unlisted: Math.max(0, rollup.total - rollup.checks.length),
-        pendingNames: rollup.checks
-          .filter((check) => check.status === 'pending')
-          .slice(0, 10)
-          .map((check) => check.name),
+        pendingNames,
         failedNames,
       },
       pullRequest: pr.url,

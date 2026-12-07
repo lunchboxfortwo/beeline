@@ -231,19 +231,11 @@ export type DaemonOperationMap = {
       checks: 'passed' | 'failed' | 'pending';
       /** Number of check-run and commit-status contexts GitHub reports for the current head. */
       checkCount: number;
-      /**
-       * Per-state counts and names from the same rollup that decides `checks`.
-       * `unlisted` counts contexts beyond the rollup's first page; names list at
-       * most 10 entries each, so a longer list is cut short.
-       */
-      checkStates: {
-        passed: number;
-        pending: number;
-        failed: number;
-        unlisted: number;
-        pendingNames: string[];
-        failedNames: string[];
-      };
+      /** Complete list of individual check results from the live rollup. */
+      checkResults: NonNullable<import('./phone-types.js').CornerLifecycleView['checksSummary']>['checks'];
+      /** Legacy summary counts. Use `checkResults` for every reported state. */
+      checkStates: Record<'passed' | 'pending' | 'failed' | 'unlisted', number> &
+        Record<'pendingNames' | 'failedNames', string[]>;
       pullRequest: string;
       headSha: string;
       mergeability?: 'clean' | 'dirty' | 'draft' | 'unknown' | 'other';

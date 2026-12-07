@@ -20,19 +20,11 @@ function readCheck(
   value: unknown,
 ): NonNullable<NonNullable<CornerLifecycleView['checksSummary']>['checks']>[number] | null {
   const item = record(value);
-  if (
-    !item ||
-    !nonempty(item.name) ||
-    (item.status !== 'pending' &&
-      item.status !== 'passed' &&
-      item.status !== 'failed' &&
-      item.status !== 'cancelled')
-  ) {
-    return null;
-  }
+  const status = oneOf(item?.status, ['pending', 'passed', 'failed', 'cancelled', 'skipped', 'neutral']);
+  if (!item || !nonempty(item.name) || !status) return null;
   return {
     name: item.name,
-    status: item.status,
+    status,
     ...field('conclusion', typeof item.conclusion === 'string' ? item.conclusion : undefined),
     ...field('url', httpUrl(item.url) ? item.url : undefined),
   };
