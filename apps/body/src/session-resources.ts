@@ -24,7 +24,8 @@ const DETAIL_PREFIX = 'details:';
 const SESSION_DETAILS_BUDGET_BYTES = Math.floor(TOOL_OUTPUT_CAP_BYTES * 0.75);
 
 function fitsSessionTool(value: unknown, cap = TOOL_OUTPUT_CAP_BYTES): boolean {
-  return Buffer.byteLength(JSON.stringify(textToolResult(JSON.stringify(value)))) <= cap;
+  // Reserve the error flag for preparation failures as part of the MCP envelope.
+  return Buffer.byteLength(JSON.stringify({ ...textToolResult(JSON.stringify(value)), isError: true })) <= cap;
 }
 
 function detailRead(path: string, offset = 0) {
@@ -62,7 +63,7 @@ function preview(value: unknown, path: string, notes: DetailNotes, counts: Recor
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, preview(child, `${path}.${key}`, notes, counts, offsets, duplicates)]));
 }
 
-function boundedSession<T extends { checkout?: Partial<WorkspaceCheckout>; thread: { pullRequest?: { url?: string } } }>(essentials: T,
+function boundedSession<T extends { checkout?: Partial<WorkspaceCheckout>; thread: { pullRequest?: object } }>(essentials: T,
   context: Record<string, unknown>, offset: number, details: boolean, duplicates: Record<string, unknown>) {
   const sections = Object.entries(context).filter(([, value]) => value !== undefined).map(([key, value]) => {
     const notes: DetailNotes = {};
@@ -79,6 +80,7 @@ function boundedSession<T extends { checkout?: Partial<WorkspaceCheckout>; threa
     ? SESSION_DETAILS_BUDGET_BYTES : TOOL_OUTPUT_CAP_BYTES;
   // Keep a way to retrieve the exact value when the essentials and links alone fill the envelope.
   const pageable = [
+    ['thread.pullRequest', 'targetBranch', essentials.thread.pullRequest],
     ['checkout', 'targetBranch', essentials.checkout],
     ['thread.pullRequest', 'url', essentials.thread.pullRequest],
     ['checkout', 'branch', essentials.checkout],
@@ -341,16 +343,18 @@ export class SessionResources {
     const saved = this.preparedCheckout;
     const { diagnostic: _diagnostic, ...location } = { ...saved, ...live };
     const branch = location.branch ?? restore?.featureBranch;
-    const targetBranch = location.targetBranch ?? pr?.targetBranch ?? repository?.targetBranch;
+    const targetBranch = location.targetBranch ?? repository?.targetBranch ?? pr?.targetBranch;
     const current = this.options.threadRole?.();
     const review = current?.review;
     const role = current?.role ?? (restore?.implementerAgentId === this.options.agentId ? 'implementer'
       : configuration?.isReviewer ? 'reviewer' : restore ? 'member' : undefined);
     const number = review?.pullRequestNumber ?? pr?.number;
     const headSha = review?.headSha ?? pr?.headSha;
+    const prBase = pr?.number === number ? pr?.targetBranch : undefined;
     const pullRequest = number === undefined ? undefined : {
       number, headSha: headSha === location.headSha ? undefined : headSha,
       url: pr?.number === number ? pr.url : undefined,
+      targetBranch: prBase === targetBranch ? undefined : prBase,
     };
     return {
       checkout: location.path || branch || targetBranch ? { ...location, branch, targetBranch } : undefined,
@@ -378,7 +382,7 @@ export class SessionResources {
   }
 
   async readForTool(name: unknown, cursor: unknown, prepare: boolean): Promise<unknown> {
-    if (prepare) await this.prepare();
+    const failure = prepare ? await this.prepare().then(() => undefined, compactPreparationText) : undefined;
     const requestedOffset = (cursor as { offset?: number } | undefined)?.offset ?? 0;
     const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
     let result: unknown;
@@ -387,14 +391,16 @@ export class SessionResources {
       result = readSessionDetail({ ...this.detailContext(), ...this.checkoutAndThread(live) }, name, offset);
     } else {
       const details = name === 'details';
-      result = this.read(details, offset, details ? await this.options.checkoutStatus?.() : undefined);
+      const needsCheckout = details || (failure !== undefined && !this.preparedCheckout);
+      result = this.read(details, offset, needsCheckout ? await this.options.checkoutStatus?.() : undefined, failure);
     }
     if (!fitsSessionTool(result)) throw new Error('Session response exceeds the tool output cap. Read a smaller session section.');
+    if (failure !== undefined) throw new Error(JSON.stringify(result));
     return result;
   }
 
-  read(details = false, offset = 0, liveCheckout?: WorkspaceCheckout): unknown {
-    const status: Record<string, string> = {};
+  read(details = false, offset = 0, liveCheckout?: WorkspaceCheckout, failure?: string): unknown {
+    const status: Record<string, string> = failure === undefined ? {} : { setup: compactPreparationText(failure, 128) };
     const essentials = this.checkoutAndThread(liveCheckout);
     const grants = this.localGrants();
     const otherGrants = (this.context.grants?.grants.length ?? 0) - grants.length;
@@ -412,13 +418,13 @@ export class SessionResources {
       'restore.lifecycle.pr.number': pullRequest?.number,
       'restore.lifecycle.pr.url': pullRequest?.url,
       'restore.lifecycle.pr.headSha': pullRequest?.headSha ?? checkout?.headSha,
-      'restore.lifecycle.pr.targetBranch': checkout?.targetBranch,
+      'restore.lifecycle.pr.targetBranch': pullRequest?.targetBranch ?? checkout?.targetBranch,
     };
     const { result, budget } = boundedSession({ ...essentials, status, ...summary },
       details ? this.detailContext(grants) : {}, offset, details, duplicates);
     // Measure the MCP text envelope because it escapes the serialized session JSON again.
     for (const [key, value] of Object.entries(this.status)) {
-      if (!value) continue;
+      if (!value || (failure !== undefined && (key === 'setup' || key === 'checkout'))) continue;
       for (const limit of [key === 'setup' ? 512 : 128, 32]) {
         status[key] = compactPreparationText(value, limit);
         if (fitsSessionTool(result, budget)) break;

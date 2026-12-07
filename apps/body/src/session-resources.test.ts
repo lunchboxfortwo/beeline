@@ -9,7 +9,7 @@ import { withToolResult } from './read-only-mcp.js';
 import { brokerRequest } from './registry-mcp.js';
 import { SessionResources } from './session-resources.js';
 import { boundToolResult, TOOL_OUTPUT_CAP_BYTES } from './tool-output-budget.js';
-import type { WorkspaceCheckout } from './workspace-checkout.js';
+import type { PreparedCheckout, WorkspaceCheckout } from './workspace-checkout.js';
 
 vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, request) => {
   const rpc = JSON.parse(request.line);
@@ -18,7 +18,7 @@ vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, reque
 const roots: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function fixture(reviewer?: { checkout: WorkspaceCheckout; headSha: string }) {
+async function fixture(reviewer?: { checkout: WorkspaceCheckout; headSha: string; failure?: PreparedCheckout['failure'] }) {
   const root = await mkdtemp(join(tmpdir(), 'session-resources-')); roots.push(root);
   const cachePath = join(root, 'context.json');
   const execute = vi.fn(() => new Promise(() => {}));
@@ -27,7 +27,7 @@ async function fixture(reviewer?: { checkout: WorkspaceCheckout; headSha: string
     api: { execute } as unknown as DaemonApiClient,
     placeId: reviewer ? 'corner' : 'room', parentRoomId: reviewer ? 'room' : undefined,
     agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture',
-    configured, checkout: reviewer && (async () => ({ checkout: reviewer.checkout })),
+    configured, checkout: reviewer && (async () => ({ checkout: reviewer.checkout, failure: reviewer.failure })),
     checkoutStatus: reviewer && (async () => ({
       path: reviewer.checkout.path, branch: reviewer.checkout.branch, headSha: reviewer.checkout.headSha,
     })),
@@ -36,10 +36,23 @@ async function fixture(reviewer?: { checkout: WorkspaceCheckout; headSha: string
   return { resources, execute, configured, cachePath, root };
 }
 
+async function sessionToolBridge(resources: SessionResources, workspaceText = '') {
+  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => workspaceText,
+    async (_place, input) => resources.readForTool(input.name, input.cursor, input.prepare === true));
+  const endpoint = await server.start();
+  vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
+  vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
+  vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
+  vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
+  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', 'corner');
+  vi.stubEnv('BEELINE_CORNER_REPOSITORY', '1');
+  return server;
+}
+
 it.each([
-  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example'), 'release/current', 24_576],
-  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(213)), 'example'), ['release', ...Array(10).fill('x'.repeat(250))].join('/'), TOOL_OUTPUT_CAP_BYTES],
-] as const)('keeps full checkout fields in both preparation tools with a %s path', async (label, path, targetBranch, detailsBudget) => {
+  ['long ASCII', join('/work', ...Array(17).fill('nested-checkout-'.padEnd(194, 'x')), 'example'), 'main', 24_576, 'feature/stack-base'],
+  ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(213)), 'example'), ['release', ...Array(10).fill('x'.repeat(250))].join('/'), TOOL_OUTPUT_CAP_BYTES, undefined],
+] as const)('keeps full checkout fields in both preparation tools with a %s path', async (label, path, targetBranch, detailsBudget, prBase) => {
   const checkout = { path, branch: 'feature/corner-example', headSha: 'a'.repeat(40), targetBranch };
   const workspaceText = `Checkout ready at ${path} on branch ${checkout.branch} (target ${targetBranch}). HEAD is ${checkout.headSha}.`;
   const reviewHead = 'd'.repeat(40);
@@ -64,7 +77,7 @@ it.each([
   })) } as never;
   f.resources.context.restore = {
     cornerId: 'corner', objective: 'Fix it', closeRequested: false, implementerAgentId: 'implementer', featureBranch: 'feature/corner-example',
-    lifecycle: { lifecycle: 'in-review', checks: 'passing', pr: { number: 42, url: 'https://github.com/o/r/pull/42', title: 'Fix', targetBranch, headSha: 'c'.repeat(40) } },
+    lifecycle: { lifecycle: 'in-review', checks: 'passing', pr: { number: 42, url: 'https://github.com/o/r/pull/42', title: 'Fix', targetBranch: prBase ?? targetBranch, headSha: 'c'.repeat(40) } },
   } as never;
   f.resources.context.repository = { resolution: 'repository', targetBranch };
   f.resources.status.threads = 'Thread read failed. ' + '\u0001'.repeat(2_000);
@@ -72,15 +85,7 @@ it.each([
   for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
     f.resources.status[key] = 'Optional read failed. ' + '\u0001'.repeat(2_000);
   }
-  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => workspaceText,
-    async (_place, input) => f.resources.readForTool(input.name, input.cursor, input.prepare === true));
-  const endpoint = await server.start();
-  vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
-  vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
-  vi.stubEnv('BEELINE_GRANT_RUNNER_TOKEN', endpoint.token);
-  vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room');
-  vi.stubEnv('BEELINE_DAEMON_CORNER_ID', 'corner');
-  vi.stubEnv('BEELINE_CORNER_REPOSITORY', '1');
+  const server = await sessionToolBridge(f.resources, workspaceText);
   try {
     const cold = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details' }, 'cold'));
     expect(Buffer.byteLength(JSON.stringify(cold))).toBeLessThanOrEqual(detailsBudget);
@@ -114,8 +119,10 @@ it.each([
       otherGrants: { count: 60, read: 'request_grant(mode:list)' },
     });
     for (const response of [text, output]) {
-      expect(Object.keys(JSON.parse(response)).slice(0, 2)).toEqual(['checkout', 'thread']);
-      for (const field of [checkout.branch, checkout.headSha, targetBranch, reviewHead])
+      const parsed = JSON.parse(response);
+      expect(Object.keys(parsed).slice(0, 2)).toEqual(['checkout', 'thread']);
+      expect(parsed.thread.pullRequest.targetBranch).toBe(prBase);
+      for (const field of [checkout.branch, checkout.headSha, targetBranch, reviewHead, ...(prBase ? [prBase] : [])])
         expect(response.split(field)).toHaveLength(2);
     }
     const seen = body.grants?.grants.map((grant: { grantId: string }) => grant.grantId) ?? [];
@@ -159,6 +166,34 @@ it.each([
         expect(JSON.parse(target.content[0]!.text)).toEqual({ value: checkout.targetBranch });
       }
     }
+  } finally {
+    await server.close();
+  }
+});
+
+it('returns checkout facts with a bounded build failure through session prepare', async () => {
+  const checkout = {
+    path: join('/work', ...Array(19).fill('\u0001'.repeat(213)), 'example'),
+    branch: 'feature/corner-example',
+    headSha: 'a'.repeat(40),
+    targetBranch: ['release', ...Array(12).fill('x'.repeat(250))].join('/'),
+  };
+  const diagnostic = 'npm run build failed: missing dependency\n' + '\u0001'.repeat(10_000);
+  const f = await fixture({
+    checkout: { ...checkout, diagnostic }, headSha: checkout.headSha, failure: { cause: new Error(diagnostic) },
+  });
+  const server = await sessionToolBridge(f.resources);
+  try {
+    const result = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'prepare' }, 'failed'));
+    expect(result.isError).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(TOOL_OUTPUT_CAP_BYTES);
+    expect(await boundToolResult(result, f.root)).toBe(result);
+    const body = JSON.parse(result.content[0]!.text);
+    expect(body).toMatchObject({
+      checkout, thread: { role: 'reviewer', pullRequest: { number: 42 } },
+      status: { setup: expect.stringContaining('npm run build failed: missing dependency') },
+    });
+    expect(body.status.setup).toContain('[truncated]');
   } finally {
     await server.close();
   }
