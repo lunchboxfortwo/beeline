@@ -16,39 +16,9 @@ import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './valu
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
-import { broadGrantMayCover } from './machine-grants.js';
+import { daemonTurnScope, machineGrantOffer } from './machine-grants.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 export { daemonListAgentGrants } from './grant-lists.js';
-
-/**
- * The agent owner's ID when this turn is provably the owner's own request,
- * else undefined. Only then may an "Allow on <machine>" approval be offered
- * or matched.
- *
- * The turn's stored root decides, never the event sender or the current
- * owner alone: the root must be a message a person wrote (an agent-ordered or
- * command-only root has no person behind it), in this workspace, and that
- * person must be the agent's owner. Delegated turns, schedules and GitHub
- * wakes carry the saved root of the person's command, so they inherit it. A
- * saved run whose latest gate another person answered resolves to that
- * person (`grantRequester`), and gets no match.
- */
-async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, roomId: string,
-  grantRequesterId: string): Promise<string | undefined> {
-  const command = ctx.authorizedCommand;
-  if (!command) return undefined;
-  const resolved = await resourceRequester(ctx.database, command, { includeDeletedMessage: true });
-  if (!resolved || !resolved.source.message_backed || resolved.source.agent_order) return undefined;
-  if (resolved.requester.kind !== 'human' || resolved.requester.id !== grantRequesterId) return undefined;
-  const owner = (await ctx.database.query<{ owner_id: string }>(
-    `SELECT a.owner_id FROM agents a JOIN rooms room ON room.id=$2 AND room.workspace_id=$3
-     WHERE a.agent_id=$1`,
-    [agentId, roomId, resolved.source.workspace_id],
-  )).rows[0];
-  return owner?.owner_id === grantRequesterId ? grantRequesterId : undefined;
-}
-
-
 
   /**
    * request_grant uses effective YOLO for owner-machine access. Wallet access
@@ -140,29 +110,17 @@ async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, 
     const requesterRow = await daemonGrantRequester(ctx);
     // Thread approvals bind to the machine this helper connection reported over itself.
     const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
-    // "Allow on <machine>" is for the owner's own turn, on a proven machine, for
-    // an ask that names no secret or credential file.
-    const machineRequesterId = machine && rule
-      ? await daemonMachineGrantRequester(ctx, agentId, input.roomId, requesterRow.id) : undefined;
-    const broad = rule ? broadGrantMayCover(rule) : false;
-    const machineName = machine?.machine_name?.trim() || undefined;
-    const offerMachine = Boolean(machineRequesterId && machineName && broad);
+    const { broad, machineName, offerMachine, turnScope } = await machineGrantOffer(ctx, agentId, input.roomId, requesterRow.id, machine, rule);
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
     if (rule && !requireOwnerApproval) {
       // The same authenticated turn lookup as execution: a "This thread" row is
       // listed only in its own open thread, for this requester and machine.
-      const live = await daemonListAgentGrants(ctx, agentId, input.roomId, {
-        turnScope: { roomId: input.roomId, requesterId: requesterRow.id, connection: ctx.helperConnection,
-          ...(machineRequesterId ? { machineRequesterId } : {}) },
-      });
+      const live = await daemonListAgentGrants(ctx, agentId, input.roomId, { turnScope });
       // A thread or machine approval covers any argv and script, but never a
       // secret or a credential file: those still need their own approval.
-      const covering = broad
-        ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' &&
-          (grant.scope === 'thread' || grant.scope === 'machine'))
-        : undefined;
+      const covering = broad ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope) : undefined;
       if (covering) return { grantId: covering.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       for (const grant of live.grants) {
         if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope) continue;
@@ -485,12 +443,7 @@ async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, 
    */
   export async function daemonListTurnAgentGrants(ctx: DaemonContext, agentId: string, roomId: string) {
     const requester = await daemonGrantRequester(ctx);
-    const machineRequesterId = ctx.helperConnection
-      ? await daemonMachineGrantRequester(ctx, agentId, roomId, requester.id) : undefined;
-    return daemonListAgentGrants(ctx, agentId, roomId, {
-      turnScope: { roomId, requesterId: requester.id, connection: ctx.helperConnection,
-        ...(machineRequesterId ? { machineRequesterId } : {}) },
-    });
+    return daemonListAgentGrants(ctx, agentId, roomId, { turnScope: await daemonTurnScope(ctx, agentId, roomId, requester.id) });
   }
 
   /** A 'once' grant is spent by its first run: it stops matching immediately. */

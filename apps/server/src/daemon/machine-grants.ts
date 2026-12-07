@@ -1,5 +1,7 @@
 import { commandGrantEscalations, parseCommandGrantTarget, type CommandGrantRule } from '@beeline/api-contract/agent-grants';
 import type { SqlDatabase } from '../database.js';
+import { resourceRequester } from '../resource-requester.js';
+import type { DaemonContext } from './context.js';
 
 /**
  * A command a broad approval may cover: it names no secret and no credential
@@ -67,4 +69,52 @@ export async function revokeReplacedMachineGrants(database: SqlDatabase, agentId
          OR g.requested_by<>a.owner_id)`,
     [agentId],
   );
+}
+
+/**
+ * The agent owner's ID when this turn is provably the owner's own request,
+ * else undefined. Only then may an "Allow on <machine>" approval be offered
+ * or matched.
+ *
+ * The turn's stored root decides, never the event sender or the current
+ * owner alone: the root must be a message a person wrote (an agent-ordered or
+ * command-only root has no person behind it), in this workspace, and that
+ * person must be the agent's owner. Delegated turns, schedules and GitHub
+ * wakes carry the saved root of the person's command, so they inherit it. A
+ * saved run whose latest gate another person answered resolves to that
+ * person (`grantRequester`), and gets no match.
+ */
+export async function daemonMachineGrantRequester(ctx: DaemonContext, agentId: string, roomId: string,
+  grantRequesterId: string): Promise<string | undefined> {
+  const command = ctx.authorizedCommand;
+  if (!command) return undefined;
+  const resolved = await resourceRequester(ctx.database, command, { includeDeletedMessage: true });
+  if (!resolved || !resolved.source.message_backed || resolved.source.agent_order) return undefined;
+  if (resolved.requester.kind !== 'human' || resolved.requester.id !== grantRequesterId) return undefined;
+  const owner = (await ctx.database.query<{ owner_id: string }>(
+    `SELECT a.owner_id FROM agents a JOIN rooms room ON room.id=$2 AND room.workspace_id=$3
+     WHERE a.agent_id=$1`,
+    [agentId, roomId, resolved.source.workspace_id],
+  )).rows[0];
+  return owner?.owner_id === grantRequesterId ? grantRequesterId : undefined;
+}
+
+/** The authenticated turn lookup both the request and the runner use. */
+export async function daemonTurnScope(ctx: DaemonContext, agentId: string, roomId: string, requesterId: string,
+  checkMachine = Boolean(ctx.helperConnection)) {
+  const machineRequesterId = checkMachine ? await daemonMachineGrantRequester(ctx, agentId, roomId, requesterId) : undefined;
+  return { roomId, requesterId, connection: ctx.helperConnection, ...(machineRequesterId ? { machineRequesterId } : {}) };
+}
+
+/**
+ * Whether a command ask may get "Allow on <machine>": the owner's own turn,
+ * on a proven machine with a name, for an ask that names no secret or
+ * credential file. Also returns the turn scope for the live-grant lookup.
+ */
+export async function machineGrantOffer(ctx: DaemonContext, agentId: string, roomId: string, requesterId: string,
+  machine: { machine_name: string | null } | undefined, rule: Pick<CommandGrantRule, 'argv' | 'secrets'> | undefined) {
+  const turnScope = await daemonTurnScope(ctx, agentId, roomId, requesterId, Boolean(machine && rule));
+  const broad = rule ? broadGrantMayCover(rule) : false;
+  const machineName = machine?.machine_name?.trim() || undefined;
+  return { broad, machineName, offerMachine: Boolean(turnScope.machineRequesterId && machineName && broad), turnScope };
 }
