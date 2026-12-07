@@ -204,4 +204,26 @@ describe('agent profile', () => {
     expect(byId(tree, 'agent-yolo')).toBeUndefined();
     expect(byId(tree, 'agent-usage')).toBeUndefined();
   });
+
+  it('lists live "Allow on <machine>" approvals with machine and requester, and revokes one', async () => {
+    const requestedBy = { pubkey: 'h'.repeat(64), kind: 'human', name: 'lunchboxfortwo', handle: 'lunchboxfortwo' };
+    const machine = { grantId: 'g-machine', kind: 'command', target: 'node sweep.js', reason: 'sweep', status: 'approved', scope: 'machine',
+      machine: 'otter-box', requestedBy, roomId: 'r', createdAt: 1, auto: false };
+    const exact = { ...machine, grantId: 'g-exact', scope: undefined };
+    const revoked = { ...machine, grantId: 'g-revoked', status: 'revoked' };
+    const revokeGrant = vi.fn(async () => undefined);
+    profile.value = agent({ revokeGrant, detail: detail({ canManageGrants: true, grants: [machine, exact, revoked] }) });
+    const tree = await render();
+    const section = byId(tree, 'agent-machine-approvals');
+    expect(section).toBeDefined();
+    const content = text(tree);
+    expect(content).toContain('Any command on otter-box');
+    expect(content).toContain('For @lunchboxfortwo · until revoked');
+    expect(byId(tree, 'agent-approval-g-exact')).toBeUndefined();
+    expect(byId(tree, 'agent-approval-g-revoked')).toBeUndefined();
+    await act(async () => { byId(tree, 'agent-approval-g-machine-revoke').props.onPress(); });
+    expect(revokeGrant).toHaveBeenCalledWith('g-machine');
+    profile.value = agent({ detail: detail({ canManageGrants: false, grants: [machine] }) });
+    expect(byId(await render(), 'agent-machine-approvals')).toBeUndefined();
+  });
 });

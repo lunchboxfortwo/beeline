@@ -15,7 +15,7 @@ import type { DaemonContext } from './context.js';
 import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './values.js';
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
-import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
+import { broadGrantMayCover, connectionMachine, daemonListAgentGrants, daemonMachineGrantRequester } from './grant-lists.js';
 import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
 export { daemonListAgentGrants } from './grant-lists.js';
 
@@ -111,6 +111,13 @@ export { daemonListAgentGrants } from './grant-lists.js';
     const requesterRow = await daemonGrantRequester(ctx);
     // Thread approvals bind to the machine this helper connection reported over itself.
     const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
+    // "Allow on <machine>" is for the owner's own turn, on a proven machine, for
+    // an ask that names no secret or credential file.
+    const machineRequesterId = machine && rule
+      ? await daemonMachineGrantRequester(ctx, agentId, input.roomId, requesterRow.id) : undefined;
+    const broad = rule ? broadGrantMayCover(rule) : false;
+    const machineName = machine?.machine_name?.trim() || undefined;
+    const offerMachine = Boolean(machineRequesterId && machineName && broad);
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
@@ -118,16 +125,18 @@ export { daemonListAgentGrants } from './grant-lists.js';
       // The same authenticated turn lookup as execution: a "This thread" row is
       // listed only in its own open thread, for this requester and machine.
       const live = await daemonListAgentGrants(ctx, agentId, input.roomId, {
-        turnScope: { roomId: input.roomId, requesterId: requesterRow.id, connection: ctx.helperConnection },
+        turnScope: { roomId: input.roomId, requesterId: requesterRow.id, connection: ctx.helperConnection,
+          ...(machineRequesterId ? { machineRequesterId } : {}) },
       });
-      // A thread approval covers any argv and script, but never a secret or a
-      // credential file: those still need their own approval.
-      const thread = rule.secrets.length === 0 && !escalations.includes('credential')
-        ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' && grant.scope === 'thread')
+      // A thread or machine approval covers any argv and script, but never a
+      // secret or a credential file: those still need their own approval.
+      const covering = broad
+        ? live.grants.find(grant => grant.kind === 'command' && grant.status === 'approved' &&
+          (grant.scope === 'thread' || grant.scope === 'machine'))
         : undefined;
-      if (thread) return { grantId: thread.grantId, status: 'approved' as const, auto: true, messageId: undefined };
+      if (covering) return { grantId: covering.grantId, status: 'approved' as const, auto: true, messageId: undefined };
       for (const grant of live.grants) {
-        if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope === 'thread') continue;
+        if (grant.kind !== 'command' || grant.status !== 'approved' || grant.scope) continue;
         let approved: CommandGrantRule;
         try { approved = parseCommandGrantTarget(grant.target); } catch { continue; }
         if (!commandGrantMatches(approved, rule.argv) || approved.stdin !== rule.stdin ||
@@ -224,11 +233,11 @@ export { daemonListAgentGrants } from './grant-lists.js';
       const inserted = await database.query<{ created_at: Date; expires_at: Date | null }>(
         `INSERT INTO agent_grants(
            id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,
-           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities,machine_id
+           decided_at,expires_at,auto,script,app_id,purpose,touches,capabilities,machine_id,machine_key,machine_name
          ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
            CASE WHEN $10::boolean THEN now() END,
            CASE WHEN $11::integer IS NULL THEN NULL ELSE now()+make_interval(secs=>$11::integer) END,
-           $10,$12::jsonb,$13::uuid,$14,$15,$16,$17)
+           $10,$12::jsonb,$13::uuid,$14,$15,$16,$17,$18,$19)
          RETURNING created_at,expires_at`,
         [
           grantId,
@@ -248,6 +257,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
           machine?.machine_id ?? null,
+          machine?.machine_key ?? null,
+          machineName ?? null,
         ],
       );
       const row = inserted.rows[0]!;
@@ -264,7 +275,10 @@ export { daemonListAgentGrants } from './grant-lists.js';
         // machine the asking connection reported; with no machine name it is withheld.
         ...(machine && namesThreadAndMachine(context.open_thread_name, machine.machine_name)
           ? { machine: machine.machine_name!.trim(), thread: context.open_thread_name! }
+          : offerMachine ? { machine: machineName! }
           : context.machine_name ? { machine: context.machine_name } : {}),
+        // The server's verdict that "Allow on <machine>" may be offered; the decision checks it again.
+        ...(offerMachine ? { allowOnMachine: true as const } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
@@ -442,8 +456,11 @@ export { daemonListAgentGrants } from './grant-lists.js';
    */
   export async function daemonListTurnAgentGrants(ctx: DaemonContext, agentId: string, roomId: string) {
     const requester = await daemonGrantRequester(ctx);
+    const machineRequesterId = ctx.helperConnection
+      ? await daemonMachineGrantRequester(ctx, agentId, roomId, requester.id) : undefined;
     return daemonListAgentGrants(ctx, agentId, roomId, {
-      turnScope: { roomId, requesterId: requester.id, connection: ctx.helperConnection },
+      turnScope: { roomId, requesterId: requester.id, connection: ctx.helperConnection,
+        ...(machineRequesterId ? { machineRequesterId } : {}) },
     });
   }
 

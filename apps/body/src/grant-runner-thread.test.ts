@@ -75,3 +75,26 @@ it('never passes a secret, reads a credential file, or crosses rooms on a thread
   await expect(elsewhere.runner.run({ roomId: 'room', argv: ['node', '-v'] }))
     .rejects.toThrow('no approved command grant matches');
 });
+
+// Reproduction chat-card-1, run side: an "Allow on <machine>" row reaches every room of its workspace.
+const machineRow = (workspaceId = 'workspace') => ({ ...threadRow('approved-in-chat'), grantId: 'machine-grant', workspaceId, scope: 'machine' });
+
+it('runs edited scripts and new commands in another room under an "Allow on <machine>" approval', async () => {
+  const { root, runner } = await setup([machineRow()]);
+  await writeFile(join(root, 'smoke.js'), 'console.log("edited")\n');
+  expect(await runner.run({ roomId: 'room', argv: ['node', 'smoke.js', '--sweep'] }))
+    .toMatchObject({ exitCode: 0, output: 'edited\n' });
+  expect(await runner.run({ roomId: 'room', argv: ['node', '-e', 'console.log("new command")'] }))
+    .toMatchObject({ exitCode: 0, output: 'new command\n' });
+});
+
+it('never passes a secret, reads a credential file, or crosses workspaces on a machine approval alone', async () => {
+  const { runner } = await setup([machineRow()]);
+  await expect(runner.run({ roomId: 'room', argv: ['node', '-v'], secrets: ['FLY_TOKEN'] }))
+    .rejects.toThrow(/FLY_TOKEN/);
+  await expect(runner.run({ roomId: 'room', argv: ['cat', '.env'] }))
+    .rejects.toThrow('no approved command grant matches');
+  const elsewhere = await setup([machineRow('other-workspace')]);
+  await expect(elsewhere.runner.run({ roomId: 'room', argv: ['node', '-v'] }))
+    .rejects.toThrow('no approved command grant matches');
+});
