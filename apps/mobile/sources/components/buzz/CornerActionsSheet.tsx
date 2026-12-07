@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ListItem, Separator, Switch, XStack, YStack } from 'tamagui';
-import { Archive, ChevronRight, Lock, Workflow } from 'lucide-react-native';
+import { Archive, Lock } from 'lucide-react-native';
 import { Btn, Copy, Glyph, HEIGHT, SheetFrame, T, typeStyle, useTextSize } from '@/ui/grammar';
 
 /**
- * ⋯ on a thread (header B): Routines, Lock thread, Close thread, Cancel.
- * Routines opens this thread's routines on its chat's Routines page. Closing the
+ * ⋯ on a thread (header B): Lock thread, Close thread, Cancel. Closing the
  * surface leaves a request running, but retires its navigation. The lock
  * value comes from the current server Room read. A locked thread offers
  * Close only to a Workspace owner or admin (the server refuses anyone else).
@@ -22,7 +21,6 @@ export function CornerActionsSheet({
   onClosed,
   onSaved,
   onError,
-  onRoutines,
 }: {
   visible: boolean;
   title: string;
@@ -36,8 +34,6 @@ export function CornerActionsSheet({
   onClosed: () => void;
   onSaved: () => void;
   onError: (error: unknown) => void;
-  /** Opens the thread's routines; absent when there is no chat to read them from. */
-  onRoutines?: () => void;
 }) {
   const [closing, setClosing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -98,30 +94,6 @@ export function CornerActionsSheet({
   const lockInset = Math.max(0, (lockSlot - bodyLine) / 2);
   return (
     <SheetFrame open={visible} close={dismiss} title={title} testID="corner-actions-sheet">
-      {onRoutines && (
-        <ListItem
-          padding="0"
-          paddingVertical="3"
-          gap="3"
-          alignItems="center"
-          backgroundColor="raised"
-          minHeight={HEIGHT.sheetRow}
-          onPress={() => {
-            dismiss();
-            onRoutines();
-          }}
-          aria-label="View thread routines"
-          accessibilityRole="button"
-          testID="corner-routines-action"
-        >
-          <Glyph icon={Workflow} size={18} />
-          <YStack flex={1} minWidth={0}>
-            <Copy>Routines</Copy>
-          </YStack>
-          <Glyph icon={ChevronRight} size={16} />
-        </ListItem>
-      )}
-      {onRoutines && closeOffered && <Separator borderColor="stroke" />}
       {closeOffered && (
         <ListItem
           padding="0"

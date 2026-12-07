@@ -54,16 +54,12 @@ export default function ScheduledWork() {
   const params = useLocalSearchParams<{
     roomId?: string | string[];
     workspaceId?: string | string[];
-    /** Opened from a thread: only that thread's routines. */
-    cornerId?: string | string[];
   }>();
   const roomId = first(params.roomId);
-  const cornerId = first(params.cornerId);
   const { work, loading, error } = useScheduledWork(roomId);
   useLatencyRouteFrame('/beeline/settings/schedules', !loading, true);
-  const inScope = (item: { corner?: { id: string } }) => !cornerId || item.corner?.id === cornerId;
-  const schedules = (work?.schedules ?? []).filter(inScope);
-  const subscriptions = (work?.subscriptions ?? []).filter(inScope);
+  const schedules = work?.schedules ?? [];
+  const subscriptions = work?.subscriptions ?? [];
   const entries = orderScheduledWork(schedules, subscriptions);
 
   const line = typeStyle('body', useTextSize()).lineHeight;
@@ -105,7 +101,7 @@ export default function ScheduledWork() {
           <Inked color="needsYou" glyph={TimeOutline} size={22} />
           <T v="heading" marginTop="2">Nothing wakes agents here yet</T>
           <Copy small quiet marginTop="2">
-            Agents set up routines. Ask an agent in {cornerId ? 'this thread' : work?.isDirectMessage ? 'this DM' : 'this chat'} to add one.
+            Agents set up routines. Ask an agent in {work?.isDirectMessage ? 'this DM' : 'this chat'} to add one.
           </Copy>
         </YStack>
       ) : (

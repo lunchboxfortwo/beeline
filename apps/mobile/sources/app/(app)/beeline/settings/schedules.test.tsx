@@ -531,17 +531,3 @@ it.each([
     expect(tokenText(tree)).toBe('••••••••••••a7f2');
   } finally { restore(); roomView.manage = true; await act(async () => tree.unmount()); }
 });
-
-it('lists only one thread\'s routines when opened from that thread', async () => {
-  params.value = { roomId: 'room', workspaceId: 'ws', cornerId: 'corner-1' };
-  const restore = serveWebhook(async () => ({ token: 'x' }));
-  const tree = await render(<ScheduledWork />);
-  try {
-    expect(has(tree, 'scheduled-work-video')).toBe(true);
-    expect(has(tree, 'subscription-hook')).toBe(true);
-    expect(has(tree, 'scheduled-work-daily')).toBe(false);
-    expect(has(tree, 'subscription-sub')).toBe(false);
-    act(() => tree.root.findByProps({ testID: 'subscription-hook' }).props.onPress());
-    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/beeline/settings/subscription', params: { roomId: 'room', subscriptionId: 'hook' } });
-  } finally { restore(); await act(async () => tree.unmount()); }
-});
