@@ -225,8 +225,7 @@ export class AgentRunner {
           } : null;
         }
         if (input.action === 'context') {
-          if (input.prepare === true) await session.resources.prepare();
-          return session.resources.read(input.name === 'details', Number((input.cursor as { offset?: unknown } | undefined)?.offset ?? 0));
+          return session.resources.readForTool(input.name, input.cursor, input.prepare === true);
         }
         if (!session.current) throw new Error('Registry MCP requires the current request');
         return session.resources.mcp(input, {

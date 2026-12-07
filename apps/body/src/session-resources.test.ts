@@ -17,15 +17,18 @@ vi.mock('./registry-mcp.js', () => ({ brokerRequest: vi.fn(async (_socket, reque
 const roots: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); vi.clearAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function fixture(checkout?: () => Promise<string>) {
+async function fixture(checkout?: () => Promise<string>, reviewer?: { checkout: string; headSha: string }) {
   const root = await mkdtemp(join(tmpdir(), 'session-resources-')); roots.push(root);
   const cachePath = join(root, 'context.json');
   const execute = vi.fn(() => new Promise(() => {}));
   const configured = vi.fn(async () => {});
   const resources = new SessionResources({
     api: { execute } as unknown as DaemonApiClient,
-    placeId: 'room', agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture',
+    placeId: reviewer ? 'corner' : 'room', parentRoomId: reviewer ? 'room' : undefined,
+    agentId: 'agent', workspaceId: 'workspace', cachePath, brokerSocket: '/fixture',
     configured, checkout,
+    checkoutStatus: reviewer && (async () => reviewer.checkout),
+    threadRole: reviewer && (() => ({ role: 'reviewer', review: { pullRequestNumber: 42, headSha: reviewer.headSha } })),
   });
   return { resources, execute, configured, cachePath, root };
 }
@@ -35,14 +38,15 @@ it.each([
   ['long JSON-escaped', join('/work', ...Array(19).fill('\u0001'.repeat(207)), 'example')],
 ])('keeps full checkout fields in both preparation tools with a %s path', async (label, path) => {
   const checkout = `Checkout ready at ${path} on branch feature/corner-example (target main). HEAD is ${'a'.repeat(40)}.`;
-  const f = await fixture(async () => checkout);
+  const reviewHead = 'd'.repeat(40);
+  const f = await fixture(async () => checkout, { checkout, headSha: reviewHead });
   const description = 'Show session commands and options. '.repeat(1_000);
   f.resources.context.configuration = {
-    commands: [{ name: 'help', description }], yoloMode: false, isReviewer: true,
+    commands: [{ name: 'help', description }], yoloMode: false, isReviewer: false,
   };
   f.resources.context.grants = {
     grants: Array.from({ length: 300 }, (_, index) => ({
-      grantId: `grant-${index}`, workspaceId: 'workspace', roomId: 'room', kind: 'path',
+      grantId: `grant-${index}`, workspaceId: 'workspace', roomId: index % 2 ? 'corner' : 'room', kind: 'path',
       target: `/work/shared/${index}`, status: 'approved', requestedBy: 'owner',
     })).concat(Array.from({ length: 60 }, (_, index) => ({
       grantId: `elsewhere-${index}`, workspaceId: 'workspace', roomId: `other-room-${index % 7}`, kind: 'command',
@@ -63,10 +67,8 @@ it.each([
   for (const key of ['modelCatalog', 'configuration', 'repository', 'restore', 'grants'] as const) {
     f.resources.status[key] = 'Optional read failed. ' + '\u0001'.repeat(2_000);
   }
-  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout, async (_place, input) => {
-    if (input.prepare) await f.resources.prepare();
-    return f.resources.read(input.name === 'details', Number((input.cursor as { offset?: number } | undefined)?.offset ?? 0));
-  });
+  const server = new GrantRunnerServer({} as GrantCommandRunner, async () => checkout,
+    async (_place, input) => f.resources.readForTool(input.name, input.cursor, input.prepare === true));
   const endpoint = await server.start();
   vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', '');
   vi.stubEnv('BEELINE_GRANT_RUNNER_URL', endpoint.url);
@@ -75,6 +77,11 @@ it.each([
   vi.stubEnv('BEELINE_DAEMON_CORNER_ID', 'corner');
   vi.stubEnv('BEELINE_CORNER_REPOSITORY', '1');
   try {
+    const cold = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details' }, 'cold'));
+    expect(await boundToolResult(cold, f.root)).toBe(cold);
+    expect(JSON.parse(cold.content[0]!.text)).toMatchObject({
+      status: { checkout }, thread: { role: 'reviewer', pullRequest: { number: 42, headSha: reviewHead } },
+    });
     const prepared = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'prepare' }, 'prepare'));
     const workspace = await withToolResult(() => callAgentTool('workspace', {}, 'workspace'));
     for (const result of [prepared, workspace]) {
@@ -105,7 +112,7 @@ it.each([
       expect(text).not.toContain('elsewhere');
       const body = JSON.parse(text);
       expect(body).toMatchObject({
-        thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: 'c'.repeat(40) } },
+        thread: { role: 'reviewer', featureBranch: 'feature/corner-example', targetBranch: 'main', pullRequest: { number: 42, headSha: reviewHead } },
         otherGrants: { count: 60, read: 'request_grant(mode:list)' },
       });
       expect(Object.keys(body).slice(0, 2)).toEqual(['status', 'thread']);
@@ -116,6 +123,21 @@ it.each([
       cursor = { offset: Number(next[1]) };
     }
     expect(seen.size).toBe(300);
+
+    f.resources.context.modelCatalog = [{
+      id: 'model', category: 'model',
+      options: Array.from({ length: 40 }, (_, index) => ({ id: `model-${index}`, description: 'A model description. '.repeat(100) })),
+    }];
+    const largeCatalog = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details' }, 'large-catalog'));
+    expect(await boundToolResult(largeCatalog, f.root)).toBe(largeCatalog);
+    const catalog = JSON.parse(largeCatalog.content[0]!.text);
+    expect(catalog.status.checkout === checkout).toBe(true);
+    expect(catalog.more.modelCatalog.count).toBe(1);
+    const entry = await withToolResult(() => callAgentTool('read', { facet: 'session', name: 'details:modelCatalog.0.options' }, 'catalog-page'));
+    expect(await boundToolResult(entry, f.root)).toBe(entry);
+    expect(JSON.parse(entry.content[0]!.text)).toMatchObject({
+      count: 40, items: expect.arrayContaining([expect.objectContaining({ id: 'model-0' })]),
+    });
   } finally {
     await server.close();
   }

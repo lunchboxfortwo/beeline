@@ -164,6 +164,15 @@ export function roomCheckoutPath(input: {
   return resolve(input.supervisorRoot, 'beeline', 'room-checkouts', checkoutId);
 }
 
+/** Describe an existing checkout without fetching or preparing it. */
+export async function readWorkspaceCheckout(path: string): Promise<string | undefined> {
+  if (!existsSync(resolve(path, '.git'))) return undefined;
+  const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args])
+    .then(({ stdout }) => stdout.trim(), () => undefined);
+  const [branch, head] = await Promise.all([git('symbolic-ref', '--quiet', '--short', 'HEAD'), git('rev-parse', '--verify', 'HEAD')]);
+  return `Checkout at ${path}${branch ? ` on branch ${branch}` : ''}.${head ? ` HEAD is ${head}.` : ''}`;
+}
+
 /** A read-only copy of a Room's repository at its target branch. */
 async function materializeRoomCheckout(input: {
   path: string;

@@ -449,6 +449,9 @@ it('keeps a cold repository thread able to check out and push after session cont
   ]);
   const head = await execFileAsync('git', ['-C', checkout, 'rev-parse', 'HEAD']);
   expect(pushed.stdout).toBe(head.stdout);
+  expect(await f.session.resources.readForTool('details', undefined, false)).toMatchObject({
+    status: { checkout: `Checkout at ${checkout} on branch feature/corner-room. HEAD is ${head.stdout.trim()}.` },
+  });
   await f.session.dispose();
 });
 
