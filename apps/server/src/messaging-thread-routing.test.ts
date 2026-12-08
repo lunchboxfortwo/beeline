@@ -129,14 +129,14 @@ it('exposes only typed messaging to helpers', async () => {
   expect((await db.query('SELECT id FROM messages WHERE author_id=$1',[B])).rows).toEqual([]);
 });
 
-it('finishes a peer request silently after its typed reply and a later quote leaves it complete', async () => {
+it('finishes a peer request silently after its typed reply; a later quote reaches the sender where it sent the order from', async () => {
   const task = await sendMessage(db,{route:{from:{agent:A,place:CHAT},to:{agent:B,place:THREAD}},text:'Review this.'});
   await daemon.execute('startAgentTurn',{roomId:THREAD,requestId:task.id,invocationId:crypto.randomUUID()},B);
   const reply = {roomId:THREAD,requestId:task.id,type:'reply' as const,quoteMsgId:task.id,text:'Reviewed.'};
   await daemon.execute('message',reply,B);
   await answerQueuedMessage(db,B,{roomId:THREAD,requestId:task.id,text:''});
   expect((await db.query('SELECT state FROM agent_commands WHERE id=$1',[task.id])).rows).toEqual([{state:'complete'}]);
-  await expect(daemon.execute('message',reply,B)).resolves.toMatchObject({destination:{agent:A}});
+  await expect(daemon.execute('message',reply,B)).resolves.toMatchObject({destination:{agent:A,place:CHAT}});
   expect((await db.query('SELECT state FROM agent_commands WHERE id=$1',[task.id])).rows).toEqual([{state:'complete'}]);
 });
 
