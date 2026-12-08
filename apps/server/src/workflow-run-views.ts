@@ -1,4 +1,4 @@
-import { workingTurnFreshSql } from './agent-turn-end.js';
+import { workflowStepOutputJoinSql } from './workflow-step-output.js';
 import type {
   WorkflowActorView,
   WorkflowReadContract,
@@ -522,27 +522,7 @@ SELECT message.id,(message.card->>'seq')::int seq,output.output_turns,output.liv
               message.card_type
        FROM messages message
        JOIN identities author ON author.id=message.author_id
-       LEFT JOIN LATERAL (
-         SELECT array_agg(command.agent_id||':'||command.turn_request_id)
-           FILTER (WHERE command.state='pending' AND turn.status='working'
-             AND ${workingTurnFreshSql('turn')}) output_turns,
-           (array_agg(live.body->>'latestChunk' ORDER BY live.updated_at DESC)
-             FILTER (WHERE command.state='pending' AND turn.status='working'
-               AND ${workingTurnFreshSql('turn')} AND live.body->>'latestChunk' IS NOT NULL))[1] live_output,
-           (array_agg(jsonb_build_object('messageId',reply.id,'text',reply.text)
-             ORDER BY reply.created_at DESC,reply.id DESC)
-             FILTER (WHERE command.state='complete' AND reply.id IS NOT NULL))[1] final_reply
-         FROM jsonb_array_elements_text(COALESCE(message.card->'outputCommandIds','[]'::jsonb)) pinned(command_id)
-         JOIN agent_commands command ON command.id=pinned.command_id AND command.room_id=message.room_id
-         LEFT JOIN agent_turns turn ON turn.room_id=command.room_id
-           AND turn.agent_id=command.agent_id AND turn.request_id=command.turn_request_id
-         LEFT JOIN live_outputs live ON live.room_id=command.room_id
-           AND live.agent_id=command.agent_id AND live.turn_id=command.turn_request_id AND live.kind='draft'
-         LEFT JOIN messages reply ON reply.id=command.result_message_id
-           AND reply.room_id=message.room_id AND reply.author_id=command.agent_id
-           AND reply.request_id=command.turn_request_id AND reply.presentation='message'
-         WHERE turn.status IS NULL OR turn.status<>'cancelled'
-       ) output ON true
+       ${workflowStepOutputJoinSql()}
        WHERE message.room_id=$1 AND message.card_type='workflow-handoff'
          AND message.card->>'runId'=$4 AND message.card->>'toState' IS NOT NULL
        ORDER BY (message.card->>'seq')::int NULLS FIRST,message.created_at,message.id
