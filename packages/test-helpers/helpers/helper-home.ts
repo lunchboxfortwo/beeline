@@ -1,3 +1,4 @@
+import './strip-session-env.js';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll } from 'vitest';

@@ -1,3 +1,4 @@
+import './strip-session-env.js';
 vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ height: 844, width: 390 }) }));
 vi.mock('@/ui/overlay-host', async () => {
   const R = await import('react');

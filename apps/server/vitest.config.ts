@@ -16,7 +16,10 @@ export default defineConfig({
     },
     globalSetup: ['./scripts/test-database-setup.ts'],
     // Release CI records per-file function coverage for PR test selection.
-    setupFiles: ['./scripts/test-event-loop.ts',
-      ...(process.env.SERVER_COVERAGE_MAP_DIR ? ['./scripts/coverage-map-setup.mjs'] : [])],
+    setupFiles: [
+      '../../packages/test-helpers/helpers/strip-session-env.ts',
+      './scripts/test-event-loop.ts',
+      ...(process.env.SERVER_COVERAGE_MAP_DIR ? ['./scripts/coverage-map-setup.mjs'] : []),
+    ],
   },
 });
