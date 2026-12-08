@@ -427,7 +427,11 @@ export function readRoomViewMessage(value: unknown): RoomViewMessage | null {
   const replyPreviewAuthor = readIdentity(replyPreview?.author);
   const projectedReplyPreview =
     projectedReply && replyPreviewAuthor && nonempty(replyPreview?.text)
-      ? { author: replyPreviewAuthor, text: replyPreview.text }
+      ? {
+          author: replyPreviewAuthor,
+          text: replyPreview.text,
+          ...field('roomId', uuid(replyPreview.roomId) ? replyPreview.roomId : undefined),
+        }
       : undefined;
   return {
     id: item.id,

@@ -263,10 +263,11 @@ export type RoomViewMessage = {
   };
   /**
    * The replied-to message's author and first line, read with the reply so a
-   * quote can show even when the original is outside the loaded page. Sent
-   * only when the original is in the same Room and not deleted.
+   * quote can show even when the original is outside the loaded page.
+   * The source Room is included for a visible original in another chat.
    */
   readonly replyPreview?: {
+    readonly roomId?: string;
     readonly sourceLine?: string;
     readonly author: RoomViewIdentity;
     readonly text: string;

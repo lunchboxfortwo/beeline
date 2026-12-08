@@ -56,6 +56,9 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
     if (committed.row.room_id !== roomId || projectSystemTranscript(committed.row)?.visibility === 'hidden') return null;
     if (committed.row.card_type === 'repository-onboarding' && (!viewerId ||
       readRepositoryOnboardingCard(committed.row.card)?.requesterId !== viewerId)) return null;
+    if (committed.row.reply_to_message_id && viewerId) {
+      return phoneReadLiveDelta(ctx, roomId, viewerId, { type: 'message', messageId: committed.row.id });
+    }
     const message = (await phoneDecorateCornerOpenCards(ctx, roomId, [
       projectedMessage(committed.row, ctx.publicOrigin, viewerId),
     ]))[0]!;
@@ -171,6 +174,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
     const row = (
       await database.query<MessageRow & {
         authorized_viewers: string[];
+        reply_previews: Record<string, MessageRow['reply_preview']> | null;
         deck_latest_row: MessageRow | null;
         chat_link_root_id: string;
         chat_link_workspace_id: string;
@@ -188,7 +192,10 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
          SELECT ${phoneMessageColumns('message')},author.kind author_kind,author.name author_name,
            beeline_room_handle(author.id,message.room_id) author_handle,author.avatar author_avatar,author.face_id author_face,
            ${reactionIdentitiesSql('message')} reaction_identities,
-           ${replyPreviewSql('message')} reply_preview,
+           CASE WHEN message.reply_to_message_id IS NOT NULL THEN (
+             SELECT jsonb_object_agg(authorized.identity_id, ${replyPreviewSql('message', 'authorized.identity_id')})
+             FROM authorized
+           ) END reply_previews,
            ${taggedIdentityIdsSql('message')} tagged_ids,
            COALESCE(room.parent_id,room.id)::text chat_link_root_id,
            room.workspace_id::text chat_link_workspace_id,
@@ -244,7 +251,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
       const preview = row.deck_latest_row && (row.deck_latest_row.card_type !== 'repository-onboarding' ||
         readRepositoryOnboardingCard(row.deck_latest_row.card)?.requesterId === viewer)
         ? projectedMessage(reviveDates(row.deck_latest_row, ['created_at', 'deleted_at']), ctx.publicOrigin, viewer) : null;
-      const message = { ...projectedMessage(row, ctx.publicOrigin, viewer),
+      const message = { ...projectedMessage({ ...row, reply_preview: row.reply_previews?.[viewer] }, ctx.publicOrigin, viewer),
         ...(base.daemonFact ? { daemonFact: base.daemonFact } : {}) };
       const chatLinks = hasChatLinks
         ? await phoneRoomChatLinks(ctx, linkRoom, [message], viewer)

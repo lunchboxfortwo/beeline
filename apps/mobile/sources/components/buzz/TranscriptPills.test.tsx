@@ -5,7 +5,7 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { readRoomViewMessage, type RoomViewMessage } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_PUBKEY } from '@/buzz/system-identity';
-import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
+import { displayRoomMessage, type ChatDisplayMessage } from '@/buzz/room-view-presentation';
 
 vi.mock('react-native', () => ({ View: 'View', Text: 'Text', Pressable: 'Pressable' }));
 vi.mock('tamagui', async () => (await import('@/ui/screens/transcript/grammar-hosts.test-support')).tamaguiHosts());
@@ -30,7 +30,7 @@ vi.mock('./IndexRow', () => ({
 }));
 
 import { foldPrLifecycleRuns } from '@/buzz/pr-lifecycle';
-import { foldPillRuns } from '@/buzz/transcript-pills';
+import { foldPillRuns, isPillMessage } from '@/buzz/transcript-pills';
 import { pillItems, TranscriptPills } from './TranscriptPills';
 import { PillRow, runCountLabel } from '@/ui/screens/transcript/PillRow';
 
@@ -50,6 +50,39 @@ it.each(['message', 'reply'] as const)('renders an addressed %s with the recorde
     from: { seed: 'ruby', name: 'Ruby' }, to: { seed: 'claude', name: 'Claude' },
     ...(kind === 'reply' ? { placeName: 'apm' } : {}) });
   expect(item.body.props.markdown).toBe('Please review the phone layout');
+  act(() => tree.unmount());
+});
+
+it('cross-quote-1 opens an agent blocker as a pill with a link to the quoted thread', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const ruby = { pubkey: 'a'.repeat(64), kind: 'agent' as const, name: 'Ruby' };
+  const jellybean = { pubkey: 'b'.repeat(64), kind: 'agent' as const, name: 'Jellybean' };
+  const id = '3'.repeat(64), original = '2'.repeat(64);
+  const chat = '11938000-0000-4000-8000-000000000001';
+  const thread = '11938000-0000-4000-8000-000000000003';
+  const text = 'Blocked while the signing service is unavailable.';
+  const dto: RoomViewMessage = {
+    id, presentation: 'message', author: jellybean, text, createdAt: 1_800_000_000,
+    reference: { channelId: chat, eventId: id, rootId: id },
+    reply: { channelId: chat, eventId: original, rootId: original },
+    replyPreview: { roomId: thread, author: ruby, text: 'Confirm the signed build is ready.' },
+    agentCommand: { kind: 'reply', recipient: { id: ruby.pubkey, name: ruby.name, kind: 'agent' }, text },
+  };
+  const message = displayRoomMessage(readRoomViewMessage(dto)!, 'reader');
+  const resolve = (seed: string, name: string) => ({ kind: 'agent' as const, seed, name });
+  const onOpenSource = vi.fn();
+  expect(isPillMessage(message)).toBe(true);
+  let tree: any;
+  act(() => { tree = create(<TranscriptPills run={[message]} resolve={resolve} onOpenSource={onOpenSource} />); });
+  const find = (testID: string) => tree.root.findAllByProps({ testID }).at(-1);
+  expect(find(`reply-reference-${id}`)).toBeUndefined();
+  act(() => find('agent-pill').props.onPress());
+  const quote = find(`reply-reference-${id}`);
+  const quoteText = quote.findAllByType('Text').flatMap((node: any) => node.props.children).join('');
+  expect(quoteText).toBe('↳ Ruby · Confirm the signed build is ready.');
+  expect(find(`pill-message-${id}`).props.markdown).toBe(text);
+  act(() => quote.props.onPress({ stopPropagation: vi.fn() }));
+  expect(onOpenSource).toHaveBeenCalledWith(thread, original);
   act(() => tree.unmount());
 });
 
@@ -277,7 +310,6 @@ function useTestTranscriptRenderer(args: any) {
   });
   return { renderItem };
 }
-import { displayRoomMessage } from '@/buzz/room-view-presentation';
 import { foldTranscriptRows } from '@/buzz/room-message-store';
 import { newestVisibleMessageId } from '@/buzz/read-cursor-advance';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';

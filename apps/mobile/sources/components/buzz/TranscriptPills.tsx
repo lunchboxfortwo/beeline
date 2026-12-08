@@ -1,13 +1,17 @@
 import React from 'react';
+import { localizeReportTimes } from '@beeline/api-contract/report-time';
 import { TypedView } from '@/ui/grammar';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { isGitHubEventRun, isSystemLine, stopNotice } from '@/buzz/transcript-pills';
+import { replyPreviewTarget } from '@/buzz/message-reply';
+import { useReaderZone } from '@/buzz/report-time';
 import { countedLifecycleItemIds, type NotificationLifecycleRun } from '@/buzz/pr-lifecycle';
 import { BEELINE_FACE, GITHUB_FACE, isNotice, PillRow, type PillEvent, type PillFace, type PillItem, type PillRunEntry } from '@/ui/screens/transcript/PillRow';
 import { LedgerEntryFrame, LedgerSystemLine } from './Ledger';
 import { MonoMarkdown } from './MonoMarkdown';
 import { NotificationLifecycleCard } from './PrLifecycleCard';
+import { TranscriptReference } from './TranscriptReference';
 
 /** Who a pubkey is, for a pill face: the roster's agent or person, by id. */
 export type PillIdentityResolver = (id: string, name: string, kind?: 'agent' | 'human') => PillFace;
@@ -18,9 +22,27 @@ type PillHandlers = {
   onOpenUrl?: (url: string) => void;
   onOpenBrief?: () => void;
   onOpenCorner?: (cornerId: string) => void;
+  onOpenSource?: (roomId: string, messageId: string) => void;
   /** The open corner, when the transcript is a thread. */
   cornerId?: string;
 };
+
+function PillReplyReference({ message, onOpenSource }: {
+  message: ChatDisplayMessage;
+  onOpenSource?: PillHandlers['onOpenSource'];
+}) {
+  const zone = useReaderZone();
+  const roomId = message.replyPreview?.roomId;
+  const target = replyPreviewTarget(message);
+  if (!roomId || !target) return null;
+  return (
+    <TranscriptReference accessibilityLabel="Open original message"
+      onPress={onOpenSource ? () => onOpenSource(roomId, target.messageId) : undefined}
+      testID={`reply-reference-${message.id}`}>
+      ↳ {target.authorName} · {localizeReportTimes(target.preview, zone)}
+    </TranscriptReference>
+  );
+}
 
 function pillItem(message: ChatDisplayMessage, resolve: PillIdentityResolver, handlers: PillHandlers): PillItem {
   const time = ledgerStamp(message.timestamp);
@@ -55,6 +77,8 @@ function pillItem(message: ChatDisplayMessage, resolve: PillIdentityResolver, ha
   // The pill already identifies the recipient.
   const text = recipient ? message.agentCommand!.text : message.text;
   const placeName = message.agentCommand?.placeName;
+  // An opened pill's messages read one step quieter than the transcript's own.
+  const body = <TypedView view={MonoMarkdown} v="body" color="secondary" markdown={text} testID={`pill-message-${message.id}`} />;
   return {
     id: message.id,
     system: false,
@@ -62,10 +86,12 @@ function pillItem(message: ChatDisplayMessage, resolve: PillIdentityResolver, ha
     to,
     ...(placeName ? { placeName } : {}),
     time,
-    body: (
-      // An opened pill's messages read one step quieter than the transcript's own.
-      <TypedView view={MonoMarkdown} v="body" color="secondary" markdown={text} testID={`pill-message-${message.id}`} />
-    ),
+    body: message.replyPreview?.roomId ? (
+      <>
+        <PillReplyReference message={message} onOpenSource={handlers.onOpenSource} />
+        {body}
+      </>
+    ) : body,
   };
 }
 
@@ -182,13 +208,14 @@ export function TranscriptPills({
   onOpenUrl,
   onOpenBrief,
   onOpenCorner,
+  onOpenSource,
   cornerId,
 }: {
   targetId?: string;
   run: readonly ChatDisplayMessage[];
   resolve: PillIdentityResolver;
 } & PillHandlers) {
-  const items = pillItems(run, resolve, { renderBody, onOpenIdentity, onOpenUrl, onOpenBrief, onOpenCorner, cornerId });
+  const items = pillItems(run, resolve, { renderBody, onOpenIdentity, onOpenUrl, onOpenBrief, onOpenCorner, onOpenSource, cornerId });
   return (
     // The ledger's bylined entry rhythm: 24 at a speaker change on both sides of the pills.
     <LedgerEntryFrame hasByline testID={`chat-message-${run[0]?.id ?? ''}`}>

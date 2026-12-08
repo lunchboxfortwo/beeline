@@ -263,7 +263,7 @@ export function renderCardRow(item: ChatDisplayMessage, ctx: RoomMessageRenderCo
   };
   const renderPills = (run: readonly ChatDisplayMessage[]) => (
     <TranscriptPills targetId={ctx.landingMessageId} run={run} resolve={env.ex.resolvePillIdentity}
-      renderBody={renderSystemBody} {...handlers} />
+      renderBody={renderSystemBody} onOpenSource={win.handleOpenMessageSource} {...handlers} />
   );
   const run = item.pillRun ?? (isPillMessage(item) ? [item] : null);
   if (run) return renderPills(run);

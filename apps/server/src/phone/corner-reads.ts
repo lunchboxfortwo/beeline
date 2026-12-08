@@ -232,7 +232,7 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
            SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
              i.avatar author_avatar,i.face_id author_face,
              ${reactionIdentitiesSql('m')} reaction_identities,
-             ${replyPreviewSql('m')} reply_preview,
+             ${replyPreviewSql('m', '$2')} reply_preview,
              (room.parent_id IS NULL AND EXISTS(SELECT 1 FROM message_bookmarks bookmark
                WHERE bookmark.identity_id=$2 AND bookmark.message_id=m.id)) bookmarked,
              (room.parent_id IS NULL AND EXISTS(SELECT 1 FROM feedback_items report

@@ -1,5 +1,6 @@
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
+import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { nextScheduleOccurrence } from '../agent-schedules.js';
 import { scheduleDisplayTitle } from '../schedule-title.js';
 import { modelChoiceLabel, readRepositoryOnboardingCard } from '@beeline/api-contract/phone';
@@ -231,7 +232,7 @@ export function projectedMessage(
   const reactionIdentityById = new Map(
     (row.reaction_identities ?? []).map((reactor) => [reactor.id, reactor]),
   );
-  const replyPreview = projectedReplyPreview(row.reply_preview, publicOrigin);
+  const replyPreview = projectedReplyPreview(row.reply_preview, row.room_id, publicOrigin);
   const base: RoomViewMessage = {
     id: row.id,
     // A deleted message stays in its place as a system line (`tombstoneSystemLine`).
@@ -442,6 +443,7 @@ const REPLY_PREVIEW_READ_LIMIT = 2000;
 /** The first non-empty line of the original, else its first file's name. */
 function projectedReplyPreview(
   preview: MessageRow['reply_preview'],
+  roomId: string,
   publicOrigin: string,
 ): RoomViewMessage['replyPreview'] | undefined {
   if (!preview) return undefined;
@@ -451,6 +453,7 @@ function projectedReplyPreview(
   return {
     author: identity(preview, publicOrigin),
     text: text.slice(0, REPLY_PREVIEW_LIMIT),
+    ...(preview.room_id !== roomId ? { roomId: preview.room_id } : {}),
     ...(line && line !== text.slice(0, REPLY_PREVIEW_LIMIT) && /T\d{2}:\d{2}:\d{2}/.test(line)
       ? { sourceLine: line } : {}),
   };
@@ -460,12 +463,12 @@ function projectedReplyPreview(
 /**
  * The replied-to message's author and text for one message row, so a quote
  * shows even when the original is outside the page. One primary-key lookup
- * per reply. Only a same-Room original that is not deleted, not activity
- * without a durable fact, and shown by the transcript (`visibleMessageSql`) is read;
- * anything else stays NULL.
+ * per reply. Cross-chat originals require current access to the source Room
+ * (or its parent for a corner) and Workspace.
  */
-export function replyPreviewSql(messageAlias: string): string {
+export function replyPreviewSql(messageAlias: string, viewerIdSql: string): string {
   return `(SELECT jsonb_build_object(
+      'room_id',original.room_id,
       'id',original_author.id,
       'kind',original_author.kind,
       'name',original_author.name,
@@ -479,7 +482,20 @@ export function replyPreviewSql(messageAlias: string): string {
     JOIN identities original_author ON original_author.id=original.author_id
     WHERE ${messageAlias}.reply_to_message_id IS NOT NULL
       AND original.id=${messageAlias}.reply_to_message_id
-      AND original.room_id=${messageAlias}.room_id
+      AND (original.room_id=${messageAlias}.room_id OR EXISTS (
+        SELECT 1 FROM rooms source_room
+        JOIN memberships source_member ON source_member.room_id=COALESCE(source_room.parent_id,source_room.id)
+          AND source_member.identity_id=${viewerIdSql} AND source_member.removed_at IS NULL
+        WHERE source_room.id=original.room_id
+          AND (${viewerIdSql}='${SYSTEM_IDENTITY_ID}' OR EXISTS (
+            SELECT 1 FROM memberships source_workspace
+            WHERE source_workspace.workspace_id=source_room.workspace_id
+              AND source_workspace.room_id IS NULL AND source_workspace.identity_id=${viewerIdSql}
+              AND source_workspace.removed_at IS NULL
+          ))
+          AND (original.card_type IS DISTINCT FROM 'repository-onboarding'
+            OR original.card->>'requesterId'=${viewerIdSql})
+      ))
       AND original.deleted_at IS NULL
       AND (original.presentation<>'activity' OR original.durable_fact IS NOT NULL)
       AND ${visibleMessageSql('original')})`;

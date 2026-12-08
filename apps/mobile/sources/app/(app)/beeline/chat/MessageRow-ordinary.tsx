@@ -316,7 +316,7 @@ export function OrdinaryRow({ message, ctx, env }: {
     speaksAsAgent: isAgent,
     immediatelyPrecedingMessage,
   });
-  const replySourceRoomId = message.reference?.channelId ?? codeRoomId;
+  const replySourceRoomId = message.replyPreview?.roomId ?? message.reference?.channelId ?? codeRoomId;
   const replySourceMessageId = message.replyToId;
   const replyReference = showReplyReference ? (
     <TranscriptReference

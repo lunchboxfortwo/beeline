@@ -63,6 +63,7 @@ export interface MessageRow {
   reply_to_message_id: string | null;
   /** The replied-to message's author and text, read with the row (`replyPreviewSql`). */
   reply_preview?: {
+    room_id: string;
     id: string;
     kind: 'human' | 'agent';
     name: string;

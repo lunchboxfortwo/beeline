@@ -71,15 +71,47 @@ it('carries a complete instant across the legacy quote cutoff', async () => {
   expect(quote?.sourceLine).toBe(raw);
 });
 
-it('a deleted or other-room original sends no preview', async () => {
+it('a deleted original sends no preview', async () => {
   const phone = new PhoneService(await seed(), 'https://example.invalid');
   const view = await phone.readRoom(ROOM, OWNER);
-  for (const id of [DELETED_REPLY, FOREIGN_REPLY]) {
-    const message = view?.messages.find((candidate) => candidate.id === id);
-    expect(message).toBeDefined();
-    expect(message?.replyPreview).toBeUndefined();
-  }
+  const message = view?.messages.find((candidate) => candidate.id === DELETED_REPLY);
+  expect(message).toBeDefined();
+  expect(message?.replyPreview).toBeUndefined();
   expect(view?.messages.find((message) => !message.reply && message.replyPreview)).toBeUndefined();
+});
+
+it('cross-quote-1 quotes an original in a different thread only for readers with access', async () => {
+  const database = await seed();
+  const thread = '44444444-4444-4444-8444-444444444444';
+  await database.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,created_by)
+    VALUES($1,$2,$3,'Release thread',$4)`, [thread, WORKSPACE, OTHER_ROOM, OWNER]);
+  await database.query('UPDATE messages SET room_id=$1 WHERE id=$2', [thread, FOREIGN]);
+  await database.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+    VALUES($1,$2,$3,'member')`, [WORKSPACE, OTHER_ROOM, OWNER]);
+  const phone = new PhoneService(database, 'https://example.invalid');
+  const reads = [
+    (viewer: string) => phone.readRoom(ROOM, viewer),
+    (viewer: string) => phone.readHistory(ROOM, viewer),
+    (viewer: string) => phone.readHistoryAround(ROOM, viewer, FOREIGN_REPLY),
+    (viewer: string) => phone.readHistoryAfter(ROOM, viewer, DELETED_REPLY),
+  ];
+  const quote = {
+    reply: { channelId: ROOM, eventId: FOREIGN },
+    replyPreview: { roomId: thread, text: 'Other room original', author: { pubkey: AGENT } },
+  };
+  for (const read of reads) {
+    expect((await read(OWNER))?.messages.find(message => message.id === FOREIGN_REPLY)).toMatchObject(quote);
+    const restricted = (await read(AGENT))?.messages.find(message => message.id === FOREIGN_REPLY);
+    expect(restricted?.reply?.channelId).toBe(ROOM);
+    expect(restricted?.replyPreview).toBeUndefined();
+  }
+  const deltas = await phone.readLiveDeltas(ROOM, [AGENT, OWNER], { type: 'message', messageId: FOREIGN_REPLY });
+  expect(deltas.get(OWNER)).toMatchObject({ type: 'message-delta', message: quote });
+  expect(deltas.get(AGENT)).toMatchObject({
+    type: 'message-delta', message: { reply: { channelId: ROOM, eventId: FOREIGN } },
+  });
+  const restricted = deltas.get(AGENT);
+  expect(restricted?.type === 'message-delta' && restricted.message.replyPreview).toBeUndefined();
 });
 
 it('an activity, wake card or schedule-run original that the transcript hides sends no preview', async () => {

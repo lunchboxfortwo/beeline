@@ -156,7 +156,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
        SELECT ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
          i.avatar author_avatar,i.face_id author_face,
          ${reactionIdentitiesSql('m')} reaction_identities,
-         ${replyPreviewSql('m')} reply_preview,
+         ${replyPreviewSql('m', '$2')} reply_preview,
          '{}'::text[] tagged_ids
        FROM target_rows JOIN messages m ON m.id=target_rows.id
        JOIN identities i ON i.id=m.author_id
@@ -187,7 +187,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
          i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
          i.avatar author_avatar,i.face_id author_face,
          ${reactionIdentitiesSql('m')} reaction_identities,
-         ${replyPreviewSql('m')} reply_preview,
+         ${replyPreviewSql('m', '$2')} reply_preview,
          '{}'::text[] tagged_ids
        FROM messages m JOIN identities i ON i.id=m.author_id
        WHERE m.room_id=$1 AND ${transcriptPageRowSql('m')}
@@ -229,7 +229,7 @@ import { phoneDecorateMessageCards } from './message-decoration.js';
         SELECT (extract(epoch FROM m.created_at)*1000000)::bigint micros, ${phoneMessageColumns('m')},i.kind author_kind,i.name author_name,beeline_room_handle(i.id,m.room_id) author_handle,
           i.avatar author_avatar,i.face_id author_face,
           ${reactionIdentitiesSql('m')} reaction_identities,
-         ${replyPreviewSql('m')} reply_preview,
+          ${replyPreviewSql('m', '$2')} reply_preview,
           '{}'::text[] tagged_ids
         FROM messages m JOIN identities i ON i.id=m.author_id
         WHERE m.room_id=$1 AND EXISTS(SELECT 1 FROM authorized)
