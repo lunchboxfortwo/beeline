@@ -279,9 +279,10 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
     const repository = repositoryName(body);
     const branch = branchForEvent(event, body);
     if (!repository || !branch) return;
-    const headRepository = event === 'pull_request'
-      ? text(record(record(record(body.pull_request)?.head)?.repo)?.full_name)
-      : undefined;
+    const headRepository =
+      event === 'pull_request' || event === 'pull_request_review'
+        ? text(record(record(record(body.pull_request)?.head)?.repo)?.full_name)
+        : undefined;
     const cornerPrefix = headRepository && headRepository.toLowerCase() !== repository.toLowerCase()
       ? null
       : /^feature\/corner-([0-9a-f]{12})$/.exec(branch)?.[1] ?? null;
@@ -457,6 +458,18 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
           );
         } else if (body.action === 'closed' && number) {
           await ctx.recordClosedCornerPullRequest(target.corner_id, number, database, claim);
+        }
+        continue;
+      }
+      if (event === 'pull_request_review') {
+        const action = text(body.action);
+        const number = integer(record(body.pull_request)?.number);
+        if (!number || !target.pr_number || number !== Number(target.pr_number) ||
+          (action !== 'submitted' && action !== 'dismissed')) continue;
+        ctx.onRoomChanged?.(target.corner_id);
+        if (action === 'submitted' && text(record(body.review)?.state)?.toLowerCase() === 'approved') {
+          if (claim) await claim.assertOwned(database);
+          await ctx.landCorner(target.corner_id);
         }
         continue;
       }

@@ -230,7 +230,31 @@ beforeEach(async () => {
       });
     if (url.endsWith('/branches/main')) return Response.json({ commit: { sha: mainHead } });
     if (url.endsWith('/graphql')) {
-      const variables = JSON.parse(String(init?.body)).variables as { expression: string; after?: string };
+      const payload = JSON.parse(String(init?.body)) as {
+        query?: string;
+        variables: { expression?: string; after?: string };
+      };
+      if (payload.query?.includes('PullRequestCodeOwnerReview')) {
+        return Response.json({
+          data: {
+            repository: {
+              gh: null,
+              root: null,
+              docs: null,
+              pullRequest: {
+                headRefOid: head,
+                baseRefName: 'main',
+                reviewDecision: null,
+                baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
+                reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              },
+            },
+          },
+        });
+      }
+      const variables = payload.variables as { expression: string; after?: string };
       return Response.json({
         data: {
           repository: {

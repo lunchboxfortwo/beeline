@@ -48,6 +48,7 @@ describe('GitHub App manifest flow', () => {
       'star',
       'issues',
       'pull_request',
+      'pull_request_review',
       'push',
       'check_run',
       'check_suite',
@@ -57,6 +58,7 @@ describe('GitHub App manifest flow', () => {
       'star',
       'issues',
       'pull_request',
+      'pull_request_review',
       'push',
       'check_run',
       'check_suite',
@@ -172,6 +174,7 @@ describe('GitHub App configuration drift', () => {
       'star',
       'issues',
       'pull_request',
+      'pull_request_review',
       'push',
       'check_run',
       'check_suite',
@@ -214,6 +217,7 @@ describe('GitHub App configuration drift', () => {
         'star',
         'issues',
         'pull_request',
+        'pull_request_review',
         'push',
         'check_run',
         'check_suite',
@@ -224,7 +228,7 @@ describe('GitHub App configuration drift', () => {
     const line = formatGitHubAppDriftLine(drift, LIVE_OK.slug);
     expect(line).toContain("GitHub App configuration drift for 'beeline'");
     expect(line).toContain(
-      'star, issues, pull_request, push, check_run, check_suite, status',
+      'star, issues, pull_request, pull_request_review, push, check_run, check_suite, status',
     );
     expect(line).toContain('https://github.com/settings/apps/beeline/permissions');
   });

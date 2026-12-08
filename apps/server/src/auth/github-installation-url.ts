@@ -1,10 +1,10 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
 import { importPKCS8, SignJWT } from 'jose';
-import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
+import { nonBlockingCheckStates, GitHubAppClient, type GitHubAppClientCtx, jsonObject, githubHeaders, GitHubInstallationToken, GitHubDispatchableWorkflow, repositoryPath, isMissingGitHubResource, hasWorkflowDispatch, GitHubHttpError, ProductionReleaseBusyError, githubMergeability, jsonArray, responseRetryAfter, GitHubCheckRollup, checkRunAppId, suiteHasUnfinishedRuns, registrationStillOpen, requiredChecks, type RequiredCheck } from './github.js';
 
 
 
-  export function gitHubAppClientInstallationUrl(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, state: string, selectTarget = false): string {
+  export function gitHubAppClientInstallationUrl(ctx: GitHubAppClientCtx, state: string, selectTarget = false): string {
     const url = new URL(`https://github.com/apps/${ctx.config.slug}/installations/${selectTarget ? 'select_target' : 'new'}`);
     url.searchParams.set('state', state);
     return url.toString();
@@ -16,7 +16,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
    * the subscribed events and permission levels the drift check compares
    * against the required set.
    */
-  export async function gitHubAppClientFetchApp(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }): Promise<{ slug: string; events?: unknown; permissions?: unknown }> {
+  export async function gitHubAppClientFetchApp(ctx: GitHubAppClientCtx): Promise<{ slug: string; events?: unknown; permissions?: unknown }> {
     const body = await jsonObject(
       await ctx.service.request(`${ctx.config.apiBaseUrl}/app`, {
         headers: githubHeaders(await ctx.service.appJwt()),
@@ -31,7 +31,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  export async function gitHubAppClientAppJwt(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }): Promise<string> {
+  export async function gitHubAppClientAppJwt(ctx: GitHubAppClientCtx): Promise<string> {
     const key = await importPKCS8(ctx.config.privateKey.replace(/\\n/g, '\n'), 'RS256');
     const now = Math.floor(Date.now() / 1_000);
     return new SignJWT({})
@@ -43,7 +43,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  export async function gitHubAppClientMintInstallationToken(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, installationId: number, options: {
+  export async function gitHubAppClientMintInstallationToken(ctx: GitHubAppClientCtx, installationId: number, options: {
     repositoryIds?: readonly number[]; permissions?: Readonly<Record<string, string>>;
   }): Promise<GitHubInstallationToken> {
     const hasBody = Boolean(options.repositoryIds?.length) || Boolean(options.permissions);
@@ -88,7 +88,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** List only workflows a person can dispatch, with the latest run on any branch. */
-  export async function gitHubAppClientListDispatchableWorkflows(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientListDispatchableWorkflows(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     defaultBranch: string,
@@ -200,7 +200,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
    * procedure and must never turn the second into one, so the two answers may
    * not collapse into a generic error.
    */
-  export async function gitHubAppClientFileBlobSha(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, input: {
+  export async function gitHubAppClientFileBlobSha(ctx: GitHubAppClientCtx, input: {
     accessToken: string;
     fullName: string;
     path: string;
@@ -234,7 +234,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  export async function gitHubAppClientDispatchProductionWorkflow(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, inputs: Record<string, string>): Promise<void> {
+  export async function gitHubAppClientDispatchProductionWorkflow(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, inputs: Record<string, string>): Promise<void> {
     if (!inputs.dispatched_by) throw new Error('Production release requires an agent identity');
     // A single match in any active state blocks dispatch; query errors fail closed.
     for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
@@ -252,7 +252,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  export async function gitHubAppClientDispatchWorkflow(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientDispatchWorkflow(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     workflowId: number,
@@ -271,7 +271,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** Resolve the current head in the Room's repository, including fork-authored PRs. */
-  export async function gitHubAppClientReadPullRequest(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, number: number) {
+  export async function gitHubAppClientReadPullRequest(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, number: number) {
     const body = await ctx.service.readRepositoryJson(accessToken, fullName, `pulls/${number}`);
     const head = body.head as { sha?: unknown; ref?: unknown } | undefined;
     const base = body.base as { sha?: unknown; ref?: unknown } | undefined;
@@ -303,7 +303,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** Bounded, paginated file names for event-triggered prompt replay. No patches or PR text. */
-  export async function gitHubAppClientReadPullRequestFiles(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, number: number) {
+  export async function gitHubAppClientReadPullRequestFiles(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, number: number) {
     const files: Array<{ filename: string; previousFilename?: string }> = [];
     // GitHub caps this endpoint at 3,000 files. At the cap callers replay conservatively.
     for (let page = 1; page <= 30; page++) {
@@ -324,7 +324,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** A PR's changed files, reviews, inline review comments and conversation comments. */
-  export async function gitHubAppClientReadPullRequestDiscussion(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, number: number) {
+  export async function gitHubAppClientReadPullRequestDiscussion(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, number: number) {
     const list = async (path: string) => {
       const response = await ctx.service.request(
         `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/${path}?per_page=100`,
@@ -371,7 +371,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** Resolve a branch at GitHub now; push deliveries can arrive out of order. */
-  export async function gitHubAppClientReadBranchHead(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, branch: string): Promise<string> {
+  export async function gitHubAppClientReadBranchHead(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, branch: string): Promise<string> {
     const body = await ctx.service.readRepositoryJson(
       accessToken,
       fullName,
@@ -385,7 +385,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** One repository-owned branch can have at most one open PR for repair. */
-  export async function gitHubAppClientOpenPullRequestsForBranch(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, branch: string) {
+  export async function gitHubAppClientOpenPullRequestsForBranch(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, branch: string) {
     const owner = fullName.split('/')[0];
     if (!owner) throw new Error('invalid GitHub repository');
     const url = new URL(`${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/pulls`);
@@ -414,7 +414,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
   /** One admitted read of GitHub's combined verdict and registration pages.
    * Provider failure returns to the caller; no timer repeats the read. */
-  export async function gitHubAppClientReadCommitCheckRollup(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientReadCommitCheckRollup(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     headSha: string,
@@ -555,7 +555,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
   }
 
 
-  export async function gitHubAppClientHasUnfinishedChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, headSha: string): Promise<boolean> {
+  export async function gitHubAppClientHasUnfinishedChecks(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, headSha: string): Promise<boolean> {
     const unfinished = async (
       path: string, key: string, blocks: (item: unknown) => boolean,
     ): Promise<boolean> => {
@@ -581,7 +581,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** Branch-protection contexts whose required GitHub App has not reported on this head. */
-  export async function gitHubAppClientMissingRequiredChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientMissingRequiredChecks(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     headSha: string,
@@ -615,7 +615,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** The base branch's required status checks. An unprotected branch has none. */
-  export async function gitHubAppClientReadRequiredChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientReadRequiredChecks(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     branch: string,
@@ -648,7 +648,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
 
 
   /** Empty rollups can precede registration; establish absence independently. */
-  export async function gitHubAppClientConfirmNoChecks(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, headSha: string): Promise<boolean> {
+  export async function gitHubAppClientConfirmNoChecks(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, headSha: string): Promise<boolean> {
     if (!/^[a-f0-9]{40,64}$/i.test(headSha)) throw new Error('invalid GitHub commit check target');
     try {
       const permissions = await ctx.service.readRepositoryJson(accessToken, fullName, 'actions/permissions');

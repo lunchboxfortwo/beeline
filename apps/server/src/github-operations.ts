@@ -1,16 +1,13 @@
 import { githubProviderKey } from './providers/index.js';
-import type { CornerCiGate } from './corner-ci-gate.js';
 import { beginGitHubStarAuthorization, completeGitHubStarAuthorization } from './github-star-authorization.js';
 import { NotificationWork } from './notification-work.js';
 import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { setLiveCornerChecksReader } from './corner-live-checks.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
-import type { CornerLifecycleView, PhoneOperationMap } from '@beeline/api-contract/phone';
-import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
+import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError } from './auth/github.js';
+import type { PhoneOperationMap } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
-import { type SystemPhrase } from './system-line.js';
 import { fireRepositorySubscriptions } from './agent-subscriptions.js';
 import { gitHubOperationsBeginIdentity, gitHubOperationsCompleteIdentity, gitHubOperationsBeginInstallation, gitHubOperationsCompleteInstallation, gitHubOperationsRefresh, gitHubOperationsRepositoryStarred, gitHubOperationsStarRepository, gitHubOperationsCreateRepository, gitHubOperationsBootstrapEmptyRoomRepository, gitHubOperationsRoomAnchorTarget, gitHubOperationsRoomWorkflowTarget, gitHubOperationsAssertCornerReviewerNotAuthor, gitHubOperationsListRoomWorkflows, gitHubOperationsDispatchRoomWorkflow, gitHubOperationsDispatchProductionRelease, gitHubOperationsResolveUnregisteredCornerPullRequest, gitHubOperationsRefreshCornerReviewHead, gitHubOperationsPrChecksStatus } from './github-operations-begin-identity.js';
 import { gitHubOperationsReadPrChecksStatus, gitHubOperationsLandCorner, gitHubOperationsLandCornerOutcome, gitHubOperationsCloseCornerPullRequest, gitHubOperationsRecordClosedCornerPullRequest, gitHubOperationsReadCornerPullRequest } from './github-operations-read-pr-checks-status.js';
@@ -22,6 +19,7 @@ import { repositoryIconPushTarget, resolveRepositoryIcons } from './repository-i
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
 export class GitHubOperations {
+  #bind = <A extends unknown[], R>(fn: (ctx: GitHubOperations, ...a: A) => R) => (...a: A): R => fn(this, ...a);
 
   readonly #key: Buffer;
 
@@ -202,24 +200,22 @@ export class GitHubOperations {
       },
     });
   }
-async beginIdentity(viewerId: string, input: Input<'beginGitHubIdentityBind'>) { return gitHubOperationsBeginIdentity(this, viewerId, input); }
-async completeIdentity(viewerId: string, input: Input<'completeGitHubIdentityBind'>, recover: boolean) { return gitHubOperationsCompleteIdentity(this, viewerId, input, recover); }
-async beginInstallation(viewerId: string, input: Input<'beginGitHubInstallation'>) { return gitHubOperationsBeginInstallation(this, viewerId, input); }
-async beginStarAuthorization(viewerId: string, redirectUri: string) { return beginGitHubStarAuthorization(this, viewerId, redirectUri); }
-async completeInstallation(state: string, installationId?: number, code?: string, callbackUri?: string) {
-  if (state.startsWith('github_star_')) return completeGitHubStarAuthorization(this, state, code, callbackUri);
-  return gitHubOperationsCompleteInstallation(this, state, installationId, code, callbackUri);
+beginIdentity = this.#bind(gitHubOperationsBeginIdentity);
+completeIdentity = this.#bind(gitHubOperationsCompleteIdentity);
+beginInstallation = this.#bind(gitHubOperationsBeginInstallation);
+beginStarAuthorization = this.#bind(beginGitHubStarAuthorization);
+completeInstallation(state: string, installationId?: number, code?: string, callbackUri?: string) {
+  return state.startsWith('github_star_') ? completeGitHubStarAuthorization(this, state, code, callbackUri)
+    : gitHubOperationsCompleteInstallation(this, state, installationId, code, callbackUri);
 }
-async refresh(viewerId: string): Promise<{
-    githubReconnectNeeded?: boolean;
-}> { return gitHubOperationsRefresh(this, viewerId); }
+refresh = this.#bind(gitHubOperationsRefresh);
 /** Whether the viewer starred `fullName`; 'unknown' without a usable token or answer. */
-async repositoryStarred(viewerId: string, fullName: string): Promise<boolean | 'unknown'> { return gitHubOperationsRepositoryStarred(this, viewerId, fullName); }
+repositoryStarred = this.#bind(gitHubOperationsRepositoryStarred);
 /** Star `fullName` with the viewer's own token. False when GitHub refuses. */
-async starRepository(viewerId: string, fullName: string): Promise<boolean> { return gitHubOperationsStarRepository(this, viewerId, fullName); }
-async createRepository(viewerId: string, input: Input<'createGitHubRepository'>, database: SqlDatabase = this.database) { return gitHubOperationsCreateRepository(this, viewerId, input, database); }
+starRepository = this.#bind(gitHubOperationsStarRepository);
+createRepository = this.#bind(gitHubOperationsCreateRepository);
 /** Seed an empty linked repository on GitHub so checkouts and PR threads have a base commit. */
-async bootstrapEmptyRoomRepository(roomId: string): Promise<BootstrapEmptyRepositoryResult | undefined> { return gitHubOperationsBootstrapEmptyRoomRepository(this, roomId); }
+bootstrapEmptyRoomRepository = this.#bind(gitHubOperationsBootstrapEmptyRoomRepository);
 
 
   /** Stores linked repositories' chat pictures: those not resolved yet, or `repositoryIds` again. The one
@@ -313,57 +309,29 @@ async bootstrapEmptyRoomRepository(roomId: string): Promise<BootstrapEmptyReposi
  * deliberately does not filter archived Rooms: a code-anchor check runs long
  * after the corner that produced the procedure has been archived away.
  */
-async roomAnchorTarget(roomId: string, database: SqlDatabase = this.database) { return gitHubOperationsRoomAnchorTarget(this, roomId, database); }
-async roomWorkflowTarget(roomId: string, database: SqlDatabase = this.database) { return gitHubOperationsRoomWorkflowTarget(this, roomId, database); }
+roomAnchorTarget = this.#bind(gitHubOperationsRoomAnchorTarget);
+roomWorkflowTarget = this.#bind(gitHubOperationsRoomWorkflowTarget);
 /** Read every PR commit, including coauthors, using the repository installation. */
-async assertCornerReviewerNotAuthor(cornerId: string, agentId: string, database: SqlDatabase = this.database): Promise<void> { return gitHubOperationsAssertCornerReviewerNotAuthor(this, cornerId, agentId, database); }
-async listRoomWorkflows(roomId: string) { return gitHubOperationsListRoomWorkflows(this, roomId); }
-async dispatchRoomWorkflow(roomId: string, workflowName: string): Promise<void> { return gitHubOperationsDispatchRoomWorkflow(this, roomId, workflowName); }
-async dispatchProductionRelease(roomId: string, inputs: Record<string, string>): Promise<void> { return gitHubOperationsDispatchProductionRelease(this, roomId, inputs); }
+assertCornerReviewerNotAuthor = this.#bind(gitHubOperationsAssertCornerReviewerNotAuthor);
+listRoomWorkflows = this.#bind(gitHubOperationsListRoomWorkflows);
+dispatchRoomWorkflow = this.#bind(gitHubOperationsDispatchRoomWorkflow);
+dispatchProductionRelease = this.#bind(gitHubOperationsDispatchProductionRelease);
 /** Repair the opened-webhook race before a worker's done report transaction. */
-async resolveUnregisteredCornerPullRequest(cornerId: string, agentId: string): Promise<void> { return gitHubOperationsResolveUnregisteredCornerPullRequest(this, cornerId, agentId); }
+resolveUnregisteredCornerPullRequest = this.#bind(gitHubOperationsResolveUnregisteredCornerPullRequest);
 /** Resolve handoffs against GitHub even when the synchronize webhook is late. */
-async refreshCornerReviewHead(cornerId: string): Promise<void> { return gitHubOperationsRefreshCornerReviewHead(this, cornerId); }
+refreshCornerReviewHead = this.#bind(gitHubOperationsRefreshCornerReviewHead);
 /** Caller is authorized by DaemonService against the requesting corner membership. */
-prChecksStatus(input: {
-    cornerId: string;
-    pullRequest?: number | string;
-}, confirmZeroChecks = false) { return gitHubOperationsPrChecksStatus(this, input, confirmZeroChecks); }
-async readPrChecksStatus(input: {
-    cornerId: string;
-    pullRequest?: number | string;
-}, confirmZeroChecks: boolean) { return gitHubOperationsReadPrChecksStatus(this, input, confirmZeroChecks); }
-/**
- * The one merge path. Squash-merges a corner at its exact head when
- * `pr_checks_status`'s `mergeAllowed` is true on GitHub's current head:
- * live green checks, any required reviewer approval on that head, and no hold. Called by
- * any member's `merge_thread`, a reviewer PASS, green checks,
- * or a hold release. No implementer turn is needed.
- * At most one attempt per head: the attempt is claimed under the run lock
- * before GitHub is called. Confirmation or the merge webhook
- * then lands the corner; a refusal returns GitHub's reason to the implementer.
- *
- */
-async landCorner(cornerId: string): Promise<boolean> { return gitHubOperationsLandCorner(this, cornerId); }
-/**
- * `landCorner`, telling a started merge apart from one GitHub refused, so
- * `merge_thread` can report the refusal instead of `merge-started`.
- */
-async landCornerOutcome(cornerId: string, onBlocked?: (reason: string) => void): Promise<LandCornerOutcome> { return gitHubOperationsLandCornerOutcome(this, cornerId, onBlocked); }
+prChecksStatus = this.#bind(gitHubOperationsPrChecksStatus);
+readPrChecksStatus = this.#bind(gitHubOperationsReadPrChecksStatus);
+/** The one merge path. Squash-merges a corner at its exact head when the gate is open. */
+landCorner = this.#bind(gitHubOperationsLandCorner);
+landCornerOutcome = this.#bind(gitHubOperationsLandCornerOutcome);
 /** Provider cleanup used only by thread closure. */
-async closeCornerPullRequest(cornerId: string): Promise<{
-    status: 'closed';
-    number: number;
-    url: string;
-    title: string;
-} | {
-    status: 'blocked';
-    blocker: string;
-}> { return gitHubOperationsCloseCornerPullRequest(this, cornerId); }
+closeCornerPullRequest = this.#bind(gitHubOperationsCloseCornerPullRequest);
 /** PR association and run state move together for tool calls and GitHub facts. */
-async recordClosedCornerPullRequest(cornerId: string, number: number, database: SqlDatabase = this.database, claim?: GitHubWebhookClaim): Promise<boolean> { return gitHubOperationsRecordClosedCornerPullRequest(this, cornerId, number, database, claim); }
+recordClosedCornerPullRequest = this.#bind(gitHubOperationsRecordClosedCornerPullRequest);
 /** Caller is authorized by DaemonService: it reaches the corner. */
-async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number | string; callerId?: string }): Promise<CornerPullRequestResult> { return gitHubOperationsReadCornerPullRequest(this, cornerId, options); }
+readCornerPullRequest = this.#bind(gitHubOperationsReadCornerPullRequest);
 
 
   async processWebhook(event: string, payload: unknown, deliveryId?: string, claim?: GitHubWebhookClaim) {
@@ -380,8 +348,8 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
     try {
       release = await this.#webhooks.acquire(claim?.signal);
       assertActive();
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
-      const body = payload as Record<string, unknown>;
+      const body = record(payload);
+      if (!body) return;
       // The authenticated phone route uses this internal signal after a human message commits.
       // Retired: merge recovery no longer waits on a person's message.
       if (event === 'beeline:human-message') return;
@@ -390,40 +358,31 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
         await this.reconcileQueuedCorners();
         return;
       }
-      const installation = body.installation;
-      if (!installation || typeof installation !== 'object' || Array.isArray(installation)) return;
-      const install = installation as Record<string, unknown>;
-      if (typeof install.id !== 'number') return;
-      const installationId = install.id;
+      const installationId = integer(record(body.installation)?.id);
+      if (installationId === undefined) return;
       // Before any later return, so `new_permissions_accepted` drops stale tokens
       // even though this handler has no branch of its own for that action.
       if (event === 'installation' || event === 'installation_repositories') {
         this.invalidateInstallationRoomTokens(installationId);
       }
-      if (deliveryId) {
-        const changed = claim
-          ? await this.database.transaction(async (tx) => {
+      const runClaimed = <T>(fn: (db: SqlDatabase) => Promise<T>) =>
+        claim
+          ? this.database.transaction(async (tx) => {
               await claim.assertOwned(tx);
-              return fireRepositorySubscriptions(tx, installationId, event, body, deliveryId);
+              return fn(tx);
             })
-          : await fireRepositorySubscriptions(this.database, installationId, event, body, deliveryId);
+          : fn(this.database);
+      if (deliveryId) {
+        const changed = await runClaimed((db) => fireRepositorySubscriptions(db, installationId, event, body, deliveryId));
         for (const roomId of new Set(changed)) this.onRoomChanged?.(roomId);
       }
       assertActive();
-      if (
-        event === 'push' ||
-        event === 'issues' ||
-        event === 'pull_request' ||
-        event === 'check_run' ||
-        event === 'check_suite' ||
-        event === 'workflow_run' ||
-        event === 'status'
-      ) {
-        await this.processRepositoryEvent(event, body, install.id, claim);
+      if (['push', 'issues', 'pull_request', 'pull_request_review', 'check_run', 'check_suite', 'workflow_run', 'status'].includes(event)) {
+        await this.processRepositoryEvent(event, body, installationId, claim);
         assertActive();
-        await this.processCornerEvent(event, body, install.id, deliveryId, claim);
+        await this.processCornerEvent(event, body, installationId, deliveryId, claim);
         assertActive();
-        if (event === 'push') await this.processBaseBranchPush(body, install.id, claim);
+        if (event === 'push') await this.processBaseBranchPush(body, installationId, claim);
         assertActive();
         if (event === 'push') {
           const iconRepository = await repositoryIconPushTarget(this.database, body);
@@ -443,93 +402,51 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
       // full GitHub refresh and repository-change wake for every bound Room.
       if (event !== 'installation' && event !== 'installation_repositories' && event !== 'repository') return;
       if (event === 'installation' && body.action === 'deleted') {
-        const revoke = async (db: SqlDatabase) => {
-          await db.query(
-            `UPDATE github_installations SET status='revoked',updated_at=now() WHERE installation_id=$1`,
-            [installationId],
-          );
-          await db.query(
-            `UPDATE github_repositories SET active=false,updated_at=now() WHERE installation_id=$1`,
-            [installationId],
-          );
-        };
-        if (claim) {
-          await this.database.transaction(async (tx) => {
-            await claim.assertOwned(tx);
-            await revoke(tx);
-          });
-        } else {
-          await revoke(this.database);
-        }
+        await runClaimed(async (db) => {
+          await db.query(`UPDATE github_installations SET status='revoked',updated_at=now() WHERE installation_id=$1`, [installationId]);
+          await db.query(`UPDATE github_repositories SET active=false,updated_at=now() WHERE installation_id=$1`, [installationId]);
+        });
         return;
       }
       if (event === 'installation' && body.action === 'suspend') {
-        const suspend = (db: SqlDatabase) =>
-          db.query(
-            `UPDATE github_installations SET status='suspended',updated_at=now()
-             WHERE installation_id=$1 AND status<>'revoked'`,
-            [installationId],
-          );
-        if (claim) {
-          await this.database.transaction(async (tx) => {
-            await claim.assertOwned(tx);
-            await suspend(tx);
-          });
-        } else {
-          await suspend(this.database);
-        }
+        await runClaimed((db) => db.query(
+          `UPDATE github_installations SET status='suspended',updated_at=now() WHERE installation_id=$1 AND status<>'revoked'`,
+          [installationId],
+        ));
         return;
       }
-      const existing = (
+      let owner = (
         await this.database.query<{ owner_id: string }>(
           `SELECT owner_id FROM github_installations WHERE installation_id=$1`,
-          [install.id],
+          [installationId],
         )
       ).rows[0]?.owner_id;
-      let owner = existing;
-      if (!owner && event === 'installation') {
-        const sender = body.sender;
-        if (
-          sender &&
-          typeof sender === 'object' &&
-          !Array.isArray(sender) &&
-          typeof (sender as Record<string, unknown>).id === 'number'
-        )
-          owner = (
-            await this.database.query<{ identity_id: string }>(
-              `SELECT identity_id FROM identity_external_links WHERE provider='${githubProviderKey}' AND subject=$1`,
-              [String((sender as Record<string, unknown>).id)],
-            )
-          ).rows[0]?.identity_id;
-      }
+      const senderId = !owner && event === 'installation' ? integer(record(body.sender)?.id) : undefined;
+      if (senderId !== undefined)
+        owner = (
+          await this.database.query<{ identity_id: string }>(
+            `SELECT identity_id FROM identity_external_links WHERE provider='${githubProviderKey}' AND subject=$1`,
+            [String(senderId)],
+          )
+        ).rows[0]?.identity_id;
       if (!owner) return;
       assertActive();
       if (event === 'installation_repositories') {
         const removed = Array.isArray(body.repositories_removed) ? body.repositories_removed : [];
         const removedIds = removed.flatMap((entry) => {
-          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
-          const id = (entry as Record<string, unknown>).id;
-          return typeof id === 'number' && Number.isSafeInteger(id) ? [id] : [];
+          const id = integer(record(entry)?.id);
+          return id !== undefined ? [id] : [];
         });
         if (removedIds.length) {
-          const deactivate = (db: SqlDatabase) =>
-            db.query(
-              `UPDATE github_repositories SET active=false,updated_at=now() WHERE installation_id=$1 AND repository_id=ANY($2::bigint[])`,
-              [installationId, removedIds],
-            );
-          if (claim) {
-            await this.database.transaction(async (tx) => {
-              await claim.assertOwned(tx);
-              await deactivate(tx);
-            });
-          } else {
-            await deactivate(this.database);
-          }
+          await runClaimed((db) => db.query(
+            `UPDATE github_repositories SET active=false,updated_at=now() WHERE installation_id=$1 AND repository_id=ANY($2::bigint[])`,
+            [installationId, removedIds],
+          ));
         }
       }
       assertActive();
       if (claim) await claim.assertOwned(this.database);
-      await this.syncInstallation(owner, install.id);
+      await this.syncInstallation(owner, installationId);
     } finally {
       release?.();
       this.#checkWork.delete(work);
@@ -543,59 +460,20 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
  * checks previously clean verdicts: checks can finish after the base moves
  * without a pull-request webhook carrying the new conflict.
  */
-async refreshStaleMergeability(cornerId?: string, confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>, claim?: GitHubWebhookClaim, options?: { scheduleFollowUp?: boolean }): Promise<void> { return gitHubOperationsRefreshStaleMergeability(this, cornerId, confirmedPr, claim, options); }
-/** Reconcile committed queue facts against GitHub; never enqueue from a wake. */
-/**
- * Settles merge-queue entries against the live gate. For one corner (a hold,
- * a withdrawn yes, a merge attempt) it reads GitHub's queue live even when no
- * entry is cached, so an enqueue whose response was lost is still dequeued
- * once the gate closes.
- */
-async reconcileQueuedCorners(cornerId?: string): Promise<void> { return gitHubOperationsReconcileQueuedCorners(this, cornerId); }
-async recordConfirmedCornerMerge(target: CornerWebhookTarget, repository: string, number: number, pr: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>) { return gitHubOperationsRecordConfirmedCornerMerge(this, target, repository, number, pr); }
-async processBaseBranchPush(body: GitHubRecord, installationId: number, claim?: GitHubWebhookClaim): Promise<void> { return gitHubOperationsProcessBaseBranchPush(this, body, installationId, claim); }
-/**
- * Room-level repository activity. Issues and pull requests post on
- * opened/closed. Raw pushes and CI do NOT post: commit churn and
- * mainline check results are not Room conversation. Corner PRs use the
- * same repository events; CI stays on processCornerEvent.
- */
-async processRepositoryEvent(event: string, body: GitHubRecord, installationId: number, claim?: GitHubWebhookClaim) { return gitHubOperationsProcessRepositoryEvent(this, event, body, installationId, claim); }
-async processCornerEvent(event: string, body: GitHubRecord, installationId: number, deliveryId?: string, claim?: GitHubWebhookClaim) { return gitHubOperationsProcessCornerEvent(this, event, body, installationId, deliveryId, claim); }
-async refreshCheckRollup(target: CornerWebhookTarget & {
-    has_pr?: boolean;
-    pr_number?: string | null;
-}, repository: string, check: NonNullable<ReturnType<typeof checkFact>>, database: SqlDatabase, options?: {
-    quiet?: boolean;
-    claim?: GitHubWebhookClaim;
-    skipMergeabilityRefresh?: boolean;
-    snapshot?: {
-        rollup: Awaited<ReturnType<GitHubAppClient['readCommitCheckRollup']>>;
-        pr: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>;
-        fetchStartedAt: number;
-        token: string;
-    };
-}) { return gitHubOperationsRefreshCheckRollup(this, target, repository, check, database, options); }
-async lifecycle(cornerId: string, database: SqlDatabase = this.database): Promise<CornerLifecycleView> { return gitHubOperationsLifecycle(this, cornerId, database); }
-async updateLifecycle(cornerId: string, patch: Partial<Pick<CornerLifecycleView, 'pr' | 'checks' | 'checksSummary'>> & { ciGate?: CornerCiGate }, database: SqlDatabase = this.database) { return gitHubOperationsUpdateLifecycle(this, cornerId, patch, database); }
-async systemNote(roomId: string, authorId: string, phrase: SystemPhrase, dedupe: string, database: SqlDatabase = this.database, deferNotification = false) { return gitHubOperationsSystemNote(this, roomId, authorId, phrase, dedupe, database, deferNotification); }
-async mergeCorner(target: CornerWebhookTarget, pullRequest: {
-    repository: string;
-    branch: string;
-    title: string;
-    url: string;
-    number?: number;
-    targetBranch?: string;
-    headSha?: string;
-    mergedAt?: string;
-    mergeCommitSha?: string;
-    mergedBy?: string;
-    commits: number;
-    files: number;
-}, database: SqlDatabase = this.database, expectedPrNumber?: number, claim?: GitHubWebhookClaim) { return gitHubOperationsMergeCorner(this, target, pullRequest, database, expectedPrNumber, claim); }
+refreshStaleMergeability = this.#bind(gitHubOperationsRefreshStaleMergeability);
+reconcileQueuedCorners = this.#bind(gitHubOperationsReconcileQueuedCorners);
+recordConfirmedCornerMerge = this.#bind(gitHubOperationsRecordConfirmedCornerMerge);
+processBaseBranchPush = this.#bind(gitHubOperationsProcessBaseBranchPush);
+processRepositoryEvent = this.#bind(gitHubOperationsProcessRepositoryEvent);
+processCornerEvent = this.#bind(gitHubOperationsProcessCornerEvent);
+refreshCheckRollup = this.#bind(gitHubOperationsRefreshCheckRollup);
+lifecycle = this.#bind(gitHubOperationsLifecycle);
+updateLifecycle = this.#bind(gitHubOperationsUpdateLifecycle);
+systemNote = this.#bind(gitHubOperationsSystemNote);
+mergeCorner = this.#bind(gitHubOperationsMergeCorner);
 /** One post-commit attempt; no persistent branch cleanup queue or retry. */
-async deleteCornerBranch(cornerId: string) { return gitHubOperationsDeleteCornerBranch(this, cornerId); }
-async syncInstallation(viewerId: string, installationId: number, transaction?: SqlDatabase) { return gitHubOperationsSyncInstallation(this, viewerId, installationId, transaction); }
+deleteCornerBranch = this.#bind(gitHubOperationsDeleteCornerBranch);
+syncInstallation = this.#bind(gitHubOperationsSyncInstallation);
 /**
  * GET /user/installations is keyed to the OAuth lookup token's visibility:
  * user-owned installations always appear, but an unscoped OAuth token
@@ -603,7 +481,7 @@ async syncInstallation(viewerId: string, installationId: number, transaction?: S
  * listing with HTTP 404. Treat 404 as unavailable (same as the install
  * callback), never as a throw that aborts refresh.
  */
-async listAdministeredInstallations(token: string): Promise<Set<number> | undefined> { return gitHubOperationsListAdministeredInstallations(this, token); }
+listAdministeredInstallations = this.#bind(gitHubOperationsListAdministeredInstallations);
 /**
  * GET /user/installations is keyed to the OAuth lookup token's visibility:
  * user-owned installations always appear, but an unscoped OAuth token
@@ -615,27 +493,11 @@ async listAdministeredInstallations(token: string): Promise<Set<number> | undefi
  * when it definitively denies access, and its failures are logged rather
  * than fatal. Canonical comment: apps/server/src/auth/server-context.ts.
  */
-async userCanAdministerInstallation(token: string, installationId: number, accountType: 'User' | 'Organization'): Promise<boolean | undefined> { return gitHubOperationsUserCanAdministerInstallation(this, token, installationId, accountType); }
-async assertInstallationAccess(viewerId: string, installationId: number, database: SqlDatabase = this.database) { return gitHubOperationsAssertInstallationAccess(this, viewerId, installationId, database); }
-async userCredential(viewerId: string, database: SqlDatabase): Promise<{
-    subject: string;
-    token?: string;
-    refreshToken?: string;
-    reconnectNeeded?: true;
-} | undefined> { return gitHubOperationsUserCredential(this, viewerId, database); }
-async rotateUserCredential(credential: {
-    subject: string;
-    refreshToken?: string;
-}, database: SqlDatabase): Promise<string | undefined> { return gitHubOperationsRotateUserCredential(this, credential, database); }
-async storeRepository(repository: {
-    id: number;
-    installationId: number;
-    fullName: string;
-    defaultBranch: string;
-    homepage?: string;
-    private: boolean;
-    allowAutoMerge: boolean;
-}, database: SqlDatabase) { return gitHubOperationsStoreRepository(this, repository, database); }
+userCanAdministerInstallation = this.#bind(gitHubOperationsUserCanAdministerInstallation);
+assertInstallationAccess = this.#bind(gitHubOperationsAssertInstallationAccess);
+userCredential = this.#bind(gitHubOperationsUserCredential);
+rotateUserCredential = this.#bind(gitHubOperationsRotateUserCredential);
+storeRepository = this.#bind(gitHubOperationsStoreRepository);
 
    seal(token: string) {
     const iv = randomBytes(12);
@@ -702,7 +564,7 @@ export function branchForEvent(event: string, body: GitHubRecord): string | unde
     const ref = text(body.ref);
     return ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : undefined;
   }
-  if (event === 'pull_request') return text(record(record(body.pull_request)?.head)?.ref);
+  if (event === 'pull_request' || event === 'pull_request_review') return text(record(record(body.pull_request)?.head)?.ref);
   if (event === 'check_run') return text(record(record(body.check_run)?.check_suite)?.head_branch);
   if (event === 'check_suite') return text(record(body.check_suite)?.head_branch);
   if (event === 'workflow_run') return text(record(body.workflow_run)?.head_branch);
@@ -735,51 +597,40 @@ export function checksResult(event: string, body: GitHubRecord): 'passed' | 'fai
 
 
 export function checkFact(event: string, body: GitHubRecord) {
+  const details = (conclusion?: string, url?: string, headSha?: string) => ({
+    ...(conclusion ? { conclusion } : {}),
+    ...(url ? { url } : {}),
+    ...(headSha ? { headSha } : {}),
+  });
   if (event === 'workflow_run' && body.action === 'completed') {
     const run = record(body.workflow_run);
     // Completion is a refresh signal; only the head's rollup supplies a verdict.
-    return { name: 'Pull request checks', status: 'pending' as const,
-      ...(text(run?.head_sha) ? { headSha: text(run?.head_sha)! } : {}) };
+    return { name: 'Pull request checks', status: 'pending' as const, ...details(undefined, undefined, text(run?.head_sha)) };
   }
   if (event === 'check_run') {
     const run = record(body.check_run);
-    const conclusion = text(run?.conclusion);
-    const headSha = text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha);
     return {
       name: text(run?.name) ?? `Check run ${integer(run?.id) ?? ''}`.trim(),
-      status: checksResult(event, body) ??
-        (body.action === 'completed' || run?.status === 'completed' ? 'failed' : 'pending'),
-      ...(conclusion ? { conclusion } : {}),
-      ...(text(run?.html_url) ? { url: text(run?.html_url)! } : {}),
-      ...(headSha ? { headSha } : {}),
+      status: checksResult(event, body) ?? (body.action === 'completed' || run?.status === 'completed' ? 'failed' : 'pending'),
+      ...details(text(run?.conclusion), text(run?.html_url), text(run?.head_sha) ?? text(record(run?.check_suite)?.head_sha)),
     } as const;
   }
   if (event === 'check_suite') {
     const suite = record(body.check_suite);
     const completed = body.action === 'completed' || suite?.status === 'completed';
-    const conclusion = text(suite?.conclusion);
     const appName = text(record(suite?.app)?.name);
     const headSha = text(suite?.head_sha);
     const repository = repositoryName(body);
     // check_suite.url is a GitHub API endpoint, not a page a person can use.
     const browserUrl =
       githubUrl(suite?.html_url) ??
-      (repository &&
-      /^[^/]+\/[^/]+$/.test(repository) &&
-      headSha &&
-      /^[a-f0-9]{40}$/i.test(headSha)
+      (repository && /^[^/]+\/[^/]+$/.test(repository) && headSha && /^[a-f0-9]{40}$/i.test(headSha)
         ? `https://github.com/${repository}/commit/${headSha}/checks`
         : undefined);
     return {
       name: appName ? `${appName} check suite` : `Check suite ${integer(suite?.id) ?? ''}`.trim(),
-      status: completed
-        ? checksResult(event, body) === 'passed'
-          ? 'passed'
-          : 'failed'
-        : 'pending',
-      ...(conclusion ? { conclusion } : {}),
-      ...(browserUrl ? { url: browserUrl } : {}),
-      ...(headSha ? { headSha } : {}),
+      status: completed ? (checksResult(event, body) === 'passed' ? 'passed' : 'failed') : 'pending',
+      ...details(text(suite?.conclusion), browserUrl, headSha),
     } as const;
   }
   if (event === 'status') {
@@ -787,9 +638,7 @@ export function checkFact(event: string, body: GitHubRecord) {
     return {
       name: text(body.context) ?? 'Commit status',
       status: result === 'passed' ? 'passed' : result === 'failed' ? 'failed' : 'pending',
-      ...(text(body.description) ? { conclusion: text(body.description)! } : {}),
-      ...(text(body.target_url) ? { url: text(body.target_url)! } : {}),
-      ...(text(body.sha) ? { headSha: text(body.sha)! } : {}),
+      ...details(text(body.description), text(body.target_url), text(body.sha)),
     } as const;
   }
   return undefined;

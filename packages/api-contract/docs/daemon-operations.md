@@ -73,9 +73,10 @@ parent Room's currently configured reviewer as `@handle`, or null), `reviewerExi
 sentence), `held`/`holds`, and `mergeAllowed`:
 
     mergeAllowed = !merged && !closed && checks === 'passed' && (!reviewerExists || approved) && !held
+                   && codeOwnerReview is not required or unknown
                    && the merge target matches the linked repository
 
-The checks read and `mergeCorner` use exactly these six conditions and the same blocker text.
+The checks read and `mergeCorner` use exactly these seven conditions and the same blocker text.
 The server lands once for the head after a reviewer PASS, checks becoming green, or
 a hold release opens the gate. Any reachable agent may also call `mergeCorner`.
 

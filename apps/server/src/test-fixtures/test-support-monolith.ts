@@ -117,6 +117,7 @@ export function monolithFixture() {
     mergePullRequest: ReturnType<typeof vi.fn>;
     installationToken: ReturnType<typeof vi.fn>;
     readCommitCheckRollup: ReturnType<typeof vi.fn>;
+    queueGraphql: ReturnType<typeof vi.fn>;
   };
 
   let githubRollupState: 'pending' | 'passed' | 'failed';
@@ -176,6 +177,25 @@ export function monolithFixture() {
         failing: githubRollupState === 'failed' ? ['typecheck'] : [],
         checks: [{ name: 'typecheck', status: githubRollupState }],
       })),
+      queueGraphql: vi.fn(async () => {
+        const latestPr = await (githubApp as { readPullRequest?: ReturnType<typeof vi.fn> }).readPullRequest?.mock.results.at(-1)?.value;
+        return {
+          repository: {
+            gh: null,
+            root: null,
+            docs: null,
+            pullRequest: {
+              headRefOid: latestPr?.headSha ?? '',
+              baseRefName: 'main',
+              reviewDecision: null,
+              baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
+              reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            },
+          },
+        };
+      }),
     };
     githubOperations = new GitHubOperations(
       database,
