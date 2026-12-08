@@ -98,11 +98,17 @@ export function fixtureScope1() {
       readCommitCheckRollup: vi.fn(async () => ({ state: 'passed', total: 1, failing: [], checks: [] })),
       queueGraphql: vi.fn(async () => ({
         repository: {
+          gh: null,
+          root: null,
+          docs: null,
           pullRequest: {
             headRefOid: headSha,
+            baseRefName: 'main',
             reviewDecision: null,
+            baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
             reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            latestOpinionatedReviews: { nodes: [] },
+            latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
           },
         },
       })),

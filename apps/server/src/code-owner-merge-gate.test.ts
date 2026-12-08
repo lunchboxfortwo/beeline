@@ -16,6 +16,11 @@ const REVIEWER = 'c'.repeat(64);
 const SHA = '8a706e8f' + '1'.repeat(32);
 const PR_NUMBER = 497;
 const PR_URL = `https://github.com/owner/widgets/pull/${PR_NUMBER}`;
+const DEFAULT_CODEOWNERS = [
+  '# walls require owner approval',
+  '/docs/walls.md @lunchboxfortwo',
+  '/packages/scripts/check-walls.mjs @lunchboxfortwo',
+].join('\n');
 
 type ReviewRequestNode = {
   asCodeOwner: boolean;
@@ -28,7 +33,9 @@ type ReviewRequestNode = {
 
 type OpinionatedReviewNode = {
   state: 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED';
+  commit?: { oid: string } | null;
   author: { login: string } | null;
+  onBehalfOf?: { pageInfo?: { hasNextPage: boolean }; nodes: Array<{ combinedSlug?: string; slug: string }> };
 };
 
 describe('GitHub code-owner review in thread merge verdict', () => {
@@ -39,9 +46,16 @@ describe('GitHub code-owner review in thread merge verdict', () => {
   let phone: PhoneService;
 
   let reviewDecision: 'APPROVED' | 'REVIEW_REQUIRED' | 'CHANGES_REQUESTED' | null;
+  let mergeableState: 'clean' | 'blocked';
   let reviewRequestNodes: ReviewRequestNode[];
   let opinionatedReviews: OpinionatedReviewNode[];
-  let requireCodeOwnerReviews: boolean | null;
+  let classicRequireCodeOwners: boolean | null;
+  let rulesetRequireCodeOwners: boolean;
+  let missingBaseRef: boolean;
+  let codeOwnersText: string | null | { isBinary: true };
+  let prFiles: Array<{ path: string; changeType?: string }>;
+  let prFilesTotalCount: number | undefined;
+  let prAuthorLogin: string;
   let failReviewQuery: number | 'graphql-error' | 'head-mismatch' | undefined;
   let mergeAttempts: number;
   let mergeRefusesWith405: boolean;
@@ -105,9 +119,16 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     );
 
     reviewDecision = null;
+    mergeableState = 'clean';
     reviewRequestNodes = [];
     opinionatedReviews = [];
-    requireCodeOwnerReviews = null;
+    classicRequireCodeOwners = null;
+    rulesetRequireCodeOwners = false;
+    missingBaseRef = false;
+    codeOwnersText = DEFAULT_CODEOWNERS;
+    prFiles = [{ path: 'packages/scripts/check-walls.mjs', changeType: 'MODIFIED' }];
+    prFilesTotalCount = undefined;
+    prAuthorLogin = 'beeline-app';
     failReviewQuery = undefined;
     mergeAttempts = 0;
     mergeRefusesWith405 = false;
@@ -135,7 +156,7 @@ describe('GitHub code-owner review in thread merge verdict', () => {
           merged: false,
           head: { sha: SHA, ref: cornerFeatureBranch(C) },
           base: { ref: 'main', sha: 'd'.repeat(40) },
-          mergeable_state: reviewDecision === 'REVIEW_REQUIRED' || reviewDecision === 'CHANGES_REQUESTED' ? 'blocked' : 'clean',
+          mergeable_state: mergeableState,
         });
       }
       if (url.endsWith(`/pulls/${PR_NUMBER}/merge`) && init?.method === 'PUT') {
@@ -150,10 +171,6 @@ describe('GitHub code-owner review in thread merge verdict', () => {
       }
       if (url.includes('/protection/required_status_checks')) {
         return new Response('not protected', { status: 404 });
-      }
-      if (url.includes('/protection/required_pull_request_reviews')) {
-        if (requireCodeOwnerReviews === null) return new Response('not protected', { status: 404 });
-        return Response.json({ require_code_owner_reviews: requireCodeOwnerReviews });
       }
       if (url.includes('/check-suites?')) {
         return Response.json({ total_count: 1, check_suites: [{ status: 'completed', latest_check_runs_count: 1 }] });
@@ -173,18 +190,54 @@ describe('GitHub code-owner review in thread merge verdict', () => {
           if (failReviewQuery === 'graphql-error') {
             return Response.json({ errors: [{ message: 'Something went wrong' }] });
           }
+          const gh = codeOwnersText === null
+            ? null
+            : typeof codeOwnersText === 'string'
+              ? { __typename: 'Blob', text: codeOwnersText, isBinary: false }
+              : { __typename: 'Blob', text: null, isBinary: true };
           return Response.json({
             data: {
               repository: {
+                gh,
+                root: null,
+                docs: null,
                 pullRequest: {
                   headRefOid: failReviewQuery === 'head-mismatch' ? 'f'.repeat(40) : SHA,
+                  baseRefName: 'main',
                   reviewDecision,
+                  author: { login: prAuthorLogin },
+                  baseRef: missingBaseRef
+                    ? null
+                    : {
+                        refUpdateRule: classicRequireCodeOwners === null
+                          ? null
+                          : { requiresCodeOwnerReviews: classicRequireCodeOwners },
+                        branchProtectionRule: classicRequireCodeOwners === null
+                          ? null
+                          : { requiresCodeOwnerReviews: classicRequireCodeOwners, requireLastPushApproval: false },
+                        rules: {
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          nodes: rulesetRequireCodeOwners
+                            ? [{ type: 'PULL_REQUEST', parameters: { requireCodeOwnerReview: true, requireLastPushApproval: false } }]
+                            : [],
+                        },
+                      },
                   reviewRequests: {
                     pageInfo: { hasNextPage: false, endCursor: null },
                     nodes: reviewRequestNodes,
                   },
                   latestOpinionatedReviews: {
-                    nodes: opinionatedReviews,
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: opinionatedReviews.map((r) => ({
+                      commit: { oid: SHA },
+                      onBehalfOf: { pageInfo: { hasNextPage: false }, nodes: [] },
+                      ...r,
+                    })),
+                  },
+                  files: {
+                    totalCount: prFilesTotalCount ?? prFiles.length,
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: prFiles,
                   },
                 },
               },
@@ -251,12 +304,16 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     await db.close();
   });
 
-  it('Reproduction C1: blocks merge while GitHub requires code-owner review, then allows and merges after approval without any Beeline hold', async () => {
-    reviewDecision = 'REVIEW_REQUIRED';
+  it('Reproduction C1: blocks on GitHub null reviewDecision with pending code-owner review, then allows and merges after approval without any Beeline hold', async () => {
+    // Matches the live GitHub response on PR #515: required_approving_review_count=0 +
+    // require_code_owner_reviews=true yields reviewDecision=null, blocked merge state,
+    // and a pending asCodeOwner review request for @lunchboxfortwo.
+    reviewDecision = null;
+    mergeableState = 'blocked';
+    classicRequireCodeOwners = true;
     reviewRequestNodes = [
       { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
     ];
-    requireCodeOwnerReviews = true;
     mergeRefusesWith405 = true;
 
     const blocked = await status();
@@ -278,8 +335,10 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     });
     expect(mergeAttempts).toBe(0);
 
-    // Code owner approves on GitHub; review webhook recomputes live and lands with no Beeline hold action.
-    reviewDecision = 'APPROVED';
+    // Code owner approves on GitHub (with required_approving_review_count=0 GitHub still
+    // reports reviewDecision=null, clears reviewRequests, and records the APPROVED review).
+    reviewDecision = null;
+    mergeableState = 'clean';
     reviewRequestNodes = [];
     opinionatedReviews = [{ state: 'APPROVED', author: { login: 'lunchboxfortwo' } }];
     mergeRefusesWith405 = false;
@@ -308,7 +367,76 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     expect((await db.query('SELECT 1 FROM corner_merge_holds WHERE corner_id=$1', [C])).rowCount).toBe(0);
   });
 
-  it('fails closed as unknown review state when the GitHub code-owner read fails', async () => {
+  it('enforces repository rulesets requiring code-owner review even without classic branch protection', async () => {
+    classicRequireCodeOwners = null;
+    rulesetRequireCodeOwners = true;
+    reviewDecision = null;
+    reviewRequestNodes = [
+      { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
+    ];
+
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+
+    reviewRequestNodes = [];
+    opinionatedReviews = [{ state: 'APPROVED', author: { login: 'lunchboxfortwo' } }];
+    expect(await status()).toMatchObject({ mergeAllowed: true });
+  });
+
+  it('distinguishes optional auto-requests and non-code-owner changes-requested from unmet code-owner requirements', async () => {
+    // Ordinary approval required (require_code_owner_reviews=false): GitHub still auto-requests
+    // code owners and sets reviewDecision=REVIEW_REQUIRED, but code-owner review is NOT mandatory.
+    classicRequireCodeOwners = false;
+    reviewDecision = 'REVIEW_REQUIRED';
+    reviewRequestNodes = [
+      { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
+    ];
+    expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
+
+    // Branch requires code-owner review, but PR touches no owned files and a non-owner requested changes.
+    classicRequireCodeOwners = true;
+    reviewDecision = 'CHANGES_REQUESTED';
+    reviewRequestNodes = [];
+    prFiles = [{ path: 'README.md', changeType: 'MODIFIED' }];
+    opinionatedReviews = [{ state: 'CHANGES_REQUESTED', author: { login: 'outsider' } }];
+    expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
+
+    // PR touches an owned file and a non-owner requested changes: only the actual code owner can clear the gate.
+    prFiles = [{ path: 'packages/scripts/check-walls.mjs', changeType: 'MODIFIED' }];
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+
+    // Actual code owner submitted CHANGES_REQUESTED (removing them from reviewRequests): gate names that code owner.
+    opinionatedReviews = [{ state: 'CHANGES_REQUESTED', author: { login: 'lunchboxfortwo' } }];
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+
+    // Shared CODEOWNERS rule (@alice @bob): one owner's approval satisfies the rule even if the other stays requested.
+    codeOwnersText = '/packages/scripts/check-walls.mjs @alice @bob\n';
+    reviewDecision = null;
+    reviewRequestNodes = [{ asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'bob' } }];
+    opinionatedReviews = [{ state: 'APPROVED', author: { login: 'alice' } }];
+    expect(await status()).toMatchObject({ mergeAllowed: true });
+
+    // Two distinct CODEOWNERS rules: approving one leaves only the unmet rule's owner.
+    codeOwnersText = '/docs/walls.md @alice\n/packages/scripts/check-walls.mjs @bob\n';
+    prFiles = [
+      { path: 'docs/walls.md', changeType: 'MODIFIED' },
+      { path: 'packages/scripts/check-walls.mjs', changeType: 'MODIFIED' },
+    ];
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@bob)',
+    });
+  });
+
+  it('fails closed as unknown review state when GitHub or ownership evidence is unavailable', async () => {
     failReviewQuery = 502;
     const verdict = await status();
     expect(verdict).toMatchObject({
@@ -335,10 +463,36 @@ describe('GitHub code-owner review in thread merge verdict', () => {
       mergeAllowed: false,
       blockedReason: 'GitHub code-owner review state is unknown',
     });
+
+    // Missing effective base-branch policy fails closed.
+    failReviewQuery = undefined;
+    missingBaseRef = true;
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'GitHub code-owner review state is unknown',
+    });
+    missingBaseRef = false;
+
+    // Truncated PR file listing fails closed when policy requires code-owner review.
+    classicRequireCodeOwners = true;
+    prFilesTotalCount = 3001;
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'GitHub code-owner review state is unknown',
+    });
+    prFilesTotalCount = undefined;
+
+    // Binary/unreadable CODEOWNERS fails closed.
+    codeOwnersText = { isBinary: true };
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'GitHub code-owner review state is unknown',
+    });
   });
 
   it('keeps person-set holds and GitHub code-owner review independent; clearing one leaves the other', async () => {
-    reviewDecision = 'REVIEW_REQUIRED';
+    classicRequireCodeOwners = true;
+    reviewDecision = null;
     reviewRequestNodes = [
       { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
     ];
@@ -353,8 +507,8 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     expect(both.blockedReason).toContain('code-owner review required on GitHub (@lunchboxfortwo)');
 
     // GitHub approval arrives: code-owner blocker clears, person hold remains untouched.
-    reviewDecision = 'APPROVED';
     reviewRequestNodes = [];
+    opinionatedReviews = [{ state: 'APPROVED', author: { login: 'lunchboxfortwo' } }];
     const onlyHold = await status();
     expect(onlyHold.mergeAllowed).toBe(false);
     expect(onlyHold.held).toBe(true);
@@ -362,9 +516,8 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     expect(onlyHold.blockedReason).toContain('a hold stands');
     expect(onlyHold.blockedReason).not.toContain('code-owner review required on GitHub');
 
-    // Now simulate code-owner review required again, and person releases the hold:
-    // hold clears, code-owner blocker remains.
-    reviewDecision = 'REVIEW_REQUIRED';
+    // Code-owner review required again, and person releases the hold: hold clears, code-owner blocker remains.
+    opinionatedReviews = [];
     reviewRequestNodes = [
       { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
     ];
@@ -377,31 +530,34 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     expect(onlyCodeOwner.blockedReason).not.toContain('a hold stands');
 
     // Finally GitHub approval arrives: merge is allowed.
-    reviewDecision = 'APPROVED';
     reviewRequestNodes = [];
+    opinionatedReviews = [{ state: 'APPROVED', author: { login: 'lunchboxfortwo' } }];
     expect(await status()).toMatchObject({ mergeAllowed: true, held: false, holds: [] });
   });
 
   it('reports no blocker when no CODEOWNERS rule requires review', async () => {
+    classicRequireCodeOwners = null;
     reviewDecision = null;
     reviewRequestNodes = [];
     expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
 
-    // Even if CODEOWNERS auto-requested a review on an unprotected branch (reviewDecision null), no blocker.
+    // Auto-requested code owner on an unprotected branch: no blocker.
     reviewRequestNodes = [
       { asCodeOwner: true, requestedReviewer: { __typename: 'User', login: 'lunchboxfortwo' } },
     ];
     expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
 
-    // General review requirement without code-owner review requirement: no code-owner blocker.
-    reviewDecision = 'REVIEW_REQUIRED';
+    // Protected branch requiring code-owner review, but no CODEOWNERS file exists on base branch.
+    classicRequireCodeOwners = true;
+    codeOwnersText = null;
     reviewRequestNodes = [];
-    requireCodeOwnerReviews = false;
     expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
   });
 
-  it('names team code owners and handles CHANGES_REQUESTED when code-owner review is required', async () => {
-    reviewDecision = 'REVIEW_REQUIRED';
+  it('handles team code owners and fails closed when team approval membership is unproven', async () => {
+    classicRequireCodeOwners = true;
+    codeOwnersText = '/packages/scripts/ @owner/security\n';
+    reviewDecision = null;
     reviewRequestNodes = [
       { asCodeOwner: true, requestedReviewer: { __typename: 'Team', combinedSlug: 'owner/security', slug: 'security' } },
     ];
@@ -410,14 +566,24 @@ describe('GitHub code-owner review in thread merge verdict', () => {
       blockedReason: 'code-owner review required on GitHub (@owner/security)',
     });
 
-    // Code owner submitted CHANGES_REQUESTED, removing them from reviewRequests.
-    reviewDecision = 'CHANGES_REQUESTED';
+    // Approval with onBehalfOf proves the team requirement is met.
     reviewRequestNodes = [];
-    opinionatedReviews = [{ state: 'CHANGES_REQUESTED', author: { login: 'lunchboxfortwo' } }];
-    requireCodeOwnerReviews = true;
+    opinionatedReviews = [{
+      state: 'APPROVED',
+      author: { login: 'alice' },
+      onBehalfOf: { pageInfo: { hasNextPage: false }, nodes: [{ combinedSlug: 'owner/security', slug: 'security' }] },
+    }];
+    expect(await status()).toMatchObject({ mergeAllowed: true });
+
+    // Approval without onBehalfOf while reviewDecision is null cannot prove team membership: fail closed as unknown.
+    opinionatedReviews = [{
+      state: 'APPROVED',
+      author: { login: 'alice' },
+      onBehalfOf: { pageInfo: { hasNextPage: false }, nodes: [] },
+    }];
     expect(await status()).toMatchObject({
       mergeAllowed: false,
-      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+      blockedReason: 'GitHub code-owner review state is unknown',
     });
   });
 });

@@ -5,9 +5,8 @@ import { OwnerScheduleClock } from './owner-schedule-clock.js';
 import { setLiveCornerChecksReader } from './corner-live-checks.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
+import { GitHubAppClient, GitHubOAuthClient, githubRetryDelay, transientGitHubError } from './auth/github.js';
 import type { PhoneOperationMap } from '@beeline/api-contract/phone';
-import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import { fireRepositorySubscriptions } from './agent-subscriptions.js';
 import { gitHubOperationsBeginIdentity, gitHubOperationsCompleteIdentity, gitHubOperationsBeginInstallation, gitHubOperationsCompleteInstallation, gitHubOperationsRefresh, gitHubOperationsRepositoryStarred, gitHubOperationsStarRepository, gitHubOperationsCreateRepository, gitHubOperationsBootstrapEmptyRoomRepository, gitHubOperationsRoomAnchorTarget, gitHubOperationsRoomWorkflowTarget, gitHubOperationsAssertCornerReviewerNotAuthor, gitHubOperationsListRoomWorkflows, gitHubOperationsDispatchRoomWorkflow, gitHubOperationsDispatchProductionRelease, gitHubOperationsResolveUnregisteredCornerPullRequest, gitHubOperationsRefreshCornerReviewHead, gitHubOperationsPrChecksStatus } from './github-operations-begin-identity.js';
@@ -203,24 +202,22 @@ export class GitHubOperations {
       },
     });
   }
-async beginIdentity(viewerId: string, input: Input<'beginGitHubIdentityBind'>) { return gitHubOperationsBeginIdentity(this, viewerId, input); }
-async completeIdentity(viewerId: string, input: Input<'completeGitHubIdentityBind'>, recover: boolean) { return gitHubOperationsCompleteIdentity(this, viewerId, input, recover); }
-async beginInstallation(viewerId: string, input: Input<'beginGitHubInstallation'>) { return gitHubOperationsBeginInstallation(this, viewerId, input); }
-async beginStarAuthorization(viewerId: string, redirectUri: string) { return beginGitHubStarAuthorization(this, viewerId, redirectUri); }
-async completeInstallation(state: string, installationId?: number, code?: string, callbackUri?: string) {
-  if (state.startsWith('github_star_')) return completeGitHubStarAuthorization(this, state, code, callbackUri);
-  return gitHubOperationsCompleteInstallation(this, state, installationId, code, callbackUri);
+beginIdentity(...a: Tail<typeof gitHubOperationsBeginIdentity>) { return gitHubOperationsBeginIdentity(this, ...a); }
+completeIdentity(...a: Tail<typeof gitHubOperationsCompleteIdentity>) { return gitHubOperationsCompleteIdentity(this, ...a); }
+beginInstallation(...a: Tail<typeof gitHubOperationsBeginInstallation>) { return gitHubOperationsBeginInstallation(this, ...a); }
+beginStarAuthorization(...a: Tail<typeof beginGitHubStarAuthorization>) { return beginGitHubStarAuthorization(this, ...a); }
+completeInstallation(state: string, installationId?: number, code?: string, callbackUri?: string) {
+  return state.startsWith('github_star_') ? completeGitHubStarAuthorization(this, state, code, callbackUri)
+    : gitHubOperationsCompleteInstallation(this, state, installationId, code, callbackUri);
 }
-async refresh(viewerId: string): Promise<{
-    githubReconnectNeeded?: boolean;
-}> { return gitHubOperationsRefresh(this, viewerId); }
+refresh(...a: Tail<typeof gitHubOperationsRefresh>) { return gitHubOperationsRefresh(this, ...a); }
 /** Whether the viewer starred `fullName`; 'unknown' without a usable token or answer. */
-async repositoryStarred(viewerId: string, fullName: string): Promise<boolean | 'unknown'> { return gitHubOperationsRepositoryStarred(this, viewerId, fullName); }
+repositoryStarred(...a: Tail<typeof gitHubOperationsRepositoryStarred>) { return gitHubOperationsRepositoryStarred(this, ...a); }
 /** Star `fullName` with the viewer's own token. False when GitHub refuses. */
-async starRepository(viewerId: string, fullName: string): Promise<boolean> { return gitHubOperationsStarRepository(this, viewerId, fullName); }
-async createRepository(viewerId: string, input: Input<'createGitHubRepository'>, database: SqlDatabase = this.database) { return gitHubOperationsCreateRepository(this, viewerId, input, database); }
+starRepository(...a: Tail<typeof gitHubOperationsStarRepository>) { return gitHubOperationsStarRepository(this, ...a); }
+createRepository(...a: Tail<typeof gitHubOperationsCreateRepository>) { return gitHubOperationsCreateRepository(this, ...a); }
 /** Seed an empty linked repository on GitHub so checkouts and PR threads have a base commit. */
-async bootstrapEmptyRoomRepository(roomId: string): Promise<BootstrapEmptyRepositoryResult | undefined> { return gitHubOperationsBootstrapEmptyRoomRepository(this, roomId); }
+bootstrapEmptyRoomRepository(...a: Tail<typeof gitHubOperationsBootstrapEmptyRoomRepository>) { return gitHubOperationsBootstrapEmptyRoomRepository(this, ...a); }
 
 
   /** Stores linked repositories' chat pictures: those not resolved yet, or `repositoryIds` again. The one
@@ -314,49 +311,29 @@ async bootstrapEmptyRoomRepository(roomId: string): Promise<BootstrapEmptyReposi
  * deliberately does not filter archived Rooms: a code-anchor check runs long
  * after the corner that produced the procedure has been archived away.
  */
-async roomAnchorTarget(roomId: string, database: SqlDatabase = this.database) { return gitHubOperationsRoomAnchorTarget(this, roomId, database); }
-async roomWorkflowTarget(roomId: string, database: SqlDatabase = this.database) { return gitHubOperationsRoomWorkflowTarget(this, roomId, database); }
+roomAnchorTarget(...a: Tail<typeof gitHubOperationsRoomAnchorTarget>) { return gitHubOperationsRoomAnchorTarget(this, ...a); }
+roomWorkflowTarget(...a: Tail<typeof gitHubOperationsRoomWorkflowTarget>) { return gitHubOperationsRoomWorkflowTarget(this, ...a); }
 /** Read every PR commit, including coauthors, using the repository installation. */
-async assertCornerReviewerNotAuthor(cornerId: string, agentId: string, database: SqlDatabase = this.database): Promise<void> { return gitHubOperationsAssertCornerReviewerNotAuthor(this, cornerId, agentId, database); }
-async listRoomWorkflows(roomId: string) { return gitHubOperationsListRoomWorkflows(this, roomId); }
-async dispatchRoomWorkflow(roomId: string, workflowName: string): Promise<void> { return gitHubOperationsDispatchRoomWorkflow(this, roomId, workflowName); }
-async dispatchProductionRelease(roomId: string, inputs: Record<string, string>): Promise<void> { return gitHubOperationsDispatchProductionRelease(this, roomId, inputs); }
+assertCornerReviewerNotAuthor(...a: Tail<typeof gitHubOperationsAssertCornerReviewerNotAuthor>) { return gitHubOperationsAssertCornerReviewerNotAuthor(this, ...a); }
+listRoomWorkflows(...a: Tail<typeof gitHubOperationsListRoomWorkflows>) { return gitHubOperationsListRoomWorkflows(this, ...a); }
+dispatchRoomWorkflow(...a: Tail<typeof gitHubOperationsDispatchRoomWorkflow>) { return gitHubOperationsDispatchRoomWorkflow(this, ...a); }
+dispatchProductionRelease(...a: Tail<typeof gitHubOperationsDispatchProductionRelease>) { return gitHubOperationsDispatchProductionRelease(this, ...a); }
 /** Repair the opened-webhook race before a worker's done report transaction. */
-async resolveUnregisteredCornerPullRequest(cornerId: string, agentId: string): Promise<void> { return gitHubOperationsResolveUnregisteredCornerPullRequest(this, cornerId, agentId); }
+resolveUnregisteredCornerPullRequest(...a: Tail<typeof gitHubOperationsResolveUnregisteredCornerPullRequest>) { return gitHubOperationsResolveUnregisteredCornerPullRequest(this, ...a); }
 /** Resolve handoffs against GitHub even when the synchronize webhook is late. */
-async refreshCornerReviewHead(cornerId: string): Promise<void> { return gitHubOperationsRefreshCornerReviewHead(this, cornerId); }
+refreshCornerReviewHead(...a: Tail<typeof gitHubOperationsRefreshCornerReviewHead>) { return gitHubOperationsRefreshCornerReviewHead(this, ...a); }
 /** Caller is authorized by DaemonService against the requesting corner membership. */
-prChecksStatus(input: {
-    cornerId: string;
-    pullRequest?: number | string;
-}, confirmZeroChecks = false) { return gitHubOperationsPrChecksStatus(this, input, confirmZeroChecks); }
-async readPrChecksStatus(input: {
-    cornerId: string;
-    pullRequest?: number | string;
-}, confirmZeroChecks: boolean) { return gitHubOperationsReadPrChecksStatus(this, input, confirmZeroChecks); }
-/**
- * The one merge path. Squash-merges a corner at its exact head when
- * `pr_checks_status`'s `mergeAllowed` is true on GitHub's current head:
- * live green checks, any required reviewer approval on that head, and no hold. Called by
- * any member's `merge_thread`, a reviewer PASS, green checks,
- * or a hold release. No implementer turn is needed.
- * At most one attempt per head: the attempt is claimed under the run lock
- * before GitHub is called. Confirmation or the merge webhook
- * then lands the corner; a refusal returns GitHub's reason to the implementer.
- *
- */
-async landCorner(cornerId: string): Promise<boolean> { return gitHubOperationsLandCorner(this, cornerId); }
-/**
- * `landCorner`, telling a started merge apart from one GitHub refused, so
- * `merge_thread` can report the refusal instead of `merge-started`.
- */
-async landCornerOutcome(cornerId: string, onBlocked?: (reason: string) => void): Promise<LandCornerOutcome> { return gitHubOperationsLandCornerOutcome(this, cornerId, onBlocked); }
+prChecksStatus(...a: Tail<typeof gitHubOperationsPrChecksStatus>) { return gitHubOperationsPrChecksStatus(this, ...a); }
+readPrChecksStatus(...a: Tail<typeof gitHubOperationsReadPrChecksStatus>) { return gitHubOperationsReadPrChecksStatus(this, ...a); }
+/** The one merge path. Squash-merges a corner at its exact head when the gate is open. */
+landCorner(...a: Tail<typeof gitHubOperationsLandCorner>) { return gitHubOperationsLandCorner(this, ...a); }
+landCornerOutcome(...a: Tail<typeof gitHubOperationsLandCornerOutcome>) { return gitHubOperationsLandCornerOutcome(this, ...a); }
 /** Provider cleanup used only by thread closure. */
-closeCornerPullRequest(...args: Tail<typeof gitHubOperationsCloseCornerPullRequest>) { return gitHubOperationsCloseCornerPullRequest(this, ...args); }
+closeCornerPullRequest(...a: Tail<typeof gitHubOperationsCloseCornerPullRequest>) { return gitHubOperationsCloseCornerPullRequest(this, ...a); }
 /** PR association and run state move together for tool calls and GitHub facts. */
-async recordClosedCornerPullRequest(cornerId: string, number: number, database: SqlDatabase = this.database, claim?: GitHubWebhookClaim): Promise<boolean> { return gitHubOperationsRecordClosedCornerPullRequest(this, cornerId, number, database, claim); }
+recordClosedCornerPullRequest(...a: Tail<typeof gitHubOperationsRecordClosedCornerPullRequest>) { return gitHubOperationsRecordClosedCornerPullRequest(this, ...a); }
 /** Caller is authorized by DaemonService: it reaches the corner. */
-async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number | string; callerId?: string }): Promise<CornerPullRequestResult> { return gitHubOperationsReadCornerPullRequest(this, cornerId, options); }
+readCornerPullRequest(...a: Tail<typeof gitHubOperationsReadCornerPullRequest>) { return gitHubOperationsReadCornerPullRequest(this, ...a); }
 
 
   async processWebhook(event: string, payload: unknown, deliveryId?: string, claim?: GitHubWebhookClaim) {
@@ -485,25 +462,12 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
  * checks previously clean verdicts: checks can finish after the base moves
  * without a pull-request webhook carrying the new conflict.
  */
-async refreshStaleMergeability(cornerId?: string, confirmedPr?: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>, claim?: GitHubWebhookClaim, options?: { scheduleFollowUp?: boolean }): Promise<void> { return gitHubOperationsRefreshStaleMergeability(this, cornerId, confirmedPr, claim, options); }
-/** Reconcile committed queue facts against GitHub; never enqueue from a wake. */
-/**
- * Settles merge-queue entries against the live gate. For one corner (a hold,
- * a withdrawn yes, a merge attempt) it reads GitHub's queue live even when no
- * entry is cached, so an enqueue whose response was lost is still dequeued
- * once the gate closes.
- */
-async reconcileQueuedCorners(cornerId?: string): Promise<void> { return gitHubOperationsReconcileQueuedCorners(this, cornerId); }
-async recordConfirmedCornerMerge(target: CornerWebhookTarget, repository: string, number: number, pr: Awaited<ReturnType<GitHubAppClient['readPullRequest']>>) { return gitHubOperationsRecordConfirmedCornerMerge(this, target, repository, number, pr); }
-async processBaseBranchPush(body: GitHubRecord, installationId: number, claim?: GitHubWebhookClaim): Promise<void> { return gitHubOperationsProcessBaseBranchPush(this, body, installationId, claim); }
-/**
- * Room-level repository activity. Issues and pull requests post on
- * opened/closed. Raw pushes and CI do NOT post: commit churn and
- * mainline check results are not Room conversation. Corner PRs use the
- * same repository events; CI stays on processCornerEvent.
- */
-async processRepositoryEvent(event: string, body: GitHubRecord, installationId: number, claim?: GitHubWebhookClaim) { return gitHubOperationsProcessRepositoryEvent(this, event, body, installationId, claim); }
-async processCornerEvent(event: string, body: GitHubRecord, installationId: number, deliveryId?: string, claim?: GitHubWebhookClaim) { return gitHubOperationsProcessCornerEvent(this, event, body, installationId, deliveryId, claim); }
+refreshStaleMergeability(...a: Tail<typeof gitHubOperationsRefreshStaleMergeability>) { return gitHubOperationsRefreshStaleMergeability(this, ...a); }
+reconcileQueuedCorners(...a: Tail<typeof gitHubOperationsReconcileQueuedCorners>) { return gitHubOperationsReconcileQueuedCorners(this, ...a); }
+recordConfirmedCornerMerge(...a: Tail<typeof gitHubOperationsRecordConfirmedCornerMerge>) { return gitHubOperationsRecordConfirmedCornerMerge(this, ...a); }
+processBaseBranchPush(...a: Tail<typeof gitHubOperationsProcessBaseBranchPush>) { return gitHubOperationsProcessBaseBranchPush(this, ...a); }
+processRepositoryEvent(...a: Tail<typeof gitHubOperationsProcessRepositoryEvent>) { return gitHubOperationsProcessRepositoryEvent(this, ...a); }
+processCornerEvent(...a: Tail<typeof gitHubOperationsProcessCornerEvent>) { return gitHubOperationsProcessCornerEvent(this, ...a); }
 refreshCheckRollup(...args: Tail<typeof gitHubOperationsRefreshCheckRollup>) { return gitHubOperationsRefreshCheckRollup(this, ...args); }
 lifecycle(...args: Tail<typeof gitHubOperationsLifecycle>) { return gitHubOperationsLifecycle(this, ...args); }
 updateLifecycle(...args: Tail<typeof gitHubOperationsUpdateLifecycle>) { return gitHubOperationsUpdateLifecycle(this, ...args); }

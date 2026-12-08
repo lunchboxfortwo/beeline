@@ -176,11 +176,17 @@ beforeAll(async () => {
       const latestPr = await githubApp.readPullRequest.mock.results.at(-1)?.value;
       return {
         repository: {
+          gh: null,
+          root: null,
+          docs: null,
           pullRequest: {
             headRefOid: latestPr?.headSha ?? githubHead,
+            baseRefName: 'main',
             reviewDecision: null,
+            baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
             reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            latestOpinionatedReviews: { nodes: [] },
+            latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
           },
         },
       };

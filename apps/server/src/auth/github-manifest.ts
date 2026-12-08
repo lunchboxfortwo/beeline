@@ -41,6 +41,7 @@ export const REQUIRED_GITHUB_APP_EVENTS = [
   'star',
   'issues',
   'pull_request',
+  'pull_request_review',
   'push',
   'check_run',
   'check_suite',

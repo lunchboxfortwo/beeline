@@ -486,31 +486,28 @@ export interface GitHubInstallationAccount {
   repositorySelection: 'all' | 'selected';
 }
 
+export type GitHubAppClientCtx = { service: GitHubAppClient; config: Required<GitHubAppConfig> };
+type ClientTail<F extends (ctx: GitHubAppClientCtx, ...args: never[]) => unknown> = F extends (ctx: GitHubAppClientCtx, ...args: infer A) => unknown ? A : never;
+
 export class GitHubAppClient {
-
   readonly #config: Required<GitHubAppConfig>;
-
+  readonly #ctx: GitHubAppClientCtx;
 
   constructor(config: GitHubAppConfig) {
     if (!/^\d+$/.test(config.appId) || !config.privateKey.trim() || !config.slug.trim()) {
       throw new Error('GitHub App id, slug, and private key are required');
     }
     this.#config = { ...config, apiBaseUrl: config.apiBaseUrl ?? DEFAULT_API };
+    this.#ctx = { service: this, config: this.#config };
   }
-
 
   // Tokens from different repositories share one installation quota. Keep only
   // token digests in the scope map; mint caching preserves the exact grant.
   readonly #tokenScopes = new Map<string, { installationId: number; expiresAt: number }>();
-
   readonly #tokens = new Map<string, GitHubInstallationToken>();
-
   readonly #mints = new Map<string, Promise<GitHubInstallationToken>>();
-
   readonly #retryAt = new Map<string, number>();
-
   #activeRequests = 0;
-
   readonly #requestQueue: Array<() => void> = [];
 
   #rateLimitStore?: {
@@ -555,7 +552,7 @@ export class GitHubAppClient {
       else this.#activeRequests--;
     }
   }
-  installationUrl(state: string, selectTarget = false): string { return gitHubAppClientInstallationUrl({ service: this, config: this.#config }, state, selectTarget); }
+  installationUrl(...a: ClientTail<typeof gitHubAppClientInstallationUrl>) { return gitHubAppClientInstallationUrl(this.#ctx, ...a); }
 
 
   /**
@@ -568,8 +565,9 @@ export class GitHubAppClient {
   get publicInstallUrl(): string {
     return `https://github.com/apps/${this.#config.slug}/installations/new`;
   }
-  /** * THIS App's own live configuration (GET /app, App-JWT authenticated): * the subscribed events and permission levels the drift check compares * against the required set. */ async fetchApp(): Promise<{ slug: string; events?: unknown; permissions?: unknown; }> { return gitHubAppClientFetchApp({ service: this, config: this.#config }); }
-  async appJwt(): Promise<string> { return gitHubAppClientAppJwt({ service: this, config: this.#config }); }
+  /** THIS App's own live configuration (GET /app, App-JWT authenticated). */
+  fetchApp() { return gitHubAppClientFetchApp(this.#ctx); }
+  appJwt() { return gitHubAppClientAppJwt(this.#ctx); }
 
 
   /** Drop every grant for this installation; detached mints cannot refill the cache. */
@@ -611,31 +609,31 @@ export class GitHubAppClient {
     try { return { ...await mint }; }
     finally { if (this.#mints.get(key) === mint) this.#mints.delete(key); }
   }
-  async mintInstallationToken(installationId: number, options: { repositoryIds?: readonly number[]; permissions?: Readonly<Record<string, string>>; }): Promise<GitHubInstallationToken> { return gitHubAppClientMintInstallationToken({ service: this, config: this.#config }, installationId, options); }
-  /** List only workflows a person can dispatch, with the latest run on any branch. */ async listDispatchableWorkflows(accessToken: string, fullName: string, defaultBranch: string): Promise<GitHubDispatchableWorkflow[]> { return gitHubAppClientListDispatchableWorkflows({ service: this, config: this.#config }, accessToken, fullName, defaultBranch); }
-  /** * The immutable git blob SHA of ONE file, or undefined when that ref does not * carry that path as a file. * * The contents API answers the blob id directly, so a reader compares content * identity without downloading or re-hashing bytes, and "this code is not * here" (a 404, or a directory, which answers an array) stays distinct from * "the API failed". A code-anchor check turns the first into a stale * procedure and must never turn the second into one, so the two answers may * not collapse into a generic error. */ async fileBlobSha(input: { accessToken: string; fullName: string; path: string; ref: string; }): Promise<string | undefined> { return gitHubAppClientFileBlobSha({ service: this, config: this.#config }, input); }
-  async dispatchProductionWorkflow(accessToken: string, fullName: string, inputs: Record<string, string>): Promise<void> { return gitHubAppClientDispatchProductionWorkflow({ service: this, config: this.#config }, accessToken, fullName, inputs); }
-  async dispatchWorkflow(accessToken: string, fullName: string, workflowId: number, defaultBranch: string): Promise<void> { return gitHubAppClientDispatchWorkflow({ service: this, config: this.#config }, accessToken, fullName, workflowId, defaultBranch); }
-  /** Resolve the current head in the Room's repository, including fork-authored PRs. */ async readPullRequest(accessToken: string, fullName: string, number: number) { return gitHubAppClientReadPullRequest({ service: this, config: this.#config }, accessToken, fullName, number); }
-  /** Bounded, paginated file names for event-triggered prompt replay. No patches or PR text. */ async readPullRequestFiles(accessToken: string, fullName: string, number: number) { return gitHubAppClientReadPullRequestFiles({ service: this, config: this.#config }, accessToken, fullName, number); }
-  /** A PR's changed files, reviews, inline review comments and conversation comments. */ async readPullRequestDiscussion(accessToken: string, fullName: string, number: number) { return gitHubAppClientReadPullRequestDiscussion({ service: this, config: this.#config }, accessToken, fullName, number); }
-  /** Resolve a branch at GitHub now; push deliveries can arrive out of order. */ async readBranchHead(accessToken: string, fullName: string, branch: string): Promise<string> { return gitHubAppClientReadBranchHead({ service: this, config: this.#config }, accessToken, fullName, branch); }
-  /** One repository-owned branch can have at most one open PR for repair. */ async openPullRequestsForBranch(accessToken: string, fullName: string, branch: string) { return gitHubAppClientOpenPullRequestsForBranch({ service: this, config: this.#config }, accessToken, fullName, branch); }
-  /** One admitted read of GitHub's combined verdict and registration pages. * Provider failure returns to the caller; no timer repeats the read. */ async readCommitCheckRollup(accessToken: string, fullName: string, headSha: string, baseBranch?: string): Promise<GitHubCheckRollup> { return gitHubAppClientReadCommitCheckRollup({ service: this, config: this.#config }, accessToken, fullName, headSha, baseBranch); }
-  /** The base branch's required status checks; an unprotected branch has none. */ async readRequiredChecks(accessToken: string, fullName: string, branch: string): Promise<RequiredCheck[]> { return gitHubAppClientReadRequiredChecks({ service: this, config: this.#config }, accessToken, fullName, branch); }
-  async hasUnfinishedChecks(accessToken: string, fullName: string, headSha: string): Promise<boolean> { return gitHubAppClientHasUnfinishedChecks({ service: this, config: this.#config }, accessToken, fullName, headSha); }
-  /** Branch-protection contexts whose required GitHub App has not reported on this head. */ async missingRequiredChecks(accessToken: string, fullName: string, headSha: string, reported: readonly RequiredCheck[]): Promise<string[]> { return gitHubAppClientMissingRequiredChecks({ service: this, config: this.#config }, accessToken, fullName, headSha, reported); }
-  /** Empty rollups can precede registration; establish absence independently. */ async confirmNoChecks(accessToken: string, fullName: string, headSha: string): Promise<boolean> { return gitHubAppClientConfirmNoChecks({ service: this, config: this.#config }, accessToken, fullName, headSha); }
-  /** A completed Actions job's log is available before its workflow run finishes. */ async readJobLog(accessToken: string, fullName: string, jobId: number): Promise<string> { return gitHubAppClientReadJobLog({ service: this, config: this.#config }, accessToken, fullName, jobId); }
-  async readRepositoryJson(accessToken: string, fullName: string, path: string): Promise<Record<string, unknown>> { return gitHubAppClientReadRepositoryJson({ service: this, config: this.#config }, accessToken, fullName, path); }
-  /** Read live repository and branch protection before destructive cleanup. */ async branchDeletionSafety(accessToken: string, fullName: string, branch: string) { return gitHubAppClientBranchDeletionSafety({ service: this, config: this.#config }, accessToken, fullName, branch); }
-  /** Delete one installation-scoped branch after its corner has been archived. */ async deleteBranch(installationId: number, repositoryId: number, fullName: string, branch: string): Promise<void> { return gitHubAppClientDeleteBranch({ service: this, config: this.#config }, installationId, repositoryId, fullName, branch); }
-  /** Read the provider's queue entry, including the combined commit under test. */ async readPullRequestQueue(accessToken: string, fullName: string, number: number) { return gitHubAppClientReadPullRequestQueue({ service: this, config: this.#config }, accessToken, fullName, number); }
-  async queueGraphql(token: string, query: string, variables: Record<string, unknown>, label = 'GitHub merge queue') { return gitHubAppClientQueueGraphql({ service: this, config: this.#config }, token, query, variables, label); }
-  async dequeuePullRequest(accessToken: string, id: string): Promise<void> { return gitHubAppClientDequeuePullRequest({ service: this, config: this.#config }, accessToken, id); }
-  /** Squash-merge one PR using an exact-repository installation grant. */ async mergePullRequest(installationId: number, repositoryId: number, fullName: string, pullRequestNumber: number, expectedHeadSha: string): Promise<'queued' | void> { return gitHubAppClientMergePullRequest({ service: this, config: this.#config }, installationId, repositoryId, fullName, pullRequestNumber, expectedHeadSha); }
-  /** Close one PR without merging; its branch and commits stay on GitHub. */ async closePullRequest(installationId: number, repositoryId: number, fullName: string, pullRequestNumber: number): Promise<void> { return gitHubAppClientClosePullRequest({ service: this, config: this.#config }, installationId, repositoryId, fullName, pullRequestNumber); }
-  /** * One Issues REST call on `fullName` (the feedback loop's filing path). * `path` is relative to the repository, e.g. `issues` or * `issues/comments/7`. A refusal carries GitHub's own `message` so the * caller can hand the reason back unchanged. */ async issuesRequest(accessToken: string, fullName: string, method: 'GET' | 'POST' | 'PATCH', path: string, body?: Record<string, unknown>): Promise<unknown> { return gitHubAppClientIssuesRequest({ service: this, config: this.#config }, accessToken, fullName, method, path, body); }
+  mintInstallationToken(...a: ClientTail<typeof gitHubAppClientMintInstallationToken>) { return gitHubAppClientMintInstallationToken(this.#ctx, ...a); }
+  listDispatchableWorkflows(...a: ClientTail<typeof gitHubAppClientListDispatchableWorkflows>) { return gitHubAppClientListDispatchableWorkflows(this.#ctx, ...a); }
+  fileBlobSha(...a: ClientTail<typeof gitHubAppClientFileBlobSha>) { return gitHubAppClientFileBlobSha(this.#ctx, ...a); }
+  dispatchProductionWorkflow(...a: ClientTail<typeof gitHubAppClientDispatchProductionWorkflow>) { return gitHubAppClientDispatchProductionWorkflow(this.#ctx, ...a); }
+  dispatchWorkflow(...a: ClientTail<typeof gitHubAppClientDispatchWorkflow>) { return gitHubAppClientDispatchWorkflow(this.#ctx, ...a); }
+  readPullRequest(...a: ClientTail<typeof gitHubAppClientReadPullRequest>) { return gitHubAppClientReadPullRequest(this.#ctx, ...a); }
+  readPullRequestFiles(...a: ClientTail<typeof gitHubAppClientReadPullRequestFiles>) { return gitHubAppClientReadPullRequestFiles(this.#ctx, ...a); }
+  readPullRequestDiscussion(...a: ClientTail<typeof gitHubAppClientReadPullRequestDiscussion>) { return gitHubAppClientReadPullRequestDiscussion(this.#ctx, ...a); }
+  readBranchHead(...a: ClientTail<typeof gitHubAppClientReadBranchHead>) { return gitHubAppClientReadBranchHead(this.#ctx, ...a); }
+  openPullRequestsForBranch(...a: ClientTail<typeof gitHubAppClientOpenPullRequestsForBranch>) { return gitHubAppClientOpenPullRequestsForBranch(this.#ctx, ...a); }
+  readCommitCheckRollup(...a: ClientTail<typeof gitHubAppClientReadCommitCheckRollup>) { return gitHubAppClientReadCommitCheckRollup(this.#ctx, ...a); }
+  readRequiredChecks(...a: ClientTail<typeof gitHubAppClientReadRequiredChecks>) { return gitHubAppClientReadRequiredChecks(this.#ctx, ...a); }
+  hasUnfinishedChecks(...a: ClientTail<typeof gitHubAppClientHasUnfinishedChecks>) { return gitHubAppClientHasUnfinishedChecks(this.#ctx, ...a); }
+  missingRequiredChecks(...a: ClientTail<typeof gitHubAppClientMissingRequiredChecks>) { return gitHubAppClientMissingRequiredChecks(this.#ctx, ...a); }
+  confirmNoChecks(...a: ClientTail<typeof gitHubAppClientConfirmNoChecks>) { return gitHubAppClientConfirmNoChecks(this.#ctx, ...a); }
+  readJobLog(...a: ClientTail<typeof gitHubAppClientReadJobLog>) { return gitHubAppClientReadJobLog(this.#ctx, ...a); }
+  readRepositoryJson(...a: ClientTail<typeof gitHubAppClientReadRepositoryJson>) { return gitHubAppClientReadRepositoryJson(this.#ctx, ...a); }
+  branchDeletionSafety(...a: ClientTail<typeof gitHubAppClientBranchDeletionSafety>) { return gitHubAppClientBranchDeletionSafety(this.#ctx, ...a); }
+  deleteBranch(...a: ClientTail<typeof gitHubAppClientDeleteBranch>) { return gitHubAppClientDeleteBranch(this.#ctx, ...a); }
+  readPullRequestQueue(...a: ClientTail<typeof gitHubAppClientReadPullRequestQueue>) { return gitHubAppClientReadPullRequestQueue(this.#ctx, ...a); }
+  queueGraphql(...a: ClientTail<typeof gitHubAppClientQueueGraphql>) { return gitHubAppClientQueueGraphql(this.#ctx, ...a); }
+  dequeuePullRequest(...a: ClientTail<typeof gitHubAppClientDequeuePullRequest>) { return gitHubAppClientDequeuePullRequest(this.#ctx, ...a); }
+  mergePullRequest(...a: ClientTail<typeof gitHubAppClientMergePullRequest>) { return gitHubAppClientMergePullRequest(this.#ctx, ...a); }
+  closePullRequest(...a: ClientTail<typeof gitHubAppClientClosePullRequest>) { return gitHubAppClientClosePullRequest(this.#ctx, ...a); }
+  issuesRequest(...a: ClientTail<typeof gitHubAppClientIssuesRequest>) { return gitHubAppClientIssuesRequest(this.#ctx, ...a); }
 
 
   #installationAccountFrom(body: Record<string, unknown>): GitHubInstallationAccount {
@@ -712,16 +710,16 @@ export class GitHubAppClient {
       if (entries.length < 100) return installations;
     }
   }
-  /** Compatibility helper for older callers. */ async installationAccountId(installationId: number): Promise<string> { return gitHubAppClientInstallationAccountId({ service: this, config: this.#config }, installationId); }
-  async listRepositories(installationId: number): Promise<GitHubInstallationRepository[]> { return gitHubAppClientListRepositories({ service: this, config: this.#config }, installationId); }
-  async createRepository(installationId: number, account: Pick<GitHubInstallationAccount, 'login' | 'type'>, input: { name: string; description?: string; private?: boolean; }, userAccessToken?: string): Promise<GitHubInstallationRepository> { return gitHubAppClientCreateRepository({ service: this, config: this.#config }, installationId, account, input, userAccessToken); }
-  /** Seed an initial commit on an empty repository so checkouts and pull requests can branch off `targetBranch`. */ async bootstrapEmptyRepository(accessToken: string, fullName: string, targetBranch: string): Promise<BootstrapEmptyRepositoryResult> { return gitHubAppClientBootstrapEmptyRepository({ service: this, config: this.#config }, accessToken, fullName, targetBranch); }
-  async userCanAccessInstallation(accessToken: string, installationId: number): Promise<boolean> { return gitHubAppClientUserCanAccessInstallation({ service: this, config: this.#config }, accessToken, installationId); }
-  /** * Follow GitHub's rename/transfer redirect for a repository address. A moved * repository answers GET /repos/{old} with a 301 and describes the NEW * location in the body, so this resolves a stale owner/name to the current * one without any stored state. Undefined when GitHub has no such repository * (or the lookup fails); never throws. * * LIMITATION: GitHub only issues that redirect to viewers already able to * see the repository at its new location, and the App JWT alone reads * public repositories. A PRIVATE repo transferred to an account whose * installation is not (yet) recorded therefore comes back undefined here — * `movedTo` stays unknown and callers must rely on installation * reconciliation plus immutable-id healing instead of redirect following. */ async repositoryByFullName(fullName: string): Promise<{ id: number; fullName: string; } | undefined> { return gitHubAppClientRepositoryByFullName({ service: this, config: this.#config }, fullName); }
-  async listUserInstallationIds(accessToken: string): Promise<number[]> { return gitHubAppClientListUserInstallationIds({ service: this, config: this.#config }, accessToken); }
-  /** A linked installation may change owners only with an explicit admin grant. */ async organizationAdmin(accessToken: string, organization: string): Promise<boolean> { return gitHubAppClientOrganizationAdmin({ service: this, config: this.#config }, accessToken, organization); }
-  /** * What a user's own token can prove about their membership in `organization`. * * GET /user/memberships/orgs/{org} describes the AUTHENTICATED user only, so * it answers the one question the installation listing leaves open: an * organization installation missing from GET /user/installations may belong * to an org this user is plainly a member of, and membership is the fallback * that lets reconciliation claim it (see the caller in server-context.ts). * * Deliberately total and non-throwing. GitHub answers 404 for a non-member, * which is a DEFINITIVE no; every other failure (403 when the App's user * token is not allowed to read memberships, a 5xx, a network error) is * 'unknown' so callers fall back to their prior behaviour instead of * inventing either a claim or a refusal. That matters because the App * manifest deliberately requests NO organization permissions — this endpoint * may simply be closed to the token, and the fallback must degrade quietly. */ async organizationMembership(accessToken: string, organization: string): Promise<GitHubOrganizationMembership> { return gitHubAppClientOrganizationMembership({ service: this, config: this.#config }, accessToken, organization); }
-  /** * Whether the authenticated user has starred `owner/repo` * (GET /user/starred/{owner}/{repo}). 204 is yes and 404 is no. Anything * else, including 403 for a token without the Starring permission, is * 'unknown'. Never throws. */ async repositoryStarred(accessToken: string, fullName: string): Promise<boolean | 'unknown'> { return gitHubAppClientRepositoryStarred({ service: this, config: this.#config }, accessToken, fullName); }
-  /** * Star `owner/repo` as the authenticated user (PUT /user/starred/{owner}/{repo}). * Returns false when GitHub refuses, e.g. a 403 for a user token whose App * install has not approved the Starring permission yet. Never throws. */ async starRepository(accessToken: string, fullName: string): Promise<boolean> { return gitHubAppClientStarRepository({ service: this, config: this.#config }, accessToken, fullName); }
-  async userInstallationIds(accessToken: string, targetId?: number): Promise<{ installationIds: number[]; targetFound: boolean; }> { return gitHubAppClientUserInstallationIds({ service: this, config: this.#config }, accessToken, targetId); }
+  installationAccountId(...a: ClientTail<typeof gitHubAppClientInstallationAccountId>) { return gitHubAppClientInstallationAccountId(this.#ctx, ...a); }
+  listRepositories(...a: ClientTail<typeof gitHubAppClientListRepositories>) { return gitHubAppClientListRepositories(this.#ctx, ...a); }
+  createRepository(...a: ClientTail<typeof gitHubAppClientCreateRepository>) { return gitHubAppClientCreateRepository(this.#ctx, ...a); }
+  bootstrapEmptyRepository(...a: ClientTail<typeof gitHubAppClientBootstrapEmptyRepository>) { return gitHubAppClientBootstrapEmptyRepository(this.#ctx, ...a); }
+  userCanAccessInstallation(...a: ClientTail<typeof gitHubAppClientUserCanAccessInstallation>) { return gitHubAppClientUserCanAccessInstallation(this.#ctx, ...a); }
+  repositoryByFullName(...a: ClientTail<typeof gitHubAppClientRepositoryByFullName>) { return gitHubAppClientRepositoryByFullName(this.#ctx, ...a); }
+  listUserInstallationIds(...a: ClientTail<typeof gitHubAppClientListUserInstallationIds>) { return gitHubAppClientListUserInstallationIds(this.#ctx, ...a); }
+  organizationAdmin(...a: ClientTail<typeof gitHubAppClientOrganizationAdmin>) { return gitHubAppClientOrganizationAdmin(this.#ctx, ...a); }
+  organizationMembership(...a: ClientTail<typeof gitHubAppClientOrganizationMembership>) { return gitHubAppClientOrganizationMembership(this.#ctx, ...a); }
+  repositoryStarred(...a: ClientTail<typeof gitHubAppClientRepositoryStarred>) { return gitHubAppClientRepositoryStarred(this.#ctx, ...a); }
+  starRepository(...a: ClientTail<typeof gitHubAppClientStarRepository>) { return gitHubAppClientStarRepository(this.#ctx, ...a); }
+  userInstallationIds(...a: ClientTail<typeof gitHubAppClientUserInstallationIds>) { return gitHubAppClientUserInstallationIds(this.#ctx, ...a); }
 }

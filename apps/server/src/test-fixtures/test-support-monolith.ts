@@ -181,11 +181,17 @@ export function monolithFixture() {
         const latestPr = await (githubApp as { readPullRequest?: ReturnType<typeof vi.fn> }).readPullRequest?.mock.results.at(-1)?.value;
         return {
           repository: {
+            gh: null,
+            root: null,
+            docs: null,
             pullRequest: {
               headRefOid: latestPr?.headSha ?? '',
+              baseRefName: 'main',
               reviewDecision: null,
+              baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
               reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-              latestOpinionatedReviews: { nodes: [] },
+              latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
             },
           },
         };

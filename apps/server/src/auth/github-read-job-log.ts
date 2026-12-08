@@ -1,10 +1,10 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
-import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders, repositoryPath, GitHubHttpError, responseRetryAfter, GitHubCheckPermissionError, GitHubRequestError, GitHubInstallationRepository, GitHubInstallationAccount, GitHubOrganizationMembership } from './github.js';
+import { type GitHubAppClientCtx, jsonArray, jsonObject, githubHeaders, repositoryPath, GitHubHttpError, responseRetryAfter, GitHubCheckPermissionError, GitHubRequestError, GitHubInstallationRepository, GitHubInstallationAccount, GitHubOrganizationMembership } from './github.js';
 
 
 
   /** A completed Actions job's log is available before its workflow run finishes. */
-  export async function gitHubAppClientReadJobLog(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, jobId: number): Promise<string> {
+  export async function gitHubAppClientReadJobLog(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, jobId: number): Promise<string> {
     if (!Number.isSafeInteger(jobId) || jobId <= 0) throw new Error('invalid GitHub job id');
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/actions/jobs/${jobId}/logs`,
@@ -15,7 +15,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientReadRepositoryJson(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientReadRepositoryJson(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     path: string,
@@ -62,7 +62,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 
 
   /** Read live repository and branch protection before destructive cleanup. */
-  export async function gitHubAppClientBranchDeletionSafety(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, branch: string) {
+  export async function gitHubAppClientBranchDeletionSafety(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, branch: string) {
     const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}`, {
       headers: githubHeaders(accessToken),
     });
@@ -90,7 +90,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 
 
   /** Delete one installation-scoped branch after its corner has been archived. */
-  export async function gitHubAppClientDeleteBranch(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientDeleteBranch(ctx: GitHubAppClientCtx,
     installationId: number,
     repositoryId: number,
     fullName: string,
@@ -120,7 +120,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 
 
   /** Read the provider's queue entry, including the combined commit under test. */
-  export async function gitHubAppClientReadPullRequestQueue(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, number: number) {
+  export async function gitHubAppClientReadPullRequestQueue(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, number: number) {
     const [owner, name] = fullName.split('/');
     const data = await ctx.service.queueGraphql(accessToken, `query($owner:String!,$name:String!,$number:Int!){
       repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid
@@ -137,7 +137,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientQueueGraphql(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, token: string, query: string, variables: Record<string, unknown>, label = 'GitHub merge queue') {
+  export async function gitHubAppClientQueueGraphql(ctx: GitHubAppClientCtx, token: string, query: string, variables: Record<string, unknown>, label = 'GitHub merge queue') {
     const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/graphql`, {
       method: 'POST', headers: { ...githubHeaders(token), 'content-type': 'application/json' },
       body: JSON.stringify({ query, variables }),
@@ -149,13 +149,13 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientDequeuePullRequest(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, id: string): Promise<void> {
+  export async function gitHubAppClientDequeuePullRequest(ctx: GitHubAppClientCtx, accessToken: string, id: string): Promise<void> {
     await ctx.service.queueGraphql(accessToken, `mutation($id:ID!){dequeuePullRequest(input:{pullRequestId:$id}){clientMutationId}}`, { id });
   }
 
 
   /** Squash-merge one PR using an exact-repository installation grant. */
-  export async function gitHubAppClientMergePullRequest(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientMergePullRequest(ctx: GitHubAppClientCtx,
     installationId: number,
     repositoryId: number,
     fullName: string,
@@ -218,7 +218,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 
 
   /** Close one PR without merging; its branch and commits stay on GitHub. */
-  export async function gitHubAppClientClosePullRequest(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientClosePullRequest(ctx: GitHubAppClientCtx,
     installationId: number,
     repositoryId: number,
     fullName: string,
@@ -263,7 +263,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * `issues/comments/7`. A refusal carries GitHub's own `message` so the
    * caller can hand the reason back unchanged.
    */
-  export async function gitHubAppClientIssuesRequest(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientIssuesRequest(ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     method: 'GET' | 'POST' | 'PATCH',
@@ -299,12 +299,12 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 
 
   /** Compatibility helper for older callers. */
-  export async function gitHubAppClientInstallationAccountId(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, installationId: number): Promise<string> {
+  export async function gitHubAppClientInstallationAccountId(ctx: GitHubAppClientCtx, installationId: number): Promise<string> {
     return (await ctx.service.installationAccount(installationId)).id;
   }
 
 
-  export async function gitHubAppClientListRepositories(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, installationId: number): Promise<GitHubInstallationRepository[]> {
+  export async function gitHubAppClientListRepositories(ctx: GitHubAppClientCtx, installationId: number): Promise<GitHubInstallationRepository[]> {
     const installation = await ctx.service.installationToken(installationId);
     const repositories: GitHubInstallationRepository[] = [];
     for (let page = 1; ; page++) {
@@ -347,7 +347,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientCreateRepository(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientCreateRepository(ctx: GitHubAppClientCtx,
     installationId: number,
     account: Pick<GitHubInstallationAccount, 'login' | 'type'>,
     input: { name: string; description?: string; private?: boolean },
@@ -448,7 +448,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * history are left untouched.
    */
   export async function gitHubAppClientBootstrapEmptyRepository(
-    ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+    ctx: GitHubAppClientCtx,
     accessToken: string,
     fullName: string,
     targetBranch: string,
@@ -604,7 +604,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientUserCanAccessInstallation(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, installationId: number): Promise<boolean> {
+  export async function gitHubAppClientUserCanAccessInstallation(ctx: GitHubAppClientCtx, accessToken: string, installationId: number): Promise<boolean> {
     return (await ctx.service.userInstallationIds(accessToken, installationId)).targetFound;
   }
 
@@ -623,7 +623,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * `movedTo` stays unknown and callers must rely on installation
    * reconciliation plus immutable-id healing instead of redirect following.
    */
-  export async function gitHubAppClientRepositoryByFullName(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientRepositoryByFullName(ctx: GitHubAppClientCtx,
     fullName: string,
   ): Promise<{ id: number; fullName: string } | undefined> {
     const [owner, repository] = fullName.split('/');
@@ -647,13 +647,13 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientListUserInstallationIds(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string): Promise<number[]> {
+  export async function gitHubAppClientListUserInstallationIds(ctx: GitHubAppClientCtx, accessToken: string): Promise<number[]> {
     return (await ctx.service.userInstallationIds(accessToken)).installationIds;
   }
 
 
   /** A linked installation may change owners only with an explicit admin grant. */
-  export async function gitHubAppClientOrganizationAdmin(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, organization: string): Promise<boolean> {
+  export async function gitHubAppClientOrganizationAdmin(ctx: GitHubAppClientCtx, accessToken: string, organization: string): Promise<boolean> {
     const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/user/memberships/orgs/${encodeURIComponent(organization)}`,
       { headers: githubHeaders(accessToken) });
     if (!response.ok) return false;
@@ -679,7 +679,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * manifest deliberately requests NO organization permissions — this endpoint
    * may simply be closed to the token, and the fallback must degrade quietly.
    */
-  export async function gitHubAppClientOrganizationMembership(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientOrganizationMembership(ctx: GitHubAppClientCtx,
     accessToken: string,
     organization: string,
   ): Promise<GitHubOrganizationMembership> {
@@ -715,7 +715,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * else, including 403 for a token without the Starring permission, is
    * 'unknown'. Never throws.
    */
-  export async function gitHubAppClientRepositoryStarred(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string): Promise<boolean | 'unknown'> {
+  export async function gitHubAppClientRepositoryStarred(ctx: GitHubAppClientCtx, accessToken: string, fullName: string): Promise<boolean | 'unknown'> {
     let response: Response;
     try {
       response = await ctx.service.request(`${ctx.config.apiBaseUrl}/user/starred/${fullName}`, {
@@ -735,7 +735,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
    * Returns false when GitHub refuses, e.g. a 403 for a user token whose App
    * install has not approved the Starring permission yet. Never throws.
    */
-  export async function gitHubAppClientStarRepository(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string): Promise<boolean> {
+  export async function gitHubAppClientStarRepository(ctx: GitHubAppClientCtx, accessToken: string, fullName: string): Promise<boolean> {
     try {
       const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/user/starred/${fullName}`, {
         method: 'PUT',
@@ -748,7 +748,7 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
   }
 
 
-  export async function gitHubAppClientUserInstallationIds(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> },
+  export async function gitHubAppClientUserInstallationIds(ctx: GitHubAppClientCtx,
     accessToken: string,
     targetId?: number,
   ): Promise<{ installationIds: number[]; targetFound: boolean }> {

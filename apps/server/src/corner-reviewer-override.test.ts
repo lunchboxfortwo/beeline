@@ -68,11 +68,17 @@ beforeEach(async () => {
     })),
     queueGraphql: vi.fn(async () => ({
       repository: {
+        gh: null,
+        root: null,
+        docs: null,
         pullRequest: {
           headRefOid: moved ? '2'.repeat(40) : HEAD,
+          baseRefName: 'main',
           reviewDecision: null,
+          baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
           reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-          latestOpinionatedReviews: { nodes: [] },
+          latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
         },
       },
     })),

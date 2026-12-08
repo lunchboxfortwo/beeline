@@ -1,4 +1,5 @@
-import { GitHubAppClient, GitHubHttpError, nonBlockingCheckStates, type GitHubCheckRollup } from './auth/github.js';
+import type { GitHubAppClient, GitHubCheckRollup } from './auth/github.js';
+import { nonBlockingCheckStates } from './auth/github.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerCheckSummary } from './corner-machine.js';
 
@@ -77,87 +78,190 @@ export type GitHubCodeOwnerReview =
   | { readonly status: 'unknown' }
   | { readonly status: 'required'; readonly reviewers: readonly string[] };
 
-const CODE_OWNER_REVIEW_QUERY = `query PullRequestCodeOwnerReview($owner:String!,$name:String!,$number:Int!,$after:String){
+const CODE_OWNER_REVIEW_QUERY = `query PullRequestCodeOwnerReview($owner:String!,$name:String!,$number:Int!,$reqAfter:String,$ruleAfter:String,$revAfter:String,$fileAfter:String,$gh:String!,$root:String!,$docs:String!){
   repository(owner:$owner,name:$name){
+    gh:object(expression:$gh){__typename ... on Blob{text isBinary}}
+    root:object(expression:$root){__typename ... on Blob{text isBinary}}
+    docs:object(expression:$docs){__typename ... on Blob{text isBinary}}
     pullRequest(number:$number){
-      headRefOid reviewDecision
-      reviewRequests(first:100,after:$after){
+      headRefOid baseRefName reviewDecision author{login}
+      baseRef{
+        refUpdateRule{requiresCodeOwnerReviews}
+        branchProtectionRule{requiresCodeOwnerReviews requireLastPushApproval}
+        rules(first:100,after:$ruleAfter){pageInfo{hasNextPage endCursor} nodes{type parameters{... on PullRequestParameters{requireCodeOwnerReview requireLastPushApproval}}}}
+      }
+      reviewRequests(first:100,after:$reqAfter){
         pageInfo{hasNextPage endCursor}
         nodes{asCodeOwner requestedReviewer{__typename ... on User{login} ... on Team{combinedSlug slug} ... on Bot{login}}}
       }
-      latestOpinionatedReviews(first:100){nodes{state author{login}}}
+      latestOpinionatedReviews(first:100,after:$revAfter){
+        pageInfo{hasNextPage endCursor}
+        nodes{state commit{oid} author{login} onBehalfOf(first:100){pageInfo{hasNextPage} nodes{combinedSlug slug}}}
+      }
+      files(first:100,after:$fileAfter){totalCount pageInfo{hasNextPage endCursor} nodes{path changeType}}
     }
   }
 }`;
 
-type ReviewGraphPr = {
-  headRefOid?: string;
-  reviewDecision?: string | null;
-  reviewRequests?: {
-    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
-    nodes?: { asCodeOwner?: boolean; requestedReviewer?: { __typename?: string; login?: string; combinedSlug?: string; slug?: string } | null }[];
-  };
-  latestOpinionatedReviews?: { nodes?: { state?: string; author?: { login?: string } | null }[] };
+type Page<T> = { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: T[] };
+type Slug = { combinedSlug?: string; slug?: string };
+type BlobObj = { __typename?: string; text?: string | null; isBinary?: boolean } | null;
+type GraphPr = {
+  headRefOid?: string; baseRefName?: string; reviewDecision?: string | null; author?: { login?: string } | null;
+  baseRef?: {
+    refUpdateRule?: { requiresCodeOwnerReviews?: boolean } | null;
+    branchProtectionRule?: { requiresCodeOwnerReviews?: boolean; requireLastPushApproval?: boolean } | null;
+    rules?: Page<{ type?: string; parameters?: { requireCodeOwnerReview?: boolean; requireLastPushApproval?: boolean } | null }>;
+  } | null;
+  reviewRequests?: Page<{ asCodeOwner?: boolean; requestedReviewer?: ({ __typename?: string; login?: string } & Slug) | null }>;
+  latestOpinionatedReviews?: Page<{ state?: string; commit?: { oid?: string } | null; author?: { login?: string } | null; onBehalfOf?: Page<Slug> }>;
+  files?: Page<{ path?: string; changeType?: string }> & { totalCount?: number };
 };
+type ReviewGraphRepo = { gh?: BlobObj; root?: BlobObj; docs?: BlobObj; pullRequest?: GraphPr | null };
+
+async function readPages<T>(first: Page<T> | undefined, next: (after: string) => Promise<Page<T> | undefined>): Promise<T[]> {
+  if (!Array.isArray(first?.nodes)) throw new Error('invalid code-owner review page');
+  const out = [...first.nodes];
+  const seen = new Set<string>();
+  for (let p = first; p.pageInfo?.hasNextPage;) {
+    const after = p.pageInfo.endCursor;
+    if (!after || seen.has(after)) throw new Error('incomplete code-owner review page');
+    seen.add(after);
+    p = (await next(after))!;
+    if (!Array.isArray(p?.nodes) || !p.nodes.length) throw new Error('incomplete code-owner review page');
+    out.push(...p.nodes);
+  }
+  return out;
+}
+
+function codeOwnerRegex(raw: string): RegExp {
+  const s = raw.replace(/\\ /g, ' ');
+  const dir = s.endsWith('/');
+  const t = dir ? s.slice(0, -1) : s;
+  const b = t.startsWith('/') ? t.slice(1) : t;
+  if (!dir && b === '*') return /^.+$/;
+  const expr = b.replace(/\/\*\*\/|^\*\*\/|\/\*\*$|\*\*|\*|\?|[.+^$()|[\]{}\\]/g, (m) =>
+    m === '/**/' ? '/(?:.+/)?' : m === '**/' ? '(?:.+/)?' : m === '/**' ? '/.+' :
+    m === '**' ? '.*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`);
+  return new RegExp(`${t.includes('/') ? '^' : '(?:^|/)'}${expr}${dir ? '/' : b.endsWith('/**') || /\*[^/]*$/.test(b) ? '$' : '(?:/|$)'}`);
+}
 
 /** Read live GitHub code-owner review state for one PR head; fails closed as 'unknown'. */
 export async function readLiveCodeOwnerReview(
-  app: GitHubAppClient,
-  token: string,
-  fullName: string,
-  number: number,
-  pr: { headSha: string; merged: boolean; state?: string },
-  baseBranch: string | undefined,
-  cornerId: string,
+  app: GitHubAppClient, token: string, fullName: string, number: number,
+  pr: { headSha: string; merged: boolean; state?: string }, baseBranch: string | undefined, cornerId: string,
 ): Promise<GitHubCodeOwnerReview> {
   if (pr.merged || pr.state === 'closed') return { status: 'not-required' };
   try {
     const [owner, name] = fullName.split('/');
     if (!owner || !name || !Number.isSafeInteger(number) || number <= 0 || !/^[a-f0-9]{40,64}$/i.test(pr.headSha))
       throw new Error('invalid code-owner review target');
-    const readPage = async (after?: string): Promise<ReviewGraphPr> => {
-      const data = await app.queueGraphql(token, CODE_OWNER_REVIEW_QUERY, { owner, name, number, after }, 'GitHub pull request code-owner review');
-      const live = (data.repository as { pullRequest?: ReviewGraphPr | null } | undefined)?.pullRequest;
-      if (!live || live.headRefOid !== pr.headSha) throw new Error('code-owner review head mismatch');
-      return live;
+    const readRepo = async (ref: string | undefined, extra?: Record<string, string>): Promise<ReviewGraphRepo> => {
+      const p = ref ? `refs/heads/${ref}:` : '';
+      const data = await app.queueGraphql(token, CODE_OWNER_REVIEW_QUERY, {
+        owner, name, number, gh: p && `${p}.github/CODEOWNERS`, root: p && `${p}CODEOWNERS`, docs: p && `${p}docs/CODEOWNERS`, ...extra,
+      }, 'GitHub pull request code-owner review');
+      const repo = data.repository as ReviewGraphRepo | undefined;
+      if (!repo?.pullRequest || repo.pullRequest.headRefOid !== pr.headSha) throw new Error('code-owner review head mismatch');
+      return repo;
     };
-    const first = await readPage();
-    const decision = first.reviewDecision;
-    if (decision === null) return { status: 'not-required' };
-    if (decision === 'APPROVED') return { status: 'approved' };
-    if (decision !== 'REVIEW_REQUIRED' && decision !== 'CHANGES_REQUESTED') throw new Error('invalid reviewDecision');
-    let page = first.reviewRequests;
-    if (!Array.isArray(page?.nodes)) throw new Error('invalid reviewRequests');
-    const nodes = [...page.nodes];
-    const cursors = new Set<string>();
-    while (page.pageInfo?.hasNextPage) {
-      const after: string | null | undefined = page.pageInfo.endCursor;
-      if (!after || cursors.has(after)) throw new Error('incomplete reviewRequests');
-      cursors.add(after);
-      page = (await readPage(after)).reviewRequests;
-      if (!Array.isArray(page?.nodes) || !page.nodes.length) throw new Error('incomplete reviewRequests');
-      nodes.push(...page.nodes);
-    }
-    const reviewers = [...new Set(nodes.flatMap((n) => {
-      const r = n?.asCodeOwner ? n.requestedReviewer : undefined;
+    let repo = await readRepo(baseBranch);
+    const live = repo.pullRequest!;
+    const decision = live.reviewDecision;
+    const base = live.baseRef;
+    const lo = (s: string) => s.toLowerCase();
+    if (decision !== null && (!decision || !['APPROVED', 'REVIEW_REQUIRED', 'CHANGES_REQUESTED'].includes(decision)))
+      throw new Error('invalid reviewDecision');
+    if (baseBranch && live.baseRefName && live.baseRefName !== baseBranch) throw new Error('code-owner review base mismatch');
+    if (!base) throw new Error('missing baseRef policy');
+    const effectiveBase = baseBranch || live.baseRefName;
+    const all = <T>(first: Page<T> | undefined, k: string, pick: (x: GraphPr) => Page<T> | undefined, ref = effectiveBase) =>
+      readPages(first, async (a) => pick((await readRepo(ref, { [k]: a })).pullRequest!));
+    const ruleNodes = await all(base.rules, 'ruleAfter', (x) => x.baseRef?.rules, baseBranch);
+    const classicRequired = base.branchProtectionRule?.requiresCodeOwnerReviews === true || base.refUpdateRule?.requiresCodeOwnerReviews === true;
+    const prRule = (k: 'requireCodeOwnerReview' | 'requireLastPushApproval') =>
+      ruleNodes.some((r) => r?.type === 'PULL_REQUEST' && r.parameters?.[k] === true);
+    const rulesetRequired = prRule('requireCodeOwnerReview');
+    if (!classicRequired && !rulesetRequired) return { status: 'not-required' };
+
+    if (!effectiveBase) throw new Error('missing baseBranch');
+    if (!baseBranch) repo = await readRepo(effectiveBase);
+    const [requestNodes, reviewNodes, fileNodes] = await Promise.all([
+      all(live.reviewRequests, 'reqAfter', (x) => x.reviewRequests),
+      all(live.latestOpinionatedReviews, 'revAfter', (x) => x.latestOpinionatedReviews),
+      all(live.files, 'fileAfter', (x) => x.files),
+    ]);
+    if (typeof live.files?.totalCount === 'number' && fileNodes.length < live.files.totalCount) throw new Error('truncated pull request files');
+
+    let unknownPending = false;
+    const pending = new Map<string, string>();
+    for (const n of requestNodes) {
+      if (!n?.asCodeOwner) continue;
+      const r = n.requestedReviewer;
       const h = r?.__typename === 'Team' ? (r.combinedSlug || r.slug) : r?.login;
-      return h ? [`@${h}`] : [];
-    }))];
-    if (reviewers.length) return { status: 'required', reviewers };
-    if (!baseBranch) return { status: 'not-required' };
-    try {
-      const protection = await app.readRepositoryJson(token, fullName, `branches/${encodeURIComponent(baseBranch)}/protection/required_pull_request_reviews`);
-      if (protection.require_code_owner_reviews !== true) return { status: 'not-required' };
-    } catch (error) {
-      if (error instanceof GitHubHttpError && (error.status === 404 || (error.status === 403 &&
-        /Upgrade to GitHub Pro|make this repository public/.test(error.message)))) return { status: 'not-required' };
-      throw error;
+      if (!h) unknownPending = true;
+      else if (!pending.has(lo(`@${h}`))) pending.set(lo(`@${h}`), `@${h}`);
     }
-    const requestedChanges = decision === 'CHANGES_REQUESTED' && Array.isArray(first.latestOpinionatedReviews?.nodes)
-      ? [...new Set(first.latestOpinionatedReviews.nodes.flatMap((n) =>
-          n?.state === 'CHANGES_REQUESTED' && n.author?.login ? [`@${n.author.login}`] : []))]
-      : [];
-    return { status: 'required', reviewers: requestedChanges };
+
+    const requireLastPush = base.branchProtectionRule?.requireLastPushApproval === true || prRule('requireLastPushApproval');
+    const approvedHandles = new Set<string>();
+    let approvedReviews = 0;
+    for (const r of reviewNodes) {
+      if (r?.state !== 'APPROVED' || (requireLastPush && r.commit?.oid !== pr.headSha)) continue;
+      if (r.onBehalfOf?.pageInfo?.hasNextPage) throw new Error('incomplete review onBehalfOf');
+      approvedReviews++;
+      if (r.author?.login) approvedHandles.add(lo(`@${r.author.login}`));
+      for (const t of r.onBehalfOf?.nodes ?? []) {
+        const s = t?.combinedSlug || t?.slug;
+        if (s) approvedHandles.add(lo(`@${s}`));
+      }
+    }
+
+    if (!['gh', 'root', 'docs'].every((k) => k in repo)) throw new Error('missing CODEOWNERS evidence');
+    const blob = [repo.gh, repo.root, repo.docs].find((o) => o && o.__typename !== 'Tree') ?? null;
+    if (!blob) return pending.size || unknownPending ? { status: 'unknown' } : { status: 'not-required' };
+    if (blob.isBinary || typeof blob.text !== 'string') throw new Error('unreadable CODEOWNERS');
+
+    const paths = fileNodes.flatMap((f) => (typeof f?.path === 'string' ? [f.path] : []));
+    if (paths.length !== fileNodes.length) throw new Error('invalid pull request files');
+    if (fileNodes.some((f) => f?.changeType === 'RENAMED')) {
+      const rest = await app.readPullRequestFiles(token, fullName, number);
+      if (!rest.complete) throw new Error('truncated renamed pull request files');
+      paths.push(...rest.files.flatMap((f) => (f.previousFilename ? [f.filename, f.previousFilename] : [f.filename])));
+    }
+
+    const rules = blob.text.split(/\r?\n/).flatMap((raw) => {
+      const line = raw.trim();
+      const m = line && line[0] !== '#' && line[0] !== '!' ? /^((?:\\ |[^\s#])+)(.*)$/.exec(line) : null;
+      if (!m) return [];
+      const toks = m[2]!.trim().split(/\s+/).filter(Boolean);
+      const cut = toks.findIndex((t) => t[0] === '#');
+      return [{ re: codeOwnerRegex(m[1]!), owners: cut < 0 ? toks : toks.slice(0, cut) }];
+    });
+    const groups = new Map<string, string[]>();
+    for (const path of new Set(paths)) {
+      let matched: string[] | undefined;
+      for (const rule of rules) if (rule.re.test(path)) matched = rule.owners;
+      if (!matched?.length) continue;
+      const key = [...new Set(matched.map(lo))].sort().join('\0');
+      if (!groups.has(key)) groups.set(key, [...new Set(matched)]);
+    }
+    if (!groups.size) return unknownPending ? { status: 'unknown' } : pending.size ? { status: 'required', reviewers: [...pending.values()] } : { status: 'not-required' };
+
+    const prAuthor = live.author?.login ? lo(`@${live.author.login}`) : undefined;
+    const unmet = new Map<string, string>();
+    for (const owners of groups.values()) {
+      if (owners.some((o) => approvedHandles.has(lo(o)))) continue;
+      const indirect = owners.filter((o) => o[0] !== '@' || o.includes('/'));
+      if (!indirect.length || approvedReviews === 0 || indirect.every((o) => o[0] === '@' && pending.has(lo(o)))) {
+        const filtered = prAuthor ? owners.filter((o) => lo(o) !== prAuthor) : owners;
+        for (const o of filtered.length ? filtered : owners) if (!unmet.has(lo(o))) unmet.set(lo(o), o);
+        continue;
+      }
+      if (classicRequired && !rulesetRequired && decision === 'APPROVED') continue;
+      return { status: 'unknown' };
+    }
+    return unmet.size ? { status: 'required', reviewers: [...unmet.values()] } : { status: 'approved' };
   } catch (error) {
     console.error(`[server] thread ${cornerId} GitHub code-owner review read failed:`, error instanceof Error ? error.message : String(error));
     return { status: 'unknown' };
