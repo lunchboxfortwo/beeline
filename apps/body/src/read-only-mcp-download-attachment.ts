@@ -1,4 +1,4 @@
-import { relative, sep, isAbsolute, join, resolve, basename, extname } from 'node:path';
+import { relative, sep, isAbsolute, join, resolve, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { realpathSync, existsSync, statSync, readFileSync } from 'node:fs';
 import {
@@ -98,6 +98,9 @@ export interface PostArtifactDeps {
 export const POSTED_MEDIA_ID =
   /\/v1\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:$|[?#])/i;
 
+const mimeForFileName = (fileName: string) =>
+  ARTIFACT_MIME_BY_EXTENSION[fileName.match(/\.[^.]+$/)?.[0].toLowerCase() ?? ''];
+
 export function isArtifactMime(value: unknown): value is ArtifactMimeType {
   return typeof value === 'string' && (ARTIFACT_MIME_TYPES as readonly string[]).includes(value);
 }
@@ -159,7 +162,7 @@ export async function postArtifact(
     throw new Error(`file exceeds the ${MAX_ATTACH_BYTES}-byte artifact limit`);
   const bytes = readFileSync(resolved);
   const fileName = basename(resolved);
-  let mime = stringArg(args, 'mime') ?? ARTIFACT_MIME_BY_EXTENSION[extname(fileName).toLowerCase()] ?? 'application/octet-stream';
+  let mime = stringArg(args, 'mime') ?? mimeForFileName(fileName) ?? 'application/octet-stream';
   if (mime === 'application/octet-stream') mime = sniffArtifactMime(bytes);
   if (!isArtifactMime(mime)) throw new Error(`mime must be one of ${ARTIFACT_MIME_TYPES.join(', ')}`);
   const title = stringArg(args, 'title')?.trim() || fileName;
@@ -266,7 +269,6 @@ export async function bindBriefFiles(
   given?: PostArtifactDeps,
   notes?: string[],
 ): Promise<JsonObject> {
-  const roots = given?.roots ?? attachRootsFromEnv();
   const attachments = Array.isArray(brief.attachments) ? brief.attachments as JsonObject[] : [];
   const attached = new Set<string>();
   const bound: JsonObject[] = [];
@@ -293,7 +295,7 @@ export async function bindBriefFiles(
       );
     }
     const fileName = basename(resolved);
-    const known = ARTIFACT_MIME_BY_EXTENSION[extname(fileName).toLowerCase()];
+    const known = mimeForFileName(fileName);
     const mime = !known ? 'application/octet-stream' : BRIEF_FILE_INERT_MIMES.has(known) ? 'text/plain' : known;
     validateArtifact(mime, bytes, fileName);
     const uploaded = await deps.upload(bytes, mime, fileName);
@@ -308,7 +310,7 @@ export async function bindBriefFiles(
     bound.push({ ...rest, objectId });
   }
   const unattached = (
-    await namedPrivateFiles(roots, typeof brief.spec === 'string' ? brief.spec : '')
+    await namedPrivateFiles(given?.roots ?? attachRootsFromEnv(), typeof brief.spec === 'string' ? brief.spec : '')
   ).filter(file => !attached.has(file.resolved));
   if (unattached.length)
     notes?.push(`the brief mentions ${unattached.map(file => file.named).join(', ')}; attach any file the worker needs with brief.attachments [{path, purpose, required}]`);
