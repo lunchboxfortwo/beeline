@@ -27,7 +27,7 @@ import {
 } from '@beeline/api-contract/daemon';
 import type { AppFile } from './composio-apps.js';
 import type { SqlDatabase } from './database.js';
-import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
+import { ARTIFACT_TTL_HOURS, mediaIdFromUrl, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
 import {
@@ -87,6 +87,15 @@ export class ObjectService {
     this.ttlHours = ttlHours;
     this.artifactTtlHours = artifactTtlHours;
     this.#previewScheduler = previewScheduler;
+  }
+
+  /** Resolve an absolute media URL against the origin used to publish uploads. */
+  mediaIdFromPublicUrl(value: string): string | undefined {
+    if (!/^https?:\/\//i.test(value) || !URL.canParse(value) || !URL.canParse(this.publicOrigin))
+      return undefined;
+    const url = new URL(value);
+    if (url.origin !== new URL(this.publicOrigin).origin) return undefined;
+    return mediaIdFromUrl(url.pathname);
   }
 
   /** Attach or replace the off-critical-path background preview scheduler. */

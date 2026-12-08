@@ -101,11 +101,11 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
 async function workflowReceiptAttachments(
   ctx: DaemonContext, refs: unknown, roomId: string, agentId: string, borrowedSource: boolean,
 ): Promise<DaemonAttachment[]> {
-  if (!Array.isArray(refs)) return [];
+  if (!ctx.objects || !Array.isArray(refs)) return [];
   const ids = new Set<string>();
   for (const ref of refs) {
     if (ref?.kind !== 'file' || typeof ref.url !== 'string') continue;
-    const id = mediaIdFromUrl(ref.url);
+    const id = ctx.objects.mediaIdFromPublicUrl(ref.url);
     if (id) ids.add(id);
   }
   if (!ids.size) return [];
