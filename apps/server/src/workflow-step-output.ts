@@ -70,14 +70,16 @@ export async function bindWorkflowStepOutput(
   );
 }
 
-/** Project only output pinned to this workflow handoff message. */
-export const WORKFLOW_STEP_OUTPUT_JOIN_SQL = `LEFT JOIN LATERAL (
+/** Build the pinned output projection when run history is read. */
+export function workflowStepOutputJoinSql(): string {
+  const turnIsWorking = workingTurnFreshSql('turn');
+  return `LEFT JOIN LATERAL (
   SELECT array_agg(command.agent_id||':'||command.turn_request_id)
     FILTER (WHERE command.state='pending' AND turn.status='working'
-      AND ${workingTurnFreshSql('turn')}) output_turns,
+      AND ${turnIsWorking}) output_turns,
     (array_agg(live.body->>'latestChunk' ORDER BY live.updated_at DESC)
       FILTER (WHERE command.state='pending' AND turn.status='working'
-        AND ${workingTurnFreshSql('turn')} AND live.body->>'latestChunk' IS NOT NULL))[1] live_output,
+        AND ${turnIsWorking} AND live.body->>'latestChunk' IS NOT NULL))[1] live_output,
     (array_agg(jsonb_build_object('messageId',reply.id,'text',reply.text)
       ORDER BY reply.created_at DESC,reply.id DESC)
       FILTER (WHERE command.state='complete' AND reply.id IS NOT NULL))[1] final_reply
@@ -97,3 +99,4 @@ export const WORKFLOW_STEP_OUTPUT_JOIN_SQL = `LEFT JOIN LATERAL (
     AND reply.request_id=command.turn_request_id AND reply.presentation='message'
   WHERE turn.status IS NULL OR turn.status<>'cancelled'
 ) output ON true`;
+}

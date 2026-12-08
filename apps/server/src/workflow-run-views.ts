@@ -1,4 +1,4 @@
-import { WORKFLOW_STEP_OUTPUT_JOIN_SQL } from './workflow-step-output.js';
+import { workflowStepOutputJoinSql } from './workflow-step-output.js';
 import type {
   WorkflowActorView,
   WorkflowReadContract,
@@ -522,7 +522,7 @@ SELECT message.id,(message.card->>'seq')::int seq,output.output_turns,output.liv
               message.card_type
        FROM messages message
        JOIN identities author ON author.id=message.author_id
-       ${WORKFLOW_STEP_OUTPUT_JOIN_SQL}
+       ${workflowStepOutputJoinSql()}
        WHERE message.room_id=$1 AND message.card_type='workflow-handoff'
          AND message.card->>'runId'=$4 AND message.card->>'toState' IS NOT NULL
        ORDER BY (message.card->>'seq')::int NULLS FIRST,message.created_at,message.id
