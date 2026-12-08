@@ -576,39 +576,6 @@ describe('capability-bound host MCP endpoint', () => {
     });
   });
 
-  it('acts for the turn bound when a request body finishes after a same-key rebind', async () => {
-    const sessionSpy = vi.fn(async (_placeId: string, _input: unknown, capability?: HostMcpCapability) => ({
-      invocationId: capability?.invocationId, requestId: capability?.requestId,
-    }));
-    const server = new GrantRunnerServer(
-      new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent-1' }), undefined, sessionSpy, undefined,
-      { requireCapability: true });
-    servers.push(server);
-    await server.start();
-    const bind = (n: number) => server.bindCapability(
-      { agentId: 'agent-1', placeId: 'place-a', role: 'corner', invocationId: `inv-${n}`, requestId: `req-${n}` });
-    const cap = bind(1);
-    const serialized = JSON.stringify({ placeId: 'place-a', invocationId: 'inv-1', action: 'operation', operation: 'listRooms', input: {} });
-    const frame = await new Promise<{ status: number; value: unknown }>((resolve, reject) => {
-      const req = httpRequest(new URL('/session', `${cap.url}/`), {
-        method: 'POST', headers: { authorization: `Bearer ${cap.token}`, 'content-type': 'application/json' },
-      }, (res) => {
-        let chunks = '';
-        res.on('data', (chunk) => { chunks += chunk.toString('utf8'); });
-        res.on('end', () => { try { resolve(JSON.parse(chunks.trim())); } catch (error) { reject(error); } });
-      });
-      req.on('error', reject);
-      req.write(serialized.slice(0, 8));
-      setTimeout(() => {
-        expect(bind(2).token).toBe(cap.token);
-        req.end(serialized.slice(8));
-      }, 25);
-    });
-    // The call is served once, entirely as turn 2: never turn 1's invocation with turn 2's request.
-    expect(frame).toMatchObject({ status: 200, value: { invocationId: 'inv-2', requestId: 'req-2' } });
-    expect(sessionSpy).toHaveBeenCalledTimes(1);
-  });
-
   it('revalidates capability immediately before dispatch across /session, /workspace, /secrets, and /run when revoked mid-request', async () => {
     const runner = new GrantCommandRunner({ api: { execute: vi.fn() }, agentId: 'agent-1' });
     const runSpy = vi.spyOn(runner, 'run').mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' } as never);

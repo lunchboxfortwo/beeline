@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { encodeArtifactTitleHeader, isBackgroundCommand, type AgentCommand, type AgentInvocation, type AgentPlaceReset } from '@beeline/api-contract/daemon';
+import { isBackgroundCommand, type AgentCommand, type AgentInvocation, type AgentPlaceReset } from '@beeline/api-contract/daemon';
 import { dirname, resolve } from 'node:path';
 import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
-import { answer, ask } from './wait.js';
+import { answer } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
 import { startHostedBrowserShare } from './browser-share-host.js';
 import type { ChromiumPage } from './browser-share.js';
@@ -20,6 +20,7 @@ import {
   authorizeHostMcpOperation,
   HostMcpAuthError,
 } from './host-mcp-authority.js';
+import { uploadHostArtifact } from './host-artifact-upload.js';
 import { mergeHarnessTurnMetrics } from './harness-turn-tokens.js';
 import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
@@ -172,34 +173,8 @@ export class AgentRunner {
             throw error;
           }
         }
-        if (input.action === 'uploadArtifact') {
-          if (typeof input.bytesBase64 !== 'string' || typeof input.mime !== 'string' || typeof input.title !== 'string')
-            throw new Error('artifact upload requires bytesBase64, mime, and title');
-          // A stale command id falls back to the current command.
-          const commandId = resolveCommand()?.id ?? (typeof input.commandId === 'string' ? input.commandId : undefined);
-          const connection = options.daemonApi.connection();
-          const bytes = Buffer.from(input.bytesBase64, 'base64');
-          const response = await ask(
-            { url: new URL('/v1/daemon/artifacts', `${connection.baseUrl}/`) },
-            {
-              method: 'POST',
-              headers: {
-                authorization: `Bearer ${connection.daemonToken}`,
-                ...(commandId ? { 'x-beeline-command-id': commandId } : {}),
-                'content-type': input.mime,
-                'x-artifact-title': encodeArtifactTitleHeader(input.title),
-                'x-beeline-helper-version': connection.helperVersion || 'v0.0.0',
-              },
-              body: bytes,
-            },
-          );
-          if (!response.ok) {
-            const parsed = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-            const code = typeof parsed?.error === 'string' ? parsed.error : 'request_failed';
-            throw new Error(`artifact upload failed (${response.status}: ${code})`);
-          }
-          return await response.json();
-        }
+        if (input.action === 'uploadArtifact')
+          return uploadHostArtifact(options.daemonApi, input as Record<string, unknown>, resolveCommand()?.id);
         if (input.action === 'startBrowserShare') {
           const { roomId } = authorizeHostBrowserShare(input as Record<string, unknown>, capability);
           const socketPath = this.baseConfig.browserShareHostSocket;
@@ -786,19 +761,14 @@ export class AgentRunner {
 
   private sessionExited(placeId: string, place: Place): void {
     if (this.places.get(placeId) !== place || this.stopped || this.archived.has(placeId)) return;
-    this.revokeSessionKey(placeId, place);
+    this.grantRunnerServer.revokeCapability(placeId);
     // deliver() stores closing output; the server retains unanswered requests.
     if (!place.running) void place.session.stop().then(() => this.pump(placeId));
   }
 
-  /** The harness session ended or is being stopped: its key stops working now,
-   *  and the next session gets a new key. */
-  private revokeSessionKey(placeId: string, place: Place): void {
-    if (this.places.get(placeId) === place) this.grantRunnerServer.revokeCapability(placeId);
-  }
-
+  /** The harness session is stopped: its key stops working now, and the next session gets a new key. */
   private stopSession(placeId: string, place: Place): Promise<void> {
-    this.revokeSessionKey(placeId, place);
+    if (this.places.get(placeId) === place) this.grantRunnerServer.revokeCapability(placeId);
     return place.session.stop();
   }
 
