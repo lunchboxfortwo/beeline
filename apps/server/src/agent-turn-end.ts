@@ -166,6 +166,10 @@ export const RETIRED_STOP_CONTROLS = `SELECT beeline_finish_agent_command(id,'ca
   FROM agent_commands WHERE state='pending' AND action='stop'`;
 
 /** Use within the caller's transaction. A terminal replay is a no-op. */
+/** The reason older helpers send for a turn that ended without text or error.
+ * It closes the turn quietly; it is never shown. */
+export const LEGACY_EMPTY_TURN_REASON = 'Agent harness ended without a public answer';
+
 export async function endAgentTurn(db: SqlDatabase, command: Pick<CommandRow, 'id'>,
   outcome: 'complete' | 'failed' | 'cancelled', reason?: string | null, resultMessageId?: string): Promise<boolean> {
   const ended = await db.query('SELECT * FROM beeline_finish_agent_command($1,$2,$3,$4)',

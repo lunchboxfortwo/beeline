@@ -16,7 +16,7 @@ import { type AgentCommandInput,lockTaggedRestartTarget,parseTaggedAgentLifecycl
 import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
 import { agentPostText } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
-import { endAgentTurn, failAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
+import { endAgentTurn, failAgentTurn, LEGACY_EMPTY_TURN_REASON, PERSON_STOP_REASON } from './agent-turn-end.js';
 import { finishPublishedAnswer,holdFinalAfterReply,INVOCATION_REPLIED_SQL,providerFailureNotice } from './answer-activity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
@@ -875,7 +875,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
             return { ...receipt, ...(prior ? { id: prior.id, messageId: prior.id, published: true, stored: true, visible: true, delivered: true } : {}), completed: true };
           }
           // The harness ended its turn without text or error: close quietly, posting nothing.
-          const silentClose = harnessEnded === true && input.silentCompletion === true && Boolean(invocationId);
+          const silentClose = harnessEnded === true && Boolean(invocationId) &&
+            (input.silentCompletion === true || failureReason === LEGACY_EMPTY_TURN_REASON);
           if (!silentClose && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
             const reason = !providerNotice && typeof failureReason === 'string' ? pgText(failureReason).trim().slice(0, 2_000) : '';
             if (harnessEnded && invocationId && reason && !item.room_archived && replyNeeded(item.reason, payload?.messageAsk)) {

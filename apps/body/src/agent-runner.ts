@@ -33,6 +33,11 @@ import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
 const SESSION_IDLE_MS = resolveSessionIdleMs();
+/** Older servers close an empty turn only through this reason and show it as a
+ * failure card; current servers recognize it and close the turn quietly. */
+const LEGACY_EMPTY_TURN_REASON = 'Agent harness ended without a public answer';
+/** Stops that mean the harness did not finish its turn successfully. */
+const UNSUCCESSFUL_STOPS = new Set(['cancelled', 'refusal', 'error']);
 
 const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
 
@@ -501,9 +506,12 @@ export class AgentRunner {
         this.latest.some((listed) => listed.id === next.id),
       );
       const { providerError } = answer;
-      const failureReason = providerError?.message;
-      // A turn that ended without text and without an error closes quietly.
-      const silentCompletion = !providerError && !answer.text && answer.stopReason !== 'cancelled';
+      const empty = !providerError && !answer.text;
+      // A successful turn without text closes quietly; refusals and errors stay failures.
+      const silentCompletion = empty && !UNSUCCESSFUL_STOPS.has(answer.stopReason);
+      const failureReason = providerError?.message ?? (
+        silentCompletion ? LEGACY_EMPTY_TURN_REASON
+          : empty && answer.stopReason !== 'cancelled' ? `Agent harness stopped (${answer.stopReason})` : undefined);
       if (pendingBatch.length || this.completed.has(item.id))
         await this.store({
           itemId: (pendingBatch[0] ?? item).id,
