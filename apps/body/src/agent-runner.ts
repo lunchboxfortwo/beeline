@@ -208,7 +208,9 @@ export class AgentRunner {
       },
       (placeId, resetId) => {
         const place = this.places.get(placeId);
-        return place !== undefined && place.resetId === resetId;
+        // The key acts only while the harness it was handed to is alive; teardown ends it at once.
+        return place !== undefined && place.resetId === resetId &&
+          place.session.alive && place.keyClient === place.session.client;
       },
       { requireCapability: true },
     );
@@ -450,6 +452,7 @@ export class AgentRunner {
     const invocation = { id: randomUUID(), requestId: item.turnRequestId };
     try {
       await place.session.start(item);
+      const harness = place.session.client;
       retirement.throwIfAborted();
       place.turnStarted = item;
       await this.options.daemonApi.execute('startAgentTurn', {
@@ -461,7 +464,8 @@ export class AgentRunner {
       });
       retirement.throwIfAborted();
       started = true;
-      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted;
+      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted &&
+        place.session.alive && place.session.client === harness;
       if (place.keyClient !== (place.keyClient = place.session.client)) this.grantRunnerServer.revokeCapability(placeId);
       if (await this.grantRunnerEndpoint())
         await this.grantRunnerServer.publishTurn(place, this.agent.publicKey, item, invocation.id, current);
@@ -581,7 +585,8 @@ export class AgentRunner {
         }
         if (!retirement.aborted) {
           if (started) place.waiting = place.waiting.filter((next) => !batched.has(next.id));
-          await this.stopSession(placeId, place)
+          await place.session
+            .stop()
             .catch((stopError) => console.warn('[body] session stop failed:', stopError));
         }
       }
@@ -760,15 +765,8 @@ export class AgentRunner {
 
   private sessionExited(placeId: string, place: Place): void {
     if (this.places.get(placeId) !== place || this.stopped || this.archived.has(placeId)) return;
-    this.grantRunnerServer.revokeCapability(placeId);
     // deliver() stores closing output; the server retains unanswered requests.
     if (!place.running) void place.session.stop().then(() => this.pump(placeId));
-  }
-
-  /** The harness session is stopped: its key stops working now, and the next session gets a new key. */
-  private stopSession(placeId: string, place: Place): Promise<void> {
-    if (this.places.get(placeId) === place) this.grantRunnerServer.revokeCapability(placeId);
-    return place.session.stop();
   }
 
   /** One stay-warm countdown per idle session; new work cancels it. */
@@ -782,7 +780,7 @@ export class AgentRunner {
     if (place.idleTimer) return;
     place.idleTimer = setTimeout(() => {
       place.idleTimer = undefined;
-      if (!place.running && !place.waiting.length) void this.stopSession(placeId, place);
+      if (!place.running && !place.waiting.length) void place.session.stop();
     }, SESSION_IDLE_MS);
     place.idleTimer.unref?.();
   }
@@ -792,7 +790,7 @@ export class AgentRunner {
     for (const [placeId, place] of this.places) {
       if (this.archived.has(placeId)) continue;
       place.session.configurationChanged();
-      if (!place.running) void this.stopSession(placeId, place).then(() => this.pump(placeId));
+      if (!place.running) void place.session.stop().then(() => this.pump(placeId));
     }
     void Promise.resolve(this.options.onConfigChanged?.()).catch((error) =>
       console.error('[body] config-change refresh failed', error),

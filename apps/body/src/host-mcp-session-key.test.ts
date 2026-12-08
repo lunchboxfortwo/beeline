@@ -211,6 +211,9 @@ describe('host MCP session key', () => {
     await h.stop();
   });
 
+  /** Refused because its harness ended, or because the key was revoked. */
+  const ENDED = /this daemon is not serving that chat|capability expired or revoked/;
+
   it('refuses the old key as soon as its harness exits or idles out, before a replacement starts', async () => {
     const h = await harness();
     const turn1 = await h.startTurn(h.command(1));
@@ -218,7 +221,7 @@ describe('host MCP session key', () => {
     // The harness process exits on its own.
     mockPlaceState.sessions[0]!.alive = false;
     mockPlaceState.sessions[0]!.options.onExit();
-    await expect(h.post(turn1.saved)).rejects.toThrow('capability expired or revoked');
+    await expect(h.post(turn1.saved)).rejects.toThrow(ENDED);
 
     // The next session's key is refused once that session idles out.
     const idle = vi.spyOn(globalThis, 'setTimeout');
@@ -233,10 +236,49 @@ describe('host MCP session key', () => {
         expect(shutdown).toBeDefined();
       });
       shutdown!();
-      await expect(h.post(turn2.saved)).rejects.toThrow('capability expired or revoked');
+      await expect(h.post(turn2.saved)).rejects.toThrow(ENDED);
     } finally {
       idle.mockRestore();
     }
+    await h.stop();
+  });
+
+  it('refuses the old key while a replacement harness waits for its turn to be acknowledged', async () => {
+    const h = await harness();
+    const turn1 = await h.startTurn(h.command(1));
+    await h.finish(turn1);
+    // The session replaces its harness for turn 2; the server has not acknowledged turn 2 yet.
+    mockPlaceState.sessions[0]!.alive = false;
+    let acknowledge!: () => void;
+    h.startGates.set('req-2', new Promise<void>((resolve) => { acknowledge = resolve; }));
+    const turn2 = h.startTurn(h.command(2), turn1.saved.invocationId);
+    await vi.waitFor(() => expect(h.execute).toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ requestId: 'req-2' })));
+    await expect(h.post(turn1.saved)).rejects.toThrow(ENDED);
+    acknowledge();
+    const started = await turn2;
+    expect(started.saved.token).not.toBe(turn1.saved.token);
+    await expect(h.post(turn1.saved)).rejects.toThrow(ENDED);
+    await expect(h.post(started.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+    await h.finish(started);
+    await h.stop();
+  });
+
+  it('publishes no key for a harness that exits while its turn waits to be acknowledged', async () => {
+    const h = await harness();
+    const turn1 = await h.startTurn(h.command(1));
+    await h.finish(turn1);
+    let acknowledge!: () => void;
+    h.startGates.set('req-2', new Promise<void>((resolve) => { acknowledge = resolve; }));
+    h.onQueue()([h.command(2)]);
+    await vi.waitFor(() => expect(h.execute).toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ requestId: 'req-2' })));
+    // The harness exits before the server acknowledges turn 2.
+    mockPlaceState.sessions[0]!.alive = false;
+    mockPlaceState.sessions[0]!.options.onExit();
+    acknowledge();
+    await vi.waitFor(() => expect(mockPlaceState.deliver).toHaveBeenCalledTimes(2));
+    // The key file still names turn 1, and the old key stays refused.
+    expect(JSON.parse(await readFile(h.keyFile(), 'utf8')).invocationId).toBe(turn1.saved.invocationId);
+    await expect(h.post(turn1.saved)).rejects.toThrow(ENDED);
     await h.stop();
   });
 
