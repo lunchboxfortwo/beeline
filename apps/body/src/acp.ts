@@ -89,7 +89,6 @@ export {
   finalAgentMessageText,
   flattenHarnessCause,
   isPiAcpHarness,
-  isPureRetryNarration,
   killChildProcessGroup,
   meaningfulHarnessStderr,
   parseAvailableCommands,

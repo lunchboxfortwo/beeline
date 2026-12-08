@@ -502,8 +502,8 @@ export class AgentRunner {
         this.latest.some((listed) => listed.id === next.id),
       );
       const { providerError } = answer;
-      const failureReason = !providerError && !answer.text && answer.stopReason !== 'cancelled'
-        ? EMPTY_ANSWER_REASON : undefined;
+      const failureReason = providerError?.message ?? (
+        !providerError && !answer.text && answer.stopReason !== 'cancelled' ? EMPTY_ANSWER_REASON : undefined);
       const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
         pendingBatch.some((next) => next.reason === 'schedule');
       if (pendingBatch.length || this.completed.has(item.id))

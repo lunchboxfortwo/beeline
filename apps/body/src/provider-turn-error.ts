@@ -1,5 +1,6 @@
 export interface ProviderTurnError {
   status?: number;
+  message?: string;
 }
 
 /** Read the terminal RPC error itself. Stderr can still contain an earlier turn's error. */

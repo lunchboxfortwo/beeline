@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readPiTurnRecord, summarizeProviderError } from './pi-turn-record.js';
+import { readPiTurnRecord, stripPiPromptEcho, summarizeProviderError } from './pi-turn-record.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -83,8 +83,6 @@ describe('readPiTurnRecord', () => {
       kind: 'error',
       status: 402,
       text: 'This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 10381. To increase, visit https://openrouter.ai/settings/credits and add more credits',
-      reason:
-        'provider error 402: This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 10381. To increase, visit https://openrouter.ai/settings/credits and add more credits',
     });
   });
 
@@ -95,7 +93,6 @@ describe('readPiTurnRecord', () => {
     expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID })).toEqual({
       kind: 'error',
       status: 429,
-      reason: 'provider error 429: rate limited',
       text: 'rate limited',
     });
   });
@@ -107,14 +104,13 @@ describe('readPiTurnRecord', () => {
     expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID, startedAt: 3 })).toBeUndefined();
   });
 
-  it('reports an assistant message that carries no text as empty with its stop reason', async () => {
+  it('reports an assistant message that carries no text as empty', async () => {
     const { agentEnv } = await piHome(
       userTurn +
         assistant({ content: [{ type: 'thinking', thinking: 'hmm' }], stopReason: 'stop' }),
     );
     expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID })).toEqual({
       kind: 'empty',
-      stopReason: 'stop',
     });
   });
 
@@ -125,6 +121,15 @@ describe('readPiTurnRecord', () => {
     expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID })).toEqual({
       kind: 'answer',
       text: 'READY',
+    });
+  });
+
+  it('keeps prose before a tool call out of the closing answer', async () => {
+    const { agentEnv } = await piHome(
+      userTurn + assistant({ content: [{ type: 'text', text: 'I will look that up.' }], stopReason: 'toolUse' }),
+    );
+    expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID })).toEqual({
+      kind: 'empty',
     });
   });
 
@@ -151,14 +156,33 @@ describe('summarizeProviderError', () => {
   it('keeps the status and the human message out of a JSON body', () => {
     expect(summarizeProviderError('402: {"error":{"message":"insufficient credits"}}')).toEqual({
       status: 402,
-      reason: 'provider error 402: insufficient credits',
       text: 'insufficient credits',
     });
   });
-  it('keeps the provider text and uses its first line for the diagnostic reason', () => {
-    expect(summarizeProviderError('fetch failed\n  at node:internal')).toEqual({
-      reason: 'provider error: fetch failed',
-      text: 'fetch failed\n  at node:internal',
+  it('redacts credentials in plain provider error text', () => {
+    expect(summarizeProviderError('fetch failed with Bearer local-fixture-token')).toEqual({
+      text: 'fetch failed with Bearer [REDACTED]',
     });
   });
+
+  it('keeps a structured error code when there is no human-readable message', () => {
+    expect(summarizeProviderError('504: {"error":{"code":"router_timeout","metadata":{"request":"private"}}}')).toEqual({
+      status: 504,
+      text: 'router_timeout',
+    });
+  });
+});
+
+it('removes copied delivery context and keeps the assistant prose around it', () => {
+  const history = [
+    'New messages here since your last turn, oldest first:',
+    '[message id: 1] Grunt: I will check.',
+    '[message id: 2] BBC: FAIL',
+  ];
+  const prompt = ['Reply to the message below.', ...history].join('\n\n');
+  const answer = "I'll investigate the failure.";
+  expect(stripPiPromptEcho(`${prompt}\n${answer}`, prompt)).toBe(answer);
+  expect(stripPiPromptEcho(`I checked.\n${history.slice(0, 2).join('\n')}\n${answer}`, prompt))
+    .toBe(`I checked.\n${answer}`);
+  expect(stripPiPromptEcho('Ready.', 'Ready.')).toBe('Ready.');
 });
