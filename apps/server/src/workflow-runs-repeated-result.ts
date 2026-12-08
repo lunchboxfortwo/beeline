@@ -172,7 +172,7 @@ export async function handoff(
       if (errors.length) throw new ExpectedRefusalError(errors.join('; '));
       if (!(await claimRun(db, scope)))
         return alreadyAdvanced(await openRun(db, scope.roomId, input.runId));
-      await bindWorkflowStepOutput(db, command, input.runId);
+      await bindWorkflowStepOutput(db, command, scope);
       const why = `${(reason as string).replace(/\s+/g, ' ').trim().slice(0, 200)}`;
       const result = await failOver(db, scope, {
         leaving: command.agent_id,
@@ -253,7 +253,7 @@ export async function handoff(
         (input.contents as Record<string, unknown>).receipts,
       );
     }
-    await bindWorkflowStepOutput(db, command, input.runId);
+    await bindWorkflowStepOutput(db, command, scope);
     const actor = await loadIdentityRow(db, command.agent_id, scope.roomId);
     const result = await enterState(db, scope, {
       outcome: input.outcome,
@@ -376,7 +376,7 @@ export async function settleWorkflowGate(
   if (!label || !Object.hasOwn(state.on, label)) throw new Error('choice option is invalid');
   if (!(await claimRun(db, scope)))
     throw new CommandRefusalError('choice conflict: this gate already advanced', 409);
-  if (input.outputCommand) await bindWorkflowStepOutput(db, input.outputCommand, scope.runId);
+  if (input.outputCommand) await bindWorkflowStepOutput(db, input.outputCommand, scope);
   const settled = input.skip
     ? await skipRoomChoice(
         db,

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgentCommand } from './agent-command.js';
-import { TokenAuth } from './auth.js';
+import { TokenAuth, tokenHash } from './auth.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { LiveHub } from './live.js';
 import { PhoneService } from './phone-service.js';
@@ -271,7 +271,7 @@ describe('Reproduction run-id-prefix: authenticated run lookup and control', () 
     return result.body.runId as string;
   }
 
-  it('Reproduction W1: reads and advances the parent run from a thread wake', async () => {
+  it('Reproduction W1: reads, advances and records the final thread reply on the parent run', async () => {
     const runId = await started();
     const thread = await threadUnder(ROOM), unrelatedThread = await threadUnder(OTHER_ROOM);
     const worker = await startTurn(thread, WORKER, runId, 'workflow_handoff');
@@ -298,6 +298,23 @@ describe('Reproduction run-id-prefix: authenticated run lookup and control', () 
     expect(advance).toEqual({ status: 200, body: { runId, state: 'done', attempt: 1, status: 'done' } });
     expect(parentRead.body).toMatchObject({ runId, state: 'done', attempt: 1 });
     expect(await call(WORKER, 'handoff', { ...worker, runId, outcome: 'done', contents: {} })).toEqual(advance);
+
+    const text = 'Finished the work in the thread.';
+    const reply = await call(WORKER, 'postRoomMessage', { ...worker, text });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    const phoneToken = randomUUID();
+    await db.query(`INSERT INTO phone_access_tokens(token_hash,identity_id,family_id,expires_at)
+      VALUES($1,$2,$3,now()+interval '1 minute')`, [tokenHash(phoneToken), REQUESTER, randomUUID()]);
+    const detail = await fetch(`${origin}/v1/phone/operations/readWorkflowRun`, {
+      method: 'POST', headers: { authorization: `Bearer ${phoneToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ roomId: ROOM, runId }),
+    });
+    expect(detail.status).toBe(200);
+    const { history } = await detail.json();
+    expect(history[0]).toMatchObject({ visitId: runId, toState: 'work',
+      finalReply: { messageId: reply.body.id, text } });
+    expect(history[1]).toMatchObject({ toState: 'done' });
+    expect(history[1].finalReply).toBeUndefined();
   });
 
   it.each(['getWorkflowRun', 'handoff', 'cancelWorkflowRun', 'assignWorkflowRole'])(
