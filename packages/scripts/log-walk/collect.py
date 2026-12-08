@@ -2,19 +2,22 @@
 
 import argparse
 import calendar
-from collections import defaultdict, deque
-from contextlib import contextmanager
+from collections import Counter, defaultdict, deque
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 
 REFERENCE = "vault://01KS0BKRYTVE9T9FAQQ31A4MK3/01KSZ6GERV5JYJVQJH4WZJBBCD/01KSZ6GES1CGAAS79PYYK8JFMM"
@@ -50,6 +53,12 @@ class Throttled(Failure):
                 self.retry_after = max(0, parsedate_to_datetime(value).timestamp() - time.time())
             except (TypeError, ValueError, OverflowError):
                 pass
+
+
+class Event(NamedTuple):
+    nanos: int
+    identity: str
+    line: str
 
 
 def broker_request(path, http):
@@ -142,7 +151,6 @@ def epoch_nanos(timestamp):
 
 def raw_line(attrs):
     timestamp = attrs["timestamp"]
-    nanos = epoch_nanos(timestamp)
     provider = (attrs.get("meta") or {}).get("event", {}).get("provider", "")
     instance = attrs["instance"]
     source = f"{provider}[{instance}]" if provider and instance else provider or instance
@@ -163,7 +171,13 @@ def raw_line(attrs):
         f'{key}={value if type(value) is int else json.dumps(value, ensure_ascii=False)} '
         for key, value in fields if value
     )
-    return nanos, COLOR.sub("", f"{prefix}{details}{message}\n")
+    return COLOR.sub("", f"{prefix}{details}{message}\n")
+
+
+def fly_event(item):
+    attrs = item["attributes"]
+    payload = json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
+    return Event(epoch_nanos(attrs["timestamp"]), sha256(payload).hexdigest(), raw_line(attrs))
 
 
 def logs(path, app, cursor):
@@ -175,9 +189,7 @@ def logs(path, app, cursor):
     }
     body = broker_request(path, http)
     try:
-        records = sorted(
-            (raw_line(item["attributes"]) for item in body["data"]), key=lambda record: record[0]
-        )
+        records = sorted((fly_event(item) for item in body["data"]), key=lambda event: event.nanos)
         following = body.get("meta", {}).get("next_token") or cursor
         if following and (not isinstance(following, str) or not following.isdecimal()):
             raise ValueError("invalid cursor")
@@ -258,52 +270,134 @@ def raw_records(path):
 def watermark(directory):
     for day in sorted(directory.glob("20*.log"), reverse=True):
         last = ""
-        seen = set()
         for line in raw_records(day):
             stamp = line.partition(" ")[0]
             if STAMP.fullmatch(stamp):
-                if stamp != last:
-                    seen.clear()
-                    last = stamp
-                seen.add(line)
+                last = stamp
         if last:
-            return last, seen
-    return "", set()
+            return last
+    return ""
 
 
-def day_inode(directory, timestamp):
-    if timestamp:
-        try:
-            return (directory / f"{timestamp[:10]}.log").stat().st_ino
-        except FileNotFoundError:
-            pass
-    return None
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
-def append_live(directory, records, last, seen):
-    by_day = defaultdict(list)
-    for _, line in records:
-        stamp = line[:20]
-        if stamp < last or (stamp == last and line in seen):
-            continue
-        if stamp > last:
-            seen.clear()
-            last = stamp
-        seen.add(line)
-        by_day[stamp[:10]].append(line)
-    for day, lines in by_day.items():
-        with (directory / f"{day}.log").open("a", encoding="utf-8") as stream:
-            stream.writelines(lines)
-            stream.flush()
-            os.fsync(stream.fileno())
-    return last
+def line_hash(line):
+    return sha256(line.encode()).digest()
 
 
-def prune(directory):
-    cutoff = time.time() - 8 * 86400
-    for day in directory.glob("20*.log"):
-        if day.stat().st_mtime < cutoff:
-            day.unlink()
+class Archive:
+    """Keep event identities beside the raw files. Call under the archive lock."""
+
+    def __init__(self, directory, db):
+        self.directory = directory
+        self.db = db
+        self.replacement = directory / ".merge.tmp"
+        db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS events (
+                day TEXT REFERENCES days ON DELETE CASCADE, identity TEXT,
+                PRIMARY KEY (day, identity)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS legacy (
+                day TEXT REFERENCES days ON DELETE CASCADE, hash BLOB, remaining INTEGER NOT NULL,
+                PRIMARY KEY (day, hash)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS pending (
+                day TEXT PRIMARY KEY, offset INTEGER, content BLOB
+            );
+        """)
+
+    def recover(self):
+        pending = self.db.execute("SELECT day, offset, content FROM pending").fetchone()
+        if pending is None:
+            return
+        day, offset, content = pending
+        target = self.directory / f"{day}.log"
+        if offset is None:
+            if self.replacement.exists():
+                self.replacement.replace(target)
+            elif not target.exists():
+                raise Failure("The pending raw log merge is missing.")
+        else:
+            with target.open("r+b" if offset or target.exists() else "w+b") as stream:
+                if stream.seek(0, os.SEEK_END) < offset:
+                    raise Failure("The raw log changed before a pending append could finish.")
+                stream.seek(offset)
+                stream.write(content)
+                stream.truncate()
+                stream.flush()
+                os.fsync(stream.fileno())
+        sync_directory(self.directory)
+        with self.db:
+            self.db.execute("DELETE FROM pending WHERE day = ?", (day,))
+
+    def add(self, day, events, *, merge=False):
+        target = self.directory / f"{day}.log"
+        with self.db:
+            if not target.exists():
+                self.db.execute("DELETE FROM days WHERE day = ?", (day,))
+            new_day = self.db.execute("INSERT OR IGNORE INTO days VALUES (?)", (day,)).rowcount
+            if new_day and target.exists():
+                existing = Counter(line_hash(line) for line in raw_records(target))
+                self.db.executemany(
+                    "INSERT INTO legacy VALUES (?, ?, ?)",
+                    ((day, digest, count) for digest, count in existing.items()),
+                )
+            lines = []
+            for event in events:
+                inserted = self.db.execute(
+                    "INSERT OR IGNORE INTO events VALUES (?, ?)", (day, event.identity)
+                ).rowcount
+                if not inserted:
+                    continue
+                # A legacy raw record has no Fly identity. Match each copy
+                # to at most one event so a distinct event can still be added.
+                adopted = self.db.execute(
+                    "UPDATE legacy SET remaining = remaining - 1 "
+                    "WHERE day = ? AND hash = ? AND remaining > 0",
+                    (day, line_hash(event.line)),
+                ).rowcount
+                if not adopted:
+                    lines.append(event.line)
+            if lines:
+                # Commit the identities and the pending write together. A
+                # restart can replay the append at its original offset or
+                # finish the staged merge before reading the next cursor.
+                if merge and target.exists():
+                    lines = [*raw_records(target), *lines]
+                    atomic_write(self.replacement, sorted(lines, key=lambda line: line.partition(" ")[0]))
+                    sync_directory(self.directory)
+                    offset, content = None, None
+                else:
+                    offset = target.stat().st_size if target.exists() else 0
+                    content = "".join(lines).encode()
+                self.db.execute("INSERT INTO pending VALUES (?, ?, ?)", (day, offset, content))
+        self.recover()
+
+    def append_live(self, records, last):
+        by_day = defaultdict(list)
+        for event in records:
+            by_day[event.line[:10]].append(event)
+        for day, events in by_day.items():
+            self.add(day, events, merge=events[0].line[:20] < last)
+        return max(last, records[-1].line[:20]) if records else last
+
+    def prune(self):
+        cutoff = time.time() - 8 * 86400
+        for day in self.directory.glob("20*.log"):
+            if day.stat().st_mtime < cutoff:
+                day.unlink()
+        with self.db:
+            for (day,) in self.db.execute("SELECT day FROM days").fetchall():
+                if not (self.directory / f"{day}.log").exists():
+                    self.db.execute("DELETE FROM days WHERE day = ?", (day,))
 
 
 def positive_seconds(text):
@@ -313,16 +407,16 @@ def positive_seconds(text):
     return value
 
 
-def collect(path, app, directory):
+def collect(path, app, directory, archive):
     interval = positive_seconds(os.getenv("LOG_COLLECT_PAUSE_SECONDS", "15"))
     max_age = positive_seconds(os.getenv("LOG_COLLECT_MAX_AGE_SECONDS", "900"))
     machine_interval = positive_seconds(os.getenv("LOG_COLLECT_MACHINE_POLL_SECONDS", "60"))
     grace = positive_seconds(os.getenv("LOG_COLLECT_STARTUP_GRACE_SECONDS", "30"))
     cursor_file = directory / ".cursor"
     with raw_lock(directory):
+        archive.recover()
         cursor = cursor_file.read_text().strip() if cursor_file.exists() else ""
-        last, seen = watermark(directory)
-        last_inode = day_inode(directory, last)
+        last = watermark(directory)
     if cursor and not cursor.isdecimal():
         raise Failure("The saved Fly log cursor is invalid.")
     now = time.time()
@@ -347,14 +441,12 @@ def collect(path, app, directory):
                 backoff = min(2 * backoff, RETRY_MAX)
                 continue
             with raw_lock(directory):
-                if records and day_inode(directory, last) != last_inode:
-                    last, seen = watermark(directory)
-                written = append_live(directory, records, last, seen)
-                last_inode = day_inode(directory, written)
+                archive.recover()
+                written = archive.append_live(records, last)
                 if following and following != cursor:
                     atomic_write(cursor_file, [following, "\n"])
                 if now >= prune_at:
-                    prune(directory)
+                    archive.prune()
                     prune_at = now + 3600
             if written != last:
                 last = written
@@ -393,25 +485,21 @@ def collect(path, app, directory):
         time.sleep(max(0, min(poll_at, freshness_at) - time.time()))
 
 
-def merge_day(directory, fetched):
-    target = directory / fetched.name
-    with raw_lock(directory):
-        original = list(raw_records(target)) if target.exists() else []
-        # Keep the existing records first when timestamps tie, including any
-        # legacy continuation lines. Order distinct records by UTC second.
-        seen = set(original)
-        records = original + [line for line in dict.fromkeys(raw_records(fetched)) if line not in seen]
-        atomic_write(target, sorted(records, key=lambda line: line.partition(" ")[0]))
+def merge_day(archive, fetched):
+    with raw_lock(archive.directory), fetched.open(encoding="utf-8") as stream:
+        archive.recover()
+        archive.add(fetched.stem, (Event(*json.loads(line)) for line in stream), merge=True)
 
 
-def backfill(path, app, directory, start):
+def backfill(path, app, directory, archive, start):
     interval = positive_seconds(os.getenv("LOG_COLLECT_BACKFILL_PAUSE_SECONDS", "5"))
     start_ns = epoch_nanos(start)
     with raw_lock(directory):
-        last, _ = watermark(directory)
+        archive.recover()
+        last = watermark(directory)
     if not last or epoch_nanos(last) <= start_ns:
         raise Failure("Start live collection before backfilling the gap.")
-    # Include both boundary seconds, merging by full record where they
+    # Include both boundary seconds, matching event identities where they
     # overlap the old archive and the live collector.
     until_ns = epoch_nanos(last) + 1_000_000_000
     cursor = str(start_ns)
@@ -431,27 +519,28 @@ def backfill(path, app, directory, start):
                 backoff = min(2 * backoff, RETRY_MAX)
                 continue
             backoff = RETRY_START
-            for stamp, line in records:
+            for event in records:
+                stamp = event.nanos
                 if not start_ns <= stamp < until_ns:
                     continue
-                day = stage / f"{line[:10]}.log"
+                day = stage / f"{event.line[:10]}.jsonl"
                 if pending is not None and day != pending:
-                    merge_day(directory, pending)
+                    merge_day(archive, pending)
                     pending.unlink()
                 pending = day
                 with day.open("a", encoding="utf-8") as stream:
-                    stream.write(line)
+                    stream.write(json.dumps(event) + "\n")
                 first_ns = stamp if first_ns is None else min(first_ns, stamp)
                 last_ns = stamp if last_ns is None else max(last_ns, stamp)
                 count += 1
-            if (records and records[-1][0] >= until_ns) or (not records and following == cursor):
+            if (records and records[-1].nanos >= until_ns) or (not records and following == cursor):
                 break
             if following == cursor:
                 raise Failure("Fly replayed the backfill cursor without advancing.")
             cursor = following
             time.sleep(interval)
         if pending is not None:
-            merge_day(directory, pending)
+            merge_day(archive, pending)
     if not count:
         print("Fly returned no records for the requested backfill window.")
         return
@@ -473,14 +562,17 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     path = Path(os.getenv("LOG_COLLECT_SQUIRE_SOCKET", Path.home() / ".trusty-squire/mcp.sock"))
     try:
-        if args.backfill_from:
-            backfill(path, args.app, directory, args.backfill_from)
-        else:
-            collect(path, args.app, directory)
+        with closing(sqlite3.connect(directory / ".events.sqlite3")) as db:
+            with raw_lock(directory):
+                archive = Archive(directory, db)
+            if args.backfill_from:
+                backfill(path, args.app, directory, archive, args.backfill_from)
+            else:
+                collect(path, args.app, directory, archive)
     except ValueError:
         report(directory, "Invalid log collector timing or backfill timestamp.")
         return 1
-    except OSError:
+    except (OSError, sqlite3.Error):
         report(directory, "Could not read or write the raw log archive.")
         return 1
     except Failure as error:

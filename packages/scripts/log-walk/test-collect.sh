@@ -132,18 +132,21 @@ class Broker(socketserver.StreamRequestHandler):
             elif mode == "replay":
                 first = str(nanos(fresh) + 1)
                 second = str(nanos(fresh) + 2)
-                if cursor in ("", first):
-                    records.append(entry(fresh, "000000001", "first"))
-                    if cursor == first:
-                        records.append(entry(fresh, "000000002", "second"))
-                    cursor = second if cursor == first else first
+                records.append(entry(fresh, "000000001", "same message"))
+                if cursor:
+                    records.append(entry(fresh, "000000002", "same message"))
+                cursor = second if cursor else first
             elif mode == "backfill":
                 if cursor == str(nanos(old)):
                     records = [entry(old, "000000001", "historical")]
                     cursor = str(nanos(old) + 1)
                 elif cursor == str(nanos(old) + 1):
-                    records = [entry(fresh, "000000001", "live")]
-                    records.append(entry(fresh, "000000002", "overlapping"))
+                    records = [entry(old, "000000001", "historical"),
+                               entry(old, "000000002", "historical")]
+                    cursor = str(nanos(old) + 2)
+                elif cursor == str(nanos(old) + 2):
+                    records = [entry(fresh, "000000001", "same message"),
+                               entry(fresh, "000000002", "same message")]
                     cursor = str(nanos(fresh) + 2)
             elif mode == "recover" and not cursor:
                 records = [entry(fresh, "000000001", "recovered")]
@@ -194,9 +197,7 @@ test "$(wc -l <"$scratch/calls")" -eq 1
 printf 'replay\n' >"$scratch/mode"
 day="${fresh:0:10}.log"
 expect_exit 124 1 "$scratch/replay"
-grep -Fxq "$fresh app[test] iad [info] first" "$scratch/replay/$app/$day"
-grep -Fxq "$fresh app[test] iad [info] second" "$scratch/replay/$app/$day"
-test "$(wc -l <"$scratch/replay/$app/$day")" -eq 2
+test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/replay/$app/$day")" -eq 2
 cursor="$(cat "$scratch/replay/$app/.cursor")"
 : >"$scratch/calls"
 expect_exit 124 1 "$scratch/replay"
@@ -245,13 +246,14 @@ expect_error "$scratch/waking" 'while Fly Machines are running'
 
 printf 'backfill\n' >"$scratch/mode"
 seed_log "$scratch/backfill" "$old"
-printf '%s app[test] iad [info] live\n' "$fresh" >>"$scratch/backfill/$app/$day"
+printf '%s app[test] iad [info] same message\n' "$fresh" >>"$scratch/backfill/$app/$day"
 expect_exit 0 3 "$scratch/backfill" --backfill-from "$old"
 expect_exit 0 3 "$scratch/backfill" --backfill-from "$old"
-grep -Fxq "$old app[test] iad [info] historical" "$scratch/backfill/$app/${old:0:10}.log"
-grep -Fxq "$fresh app[test] iad [info] live" "$scratch/backfill/$app/$day"
-grep -Fxq "$fresh app[test] iad [info] overlapping" "$scratch/backfill/$app/$day"
-test "$(grep -Fxc "$old app[test] iad [info] historical" "$scratch/backfill/$app/${old:0:10}.log")" -eq 1
-test "$(grep -Fxc "$fresh app[test] iad [info] live" "$scratch/backfill/$app/$day")" -eq 1
+test "$(grep -Fxc "$old app[test] iad [info] historical" "$scratch/backfill/$app/${old:0:10}.log")" -eq 2
+test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/backfill/$app/$day")" -eq 2
+
+# Backfill also overlaps a day with both identities already indexed live.
+expect_exit 0 3 "$scratch/replay" --backfill-from "$old"
+test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/replay/$app/$day")" -eq 2
 
 printf 'Collector socket, pagination, backfill and freshness tests passed.\n'

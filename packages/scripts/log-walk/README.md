@@ -18,7 +18,10 @@ restarts the collectors. The units depend on the existing
 
 Live collectors request one page per app every fifteen seconds. They start at
 Fly's current tail on first install and save the pagination cursor after
-writing each page so a restart can resume. When logs stay stale, the collector
+writing each page so a restart can resume. The hidden event index retains
+Fly identities across restarts and backfill. Daily log lines still use
+whole-second UTC timestamps, so distinct events can look identical in the
+archive. When logs stay stale, the collector
 checks whether a Fly Machine is running. It rechecks idle apps every minute
 and gives a waking app a fresh window. Adjust the freshness window and
 inventory interval with `LOG_COLLECT_MAX_AGE_SECONDS` and
