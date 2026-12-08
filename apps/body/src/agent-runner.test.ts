@@ -784,26 +784,25 @@ it('retries the same hosted scheduled wake after a startup failure', async () =>
   expect(harness.deliver).toHaveBeenCalledWith(wake, [wake]);
 });
 
-it.each([false, true])('ends an unanswered hosted tag visibly after empty end_turn (restored=%s)', async restored => {
+it.each([false, true])('closes a hosted tag quietly after empty end_turn (restored=%s)', async restored => {
   if (restored) vi.spyOn(AnswerStore.prototype, 'all').mockResolvedValueOnce([{
     itemId: 'beebee-empty-end-turn', roomId: 'room', requestId: 'beebee-empty-end-turn', text: '', harnessEnded: true,
   }]);
   const f = await fixture(undefined, true);
   const item = f.item('beebee-empty-end-turn');
-  // Beebee, 2026-11-18 05:08:46: Pi recorded a local model-intent error,
-  // but pi-acp returned end_turn without any content updates.
   harness.deliver.mockResolvedValueOnce({ text: '', stopReason: 'end_turn', steps: [], toolCalls: [], cleanup: async () => {} });
   f.execute.mockImplementation(async name => name === 'postRoomMessage'
     ? { id: item.id, createdAt: 1, answered: false } : { id: item.id, createdAt: 1 });
   f.changed([item]);
-  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('startAgentTurn', {
-    roomId: item.roomId, requestId: item.turnRequestId, resetId: null, available: false,
-    failureReason: 'Agent harness ended without a public answer',
-  }));
+  await vi.waitFor(() => expect(f.execute).toHaveBeenCalledWith('postRoomMessage', expect.objectContaining({
+    requestId: item.id, text: '', harnessEnded: true, ...(restored ? {} : { silentCompletion: true }),
+  })));
   f.opened();
   f.changed([item]);
   await Promise.resolve();
   expect(harness.deliver).toHaveBeenCalledTimes(restored ? 0 : 1);
+  expect(f.execute).not.toHaveBeenCalledWith('startAgentTurn', expect.objectContaining({ available: false }));
+  expect(f.execute.mock.calls.find(call => call[0] === 'postRoomMessage')?.[1].failureReason).toBeUndefined();
 });
 
 

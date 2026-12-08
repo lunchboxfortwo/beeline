@@ -874,9 +874,9 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
             completedNow = true;
             return { ...receipt, ...(prior ? { id: prior.id, messageId: prior.id, published: true, stored: true, visible: true, delivered: true } : {}), completed: true };
           }
-          const silentSchedule = item.reason === 'schedule' && harnessEnded === true &&
-            input.silentCompletion === true && Boolean(invocationId);
-          if (!silentSchedule && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
+          // The harness ended its turn without text or error: close quietly, posting nothing.
+          const silentClose = harnessEnded === true && input.silentCompletion === true && Boolean(invocationId);
+          if (!silentClose && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
             const reason = !providerNotice && typeof failureReason === 'string' ? pgText(failureReason).trim().slice(0, 2_000) : '';
             if (harnessEnded && invocationId && reason && !item.room_archived && replyNeeded(item.reason, payload?.messageAsk)) {
               await failAgentTurn(db, item, agentId, reason, messageId);

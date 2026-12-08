@@ -76,7 +76,7 @@ it('keeps empty batch requests owed until the schedule is explicitly acknowledge
   expect((await db.query('SELECT id FROM messages WHERE room_id=$1 AND author_id<>$2',[R,H])).rows).toEqual([]);
 });
 
-it('settles only the schedule after a successful empty scheduled batch', async () => {
+it('settles every request quietly after a successful empty batch', async () => {
   const schedule = await ask(), human = await ask();
   await db.query("UPDATE agent_commands SET reason='schedule' WHERE id=$1", [schedule.id]);
   const invocation = { id: 'scheduled-batch', requestId: schedule.turnRequestId };
@@ -84,7 +84,7 @@ it('settles only the schedule after a successful empty scheduled batch', async (
     batchedCommandIds: [human.id] }, A);
   await daemon.execute('postRoomMessage', { roomId: R, requestId: schedule.id, invocation, text: '',
     harnessEnded: true, silentCompletion: true, queuedRequestIds: [human.id] }, A);
-  expect((await readAgentCommands(db, A, R)).commands.map(item => item.id)).toEqual([human.id]);
+  expect((await readAgentCommands(db, A, R)).commands).toEqual([]);
   expect((await db.query('SELECT id FROM messages WHERE room_id=$1 AND author_id<>$2', [R, H])).rows).toEqual([]);
 });
 
