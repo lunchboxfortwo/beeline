@@ -254,7 +254,7 @@ jobs:
         run: node packages/scripts/run-workspace-tests.mjs body
         if: steps.changes.outputs.run == 'true'
       - name: Prove free-agent boot refresh and startup deadlines
-        run: node --test --test-concurrency=1 apps/infra/free-agent/entrypoint.test.mjs
+        run: node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./packages/scripts/node-test-github-annotations.mjs --test-reporter-destination=stdout apps/infra/free-agent/entrypoint.test.mjs
         if: steps.changes.outputs.run == 'true'
   server-suite-shard:
     name: SERVER SUITE SHARD ${{ matrix.shard }}

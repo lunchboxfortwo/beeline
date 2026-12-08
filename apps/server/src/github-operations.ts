@@ -807,18 +807,6 @@ export interface CornerWebhookTarget {
 }
 
 
-export function jobErrorLines(log: string): string {
-  const lines = log.split(/\r?\n/);
-  const picked = new Set<number>();
-  for (let i = 0, errors = 0; i < lines.length && errors < 3; i++) {
-    if (!/##\[error\]/i.test(lines[i]!)) continue;
-    errors++;
-    for (let j = Math.max(0, i - 3); j <= i; j++) picked.add(j);
-  }
-  return [...picked].map(i => lines[i]!.slice(0, 300)).join('\n').slice(0, 1_500);
-}
-
-
 export function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
