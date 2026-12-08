@@ -78,8 +78,8 @@ export async function handoff(
   const result: HandoffResult = await database.transaction(async (db) => {
     // Resolve prefixes before locking, then serialize the run's state reads
     // and writes against every other writer on the canonical ID.
-    // A parent Room answer may name an exact run in one of its corners.
-    // Never search other Rooms or infer which gate the person meant.
+    // A parent Room answer may name an exact gate in one of its corners.
+    // A thread's handoff may also find a run in its direct parent Room.
     const child =
       input.runId.length === 64
         ? (
@@ -92,7 +92,7 @@ export async function handoff(
           ).rows[0]
         : undefined;
     if (child) command = { ...command, room_id: child.room_id };
-    const scope = await openRun(db, command.room_id, input.runId);
+    const scope = await openRun(db, command.room_id, input.runId, !child);
     if (child && scope.state?.kind !== 'gate')
       throw new ExpectedRefusalError('parent Room answers require a current gate');
     input = { ...input, runId: scope.runId };
@@ -100,11 +100,11 @@ export async function handoff(
     const current = run.seq;
     let attempt =
       input.attempt ??
-      (await provenanceAttempt(db, command.room_id, input.runId, command.source_message_id));
+      (await provenanceAttempt(db, scope.roomId, input.runId, command.source_message_id));
     if (attempt === undefined) {
       // No wake from this run: a bound agent's handoff acts on the current
       // card, once per command.
-      const own = await cardByCommand(db, command.room_id, input.runId, command.id);
+      const own = await cardByCommand(db, scope.roomId, input.runId, command.id);
       if (own) {
         return own.id === scope.head.id && run.outcome === input.outcome
           ? repeatedResult(scope)
@@ -129,7 +129,8 @@ export async function handoff(
         throw new Error(`this workflow state is bound to the ${role} role, not you`);
       const answer = await gateMessageAnswer(
         db,
-        command,
+        scope.roomId,
+        command.source_message_id,
         input.runId,
         current,
         state,
@@ -146,7 +147,7 @@ export async function handoff(
         sourceMessageId: command.source_message_id ?? undefined,
         outputCommand: command,
       });
-      const after = await openRun(db, command.room_id, input.runId);
+      const after = await openRun(db, scope.roomId, input.runId);
       return {
         runId: input.runId,
         state: after.stateName,
@@ -178,7 +179,7 @@ export async function handoff(
       ];
       if (errors.length) throw new ExpectedRefusalError(errors.join('; '));
       if (!(await claimRun(db, scope)))
-        return alreadyAdvanced(await openRun(db, command.room_id, input.runId));
+        return alreadyAdvanced(await openRun(db, scope.roomId, input.runId));
       await bindWorkflowStepOutput(db, command, input.runId);
       const why = `${(reason as string).replace(/\s+/g, ' ').trim().slice(0, 200)}`;
       const result = await failOver(db, scope, {
@@ -237,7 +238,7 @@ export async function handoff(
       );
     }
     if (!(await claimRun(db, scope)))
-      return alreadyAdvanced(await openRun(db, command.room_id, input.runId));
+      return alreadyAdvanced(await openRun(db, scope.roomId, input.runId));
     // A team-saved triage contract may not list dispositions; any it sends are still saved.
     const dispositions = (input.contents as Record<string, unknown> | undefined)?.dispositions;
     if (
@@ -261,7 +262,7 @@ export async function handoff(
       );
     }
     await bindWorkflowStepOutput(db, command, input.runId);
-    const actor = await loadIdentityRow(db, command.agent_id, command.room_id);
+    const actor = await loadIdentityRow(db, command.agent_id, scope.roomId);
     const result = await enterState(db, scope, {
       outcome: input.outcome,
       contents: input.contents,
@@ -297,7 +298,8 @@ export async function handoff(
  */
 export async function gateMessageAnswer(
   db: SqlDatabase,
-  command: CommandRow,
+  roomId: string,
+  sourceMessageId: string | null,
   runId: string,
   attempt: number,
   state: WorkflowGateState,
@@ -309,7 +311,7 @@ export async function gateMessageAnswer(
        JOIN identities identity ON identity.id=message.author_id
        WHERE message.id=$1 AND message.deleted_at IS NULL
          AND (message.room_id=$2 OR EXISTS(SELECT 1 FROM rooms WHERE id=$2 AND parent_id=message.room_id))`,
-      [command.source_message_id, command.room_id],
+      [sourceMessageId, roomId],
     )
   ).rows[0];
   if (author?.kind !== 'human') return undefined;
@@ -321,7 +323,7 @@ export async function gateMessageAnswer(
          AND COALESCE((message.card->>'attempt')::int,-1)=$3
          AND EXISTS(SELECT 1 FROM messages source WHERE source.id=$4 AND source.created_at>=message.created_at)
        ORDER BY choice.created_at DESC,choice.id DESC LIMIT 1`,
-      [command.room_id, runId, attempt, command.source_message_id],
+      [roomId, runId, attempt, sourceMessageId],
     )
   ).rows[0];
   if (!choice) return undefined;
