@@ -898,6 +898,9 @@ jobs:
       - name: Test Cloudflare Pages deployment polling
         run: node --test packages/scripts/deploy-pages.test.mjs
         if: steps.changes.outputs.run == 'true'
+      - name: Test the manual iOS submission workflow
+        run: node --test packages/scripts/ios-store-submit.test.mjs
+        if: steps.changes.outputs.run == 'true'
       - name: Refuse release state in artifacts and caches
         run: node packages/scripts/release-artifact-allowlist.mjs
         if: steps.changes.outputs.run == 'true'

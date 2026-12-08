@@ -134,6 +134,7 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
   }
   const deadline = now() + timeoutMs;
   let marked = false;
+  let lastState = 'delivery not yet visible';
   do {
     const upload = await api(`/v1/buildUploads/${deliveryId}`, { allowMissing: true });
     if (upload) {
@@ -147,6 +148,7 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
         throw new Error(`Apple rejected iOS ${evidence.appVersion} (${evidence.buildNumber}): ${JSON.stringify(state)}`);
       }
       if (!state?.state) throw new Error('Apple delivery has no processing state');
+      lastState = `delivery ${state.state}`;
       log(`Apple delivery ${deliveryId}: ${state.state}`);
       if (state.state === 'COMPLETE') {
         const builds = await api(buildQuery(evidence, appId));
@@ -159,6 +161,7 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
         });
         if (build) {
           const attrs = build.attributes;
+          lastState += `, build ${build.id} ${attrs.processingState ?? 'state unknown'}`;
           if (!Number.isFinite(Date.parse(attrs.uploadedDate)) ||
               Date.parse(attrs.uploadedDate) < Date.parse(uploadStartedAt) - 60_000) {
             throw new Error('App Store Connect returned an older build; no new iOS build landed');
@@ -183,7 +186,9 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
     if (now() >= deadline) break;
     await wait(Math.min(15_000, deadline - now()));
   } while (now() <= deadline);
-  throw new Error(`No new VALID iOS ${evidence.appVersion} (${evidence.buildNumber}) build landed in App Store app ${appId} within ${timeoutMs / 60_000} minutes (delivery ${deliveryId})`);
+  const error = new Error(`No new VALID iOS ${evidence.appVersion} (${evidence.buildNumber}) build landed in App Store app ${appId} within ${timeoutMs / 60_000} minutes (delivery ${deliveryId}: ${lastState})`);
+  error.delivery = { deliveryId, lastState };
+  throw error;
 }
 
 // Production uses the current reviewSubmissions API, not the retired version-submission endpoint.
@@ -257,7 +262,7 @@ export async function submitForReview({ api, evidence, whatsNew }) {
 }
 
 async function main() {
-  const [command, evidencePath, receiptPath] = process.argv.slice(2);
+  const [command, evidencePath, relatedPath] = process.argv.slice(2);
   const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
   const api = appStoreClient();
   if (command === 'resolve-version') {
@@ -270,10 +275,19 @@ async function main() {
     const eas = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8'));
     verified = await prepareUpload({ api, evidence, appId: eas.submit.production.ios.ascAppId });
   } else if (command === 'verify') {
-    verified = await verifyUpload({ api, evidence, receipt: JSON.parse(readFileSync(receiptPath, 'utf8')) });
+    try {
+      verified = await verifyUpload({ api, evidence, receipt: JSON.parse(readFileSync(relatedPath, 'utf8')) });
+    } catch (error) {
+      if (error.delivery) {
+        evidence.appStore = { ...evidence.appStore, ...error.delivery };
+        writeFileSync(evidencePath, `${JSON.stringify(evidence)}\n`);
+      }
+      throw error;
+    }
   } else if (command === 'submit') {
-    verified = await submitForReview({ api, evidence, whatsNew: readFileSync(new URL('../../apps/mobile/store/listing/en-US/release-notes.txt', import.meta.url), 'utf8') });
-  } else throw new Error('Usage: ios-store-build.mjs resolve-version|prepare|verify|submit <identity.json> [ios-upload.json]');
+    const notesPath = relatedPath ?? new URL('../../apps/mobile/store/listing/en-US/release-notes.txt', import.meta.url);
+    verified = await submitForReview({ api, evidence, whatsNew: readFileSync(notesPath, 'utf8') });
+  } else throw new Error('Usage: ios-store-build.mjs resolve-version|prepare|verify|submit <identity.json> [ios-upload.json|release-notes.txt]');
   writeFileSync(evidencePath, `${JSON.stringify(verified)}\n`);
   if (verified.appStore.submissionOutcome) console.log(JSON.stringify(verified.appStore));
 }

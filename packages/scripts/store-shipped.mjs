@@ -90,6 +90,26 @@ export async function findIosBuild({ api, appId, marker }) {
 // Uploads Apple accepted. AWAITING_UPLOAD never finished transfer, and FAILED never became a build.
 const ACCEPTED_UPLOADS = new Set(['PROCESSING', 'COMPLETE']);
 
+/** Also catches an accepted delivery before Apple lists it as a build. */
+async function checkIosUpload({ api, appId, appVersion, buildNumber }) {
+  const query = new URLSearchParams({
+    'filter[cfBundleShortVersionString]': appVersion,
+    'filter[cfBundleVersion]': buildNumber,
+    'filter[platform]': 'IOS',
+    'filter[state]': [...ACCEPTED_UPLOADS].join(','),
+  });
+  const page = await api(`/v1/apps/${appId}/buildUploads?${query}`);
+  if (!Array.isArray(page?.data) || page.links?.next) {
+    throw new Error('App Store Connect returned an incomplete build upload collection');
+  }
+  const duplicate = page.data.find(({ attributes }) => attributes?.platform === 'IOS' &&
+    attributes.cfBundleShortVersionString === appVersion && attributes.cfBundleVersion === buildNumber &&
+    ACCEPTED_UPLOADS.has(attributes.state?.state));
+  if (duplicate) {
+    throw new Error(`iOS ${appVersion} (${buildNumber}) was already uploaded: Apple delivery ${duplicate.id} is ${duplicate.attributes.state.state}`);
+  }
+}
+
 /**
  * This release's accepted iOS upload, found by its file name among the newest
  * uploads. It exists from the moment altool's transfer finishes, before the
@@ -156,9 +176,14 @@ function option(args, name) {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
+  const appId = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8')).submit.production.ios.ascAppId;
+  if (command === 'check-ios-upload') {
+    const { appVersion, buildNumber } = JSON.parse(readFileSync(option(args, 'evidence'), 'utf8'));
+    await checkIosUpload({ api: appStoreClient(), appId, appVersion, buildNumber });
+    return;
+  }
   const marker = option(args, 'marker');
   if (!MARKER.test(marker)) throw new Error('--marker <version>@<sha12> is required');
-  const appId = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8')).submit.production.ios.ascAppId;
   if (command === 'find') {
     const play = args.includes('--android')
       ? findPlayRelease(await readPlayTracks({ packageName: 'app.usebeeline', accessToken: process.env.ACCESS_TOKEN }), marker, option(args, 'play-track') || 'production')
@@ -189,7 +214,7 @@ async function main() {
     console.log(`Reusing iOS ${found.appVersion} (${found.buildNumber}), build ${evidence.appStore.buildId}`);
     return;
   }
-  throw new Error('Usage: store-shipped.mjs find|ios-evidence|ios-file-name --marker <version>@<sha12> [--android] [--play-track production|beta] [--ios] [--outputs file] [--output file]');
+  throw new Error('Usage: store-shipped.mjs check-ios-upload --evidence <identity.json>, or find|ios-evidence|ios-file-name --marker <version>@<sha12> [--android] [--play-track production|beta] [--ios] [--outputs file] [--output file]');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
