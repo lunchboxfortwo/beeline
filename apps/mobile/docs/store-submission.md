@@ -37,11 +37,10 @@ service account key and the App Store Connect API key outside this repository.
 3. **Repository secrets `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`,
    `EXPO_ASC_API_KEY_P8`** — an App Store Connect API key with the *App Manager*
    role: the key id, the issuer id, and the `.p8` file encoded with
-   `base64 -w0 AuthKey_<id>.p8`. The `store_ios` job writes the decoded key to a
-   runner-temp file and points `EXPO_ASC_API_KEY_PATH` at it before the build
-   (eas-cli needs it to create or repair the App Store provisioning profile
-   non-interactively) and for the `production` submit profile in `eas.json`
-   (team `89KT3SWYAF`, app `6803948500`).
+   `base64 -w0 AuthKey_<id>.p8`. The manual iOS submission workflow decodes
+   the key into runner temp, exposes its location via `EXPO_ASC_API_KEY_PATH`,
+   and removes it during cleanup. The App Store Connect target comes from the
+   `production` submit profile in `eas.json` (team `89KT3SWYAF`, app `6803948500`).
 4. **EAS-managed iOS signing** — run once from an operator machine:
 
    ```sh
@@ -59,7 +58,8 @@ service account key and the App Store Connect API key outside this repository.
    `production-ci` build profile uses those remote credentials; the
    local-credentials `production` profile stays for operator-machine builds.
 
-Both stores also need the existing `EXPO_TOKEN` repository secret.
+Android builds and iOS downloads by Expo build ID also use the existing
+`EXPO_TOKEN` repository secret.
 
 ## Signing choice: EAS credentials, never the sideload keystore
 
@@ -115,7 +115,7 @@ PLAY_DRY_RUN=1 PACKAGE_NAME=app.usebeeline METADATA_DIR=apps/mobile/fastlane/met
   bash packages/scripts/play-publish-listing.sh
 
 # Request a next Android beta build with store_track=beta through the audited
-# dispatch_release tool. Use the store consoles for production submissions.
+# dispatch_release tool. Use the Play Console for Android production submissions.
 ```
 
 ## Recovering an already uploaded build
@@ -184,11 +184,31 @@ it does not force re-uploading matching assets. That listing operation retains
 the same `ERROR_IF_IN_REVIEW` commit as the build, so an explicitly authorized
 listing publish cannot cancel a build already in review.
 
-For an explicitly authorized iOS store submission, use the `production-ci`
-profile in `apps/mobile/eas.json` to build the IPA and the `production`
-submit profile to upload it to TestFlight. Use App Store Connect to attach
-the processed build and submit it for App Review. The release owner's
-approved production runtime pin and store version must match the IPA.
+## Submit an iOS build
+
+After the owner authorizes the store submission, dispatch **Submit iOS store
+build** on `main` with the published release's commit, the approved display
+version and build number, and either the finished Expo build ID or a direct HTTPS
+IPA download URL. An Expo build ID also lets the workflow check the build's
+source commit in Expo. With a URL, use the download for the approved release.
+
+```sh
+gh workflow run ios-store-submit.yml --ref main \
+  -f ipa_source='<expo-build-id>' \
+  -f app_version='<display-version>' \
+  -f build_number='<build-number>' \
+  -f release_sha='<release-commit-sha>' \
+  -f submit_for_review=true
+```
+
+The workflow checks the IPA's bundle, display version, build number and
+embedded iOS runtime against the inputs and the published release commit's
+pin. It uploads that same file directly to Apple, then waits up to 20 minutes
+for a valid TestFlight build. It sends the processed build to App Review by
+default, with automatic release after approval, and reports both states in
+the run summary. Set `submit_for_review=false` for a TestFlight-only upload.
+If Apple already has the build or processing exceeds the wait, use the
+reported Apple state to follow up on that upload.
 
 ## Listing source and derived metadata
 
