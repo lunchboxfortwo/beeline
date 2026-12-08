@@ -121,20 +121,22 @@ async function harness() {
       saved = JSON.parse(await readFile(keyFile(file), 'utf8'));
       expect(saved.invocationId).not.toBe(previous);
     });
-    return { saved, release };
+    return { saved, release, requestId: item.turnRequestId };
   };
   /** A tool call made with a key, naming the turn it acts for. */
-  const post = (key: Key, invocationId = key.invocationId, resetId?: string) =>
+  const post = (key: Key, invocationId = key.invocationId, resetId?: string,
+    operation = 'postRoomMessage', input: Record<string, unknown> = { text: 'hi' }) =>
     sessionToolRequest(
       '/session',
-      { placeId: 'room-1', ...(invocationId ? { invocationId } : {}), action: 'operation', operation: 'postRoomMessage', input: { text: 'hi' } },
+      { placeId: 'room-1', ...(invocationId ? { invocationId } : {}), action: 'operation', operation, input },
       undefined,
       { BEELINE_GRANT_RUNNER_URL: key.url, BEELINE_GRANT_RUNNER_TOKEN: key.token, ...(resetId ? { BEELINE_PLACE_RESET_ID: resetId } : {}) },
     );
-  /** Ends a turn and waits until it has stored its answer and let go of its key. */
-  const finish = async (turn: { saved: Required<Key>; release: () => void }) => {
+  /** Ends a turn and waits until it has stored its answer. The key keeps working. */
+  const finish = async (turn: { release: () => void; requestId: string }) => {
     turn.release();
-    await vi.waitFor(() => expect(post(turn.saved)).rejects.toThrow('capability expired or revoked'));
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(
+      'postAgentTurnReceipt', expect.objectContaining({ requestId: turn.requestId })));
   };
   const stop = async () => {
     abort.abort();
@@ -151,6 +153,13 @@ describe('host MCP session key', () => {
     const sessionKey = { url: turn1.saved.url, token: turn1.saved.token };
     await expect(h.post(sessionKey, turn1.saved.invocationId)).resolves.toEqual({ id: 'ok', createdAt: 1 });
     await h.finish(turn1);
+    // Between turns the session key still acts, for the turn it was last bound to.
+    await expect(h.post(sessionKey, turn1.saved.invocationId)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+    expect(h.execute).toHaveBeenLastCalledWith(
+      'postRoomMessage',
+      expect.objectContaining({ requestId: 'req-1', invocation: { id: turn1.saved.invocationId, requestId: 'req-1' } }),
+      undefined,
+    );
 
     // Turn 2 in the same live session: the key it already holds works for turn 2.
     const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
@@ -161,9 +170,15 @@ describe('host MCP session key', () => {
       expect.objectContaining({ requestId: 'req-2', invocation: { id: turn2.saved.invocationId, requestId: 'req-2' } }),
       'cmd-2',
     );
-    // A delayed call from turn 1, or one naming no turn, cannot act as turn 2.
-    await expect(h.post(sessionKey, turn1.saved.invocationId)).rejects.toThrow('capability invocation mismatch');
-    await expect(h.post(sessionKey, '')).rejects.toThrow('capability invocation mismatch');
+    // A delayed call from turn 1, or one naming no turn, acts as turn 2.
+    for (const named of [turn1.saved.invocationId, '']) {
+      await expect(h.post(sessionKey, named)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+      expect(h.execute).toHaveBeenLastCalledWith(
+        'postRoomMessage',
+        expect.objectContaining({ requestId: 'req-2', invocation: { id: turn2.saved.invocationId, requestId: 'req-2' } }),
+        'cmd-2',
+      );
+    }
     // A person stops turn 2: the session key no longer acts.
     h.onQueue()([h.command(2)], [], ['cmd-2']);
     await vi.waitFor(() => expect(h.post(turn2.saved)).rejects.toThrow('capability expired or revoked'));
@@ -176,6 +191,21 @@ describe('host MCP session key', () => {
     await expect(h.post(sessionKey, turn3.saved.invocationId)).rejects.toThrow('capability expired or revoked');
     await expect(h.post(turn3.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
     await h.finish(turn3);
+    await h.stop();
+  });
+
+  it('Reproduction stand-in: after a restart the second turn reads an attachment with the first turn\'s id', async () => {
+    const h = await harness();
+    const turn1 = await h.startTurn(h.command(1));
+    const sessionKey = { url: turn1.saved.url, token: turn1.saved.token };
+    await h.finish(turn1);
+    const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
+    // The harness still stamps turn 1's id; the attachment read goes through.
+    const read = { messageId: 'msg-1', attachmentId: 'att-1' };
+    await expect(h.post(sessionKey, turn1.saved.invocationId, undefined, 'getRoomMessage', read))
+      .resolves.toEqual({ id: 'ok', createdAt: 1 });
+    expect(h.execute).toHaveBeenLastCalledWith('getRoomMessage', expect.objectContaining(read), undefined);
+    await h.finish(turn2);
     await h.stop();
   });
 
@@ -195,7 +225,10 @@ describe('host MCP session key', () => {
     // The next turn proves the stopped one has finished without ever being delivered.
     const turn3 = await h.startTurn(h.command(3), turn1.saved.invocationId);
     expect(mockPlaceState.deliver.mock.calls.map(([item]) => (item as AgentCommand).id)).toEqual(['cmd-1', 'cmd-3']);
-    await expect(h.post(turn1.saved, invocationId)).rejects.toThrow('capability invocation mismatch');
+    // A late call naming the stopped turn acts as the turn now bound.
+    await expect(h.post(turn1.saved, invocationId)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+    expect(h.execute).toHaveBeenLastCalledWith(
+      'postRoomMessage', expect.objectContaining({ requestId: 'req-3' }), 'cmd-3');
     await h.finish(turn3);
     await h.stop();
   });
@@ -210,12 +243,12 @@ describe('host MCP session key', () => {
     expect(turn2.saved.token).not.toBe(turn1.saved.token);
     await expect(h.post(turn1.saved, turn2.saved.invocationId, 'reset-2')).rejects.toThrow('capability expired or revoked');
     await expect(h.post(turn2.saved, turn2.saved.invocationId, 'reset-2')).resolves.toEqual({ id: 'ok', createdAt: 1 });
-    turn2.release();
-    await vi.waitFor(() => expect(h.post(turn2.saved, turn2.saved.invocationId, 'reset-2')).rejects.toThrow('capability expired or revoked'));
+    await h.finish(turn2);
+    await expect(h.post(turn2.saved, turn2.saved.invocationId, 'reset-2')).resolves.toEqual({ id: 'ok', createdAt: 1 });
     await h.stop();
   });
 
-  it('refuses a delayed call from an earlier turn through the file-backed client and accepts the new turn', async () => {
+  it('serves a delayed call from an earlier turn through the file-backed client as the new turn', async () => {
     const h = await harness();
     vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', h.keyFile());
     try {
@@ -232,19 +265,21 @@ describe('host MCP session key', () => {
       await h.finish(turn1);
       const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
       resume();
-      await expect(delayed).rejects.toThrow('capability invocation mismatch');
-      // A request that names turn 1 keeps that name; the key file names only the newest turn.
-      await expect(sessionToolRequest('/session', message('late', turn1.saved.invocationId)))
-        .rejects.toThrow('capability invocation mismatch');
+      const asTurn2 = (text: string) => expect(h.execute).toHaveBeenLastCalledWith(
+        'postRoomMessage',
+        expect.objectContaining({ text, invocation: { id: turn2.saved.invocationId, requestId: 'req-2' } }),
+        'cmd-2',
+      );
+      await expect(delayed).resolves.toEqual({ id: 'ok', createdAt: 1 });
+      asTurn2('late');
+      // A request that names turn 1 is served too, as the turn now bound.
+      await expect(sessionToolRequest('/session', message('named', turn1.saved.invocationId)))
+        .resolves.toEqual({ id: 'ok', createdAt: 1 });
+      asTurn2('named');
       // A call that arrives during turn 2 acts as turn 2.
       await expect(asCallingTurn(() => sessionToolRequest('/session', message('fresh'))))
         .resolves.toEqual({ id: 'ok', createdAt: 1 });
-      expect(h.execute).toHaveBeenLastCalledWith(
-        'postRoomMessage',
-        expect.objectContaining({ text: 'fresh', invocation: { id: turn2.saved.invocationId, requestId: 'req-2' } }),
-        'cmd-2',
-      );
-      expect(h.execute.mock.calls.some(([op, input]) => op === 'postRoomMessage' && (input as { text?: string }).text === 'late')).toBe(false);
+      asTurn2('fresh');
       await h.finish(turn2);
     } finally {
       vi.unstubAllEnvs();

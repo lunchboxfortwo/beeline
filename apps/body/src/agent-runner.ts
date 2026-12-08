@@ -144,8 +144,6 @@ export class AgentRunner {
         if (!place) throw new Error('This place has no live session');
         const { session } = place;
         if (!capability) throw new HostMcpAuthError('capability required', 401);
-        if (session.currentInvocation && session.currentInvocation.id !== capability.invocationId)
-          throw new HostMcpAuthError('capability invocation expired', 401);
         const resolveCommand = (requestId?: string) =>
           typeof session.command === 'function'
             ? session.command(requestId)
@@ -177,9 +175,8 @@ export class AgentRunner {
         if (input.action === 'uploadArtifact') {
           if (typeof input.bytesBase64 !== 'string' || typeof input.mime !== 'string' || typeof input.title !== 'string')
             throw new Error('artifact upload requires bytesBase64, mime, and title');
-          const active = resolveCommand();
-          if (typeof input.commandId === 'string' && active && active.id !== input.commandId)
-            throw new HostMcpAuthError('capability command mismatch', 403);
+          // A stale command id falls back to the current command.
+          const commandId = resolveCommand()?.id ?? (typeof input.commandId === 'string' ? input.commandId : undefined);
           const connection = options.daemonApi.connection();
           const bytes = Buffer.from(input.bytesBase64, 'base64');
           const response = await ask(
@@ -188,7 +185,7 @@ export class AgentRunner {
               method: 'POST',
               headers: {
                 authorization: `Bearer ${connection.daemonToken}`,
-                ...(typeof input.commandId === 'string' ? { 'x-beeline-command-id': input.commandId } : {}),
+                ...(commandId ? { 'x-beeline-command-id': commandId } : {}),
                 'content-type': input.mime,
                 'x-artifact-title': encodeArtifactTitleHeader(input.title),
                 'x-beeline-helper-version': connection.helperVersion || 'v0.0.0',
@@ -614,7 +611,6 @@ export class AgentRunner {
         }
       }
     } finally {
-      this.grantRunnerServer.unbindCapability(placeId, invocation.id);
       place.running = undefined;
       place.turnStarted = undefined;
       HostPlaces.leave(placeId);

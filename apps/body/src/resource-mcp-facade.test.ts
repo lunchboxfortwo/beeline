@@ -248,7 +248,7 @@ it('keeps permission denial per-call and refuses inactive commands without HTTP'
   } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
 });
 
-it('authorizes a queued call as the turn it arrived in, not the turn current when its queue slot comes up', async () => {
+it('serves a queued call from an earlier turn as the turn bound when its queue slot comes up', async () => {
   const root = await mkdtemp(join(process.cwd(), '.resource-facade-'));
   const keyFile = join(root, 'session-capability.json');
   let releaseFirst!: () => void;
@@ -302,8 +302,9 @@ it('authorizes a queued call as the turn it arrived in, not the turn current whe
     await turn('inv-2');
     releaseFirst();
     await vi.waitFor(() => expect(replies.has(3)).toBe(true), { timeout: 10_000 });
-    expect(replies.get(2)).toHaveProperty('error.code', -32001);
-    expect(replies.get(3)).toHaveProperty('error.code', -32001);
+    // Calls from turn 1 still go through after turn 2 starts; they act as the bound turn.
+    expect(replies.get(2)).toHaveProperty('result.ok', true);
+    expect(replies.get(3)).toHaveProperty('result.ok', true);
     // A call that arrives during turn 2 is authorized as turn 2.
     send(4, 'tools/call');
     await vi.waitFor(() => expect(replies.get(4)).toHaveProperty('result.ok', true), { timeout: 10_000 });

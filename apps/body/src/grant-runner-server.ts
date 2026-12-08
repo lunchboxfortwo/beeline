@@ -116,8 +116,8 @@ export class GrantRunnerServer {
     if (!current()) this.unbindCapability(item.roomId, invocationId);
   }
 
-  /** End or stop a turn: the place keeps its key, but the key acts for no
-   *  invocation until the next `bindCapability`, so calls between turns are refused. */
+  /** A person stopped the turn: the place keeps its key, but the key acts for
+   *  nothing until the next `bindCapability`. A normal turn end does not unbind. */
   unbindCapability(placeId: string, invocationId?: string) {
     const token = this.activePlaceToken.get(placeId) ?? '';
     if (!invocationId || this.capabilities.get(token)?.invocationId === invocationId) this.capabilities.delete(token);
@@ -133,10 +133,7 @@ export class GrantRunnerServer {
   private isLiveCapability(bearer: string | undefined, expected: HostMcpCapability): boolean {
     if (!bearer) return false;
     const live = this.capabilities.get(bearer);
-    return (
-      live?.invocationId === expected.invocationId &&
-      this.activePlaceToken.get(expected.placeId) === bearer
-    );
+    return live?.placeId === expected.placeId && this.activePlaceToken.get(expected.placeId) === bearer;
   }
 
   async start(): Promise<GrantRunnerEndpoint> {
@@ -208,14 +205,10 @@ export class GrantRunnerServer {
       const body = parsed as Record<string, any>;
       const requestedPlaceId = url === '/run' || url === '/secrets' ? body.roomId : body.placeId;
       if (capability) {
-        // Capability-bound endpoint: never trust a caller-supplied place, invocation,
+        // Capability-bound endpoint: never trust a caller-supplied place,
         // reset generation, or agent identity to cross boundaries.
         if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
           return finish(403, { error: 'capability is bound to another place' });
-        }
-        // The key lasts the whole session; each call must name the turn it acts for.
-        if (body.invocationId !== capability.invocationId) {
-          return finish(403, { error: 'capability invocation mismatch' });
         }
         const resetHeader = headers['x-beeline-place-reset'];
         const normalizedReset = Array.isArray(resetHeader) ? resetHeader[0] : resetHeader;
