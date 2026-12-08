@@ -127,15 +127,7 @@ export async function handoff(
       const boundAgentId = run.roleBindings[role];
       if (boundAgentId !== command.agent_id)
         throw new Error(`this workflow state is bound to the ${role} role, not you`);
-      const answer = await gateMessageAnswer(
-        db,
-        scope.roomId,
-        command.source_message_id,
-        input.runId,
-        current,
-        state,
-        input.outcome,
-      );
+      const answer = await gateMessageAnswer(db, scope, command.source_message_id, state, input.outcome);
       if (!answer)
         throw new CommandRefusalError(
           `${stateName} is a gate; a person answers it on its card in the Room, and it cannot be handed off`, 409,
@@ -298,10 +290,8 @@ export async function handoff(
  */
 export async function gateMessageAnswer(
   db: SqlDatabase,
-  roomId: string,
+  { roomId, runId, run }: Pick<RunScope, 'roomId' | 'runId' | 'run'>,
   sourceMessageId: string | null,
-  runId: string,
-  attempt: number,
   state: WorkflowGateState,
   outcome: string,
 ): Promise<{ choiceId: string; viewerId: string; optionId: string } | undefined> {
@@ -323,7 +313,7 @@ export async function gateMessageAnswer(
          AND COALESCE((message.card->>'attempt')::int,-1)=$3
          AND EXISTS(SELECT 1 FROM messages source WHERE source.id=$4 AND source.created_at>=message.created_at)
        ORDER BY choice.created_at DESC,choice.id DESC LIMIT 1`,
-      [roomId, runId, attempt, sourceMessageId],
+      [roomId, runId, run.seq, sourceMessageId],
     )
   ).rows[0];
   if (!choice) return undefined;
