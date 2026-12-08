@@ -27,7 +27,7 @@ import {
 } from '@beeline/api-contract/daemon';
 import type { AppFile } from './composio-apps.js';
 import type { SqlDatabase } from './database.js';
-import { ARTIFACT_TTL_HOURS, mediaIdFromUrl, mediaTtlHours } from './media-ttl.js';
+import { ARTIFACT_TTL_HOURS, mediaTtlHours } from './media-ttl.js';
 import type { ObjectStorage } from './object-storage.js';
 import { RUNNABLE_MIME } from './runnable-artifact.js';
 import {
@@ -76,7 +76,7 @@ export class ObjectService {
   constructor(
     private readonly database: SqlDatabase,
     private readonly storage: ObjectStorage | undefined,
-    private readonly publicOrigin: string,
+    readonly publicOrigin: string,
     /** The large-media ceiling for mint-and-finalize uploads; artifacts are
      *  capped separately and more tightly by `uploadArtifact`. */
     private readonly maximumBytes: number = Number.MAX_SAFE_INTEGER,
@@ -87,15 +87,6 @@ export class ObjectService {
     this.ttlHours = ttlHours;
     this.artifactTtlHours = artifactTtlHours;
     this.#previewScheduler = previewScheduler;
-  }
-
-  /** Resolve an absolute media URL against the origin used to publish uploads. */
-  mediaIdFromPublicUrl(value: string): string | undefined {
-    if (!/^https?:\/\//i.test(value) || !URL.canParse(value) || !URL.canParse(this.publicOrigin))
-      return undefined;
-    const url = new URL(value);
-    if (url.origin !== new URL(this.publicOrigin).origin) return undefined;
-    return mediaIdFromUrl(url.pathname);
   }
 
   /** Attach or replace the off-critical-path background preview scheduler. */

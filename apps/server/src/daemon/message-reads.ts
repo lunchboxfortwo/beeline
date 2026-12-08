@@ -1,7 +1,7 @@
 import { CommandRefusalError } from '../command-refusal.js';
 import { MESSAGE_PAGE_REPLY_EXCERPT_MAX, type DaemonAttachment, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
 import { roomAudienceCanReadSourceSql } from '../institutional-history.js';
-import { mediaIdFromUrl } from '../media-ttl.js';
+import { mediaIdFromPublicUrl, mediaIdFromUrl } from '../media-ttl.js';
 import type { DaemonContext } from './context.js';
 import { Input, AccessDeniedError, daemonTranscriptVisibilitySql, markExpiredAttachments, messageLinkSql, seconds } from './values.js';
 import { agentRoomMembershipJoins } from './access.js';
@@ -105,7 +105,7 @@ async function workflowReceiptAttachments(
   const ids = new Set<string>();
   for (const ref of refs) {
     if (ref?.kind !== 'file' || typeof ref.url !== 'string') continue;
-    const id = ctx.objects.mediaIdFromPublicUrl(ref.url);
+    const id = mediaIdFromPublicUrl(ref.url, ctx.objects.publicOrigin);
     if (id) ids.add(id);
   }
   if (!ids.size) return [];
