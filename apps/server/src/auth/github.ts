@@ -1,6 +1,6 @@
 import { key as githubProviderKey } from '../providers/github.js';
 import { gitHubAppClientInstallationUrl, gitHubAppClientFetchApp, gitHubAppClientAppJwt, gitHubAppClientMintInstallationToken, gitHubAppClientListDispatchableWorkflows, gitHubAppClientFileBlobSha, gitHubAppClientDispatchProductionWorkflow, gitHubAppClientDispatchWorkflow, gitHubAppClientReadPullRequest, gitHubAppClientReadPullRequestFiles, gitHubAppClientReadPullRequestDiscussion, gitHubAppClientReadBranchHead, gitHubAppClientOpenPullRequestsForBranch, gitHubAppClientReadCommitCheckRollup, gitHubAppClientHasUnfinishedChecks, gitHubAppClientMissingRequiredChecks, gitHubAppClientReadRequiredChecks, gitHubAppClientConfirmNoChecks } from './github-installation-url.js';
-import { gitHubAppClientReadJobLog, gitHubAppClientReadRepositoryJson, gitHubAppClientBranchDeletionSafety, gitHubAppClientDeleteBranch, gitHubAppClientReadPullRequestQueue, gitHubAppClientQueueGraphql, gitHubAppClientDequeuePullRequest, gitHubAppClientMergePullRequest, gitHubAppClientClosePullRequest, gitHubAppClientIssuesRequest, gitHubAppClientInstallationAccountId, gitHubAppClientListRepositories, gitHubAppClientCreateRepository, gitHubAppClientBootstrapEmptyRepository, type BootstrapEmptyRepositoryResult, gitHubAppClientUserCanAccessInstallation, gitHubAppClientRepositoryByFullName, gitHubAppClientListUserInstallationIds, gitHubAppClientOrganizationAdmin, gitHubAppClientOrganizationMembership, gitHubAppClientRepositoryStarred, gitHubAppClientStarRepository, gitHubAppClientUserInstallationIds } from './github-read-job-log.js';
+import { gitHubAppClientReadCheckRunAnnotations, gitHubAppClientReadRepositoryJson, gitHubAppClientBranchDeletionSafety, gitHubAppClientDeleteBranch, gitHubAppClientReadPullRequestQueue, gitHubAppClientQueueGraphql, gitHubAppClientDequeuePullRequest, gitHubAppClientMergePullRequest, gitHubAppClientClosePullRequest, gitHubAppClientIssuesRequest, gitHubAppClientInstallationAccountId, gitHubAppClientListRepositories, gitHubAppClientCreateRepository, gitHubAppClientBootstrapEmptyRepository, type BootstrapEmptyRepositoryResult, gitHubAppClientUserCanAccessInstallation, gitHubAppClientRepositoryByFullName, gitHubAppClientListUserInstallationIds, gitHubAppClientOrganizationAdmin, gitHubAppClientOrganizationMembership, gitHubAppClientRepositoryStarred, gitHubAppClientStarRepository, gitHubAppClientUserInstallationIds } from './github-read-job-log.js';
 import { ExternalServiceTimeoutError, githubFetch } from './external-fetch.js';
 import { createHash } from 'node:crypto';
 
@@ -421,7 +421,7 @@ export interface GitHubCheckRollup {
   readonly pendingRegistrations?: boolean;
   readonly failing: readonly string[];
   readonly checks: readonly {
-    readonly name: string;
+    readonly name: string; readonly checkRunId?: number;
     readonly status: 'passed' | 'failed' | 'pending' | 'cancelled' | 'skipped' | 'neutral';
     readonly conclusion?: string;
     readonly url?: string;
@@ -487,11 +487,11 @@ export interface GitHubInstallationAccount {
 }
 
 export type GitHubAppClientCtx = { service: GitHubAppClient; config: Required<GitHubAppConfig> };
-type ClientTail<F extends (ctx: GitHubAppClientCtx, ...args: never[]) => unknown> = F extends (ctx: GitHubAppClientCtx, ...args: infer A) => unknown ? A : never;
 
 export class GitHubAppClient {
   readonly #config: Required<GitHubAppConfig>;
   readonly #ctx: GitHubAppClientCtx;
+  #bind = <A extends unknown[], R>(fn: (ctx: GitHubAppClientCtx, ...a: A) => R) => (...a: A): R => fn(this.#ctx, ...a);
 
   constructor(config: GitHubAppConfig) {
     if (!/^\d+$/.test(config.appId) || !config.privateKey.trim() || !config.slug.trim()) {
@@ -552,7 +552,7 @@ export class GitHubAppClient {
       else this.#activeRequests--;
     }
   }
-  installationUrl(...a: ClientTail<typeof gitHubAppClientInstallationUrl>) { return gitHubAppClientInstallationUrl(this.#ctx, ...a); }
+  installationUrl = this.#bind(gitHubAppClientInstallationUrl);
 
 
   /**
@@ -566,8 +566,8 @@ export class GitHubAppClient {
     return `https://github.com/apps/${this.#config.slug}/installations/new`;
   }
   /** THIS App's own live configuration (GET /app, App-JWT authenticated). */
-  fetchApp() { return gitHubAppClientFetchApp(this.#ctx); }
-  appJwt() { return gitHubAppClientAppJwt(this.#ctx); }
+  fetchApp = this.#bind(gitHubAppClientFetchApp);
+  appJwt = this.#bind(gitHubAppClientAppJwt);
 
 
   /** Drop every grant for this installation; detached mints cannot refill the cache. */
@@ -609,31 +609,31 @@ export class GitHubAppClient {
     try { return { ...await mint }; }
     finally { if (this.#mints.get(key) === mint) this.#mints.delete(key); }
   }
-  mintInstallationToken(...a: ClientTail<typeof gitHubAppClientMintInstallationToken>) { return gitHubAppClientMintInstallationToken(this.#ctx, ...a); }
-  listDispatchableWorkflows(...a: ClientTail<typeof gitHubAppClientListDispatchableWorkflows>) { return gitHubAppClientListDispatchableWorkflows(this.#ctx, ...a); }
-  fileBlobSha(...a: ClientTail<typeof gitHubAppClientFileBlobSha>) { return gitHubAppClientFileBlobSha(this.#ctx, ...a); }
-  dispatchProductionWorkflow(...a: ClientTail<typeof gitHubAppClientDispatchProductionWorkflow>) { return gitHubAppClientDispatchProductionWorkflow(this.#ctx, ...a); }
-  dispatchWorkflow(...a: ClientTail<typeof gitHubAppClientDispatchWorkflow>) { return gitHubAppClientDispatchWorkflow(this.#ctx, ...a); }
-  readPullRequest(...a: ClientTail<typeof gitHubAppClientReadPullRequest>) { return gitHubAppClientReadPullRequest(this.#ctx, ...a); }
-  readPullRequestFiles(...a: ClientTail<typeof gitHubAppClientReadPullRequestFiles>) { return gitHubAppClientReadPullRequestFiles(this.#ctx, ...a); }
-  readPullRequestDiscussion(...a: ClientTail<typeof gitHubAppClientReadPullRequestDiscussion>) { return gitHubAppClientReadPullRequestDiscussion(this.#ctx, ...a); }
-  readBranchHead(...a: ClientTail<typeof gitHubAppClientReadBranchHead>) { return gitHubAppClientReadBranchHead(this.#ctx, ...a); }
-  openPullRequestsForBranch(...a: ClientTail<typeof gitHubAppClientOpenPullRequestsForBranch>) { return gitHubAppClientOpenPullRequestsForBranch(this.#ctx, ...a); }
-  readCommitCheckRollup(...a: ClientTail<typeof gitHubAppClientReadCommitCheckRollup>) { return gitHubAppClientReadCommitCheckRollup(this.#ctx, ...a); }
-  readRequiredChecks(...a: ClientTail<typeof gitHubAppClientReadRequiredChecks>) { return gitHubAppClientReadRequiredChecks(this.#ctx, ...a); }
-  hasUnfinishedChecks(...a: ClientTail<typeof gitHubAppClientHasUnfinishedChecks>) { return gitHubAppClientHasUnfinishedChecks(this.#ctx, ...a); }
-  missingRequiredChecks(...a: ClientTail<typeof gitHubAppClientMissingRequiredChecks>) { return gitHubAppClientMissingRequiredChecks(this.#ctx, ...a); }
-  confirmNoChecks(...a: ClientTail<typeof gitHubAppClientConfirmNoChecks>) { return gitHubAppClientConfirmNoChecks(this.#ctx, ...a); }
-  readJobLog(...a: ClientTail<typeof gitHubAppClientReadJobLog>) { return gitHubAppClientReadJobLog(this.#ctx, ...a); }
-  readRepositoryJson(...a: ClientTail<typeof gitHubAppClientReadRepositoryJson>) { return gitHubAppClientReadRepositoryJson(this.#ctx, ...a); }
-  branchDeletionSafety(...a: ClientTail<typeof gitHubAppClientBranchDeletionSafety>) { return gitHubAppClientBranchDeletionSafety(this.#ctx, ...a); }
-  deleteBranch(...a: ClientTail<typeof gitHubAppClientDeleteBranch>) { return gitHubAppClientDeleteBranch(this.#ctx, ...a); }
-  readPullRequestQueue(...a: ClientTail<typeof gitHubAppClientReadPullRequestQueue>) { return gitHubAppClientReadPullRequestQueue(this.#ctx, ...a); }
-  queueGraphql(...a: ClientTail<typeof gitHubAppClientQueueGraphql>) { return gitHubAppClientQueueGraphql(this.#ctx, ...a); }
-  dequeuePullRequest(...a: ClientTail<typeof gitHubAppClientDequeuePullRequest>) { return gitHubAppClientDequeuePullRequest(this.#ctx, ...a); }
-  mergePullRequest(...a: ClientTail<typeof gitHubAppClientMergePullRequest>) { return gitHubAppClientMergePullRequest(this.#ctx, ...a); }
-  closePullRequest(...a: ClientTail<typeof gitHubAppClientClosePullRequest>) { return gitHubAppClientClosePullRequest(this.#ctx, ...a); }
-  issuesRequest(...a: ClientTail<typeof gitHubAppClientIssuesRequest>) { return gitHubAppClientIssuesRequest(this.#ctx, ...a); }
+  mintInstallationToken = this.#bind(gitHubAppClientMintInstallationToken);
+  listDispatchableWorkflows = this.#bind(gitHubAppClientListDispatchableWorkflows);
+  fileBlobSha = this.#bind(gitHubAppClientFileBlobSha);
+  dispatchProductionWorkflow = this.#bind(gitHubAppClientDispatchProductionWorkflow);
+  dispatchWorkflow = this.#bind(gitHubAppClientDispatchWorkflow);
+  readPullRequest = this.#bind(gitHubAppClientReadPullRequest);
+  readPullRequestFiles = this.#bind(gitHubAppClientReadPullRequestFiles);
+  readPullRequestDiscussion = this.#bind(gitHubAppClientReadPullRequestDiscussion);
+  readBranchHead = this.#bind(gitHubAppClientReadBranchHead);
+  openPullRequestsForBranch = this.#bind(gitHubAppClientOpenPullRequestsForBranch);
+  readCommitCheckRollup = this.#bind(gitHubAppClientReadCommitCheckRollup);
+  readRequiredChecks = this.#bind(gitHubAppClientReadRequiredChecks);
+  hasUnfinishedChecks = this.#bind(gitHubAppClientHasUnfinishedChecks);
+  missingRequiredChecks = this.#bind(gitHubAppClientMissingRequiredChecks);
+  confirmNoChecks = this.#bind(gitHubAppClientConfirmNoChecks);
+  readCheckRunAnnotations = this.#bind(gitHubAppClientReadCheckRunAnnotations);
+  readRepositoryJson = this.#bind(gitHubAppClientReadRepositoryJson);
+  branchDeletionSafety = this.#bind(gitHubAppClientBranchDeletionSafety);
+  deleteBranch = this.#bind(gitHubAppClientDeleteBranch);
+  readPullRequestQueue = this.#bind(gitHubAppClientReadPullRequestQueue);
+  queueGraphql = this.#bind(gitHubAppClientQueueGraphql);
+  dequeuePullRequest = this.#bind(gitHubAppClientDequeuePullRequest);
+  mergePullRequest = this.#bind(gitHubAppClientMergePullRequest);
+  closePullRequest = this.#bind(gitHubAppClientClosePullRequest);
+  issuesRequest = this.#bind(gitHubAppClientIssuesRequest);
 
 
   #installationAccountFrom(body: Record<string, unknown>): GitHubInstallationAccount {
@@ -710,16 +710,16 @@ export class GitHubAppClient {
       if (entries.length < 100) return installations;
     }
   }
-  installationAccountId(...a: ClientTail<typeof gitHubAppClientInstallationAccountId>) { return gitHubAppClientInstallationAccountId(this.#ctx, ...a); }
-  listRepositories(...a: ClientTail<typeof gitHubAppClientListRepositories>) { return gitHubAppClientListRepositories(this.#ctx, ...a); }
-  createRepository(...a: ClientTail<typeof gitHubAppClientCreateRepository>) { return gitHubAppClientCreateRepository(this.#ctx, ...a); }
-  bootstrapEmptyRepository(...a: ClientTail<typeof gitHubAppClientBootstrapEmptyRepository>) { return gitHubAppClientBootstrapEmptyRepository(this.#ctx, ...a); }
-  userCanAccessInstallation(...a: ClientTail<typeof gitHubAppClientUserCanAccessInstallation>) { return gitHubAppClientUserCanAccessInstallation(this.#ctx, ...a); }
-  repositoryByFullName(...a: ClientTail<typeof gitHubAppClientRepositoryByFullName>) { return gitHubAppClientRepositoryByFullName(this.#ctx, ...a); }
-  listUserInstallationIds(...a: ClientTail<typeof gitHubAppClientListUserInstallationIds>) { return gitHubAppClientListUserInstallationIds(this.#ctx, ...a); }
-  organizationAdmin(...a: ClientTail<typeof gitHubAppClientOrganizationAdmin>) { return gitHubAppClientOrganizationAdmin(this.#ctx, ...a); }
-  organizationMembership(...a: ClientTail<typeof gitHubAppClientOrganizationMembership>) { return gitHubAppClientOrganizationMembership(this.#ctx, ...a); }
-  repositoryStarred(...a: ClientTail<typeof gitHubAppClientRepositoryStarred>) { return gitHubAppClientRepositoryStarred(this.#ctx, ...a); }
-  starRepository(...a: ClientTail<typeof gitHubAppClientStarRepository>) { return gitHubAppClientStarRepository(this.#ctx, ...a); }
-  userInstallationIds(...a: ClientTail<typeof gitHubAppClientUserInstallationIds>) { return gitHubAppClientUserInstallationIds(this.#ctx, ...a); }
+  installationAccountId = this.#bind(gitHubAppClientInstallationAccountId);
+  listRepositories = this.#bind(gitHubAppClientListRepositories);
+  createRepository = this.#bind(gitHubAppClientCreateRepository);
+  bootstrapEmptyRepository = this.#bind(gitHubAppClientBootstrapEmptyRepository);
+  userCanAccessInstallation = this.#bind(gitHubAppClientUserCanAccessInstallation);
+  repositoryByFullName = this.#bind(gitHubAppClientRepositoryByFullName);
+  listUserInstallationIds = this.#bind(gitHubAppClientListUserInstallationIds);
+  organizationAdmin = this.#bind(gitHubAppClientOrganizationAdmin);
+  organizationMembership = this.#bind(gitHubAppClientOrganizationMembership);
+  repositoryStarred = this.#bind(gitHubAppClientRepositoryStarred);
+  starRepository = this.#bind(gitHubAppClientStarRepository);
+  userInstallationIds = this.#bind(gitHubAppClientUserInstallationIds);
 }

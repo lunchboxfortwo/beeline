@@ -1,0 +1,105 @@
+name: Submit iOS store build
+run-name: "Submit iOS ${{ inputs.app_version }} (${{ inputs.build_number }})"
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_source:
+        description: Finished Expo iOS build ID or direct HTTPS IPA URL
+        type: string
+        required: true
+      expo_build_id:
+        description: Finished Expo iOS build ID required when ipa_source is a URL
+        type: string
+      app_version:
+        description: Expected iOS display version
+        type: string
+        required: true
+      build_number:
+        description: Expected iOS build number
+        type: string
+        required: true
+      release_sha:
+        description: Commit SHA of the published Beeline release
+        type: string
+        required: true
+      submit_for_review:
+        description: Send the processed build to App Review
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-store-submit
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.repository == 'lunchboxfortwo/beeline' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require iOS submission credentials
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+          EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          for name in EXPO_ASC_KEY_ID EXPO_ASC_ISSUER_ID EXPO_ASC_API_KEY_P8; do
+            test -n "${!name}" || { echo "$name is required for iOS store submission" >&2; exit 1; }
+          done
+          test -n "$EXPO_TOKEN" || { echo 'EXPO_TOKEN is required to verify the Expo build' >&2; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the IPA against the published release
+        id: ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: node packages/scripts/ios-store-submit.mjs verify-ipa
+      - name: Upload the verified IPA to TestFlight and wait for processing
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+          EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
+        run: |
+          dir="$RUNNER_TEMP/ios-store-submit"
+          umask 077
+          mkdir -p "$dir/private_keys"
+          [[ "$EXPO_ASC_KEY_ID" =~ ^[A-Z0-9]+$ ]] || { echo 'Invalid App Store Connect key ID' >&2; exit 1; }
+          export EXPO_ASC_API_KEY_PATH="$dir/private_keys/AuthKey_${EXPO_ASC_KEY_ID}.p8"
+          printf '%s' "$EXPO_ASC_API_KEY_P8" | openssl base64 -d -A > "$EXPO_ASC_API_KEY_PATH"
+          unset EXPO_ASC_API_KEY_P8
+          test -s "$EXPO_ASC_API_KEY_PATH" || { echo 'The App Store Connect key did not decode' >&2; exit 1; }
+          echo "EXPO_ASC_API_KEY_PATH=$EXPO_ASC_API_KEY_PATH" >> "$GITHUB_ENV"
+
+          node packages/scripts/store-shipped.mjs check-ios-upload --evidence "$dir/ios-build.json"
+          node packages/scripts/ios-store-build.mjs prepare "$dir/ios-build.json"
+          ipa="$(node -p 'require(process.argv[1]).artifacts.path' "$dir/ios-build.json")"
+          # Use the runner-local Apple uploader so the private key stays in Actions.
+          (cd "$dir" && xcrun altool --upload-app -t ios -f "$ipa" \
+            --apiKey "$EXPO_ASC_KEY_ID" --apiIssuer "$EXPO_ASC_ISSUER_ID" --output-format json) | tee "$dir/ios-upload.json"
+          node packages/scripts/ios-store-build.mjs verify "$dir/ios-build.json" "$dir/ios-upload.json"
+      - name: Send the processed iOS build to App Review
+        if: inputs.submit_for_review
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+        run: |
+          dir="$RUNNER_TEMP/ios-store-submit"
+          node packages/scripts/ios-store-build.mjs submit "$dir/ios-build.json" "$dir/release-notes.txt"
+      - name: Report TestFlight and App Review states
+        if: always() && steps.ipa.outcome == 'success'
+        run: node packages/scripts/ios-store-submit.mjs report
+      - name: Remove the IPA and App Store Connect key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ios-store-submit"

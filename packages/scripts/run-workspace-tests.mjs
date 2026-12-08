@@ -12,6 +12,15 @@ export function selectedWorkspaceTests({ selection, sha, group, discovered }) {
   return files;
 }
 
+export function workspaceTestArgs({ vitest, files, directory, root, group, workers, env = process.env }) {
+  const args = [vitest, 'run', ...(files?.map(file => relative(directory, join(root, file))) ?? []), `--maxWorkers=${workers}`, '--minWorkers=1'];
+  if (group === 'body' && (env.GITHUB_ACTIONS === 'true' || env.CI_EMIT_ANNOTATIONS === 'true')) {
+    args.push('--reporter=default', `--reporter=${fileURLToPath(new URL('./vitest-github-annotations.mjs', import.meta.url))}`);
+  }
+  if (group === 'mobile') args.push('--exclude', 'sources/config/nativeFingerprint.test.ts');
+  return args;
+}
+
 function main() {
   const group = process.argv[2];
   assert.ok(['body', 'mobile'].includes(group), 'Expected body or mobile');
@@ -27,8 +36,7 @@ function main() {
   const vitest = join(root, group === 'mobile' ? 'apps/mobile/node_modules/vitest/vitest.mjs' : 'node_modules/vitest/vitest.mjs');
   const workers = Number(process.env.CI_TEST_WORKERS || 2);
   assert.ok(Number.isInteger(workers) && workers >= 1 && workers <= 2, 'Expected one or two workers');
-  const args = [vitest, 'run', ...(files?.map(file => relative(directory, join(root, file))) ?? []), `--maxWorkers=${workers}`, '--minWorkers=1'];
-  if (group === 'mobile') args.push('--exclude', 'sources/config/nativeFingerprint.test.ts');
+  const args = workspaceTestArgs({ vitest, files, directory, root, group, workers });
   console.log(`${group}: ${files ? `${files.length} affected files` : 'full suite'} at ${sha}`);
   const result = spawnSync(process.execPath, args, { cwd: directory, stdio: 'inherit' });
   if (result.error) throw result.error;

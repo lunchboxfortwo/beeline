@@ -33,3 +33,12 @@ export function mediaIdFromUrl(url: string): string | undefined {
   const id = path.startsWith('/v1/media/') ? path.slice('/v1/media/'.length) : '';
   return isMediaId(id) ? id.toLowerCase() : undefined;
 }
+
+/** Resolve an absolute media URL against the origin used to publish uploads. */
+export function mediaIdFromPublicUrl(value: string, publicOrigin: string): string | undefined {
+  if (!/^https?:\/\//i.test(value) || !URL.canParse(value) || !URL.canParse(publicOrigin))
+    return undefined;
+  const url = new URL(value);
+  if (url.origin !== new URL(publicOrigin).origin) return undefined;
+  return mediaIdFromUrl(url.pathname);
+}

@@ -18,10 +18,8 @@ import { gitHubOperationsUserCredential, gitHubOperationsRotateUserCredential, g
 import { repositoryIconPushTarget, resolveRepositoryIcons } from './repository-icons.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
-type Tail<F extends (ctx: GitHubOperations, ...args: never[]) => unknown> =
-  F extends (ctx: GitHubOperations, ...args: infer A) => unknown ? A : never;
-
 export class GitHubOperations {
+  #bind = <A extends unknown[], R>(fn: (ctx: GitHubOperations, ...a: A) => R) => (...a: A): R => fn(this, ...a);
 
   readonly #key: Buffer;
 
@@ -202,22 +200,22 @@ export class GitHubOperations {
       },
     });
   }
-beginIdentity(...a: Tail<typeof gitHubOperationsBeginIdentity>) { return gitHubOperationsBeginIdentity(this, ...a); }
-completeIdentity(...a: Tail<typeof gitHubOperationsCompleteIdentity>) { return gitHubOperationsCompleteIdentity(this, ...a); }
-beginInstallation(...a: Tail<typeof gitHubOperationsBeginInstallation>) { return gitHubOperationsBeginInstallation(this, ...a); }
-beginStarAuthorization(...a: Tail<typeof beginGitHubStarAuthorization>) { return beginGitHubStarAuthorization(this, ...a); }
+beginIdentity = this.#bind(gitHubOperationsBeginIdentity);
+completeIdentity = this.#bind(gitHubOperationsCompleteIdentity);
+beginInstallation = this.#bind(gitHubOperationsBeginInstallation);
+beginStarAuthorization = this.#bind(beginGitHubStarAuthorization);
 completeInstallation(state: string, installationId?: number, code?: string, callbackUri?: string) {
   return state.startsWith('github_star_') ? completeGitHubStarAuthorization(this, state, code, callbackUri)
     : gitHubOperationsCompleteInstallation(this, state, installationId, code, callbackUri);
 }
-refresh(...a: Tail<typeof gitHubOperationsRefresh>) { return gitHubOperationsRefresh(this, ...a); }
+refresh = this.#bind(gitHubOperationsRefresh);
 /** Whether the viewer starred `fullName`; 'unknown' without a usable token or answer. */
-repositoryStarred(...a: Tail<typeof gitHubOperationsRepositoryStarred>) { return gitHubOperationsRepositoryStarred(this, ...a); }
+repositoryStarred = this.#bind(gitHubOperationsRepositoryStarred);
 /** Star `fullName` with the viewer's own token. False when GitHub refuses. */
-starRepository(...a: Tail<typeof gitHubOperationsStarRepository>) { return gitHubOperationsStarRepository(this, ...a); }
-createRepository(...a: Tail<typeof gitHubOperationsCreateRepository>) { return gitHubOperationsCreateRepository(this, ...a); }
+starRepository = this.#bind(gitHubOperationsStarRepository);
+createRepository = this.#bind(gitHubOperationsCreateRepository);
 /** Seed an empty linked repository on GitHub so checkouts and PR threads have a base commit. */
-bootstrapEmptyRoomRepository(...a: Tail<typeof gitHubOperationsBootstrapEmptyRoomRepository>) { return gitHubOperationsBootstrapEmptyRoomRepository(this, ...a); }
+bootstrapEmptyRoomRepository = this.#bind(gitHubOperationsBootstrapEmptyRoomRepository);
 
 
   /** Stores linked repositories' chat pictures: those not resolved yet, or `repositoryIds` again. The one
@@ -311,29 +309,29 @@ bootstrapEmptyRoomRepository(...a: Tail<typeof gitHubOperationsBootstrapEmptyRoo
  * deliberately does not filter archived Rooms: a code-anchor check runs long
  * after the corner that produced the procedure has been archived away.
  */
-roomAnchorTarget(...a: Tail<typeof gitHubOperationsRoomAnchorTarget>) { return gitHubOperationsRoomAnchorTarget(this, ...a); }
-roomWorkflowTarget(...a: Tail<typeof gitHubOperationsRoomWorkflowTarget>) { return gitHubOperationsRoomWorkflowTarget(this, ...a); }
+roomAnchorTarget = this.#bind(gitHubOperationsRoomAnchorTarget);
+roomWorkflowTarget = this.#bind(gitHubOperationsRoomWorkflowTarget);
 /** Read every PR commit, including coauthors, using the repository installation. */
-assertCornerReviewerNotAuthor(...a: Tail<typeof gitHubOperationsAssertCornerReviewerNotAuthor>) { return gitHubOperationsAssertCornerReviewerNotAuthor(this, ...a); }
-listRoomWorkflows(...a: Tail<typeof gitHubOperationsListRoomWorkflows>) { return gitHubOperationsListRoomWorkflows(this, ...a); }
-dispatchRoomWorkflow(...a: Tail<typeof gitHubOperationsDispatchRoomWorkflow>) { return gitHubOperationsDispatchRoomWorkflow(this, ...a); }
-dispatchProductionRelease(...a: Tail<typeof gitHubOperationsDispatchProductionRelease>) { return gitHubOperationsDispatchProductionRelease(this, ...a); }
+assertCornerReviewerNotAuthor = this.#bind(gitHubOperationsAssertCornerReviewerNotAuthor);
+listRoomWorkflows = this.#bind(gitHubOperationsListRoomWorkflows);
+dispatchRoomWorkflow = this.#bind(gitHubOperationsDispatchRoomWorkflow);
+dispatchProductionRelease = this.#bind(gitHubOperationsDispatchProductionRelease);
 /** Repair the opened-webhook race before a worker's done report transaction. */
-resolveUnregisteredCornerPullRequest(...a: Tail<typeof gitHubOperationsResolveUnregisteredCornerPullRequest>) { return gitHubOperationsResolveUnregisteredCornerPullRequest(this, ...a); }
+resolveUnregisteredCornerPullRequest = this.#bind(gitHubOperationsResolveUnregisteredCornerPullRequest);
 /** Resolve handoffs against GitHub even when the synchronize webhook is late. */
-refreshCornerReviewHead(...a: Tail<typeof gitHubOperationsRefreshCornerReviewHead>) { return gitHubOperationsRefreshCornerReviewHead(this, ...a); }
+refreshCornerReviewHead = this.#bind(gitHubOperationsRefreshCornerReviewHead);
 /** Caller is authorized by DaemonService against the requesting corner membership. */
-prChecksStatus(...a: Tail<typeof gitHubOperationsPrChecksStatus>) { return gitHubOperationsPrChecksStatus(this, ...a); }
-readPrChecksStatus(...a: Tail<typeof gitHubOperationsReadPrChecksStatus>) { return gitHubOperationsReadPrChecksStatus(this, ...a); }
+prChecksStatus = this.#bind(gitHubOperationsPrChecksStatus);
+readPrChecksStatus = this.#bind(gitHubOperationsReadPrChecksStatus);
 /** The one merge path. Squash-merges a corner at its exact head when the gate is open. */
-landCorner(...a: Tail<typeof gitHubOperationsLandCorner>) { return gitHubOperationsLandCorner(this, ...a); }
-landCornerOutcome(...a: Tail<typeof gitHubOperationsLandCornerOutcome>) { return gitHubOperationsLandCornerOutcome(this, ...a); }
+landCorner = this.#bind(gitHubOperationsLandCorner);
+landCornerOutcome = this.#bind(gitHubOperationsLandCornerOutcome);
 /** Provider cleanup used only by thread closure. */
-closeCornerPullRequest(...a: Tail<typeof gitHubOperationsCloseCornerPullRequest>) { return gitHubOperationsCloseCornerPullRequest(this, ...a); }
+closeCornerPullRequest = this.#bind(gitHubOperationsCloseCornerPullRequest);
 /** PR association and run state move together for tool calls and GitHub facts. */
-recordClosedCornerPullRequest(...a: Tail<typeof gitHubOperationsRecordClosedCornerPullRequest>) { return gitHubOperationsRecordClosedCornerPullRequest(this, ...a); }
+recordClosedCornerPullRequest = this.#bind(gitHubOperationsRecordClosedCornerPullRequest);
 /** Caller is authorized by DaemonService: it reaches the corner. */
-readCornerPullRequest(...a: Tail<typeof gitHubOperationsReadCornerPullRequest>) { return gitHubOperationsReadCornerPullRequest(this, ...a); }
+readCornerPullRequest = this.#bind(gitHubOperationsReadCornerPullRequest);
 
 
   async processWebhook(event: string, payload: unknown, deliveryId?: string, claim?: GitHubWebhookClaim) {
@@ -462,20 +460,20 @@ readCornerPullRequest(...a: Tail<typeof gitHubOperationsReadCornerPullRequest>) 
  * checks previously clean verdicts: checks can finish after the base moves
  * without a pull-request webhook carrying the new conflict.
  */
-refreshStaleMergeability(...a: Tail<typeof gitHubOperationsRefreshStaleMergeability>) { return gitHubOperationsRefreshStaleMergeability(this, ...a); }
-reconcileQueuedCorners(...a: Tail<typeof gitHubOperationsReconcileQueuedCorners>) { return gitHubOperationsReconcileQueuedCorners(this, ...a); }
-recordConfirmedCornerMerge(...a: Tail<typeof gitHubOperationsRecordConfirmedCornerMerge>) { return gitHubOperationsRecordConfirmedCornerMerge(this, ...a); }
-processBaseBranchPush(...a: Tail<typeof gitHubOperationsProcessBaseBranchPush>) { return gitHubOperationsProcessBaseBranchPush(this, ...a); }
-processRepositoryEvent(...a: Tail<typeof gitHubOperationsProcessRepositoryEvent>) { return gitHubOperationsProcessRepositoryEvent(this, ...a); }
-processCornerEvent(...a: Tail<typeof gitHubOperationsProcessCornerEvent>) { return gitHubOperationsProcessCornerEvent(this, ...a); }
-refreshCheckRollup(...args: Tail<typeof gitHubOperationsRefreshCheckRollup>) { return gitHubOperationsRefreshCheckRollup(this, ...args); }
-lifecycle(...args: Tail<typeof gitHubOperationsLifecycle>) { return gitHubOperationsLifecycle(this, ...args); }
-updateLifecycle(...args: Tail<typeof gitHubOperationsUpdateLifecycle>) { return gitHubOperationsUpdateLifecycle(this, ...args); }
-systemNote(...args: Tail<typeof gitHubOperationsSystemNote>) { return gitHubOperationsSystemNote(this, ...args); }
-mergeCorner(...args: Tail<typeof gitHubOperationsMergeCorner>) { return gitHubOperationsMergeCorner(this, ...args); }
+refreshStaleMergeability = this.#bind(gitHubOperationsRefreshStaleMergeability);
+reconcileQueuedCorners = this.#bind(gitHubOperationsReconcileQueuedCorners);
+recordConfirmedCornerMerge = this.#bind(gitHubOperationsRecordConfirmedCornerMerge);
+processBaseBranchPush = this.#bind(gitHubOperationsProcessBaseBranchPush);
+processRepositoryEvent = this.#bind(gitHubOperationsProcessRepositoryEvent);
+processCornerEvent = this.#bind(gitHubOperationsProcessCornerEvent);
+refreshCheckRollup = this.#bind(gitHubOperationsRefreshCheckRollup);
+lifecycle = this.#bind(gitHubOperationsLifecycle);
+updateLifecycle = this.#bind(gitHubOperationsUpdateLifecycle);
+systemNote = this.#bind(gitHubOperationsSystemNote);
+mergeCorner = this.#bind(gitHubOperationsMergeCorner);
 /** One post-commit attempt; no persistent branch cleanup queue or retry. */
-deleteCornerBranch(cornerId: string) { return gitHubOperationsDeleteCornerBranch(this, cornerId); }
-syncInstallation(...args: Tail<typeof gitHubOperationsSyncInstallation>) { return gitHubOperationsSyncInstallation(this, ...args); }
+deleteCornerBranch = this.#bind(gitHubOperationsDeleteCornerBranch);
+syncInstallation = this.#bind(gitHubOperationsSyncInstallation);
 /**
  * GET /user/installations is keyed to the OAuth lookup token's visibility:
  * user-owned installations always appear, but an unscoped OAuth token
@@ -483,7 +481,7 @@ syncInstallation(...args: Tail<typeof gitHubOperationsSyncInstallation>) { retur
  * listing with HTTP 404. Treat 404 as unavailable (same as the install
  * callback), never as a throw that aborts refresh.
  */
-listAdministeredInstallations(token: string) { return gitHubOperationsListAdministeredInstallations(this, token); }
+listAdministeredInstallations = this.#bind(gitHubOperationsListAdministeredInstallations);
 /**
  * GET /user/installations is keyed to the OAuth lookup token's visibility:
  * user-owned installations always appear, but an unscoped OAuth token
@@ -495,11 +493,11 @@ listAdministeredInstallations(token: string) { return gitHubOperationsListAdmini
  * when it definitively denies access, and its failures are logged rather
  * than fatal. Canonical comment: apps/server/src/auth/server-context.ts.
  */
-userCanAdministerInstallation(...args: Tail<typeof gitHubOperationsUserCanAdministerInstallation>) { return gitHubOperationsUserCanAdministerInstallation(this, ...args); }
-assertInstallationAccess(...args: Tail<typeof gitHubOperationsAssertInstallationAccess>) { return gitHubOperationsAssertInstallationAccess(this, ...args); }
-userCredential(...args: Tail<typeof gitHubOperationsUserCredential>) { return gitHubOperationsUserCredential(this, ...args); }
-rotateUserCredential(...args: Tail<typeof gitHubOperationsRotateUserCredential>) { return gitHubOperationsRotateUserCredential(this, ...args); }
-storeRepository(...args: Tail<typeof gitHubOperationsStoreRepository>) { return gitHubOperationsStoreRepository(this, ...args); }
+userCanAdministerInstallation = this.#bind(gitHubOperationsUserCanAdministerInstallation);
+assertInstallationAccess = this.#bind(gitHubOperationsAssertInstallationAccess);
+userCredential = this.#bind(gitHubOperationsUserCredential);
+rotateUserCredential = this.#bind(gitHubOperationsRotateUserCredential);
+storeRepository = this.#bind(gitHubOperationsStoreRepository);
 
    seal(token: string) {
     const iv = randomBytes(12);
@@ -655,18 +653,6 @@ export interface CornerWebhookTarget {
   summary: string;
   repository_id: string;
   installation_id: string;
-}
-
-
-export function jobErrorLines(log: string): string {
-  const lines = log.split(/\r?\n/);
-  const picked = new Set<number>();
-  for (let i = 0, errors = 0; i < lines.length && errors < 3; i++) {
-    if (!/##\[error\]/i.test(lines[i]!)) continue;
-    errors++;
-    for (let j = Math.max(0, i - 3); j <= i; j++) picked.add(j);
-  }
-  return [...picked].map(i => lines[i]!.slice(0, 300)).join('\n').slice(0, 1_500);
 }
 
 

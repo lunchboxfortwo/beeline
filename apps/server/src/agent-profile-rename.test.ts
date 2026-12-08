@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { migrate, type SqlDatabase } from './database.js';
 import { migrateAgentProfiles } from './migrations/agent-profiles.js';
 import { messageColumns } from './message-columns.js';
@@ -89,12 +89,46 @@ it('migrates legacy mention and card copies while preserving untagged text and h
       '{"consequence":"@minerva"}',jsonb_build_object('walletNotice',true,'agentId',$3::text,'agentName','@minerva'))`,
   [room, owner, grunt]);
   await db.query(`ALTER TABLE messages ENABLE TRIGGER beeline_message_profiles`);
+  await db.query(`INSERT INTO messages(id,room_id,author_id,text)
+    SELECT 'padding-'||n,$1,$2,'No mentions' FROM generate_series(1,500) n`, [room, owner]);
+  await db.query(`INSERT INTO messages(id,room_id,author_id,text,card) VALUES
+    ('z-later',$1,$2,'@Minerva and @Grunt','{"details":["@Grunt",{},[],null]}')`, [room, owner]);
   await db.query("DELETE FROM workflow_backfills WHERE name='current-agent-profiles-v1'");
+  expect(await currentProfile(db)).toMatchObject({
+    text: '@Minerva, minerva, @minerva2, mail@minerva.test, @Grunt',
+    card: { recipient: { name: 'Grunt', handle: 'grunt' } },
+  });
+  const later = async () => (await db.query(`SELECT ${messageColumns('message')}
+    FROM messages message WHERE id='z-later'`)).rows[0];
+
+  const transact = db.transaction.bind(db);
+  const interruption = vi.spyOn(db, 'transaction')
+    .mockImplementationOnce(transact)
+    .mockImplementationOnce(work => transact(async tx => {
+      await work(tx);
+      throw new Error('Interrupted during second batch');
+    }));
+  try {
+    await expect(migrateAgentProfiles(db)).rejects.toThrow('Interrupted during second batch');
+    expect(await currentProfile(db)).toMatchObject({
+      text: '@grunt, minerva, @minerva2, mail@minerva.test, @other_agent',
+      card: { recipient: { name: 'Grunt', handle: 'grunt' } },
+    });
+    expect(await later()).toMatchObject({
+      text: '@Minerva and @Grunt', card: { details: ['@Grunt', {}, [], null] },
+    });
+  } finally {
+    interruption.mockRestore();
+  }
+
   await migrateAgentProfiles(db);
   await migrateAgentProfiles(db);
   expect(await currentProfile(db)).toMatchObject({
     text: '@grunt, minerva, @minerva2, mail@minerva.test, @other_agent',
     card: { recipient: { name: 'Grunt', handle: 'grunt' } },
+  });
+  expect(await later()).toMatchObject({
+    text: '@grunt and @other_agent', card: { details: ['@other_agent', {}, [], null] },
   });
   expect((await db.query('SELECT person_handle FROM identities WHERE id=$1', [owner])).rows)
     .toEqual([{ person_handle: 'owner' }]);

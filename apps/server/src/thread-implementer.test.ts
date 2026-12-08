@@ -53,10 +53,10 @@ it('P1: grants claimed thread pushes against the parent repository, including le
     tokenRooms.push(roomId);
     return credential;
   });
-  for (const roomId of [C, R]) {
-    await expect(service.execute('getRoomGitHubToken',{roomId,write:true},A))
-      .rejects.toThrow('Call claim_thread before pushing or opening a PR for this thread.');
-  }
+  await expect(service.execute('getRoomGitHubToken',{roomId:C,write:true},A))
+    .rejects.toThrow("@goosy is this thread's implementer; call claim_thread to take it over before pushing or opening a PR.");
+  await expect(service.execute('getRoomGitHubToken',{roomId:R,write:true},A))
+    .rejects.toThrow('Call claim_thread before pushing or opening a PR for this thread.');
   expect(tokenRooms).toEqual([]);
   // Read requests retain their existing address and do not require a claim.
   for (const roomId of [C, R]) {
@@ -71,9 +71,10 @@ it('P1: grants claimed thread pushes against the parent repository, including le
     await expect(service.execute('getRoomGitHubToken',{roomId,write:true},A)).resolves.toEqual(credential);
   }
   expect(tokenRooms.splice(0)).toEqual([R, R]);
-  for (const roomId of [C, R]) {
-    await expect(service.execute('getRoomGitHubToken',{roomId,write:true},B)).rejects.toThrow('Call claim_thread');
-  }
+  await expect(service.execute('getRoomGitHubToken',{roomId:C,write:true},B))
+    .rejects.toThrow("@hoots is this thread's implementer; call claim_thread to take it over before pushing or opening a PR.");
+  await expect(service.execute('getRoomGitHubToken',{roomId:R,write:true},B))
+    .rejects.toThrow('Call claim_thread before pushing or opening a PR for this thread.');
   // An open claim in another chat does not authorize this chat's repository.
   const otherChat = '55555555-5555-4555-8555-555555555555';
   await rootFixture.db.query(`INSERT INTO rooms(id,workspace_id,name)
@@ -132,4 +133,32 @@ it('lets a commander claim a thread from its parent chat and refuses the reviewe
   await expect(rootFixture.daemon.execute('becomeImplementer',{roomId:R,requestId:reviewerInChat.turnRequestId,cornerId:C},B))
     .rejects.toThrow('The thread reviewer cannot claim the implementer role.');
   expect(await recorded()).toBe(A);
+});
+
+it('Reproduction P2: names the current implementer handle on write refusal, falling back when unclaimed or departed', async () => {
+  const generic = 'Call claim_thread before pushing or opening a PR for this thread.';
+  const credential = { token: 'fixture-token', expiresAt: 9999999999 };
+  const service = new DaemonService(rootFixture.db, rootFixture.live, async () => credential);
+  await rootFixture.db.query('UPDATE corner_facts SET implementer_agent_id=NULL WHERE corner_id=$1', [C]);
+  // Unclaimed thread keeps the generic refusal with no handle.
+  await expect(service.execute('getRoomGitHubToken', { roomId: C, write: true }, B))
+    .rejects.toMatchObject({ status: 409, message: generic });
+  // Agent A (@hoots) claims the thread; Agent B's write refusal names @hoots.
+  await send('@hoots Claim for P2', C);
+  const item = (await commands(A, C)).at(-1)!;
+  await claim(item);
+  await service.execute('becomeImplementer', { roomId: C, requestId: item.turnRequestId }, A);
+  await expect(service.execute('getRoomGitHubToken', { roomId: C, write: true }, B))
+    .rejects.toMatchObject({
+      status: 409,
+      message: "@hoots is this thread's implementer; call claim_thread to take it over before pushing or opening a PR.",
+    });
+  // When the recorded implementer leaves the chat, fall back to the generic text.
+  await rootFixture.db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [R, A]);
+  try {
+    await expect(service.execute('getRoomGitHubToken', { roomId: C, write: true }, B))
+      .rejects.toMatchObject({ status: 409, message: generic });
+  } finally {
+    await rootFixture.db.query('UPDATE memberships SET removed_at=NULL WHERE room_id=$1 AND identity_id=$2', [R, A]);
+  }
 });

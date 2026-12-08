@@ -873,5 +873,29 @@ mergedDescribe34('resolve-attach-path.test.ts', () => {
         m34_expect.objectContaining({ objectId: '11111111-1111-4111-8111-111111111111' }),
       ]);
     });
+
+    m34_it('infers MIME types for extension-only filenames in artifact and brief attachment paths', async () => {
+      m34_writeFileSync(m34_join(scope41.checkout, '.md'), '# Heading\n');
+      const uploaded: string[] = [];
+      const queued: unknown[] = [];
+      const deps: m34_PostArtifactDeps = {
+        roomId: 'fixture',
+        roots: scope41.roots,
+        upload: async (_bytes, mime) => {
+          uploaded.push(mime);
+          return { url: '/v1/media/11111111-1111-4111-8111-111111111111' };
+        },
+        queue: async (attachment) => {
+          queued.push(attachment);
+        },
+      };
+      await m34_postArtifact({ path: '.md' }, deps);
+      await m34_bindBriefFiles({ attachments: [{ path: '.md' }] }, deps);
+      m34_expect(uploaded).toEqual(['text/markdown', 'text/markdown']);
+      m34_expect(queued).toEqual([
+        m34_expect.objectContaining({ name: '.md', mimeType: 'text/markdown' }),
+        m34_expect.objectContaining({ name: '.md', mimeType: 'text/markdown' }),
+      ]);
+    });
   });
 });

@@ -297,23 +297,39 @@ export async function saveRunStatus(
 }
 
 
-// The daemon authorizes this Room before lookup; never search outside it.
-export async function resolveWorkflowRunId(db: SqlDatabase, roomId: string, runId: string): Promise<string> {
+// The daemon authorizes the addressed Room. Reads and handoffs can also use
+// its direct parent, where thread members already have Room membership.
+async function resolveWorkflowRunTarget(
+  db: SqlDatabase, roomId: string, runId: string, includeParent: boolean,
+): Promise<{ roomId: string; runId: string }> {
   if (typeof runId !== 'string' || !runId) throw new CommandRefusalError('runId is required', 400);
-  // Run IDs are 32 random bytes encoded as hex. Keep full-ID callers on the
-  // existing path, including taking the write lock before reading run state.
-  if (runId.length === 64) return runId;
+  const parentRoom = `SELECT parent.id FROM rooms thread
+    JOIN rooms parent ON parent.id=thread.parent_id AND parent.workspace_id=thread.workspace_id
+    WHERE thread.id=$1`;
+  if (runId.length === 64) {
+    if (!includeParent) return { roomId, runId };
+    // The start card's ID is the run ID and is unique across Rooms.
+    const parentRun = (await db.query<{ room_id: string }>(
+      `SELECT room_id FROM messages WHERE id=$3 AND card_type=$2 AND card->>'runId'=$3
+         AND room_id=(${parentRoom})`,
+      [roomId, WORKFLOW_HANDOFF_CARD_TYPE, runId],
+    )).rows[0];
+    return { roomId: parentRun?.room_id ?? roomId, runId };
+  }
   if (runId.length < 8) throw new CommandRefusalError('workflow run ID prefixes must contain at least 8 characters', 400);
-  const matches = (await db.query<{ run_id: string }>(
-    `SELECT DISTINCT card->>'runId' AS run_id FROM messages
-     WHERE room_id=$1 AND card_type=$2
+  const candidates = (await db.query<{ room_id: string; run_id: string; is_local: boolean }>(
+    `SELECT DISTINCT room_id,card->>'runId' AS run_id,room_id=$1 AS is_local FROM messages
+     WHERE ${includeParent ? `(room_id=$1 OR room_id=(${parentRoom}))` : 'room_id=$1'} AND card_type=$2
        AND left(card->>'runId',length($3::text))=$3
      ORDER BY run_id`,
     [roomId, WORKFLOW_HANDOFF_CARD_TYPE, runId],
   )).rows;
+  // Keep a thread's own prefixes usable even when its parent has a matching run.
+  const local = candidates.filter((row) => row.is_local);
+  const matches = local.length ? local : candidates;
   if (!matches.length) throw new CommandRefusalError('workflow run is unavailable in this chat', 404);
   if (matches.length > 1) throw new CommandRefusalError(`workflow run ID prefix is ambiguous: ${matches.map(row => row.run_id).join(', ')}`, 400);
-  return matches[0]!.run_id;
+  return { roomId: matches[0]!.room_id, runId: matches[0]!.run_id };
 }
 
 
@@ -322,7 +338,7 @@ export async function getWorkflowRun(
   roomId: string,
   runId: string,
 ): Promise<WorkflowRunReadResult> {
-  runId = await resolveWorkflowRunId(db, roomId, runId);
+  ({ roomId, runId } = await resolveWorkflowRunTarget(db, roomId, runId, true));
   const rows = (await db.query<{ id: string; version: number; author_id: string; created_at: Date; card: WorkflowRunCard }>(
     `SELECT id,version,author_id,created_at,card FROM messages
      WHERE room_id=$1 AND card_type=$2 AND card->>'runId'=$3
@@ -504,8 +520,8 @@ export type RunScope = {
 
 
 /** Lock the run, then read its newest card and pinned contract. */
-export async function openRun(db: SqlDatabase, roomId: string, runId: string): Promise<RunScope> {
-  runId = await resolveWorkflowRunId(db, roomId, runId);
+export async function openRun(db: SqlDatabase, roomId: string, runId: string, includeParent = false): Promise<RunScope> {
+  ({ roomId, runId } = await resolveWorkflowRunTarget(db, roomId, runId, includeParent));
   const room = (
     await db.query<{ workspace_id: string }>(`SELECT workspace_id FROM rooms WHERE id=$1`, [roomId])
   ).rows[0];

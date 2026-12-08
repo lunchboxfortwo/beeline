@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgentCommand } from './agent-command.js';
-import { TokenAuth } from './auth.js';
+import { TokenAuth, tokenHash } from './auth.js';
 import { HelperDaemonService as DaemonService } from './test-fixtures/helper-daemon.js';
 import { LiveHub } from './live.js';
 import { PhoneService } from './phone-service.js';
@@ -62,14 +62,24 @@ async function call(agent: string, operation: string, payload: object) {
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 }
 
-async function turn(actor: string, agent = SAVER, roomId = ROOM) {
-  const source = randomUUID();
-  await db.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'Manage this workflow')`, [source, roomId, actor]);
-  const command = await createAgentCommand(db, { roomId, agentId: agent, sourceMessageId: source, reason: 'human_message' });
+async function startTurn(roomId: string, agent: string, sourceMessageId: string, reason: string) {
+  const command = await createAgentCommand(db, { roomId, agentId: agent, sourceMessageId, reason });
   expect((await call(agent, 'startAgentTurn', { roomId, requestId: command!.id })).status).toBe(200);
   const context = { roomId, requestId: command!.turn_request_id };
   expect((await call(agent, 'postAgentTurnReceipt', { ...context, agentId: agent, status: 'working' })).status).toBe(200);
   return context;
+}
+
+async function turn(actor: string, agent = SAVER, roomId = ROOM) {
+  const source = randomUUID();
+  await db.query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'Manage this workflow')`, [source, roomId, actor]);
+  return startTurn(roomId, agent, source, 'human_message');
+}
+
+async function threadUnder(parent: string) {
+  const id = randomUUID();
+  await db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'Workflow step')`, [id, WORKSPACE, parent]);
+  return id;
 }
 
 async function savedWorkflow(actor = REQUESTER) {
@@ -261,6 +271,52 @@ describe('Reproduction run-id-prefix: authenticated run lookup and control', () 
     return result.body.runId as string;
   }
 
+  it('Reproduction W1: reads, advances and records the final thread reply on the parent run', async () => {
+    const runId = await started();
+    const thread = await threadUnder(ROOM), unrelatedThread = await threadUnder(OTHER_ROOM);
+    const worker = await startTurn(thread, WORKER, runId, 'workflow_handoff');
+    const step = { outcome: 'done', contents: {}, attempt: 0 };
+    const read = await call(WORKER, 'getWorkflowRun', { roomId: thread, runId });
+    const wrongRole = await call(DELEGATE, 'handoff', { ...await turn(OUTSIDER, DELEGATE, thread), runId, ...step });
+    const unrelated = await turn(REQUESTER, WORKER, unrelatedThread);
+    const prefix = runId.slice(0, 8);
+    for (const id of [runId, prefix]) {
+      for (const operation of ['getWorkflowRun', 'handoff']) {
+        const denied = await call(WORKER, operation, { ...unrelated, runId: id, ...step });
+        expect(denied.body).toEqual({ error: 'workflow run is unavailable in this chat' });
+        expect(denied.status).toBeGreaterThanOrEqual(400);
+      }
+    }
+    const advance = await call(WORKER, 'handoff', { ...worker, runId: prefix, ...step });
+    const parentRead = await call(WORKER, 'getWorkflowRun', { roomId: ROOM, runId });
+    console.log('Reproduction W1:', JSON.stringify({ read: read.status, readState: read.body.state,
+      readError: read.body.error, advance: advance.status, advanceError: advance.body.error, parentState: parentRead.body.state }));
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toMatchObject({ runId, state: 'work', attempt: 0, boundAgentId: WORKER });
+    expect(wrongRole.status).toBe(400);
+    expect(wrongRole.body.error).toContain('bound to the worker role, not you');
+    expect(advance).toEqual({ status: 200, body: { runId, state: 'done', attempt: 1, status: 'done' } });
+    expect(parentRead.body).toMatchObject({ runId, state: 'done', attempt: 1 });
+    expect(await call(WORKER, 'handoff', { ...worker, runId, outcome: 'done', contents: {} })).toEqual(advance);
+
+    const text = 'Finished the work in the thread.';
+    const reply = await call(WORKER, 'postRoomMessage', { ...worker, text });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    const phoneToken = randomUUID();
+    await db.query(`INSERT INTO phone_access_tokens(token_hash,identity_id,family_id,expires_at)
+      VALUES($1,$2,$3,now()+interval '1 minute')`, [tokenHash(phoneToken), REQUESTER, randomUUID()]);
+    const detail = await fetch(`${origin}/v1/phone/operations/readWorkflowRun`, {
+      method: 'POST', headers: { authorization: `Bearer ${phoneToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ roomId: ROOM, runId }),
+    });
+    expect(detail.status).toBe(200);
+    const { history } = await detail.json();
+    expect(history[0]).toMatchObject({ visitId: runId, toState: 'work',
+      finalReply: { messageId: reply.body.id, text } });
+    expect(history[1]).toMatchObject({ toState: 'done' });
+    expect(history[1].finalReply).toBeUndefined();
+  });
+
   it.each(['getWorkflowRun', 'handoff', 'cancelWorkflowRun', 'assignWorkflowRole'])(
     'resolves a unique eight-character prefix for %s and returns the canonical ID', async (operation) => {
       const runId = await started();
@@ -315,9 +371,19 @@ describe('Reproduction run-id-prefix: authenticated run lookup and control', () 
       expect(JSON.stringify(unavailable.body)).not.toContain(hidden);
       expect(await runSnapshot(runId)).toEqual(before);
     }
+    const thread = await threadUnder(ROOM);
+    const threadTurn = await turn(REQUESTER, WORKER, thread);
+    for (const operation of ['getWorkflowRun', 'handoff']) {
+      expect(await call(WORKER, operation, { ...threadTurn, runId: prefix, outcome: 'done', contents: {}, attempt: 0 }))
+        .toEqual({ status: 400, body: { error: `workflow run ID prefix is ambiguous: ${[runId, second].sort().join(', ')}` } });
+    }
     const exactDespiteAmbiguity = await call(SAVER, 'getWorkflowRun', { roomId: ROOM, runId });
     expect(exactDespiteAmbiguity.status).toBe(200);
     expect(exactDespiteAmbiguity.body.runId).toBe(runId);
+    await db.query(`UPDATE messages SET room_id=$2 WHERE id=$1`, [second, thread]);
+    const threadLocal = await call(WORKER, 'getWorkflowRun', { roomId: thread, runId: prefix });
+    expect(threadLocal.status).toBe(200);
+    expect(threadLocal.body.runId).toBe(second);
     await db.query(`DELETE FROM messages WHERE id=$1`, [second]);
     const uniqueDespiteHidden = await call(SAVER, 'getWorkflowRun', { roomId: ROOM, runId: prefix });
     expect(uniqueDespiteHidden.status).toBe(200);

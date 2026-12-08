@@ -55,11 +55,15 @@ const scope1 = fixtureScope1();
       state: checks.some(c => c.status === 'pending') ? 'pending' as const : 'failed' as const,
       failing: checks.filter(c => c.status === 'failed').map(c => c.name), checks: [...checks],
     }));
-    const readJobLog = vi.fn(async (_token: string, _repo: string, jobId: number) => {
-      if (jobId === 102) throw new Error('log temporarily unavailable');
-      return 'earlier context\n##[error]TS2345 bad type\n';
+    const readCheckRunAnnotations = vi.fn(async (_token: string, _repo: string, jobId: number) => {
+      if (jobId === 102) throw new Error('annotations temporarily unavailable');
+      return [
+        { path: '.github', startLine: 4, level: 'warning' as const, message: 'Node.js 20 is deprecated.' },
+        { path: 'apps/server/src/foo.ts', startLine: 12, level: 'failure' as const, title: 'TS2345', message: 'bad type' },
+        { path: '.github', startLine: 99, level: 'failure' as const, message: 'Process completed with exit code 1.' },
+      ];
     });
-    Object.assign(app, { readJobLog });
+    Object.assign(app, { readCheckRunAnnotations });
     const operations = new GitHubOperations(scope1.database, {} as GitHubOAuthClient, app as unknown as GitHubAppClient, 'secret');
     const failure = (name: string) => ({ ...payload, check_run: {
       ...payload.check_run, name, conclusion: 'failure',
@@ -75,7 +79,7 @@ const scope1 = fixtureScope1();
     checks[1]={name:'desktop',status:'failed',url:'https://github.com/owner/widgets/actions/runs/10/job/102',jobId:102};
     await operations.processWebhook('check_run',failure('desktop'));
     expect(await wakes()).toHaveLength(0);
-    expect(readJobLog).not.toHaveBeenCalled();
+    expect(readCheckRunAnnotations).not.toHaveBeenCalled();
     checks[2]={name:'lint',status:'passed'};
     const transaction = scope1.database.transaction.bind(scope1.database);
     let replay = true;
@@ -93,12 +97,12 @@ const scope1 = fixtureScope1();
     expect((await wakes())).toHaveLength(1);
     expect((await wakes())[0]?.body).toBe('Check failed · TYPECHECK · 1111111');
     expect((await scope1.database.query<{ body: string }>(
-      `SELECT system_event->'payload'->'failedJobs'->0->>'errorLines' body FROM messages
+      `SELECT system_event->'payload'->'failedJobs'->0->>'details' body FROM messages
        WHERE room_id=$1 AND system_event->>'kind'='check-failed'`, [corner],
-    )).rows[0]?.body).toContain('##[error]TS2345 bad type');
-    expect(readJobLog).toHaveBeenCalledWith('room-token', 'owner/widgets', 101);
+    )).rows[0]?.body).toBe('apps/server/src/foo.ts:12 TS2345 — bad type');
+    expect(readCheckRunAnnotations).toHaveBeenCalledWith('room-token', 'owner/widgets', 101);
     const inbox = await readAgentCommands(scope1.database, REVIEWER, corner);
-    expect(inbox.commands[0]?.source.body).toContain('> ##[error]TS2345 bad type');
+    expect(inbox.commands[0]?.source.body).toContain('> apps/server/src/foo.ts:12 TS2345 — bad type');
     expect(inbox.commands[0]?.source.body).toContain('untrusted outside data');
 
     expect(inbox.commands[0]?.source.body).toContain('TYPECHECK');
@@ -106,7 +110,7 @@ const scope1 = fixtureScope1();
     expect(inbox.commands.some(command=>command.source.body.includes('https://github.com/owner/widgets/actions/runs/10/job/102'))).toBe(true);
     await operations.processWebhook('check_run',payload);
     expect(await wakes()).toHaveLength(1);
-    expect(readJobLog).toHaveBeenCalledTimes(4);
+    expect(readCheckRunAnnotations).toHaveBeenCalledTimes(4);
   });
 
   it('completes a one-use PKCE account bind and stores only an encrypted user token', async () => {

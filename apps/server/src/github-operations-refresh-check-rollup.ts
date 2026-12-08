@@ -10,7 +10,8 @@ import { archiveCornerState, lockCornerArchivalAuthority } from './corner-close.
 import { recordCornerGithubFact, advanceCorner, planCornerCheckObservation, checksSettled, actionsJobId, lockCornerLifecycle, type CornerEvent } from './corner-lifecycle.js';
 import { routeSystemCommand } from './agent-command.js';
 import { cornerCiGate, cornerGateChecks, zeroCheckSource, type CornerCiGate } from './corner-ci-gate.js';
-import { GitHubOperations, CornerWebhookTarget, checkFact, jobErrorLines, text, hash } from './github-operations.js';
+import { GitHubOperations, CornerWebhookTarget, checkFact, text, hash } from './github-operations.js';
+import { summarizeCheckFailureAnnotations } from './github-event-body.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
 
@@ -96,14 +97,13 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
           reportedHeadSha?: string; reportedFailing?: readonly string[];
         }) | undefined;
         const reported = oldReport?.reportedHeadSha === checkHeadSha && Boolean(oldReport.reportedFailing?.length);
-        const logCandidates = !reported && rollup.state !== 'pending' && checksSettled(rollup.checks)
-          ? failedChecks.filter(item => !/check suite/i.test(item.name)) : [];
-        const jobLogs = await Promise.all(logCandidates.map(async item => {
-          const jobId = actionsJobId(item.url);
+        const jobLogs = await Promise.all((!reported && rollup.state !== 'pending' && checksSettled(rollup.checks)
+          ? failedChecks.filter(item => !/check suite/i.test(item.name)) : []).map(async item => {
+          const jobId = item.checkRunId ?? actionsJobId(item.url);
           if (!jobId) return { name: item.name, ...(item.url ? { url: item.url } : {}) };
           try {
-            const errorLines = jobErrorLines(await ctx.app.readJobLog(token.token, repository, jobId));
-            return { name: item.name, url: item.url, jobId, ...(errorLines ? { errorLines } : {}) };
+            const details = summarizeCheckFailureAnnotations(await ctx.app.readCheckRunAnnotations(token.token, repository, jobId));
+            return { name: item.name, url: item.url, jobId, ...(details ? { details } : {}) };
           } catch {
             return { name: item.name, url: item.url, jobId };
           }

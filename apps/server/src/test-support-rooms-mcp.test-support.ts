@@ -93,15 +93,17 @@ export function fixtureScope1(memberStreamReady = false) {
       return { subject: 'mcp-demo', name: 'Demo', audience: 'local-test' };
     });
     const live = new LiveHub();
-    phone = new PhoneService(db, 'http://127.0.0.1', undefined, undefined, live);
+    const publicOrigin = 'https://server.beeline.test';
+    const objects = new ObjectService(db, new MemoryObjectStorage().asStorage(), publicOrigin);
+    phone = new PhoneService(db, publicOrigin, undefined, undefined, live);
     daemon = new DaemonService(db, live, undefined, undefined, false, undefined, false, undefined,
-      undefined, undefined, { enabled: true, live: true });
+      undefined, undefined, { enabled: true, live: true }, undefined, undefined, undefined, undefined, objects);
     const options = { database: db, auth, phone, daemon, live, mediaMaximumBytes: 1024, roomsMcp: undefined as RoomsMcp | undefined };
     server = createBeelineServer(options);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     options.roomsMcp = new RoomsMcp(new RoomsMcpOAuth(db, origin, auth, 'localhost'), phone, live, daemon,
-      new ObjectService(db, new MemoryObjectStorage().asStorage(), origin),
+      objects,
       new RoomsMcpEvents(db, (url, init) => eventTransport(url, init)), () => memberStreamReady);
   }, 60_000);
 
