@@ -462,15 +462,12 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
         continue;
       }
       if (event === 'pull_request_review') {
-        const pullRequest = record(body.pull_request);
-        const number = integer(pullRequest?.number);
-        const recordedPrNumber = target.pr_number ? Number(target.pr_number) : undefined;
-        if (!number || !recordedPrNumber || number !== recordedPrNumber) continue;
         const action = text(body.action);
-        if (action !== 'submitted' && action !== 'dismissed') continue;
-        const reviewState = text(record(body.review)?.state)?.toLowerCase();
+        const number = integer(record(body.pull_request)?.number);
+        if (!number || !target.pr_number || number !== Number(target.pr_number) ||
+          (action !== 'submitted' && action !== 'dismissed')) continue;
         ctx.onRoomChanged?.(target.corner_id);
-        if (action === 'submitted' && reviewState === 'approved') {
+        if (action === 'submitted' && text(record(body.review)?.state)?.toLowerCase() === 'approved') {
           if (claim) await claim.assertOwned(database);
           await ctx.landCorner(target.corner_id);
         }

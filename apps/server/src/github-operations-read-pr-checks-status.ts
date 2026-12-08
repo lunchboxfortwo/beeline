@@ -3,19 +3,16 @@ import { closeCornerState } from './corner-close.js';
 import { cornerObjectiveSql } from './corner-objective.js';
 import { cornerOwnerSql } from './corner-worker.js';
 import { cornerRunOutcomeSql } from './corner-run.js';
-import { cornerReviewerSql } from './corner-reviewer.js';
+import { cornerReviewerSql, reviewerWakeFromFacts } from './corner-reviewer.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
 import { GitHubAppClient, GitHubHttpError } from './auth/github.js';
-import { readLiveCodeOwnerReview } from './auth/github-code-owner-review.js';
-import { reviewerWakeFromFacts } from './corner-reviewer-wake.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import { moveStoredCornerHead } from './github-operations-begin-identity.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { recordCornerGithubFact, advanceCorner, cornerReviewWokenSql, cornerReviewWakeCauseSql, confirmCornerMergeAuthority, lockCornerLifecycle, lockCornerArchivalAuthority, cornerMergeGate, cornerMergeability } from './corner-lifecycle.js';
-import { reconcileCornerMergeBlockers } from './agent-command.js';
-import { cachedZeroCheckSource, ciGateChecks, cornerCiGate, storedCornerCiGate, zeroCheckSource } from './corner-ci-gate.js';
+import { cachedZeroCheckSource, ciGateChecks, cornerCiGate, readLiveCodeOwnerReview, storedCornerCiGate, zeroCheckSource } from './corner-ci-gate.js';
 import { GitHubOperations, Input, LandCornerOutcome, CornerWebhookTarget, record, text } from './github-operations.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
@@ -77,14 +74,9 @@ export async function gitHubOperationsReadPrChecksStatus(ctx: GitHubOperations, 
     // Reconcile the recorded PR through the same idempotent archival path.
     if (!corner.archived && pr.merged && pr.headRef && corner.author_id &&
       corner.lifecycle.pr?.number === number) {
-      await ctx.mergeCorner({ ...target, corner_id: input.cornerId,
+      await ctx.recordConfirmedCornerMerge({ ...target, corner_id: input.cornerId,
         parent_id: corner.parent_id, author_id: corner.author_id,
-        corner_name: corner.corner_name, summary: '' }, {
-        repository: target.repository, branch: pr.headRef, title: pr.title ?? `Pull request #${number}`,
-        url: pr.url, number, targetBranch: pr.baseRef, headSha: pr.headSha,
-        mergedAt: pr.mergedAt, mergeCommitSha: pr.mergeCommitSha, mergedBy: pr.mergedBy,
-        commits: 0, files: 0,
-      }, ctx.database, number);
+        corner_name: corner.corner_name, summary: '' }, target.repository, number, pr);
     }
     // A missed push or synchronize webhook leaves the stored head behind GitHub.
     // This live read moves it, so the display and the gate below use GitHub's head.
@@ -476,34 +468,23 @@ export async function gitHubOperationsReadPrChecksStatus(ctx: GitHubOperations, 
       if (!origin) return { status: 'blocked', blocker: 'thread not found' };
       parentId = origin.parent_id;
       const requested = options.pullRequest;
+      const invalid = (kind = 'number') => ({ status: 'blocked' as const, blocker: `pull request ${String(requested)} is not a valid pull request ${kind}` });
       let requestedNumber: number | undefined;
-      if (typeof requested === 'number') {
-        if (!Number.isSafeInteger(requested) || requested <= 0)
-          return { status: 'blocked', blocker: `pull request ${requested} is not a valid pull request number` };
-        requestedNumber = requested;
-      } else if (typeof requested === 'string') {
+      if (typeof requested === 'number') requestedNumber = requested;
+      else if (typeof requested === 'string') {
         const trimmed = requested.trim();
         const plain = trimmed.match(/^#?(\d+)$/);
-        if (plain) {
-          const parsed = Number(plain[1]);
-          if (!Number.isSafeInteger(parsed) || parsed <= 0)
-            return { status: 'blocked', blocker: `pull request ${requested} is not a valid pull request number` };
-          requestedNumber = parsed;
-        } else {
+        if (plain) requestedNumber = Number(plain[1]);
+        else {
           const match = trimmed.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/i);
-          if (!match)
-            return { status: 'blocked', blocker: `pull request ${requested} is not a valid pull request number or URL` };
+          if (!match) return invalid('number or URL');
           target = await ctx.roomWorkflowTarget(parentId);
           if (match[1]!.toLowerCase() !== target.repository.toLowerCase())
             return { status: 'blocked', blocker: `pull request ${requested} does not belong to this chat's repository` };
-          const parsed = Number(match[2]);
-          if (!Number.isSafeInteger(parsed) || parsed <= 0)
-            return { status: 'blocked', blocker: `pull request ${requested} is not a valid pull request number` };
-          requestedNumber = parsed;
+          requestedNumber = Number(match[2]);
         }
-      } else {
-        return { status: 'blocked', blocker: `pull request ${String(requested)} is not a valid pull request number` };
       }
+      if (requestedNumber === undefined || !Number.isSafeInteger(requestedNumber) || requestedNumber <= 0) return invalid();
       if (!options.callerId) {
         return { status: 'blocked', blocker: `no reachable thread in this chat has pull request #${requestedNumber}` };
       }

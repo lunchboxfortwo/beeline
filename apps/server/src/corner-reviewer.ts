@@ -54,3 +54,40 @@ export async function setCornerReviewer(
     verb: systemMessage("corner-reviewer.set-the-corner-reviewer"), object: { id: reviewer.id, text: reviewer.name },
   });
 }
+
+/** Whether the configured reviewer can be / was woken for this corner's current check state. */
+export function reviewerWakeFromFacts(input: {
+  configuredReviewerId: string | null;
+  reviewerHandle: string | null;
+  checks: string | undefined;
+  gateChecks?: string | undefined;
+  mergeability?: string | undefined;
+  reviewWoken: boolean;
+  wakeCause?: string | null;
+}): { status: 'unconfigured' | 'waiting' | 'dispatched'; detail: string } {
+  const label = input.reviewerHandle ? `@${input.reviewerHandle}` : 'the configured reviewer';
+  const waiting = (detail: string) => ({ status: 'waiting' as const, detail });
+  if (!input.configuredReviewerId)
+    return { status: 'unconfigured', detail: 'No reviewer is configured for this corner, so no agent is woken for review.' };
+  if (input.reviewWoken) {
+    const cause = input.wakeCause ?? undefined;
+    const causeClause =
+      cause === 'checks-passed' ? `The checks-passed transition woke ${label}`
+        : cause === 'required-checks-passed' ? `Required checks passing woke ${label}`
+        : cause === 'no-required-checks' ? `Review started for ${label} without waiting on checks (no required checks)`
+        : cause === 'brief-revised' ? `A brief revision woke ${label}`
+        : `A review turn was dispatched to ${label}`;
+    if (cause === 'checks-passed' && input.checks === 'passed') return { status: 'dispatched', detail: `${causeClause}.` };
+    const currentChecks =
+      input.checks === 'passed' ? 'checks are currently passing'
+        : input.checks === 'pending' ? 'checks are currently pending'
+        : input.checks === 'failed' ? 'checks are currently failing'
+        : 'current check state is unknown';
+    return { status: 'dispatched', detail: `${causeClause}; ${currentChecks}.` };
+  }
+  if (input.mergeability === 'dirty') return waiting(`The pull request has merge conflicts, so ${label} has not been woken yet.`);
+  const waitingChecks = input.gateChecks ?? input.checks;
+  if (waitingChecks === 'pending' || input.checks === 'pending') return waiting(`Checks are still pending, so ${label} has not been woken yet.`);
+  if (waitingChecks === 'failed' || input.checks === 'failed') return waiting(`Checks are failing, so ${label} has not been woken yet.`);
+  return waiting(`A review turn has not been dispatched to ${label} yet.`);
+}

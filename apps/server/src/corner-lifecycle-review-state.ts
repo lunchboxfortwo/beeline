@@ -2,7 +2,7 @@ import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash } from 'node:crypto';
 import { reportAgentAttention } from './commander.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
-import type { GitHubCodeOwnerReview } from './auth/github-code-owner-review.js';
+import type { GitHubCodeOwnerReview } from './corner-ci-gate.js';
 import type { activeCornerHolds } from './corner-holds.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';

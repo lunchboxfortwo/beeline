@@ -177,16 +177,19 @@ export function monolithFixture() {
         failing: githubRollupState === 'failed' ? ['typecheck'] : [],
         checks: [{ name: 'typecheck', status: githubRollupState }],
       })),
-      queueGraphql: vi.fn(async () => ({
-        repository: {
-          pullRequest: {
-            headRefOid: '',
-            reviewDecision: null,
-            reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            latestOpinionatedReviews: { nodes: [] },
+      queueGraphql: vi.fn(async () => {
+        const latestPr = await (githubApp as { readPullRequest?: ReturnType<typeof vi.fn> }).readPullRequest?.mock.results.at(-1)?.value;
+        return {
+          repository: {
+            pullRequest: {
+              headRefOid: latestPr?.headSha ?? '',
+              reviewDecision: null,
+              reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              latestOpinionatedReviews: { nodes: [] },
+            },
           },
-        },
-      })),
+        };
+      }),
     };
     githubOperations = new GitHubOperations(
       database,
