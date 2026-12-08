@@ -20,9 +20,10 @@ END $$;
 ALTER TABLE agent_grants VALIDATE CONSTRAINT agent_grants_scope_check;
 CREATE INDEX IF NOT EXISTS agent_grants_thread_scope_idx ON agent_grants(room_id)
   WHERE scope='thread' AND status='approved';
--- An "Allow on <machine>" approval: 'machine' rows cover any command from this
--- agent for the owner who asked and approved it, in every room of the
--- workspace, while a live connection proves the same paired machine ID and key.
+-- An Always on a command from a proven machine: 'machine' rows cover any
+-- command from this agent for the person who asked, approved by the owner, in
+-- every room of the workspace, while a live connection proves the same paired
+-- machine ID and key.
 ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_key text;
 ALTER TABLE agent_grants ADD COLUMN IF NOT EXISTS machine_name text;
 -- The CHECK above is created only when missing, so an installed one is
@@ -132,7 +133,7 @@ function grantsTurnWorkspaceCapability(row: {
 export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
   options: { personDecidedOnly?: boolean; turnScope?: {
     roomId: string; requesterId: string; connection?: HelperConnection;
-    /** Set only when the turn's verified root is the agent owner's own request (`daemonMachineGrantRequester`). */
+    /** Set only when the turn's verified root is the requester's own request (`daemonMachineGrantRequester`). */
     machineRequesterId?: string;
   } } = {}) {
   const rows = await ctx.database.query<{
@@ -164,14 +165,15 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
              AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
-       -- A machine row reaches any room of its workspace, only for the owner's
-       -- own turn, from a live connection proving the paired ID and key it was approved for.
+       -- A machine row (an Always on a command) reaches any room of its
+       -- workspace, only for its requester's own turn, approved by the current
+       -- owner, from a live connection proving the paired ID and key it was approved for.
        OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
-         AND g.requested_by=$8 AND g.decided_by=$8
+         AND g.requested_by=$8
          AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
-             AND a.owner_id=$8 AND c.verified_machine_key=a.registered_machine_key
+             AND a.owner_id=g.decided_by AND c.verified_machine_key=a.registered_machine_key
              AND a.registered_machine_key=g.machine_key AND c.machine_id=g.machine_id
              AND a.registered_machine_id=g.machine_id)))
        AND (g.expires_at IS NULL OR g.expires_at>now())

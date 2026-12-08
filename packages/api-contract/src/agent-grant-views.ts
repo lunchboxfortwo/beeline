@@ -3,15 +3,10 @@ import type { RoomViewIdentity } from './phone-types.js';
 import { record, readIdentity, nonempty, uuid, integer, field, readList, hex64 } from './phone-guards.js';
 
 /**
- * The broad offers and outcome on a command card. `thread` names the open
- * thread the request came from, on a machine with a known ID. `allowOnMachine`
- * is the server's verdict that the request came from the agent owner's own
- * turn over a live connection that proved the paired machine; the card offers
- * "Allow on <machine>" only then. `scope` records what the owner approved.
+ * The outcome scope on a command card settled by an older "This thread" or
+ * "Allow on <machine>" tap. New cards offer only Always, Once and Deny.
  */
 export type ThreadGrantFields = {
-  readonly thread?: string;
-  readonly allowOnMachine?: true;
   readonly scope?: 'thread' | 'machine';
 };
 
@@ -79,8 +74,9 @@ export type AgentGrantListResult = {
     readonly expiresAt?: number;
     /**
      * 'thread': listed only to a turn in its own open thread, same requester and machine.
-     * 'machine': listed only to the owner's own turn in this workspace, over a
-     * live connection that proves the paired machine ID and key it was approved for.
+     * 'machine' (an Always on a command): listed only to its requester's own
+     * turn in this workspace, over a live connection that proves the paired
+     * machine ID and key it was approved for.
      */
     readonly scope?: 'thread' | 'machine';
     /** The script bytes this approval was bound to, for the runner's re-check. */
@@ -113,45 +109,17 @@ export type AgentGrantRequestListResult = {
   readonly grants: readonly AgentGrantRequestView[];
 };
 
-/** The one "This thread" eligibility rule for the card, the offer and the decision: both names nonblank by `.trim()`. */
-export function namesThreadAndMachine(thread: unknown, machine: unknown): boolean {
-  return typeof thread === 'string' && thread.trim() !== '' && typeof machine === 'string' && machine.trim() !== '';
-}
-
 /** The settled line on a card approved for one thread. */
 export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';
-
-/** The one line beside the "This thread" choice. */
-export function threadGrantChoiceLine(grant: { agentName: string; machine: string; thread: string }): string {
-  const agent = grant.agentName.replace(/^@/, '');
-  return `Allow @${agent} to run other commands, including new scripts, on ${grant.machine.trim()} in ${grant.thread} until it closes.`;
-}
 
 /** The settled line on a card approved for one machine. */
 export function machineGrantSettledLabel(machine: string | undefined): string {
   return machine?.trim() ? `Allowed on ${machine.trim()}` : 'Allowed on this machine';
 }
 
-/** The primary button on a command card the owner may approve for one machine. */
-export function machineGrantChoiceLabel(machine: string): string {
-  return `Allow on ${machine.trim()}`;
-}
-
-/**
- * The one line beside "Allow on <machine>". It states the real reach: any code
- * the agent runs there has that machine user's access, so it never promises
- * that a script cannot read a credential file.
- */
-export function machineGrantChoiceLine(grant: { agentName: string; machine: string }): string {
-  const agent = grant.agentName.replace(/^@/, '');
-  return `@${agent} can run any command or script on ${grant.machine.trim()} for you, as its user there, until you revoke it.`;
-}
-
-/** The thread and machine offers and scope a command card carries, read from untrusted card JSON. */
+/** The settled scope a command card carries, read from untrusted card JSON. */
 export function readThreadGrantFields(item: Record<string, unknown>): ThreadGrantFields {
   return {
-    ...(typeof item.thread === 'string' && item.thread.trim() ? { thread: item.thread } : {}),
-    ...(item.allowOnMachine === true ? { allowOnMachine: true as const } : {}),
     ...(item.scope === 'thread' || item.scope === 'machine' ? { scope: item.scope } : {}),
   };
 }

@@ -23,7 +23,6 @@ export async function settleGrantCard(
     status: AgentGrantStatus;
     decidedBy: RoomViewIdentity;
     decidedAt: Date;
-    scope?: 'thread' | 'machine';
   },
 ) {
   const card = (
@@ -45,7 +44,6 @@ export async function settleGrantCard(
           status: input.status,
           decidedBy: input.decidedBy,
           decidedAt: unix(input.decidedAt),
-          ...(input.scope ? { scope: input.scope } : {}),
         }
       : entry,
   );

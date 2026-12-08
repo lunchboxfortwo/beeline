@@ -24,7 +24,7 @@ export function matchCommandGrant(
 
 /**
  * A broad approval: any argv and any script. A "This thread" row covers its
- * own thread; an "Allow on <machine>" row covers every room of its
+ * own thread; a machine row (an Always on a command) covers every room of its
  * workspace. The server lists either only for a turn it covers (same
  * requester, the owner's own request for a machine row, and a live
  * connection on the approved machine); the runner re-checks the room or

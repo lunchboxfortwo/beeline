@@ -15,7 +15,7 @@ function script(path: string, contents: string) {
   return { path, contents, sha256: createHash('sha256').update(contents).digest('hex'), bytes: Buffer.byteLength(contents) };
 }
 
-describe('monolith integration: "This thread" approvals over the live machine socket', () => {
+describe('monolith integration: Always command approvals over the live machine socket', () => {
   const fixture = monolithFixture();
   const sockets: WebSocket[] = [];
   const servers: Array<ReturnType<typeof createBeelineServer>> = [];
@@ -94,7 +94,7 @@ describe('monolith integration: "This thread" approvals over the live machine so
     await first.report('machine-a');
     const asked = await first.ask('node smoke.js', 'console.log(1)\n');
     expect(asked).toMatchObject({ status: 'pending', auto: false });
-    expect((await fixture.operation('decideAgentGrant', { grantId: asked.grantId, decision: 'thread' })).status).toBe(200);
+    expect((await fixture.operation('decideAgentGrant', { grantId: asked.grantId, decision: 'always' })).status).toBe(200);
     expect(await first.ask('node smoke2.js', 'console.log(2)\n')).toMatchObject({ grantId: asked.grantId, auto: true });
     const listed = await first.op('listTurnAgentGrants', { roomId: THREAD, requestId: 'socket-turn' });
     expect((listed.result.grants as Array<{ grantId: string }>).map(grant => grant.grantId)).toContain(asked.grantId);
@@ -110,16 +110,14 @@ describe('monolith integration: "This thread" approvals over the live machine so
     await forged.report('machine-a');
     expect(await forged.live()).not.toContain(asked.grantId);
     expect(await forged.ask('node smoke3.js', 'console.log(3)\n')).toMatchObject({ status: 'pending', auto: false });
-    // The paired key signing a report that names a different machine ID neither offers, reuses nor runs.
+    // The paired key signing a report that names a different machine ID neither records the machine, reuses nor runs.
     const mismatched = await helper(machineA);
     await mismatched.report('machine-x');
     expect(await mismatched.live()).not.toContain(asked.grantId);
     const unoffered = await mismatched.ask('node smoke6.js', 'console.log(6)\n');
     expect(unoffered).toMatchObject({ status: 'pending', auto: false });
-    const entry = (await fixture.database.query<{ entry: Record<string, unknown> }>(
-      `SELECT entry FROM messages, jsonb_array_elements(card->'grants') entry
-       WHERE card_type='grant-request' AND entry->>'grantId'=$1`, [unoffered.grantId])).rows[0]!.entry;
-    expect(entry.thread).toBeUndefined();
+    expect((await fixture.database.query(`SELECT machine_id,machine_key FROM agent_grants WHERE id::text=$1`, [unoffered.grantId])).rows)
+      .toEqual([{ machine_id: null, machine_key: null }]);
     // Claiming it with no proof at all fares no better.
     const unproven = await helper();
     await unproven.report('machine-a');

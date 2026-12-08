@@ -16,8 +16,7 @@ import { Input, validateGrantScript, id, seconds, grantCardPhrase } from './valu
 import { daemonApprovalSource } from './approvals.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { connectionMachine, daemonListAgentGrants } from './grant-lists.js';
-import { daemonTurnScope, machineGrantOffer, standingCommandGrant } from './machine-grants.js';
-import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
+import { daemonTurnScope, machineGrantEligibility, standingCommandGrant } from './machine-grants.js';
 export { daemonListAgentGrants } from './grant-lists.js';
 
   /**
@@ -81,7 +80,6 @@ export { daemonListAgentGrants } from './grant-lists.js';
         owner_id: string;
         yolo_mode: boolean;
         machine_name: string | null;
-        open_thread_name: string | null;
         agent_name: string;
         agent_handle: string | null;
         agent_avatar: string | null;
@@ -90,9 +88,6 @@ export { daemonListAgentGrants } from './grant-lists.js';
         owner_avatar: string | null;
       }>(
         `SELECT room.workspace_id,room.parent_id,a.owner_id,a.machine_name,
-                CASE WHEN room.parent_id IS NOT NULL AND room.archived_at IS NULL
-                  AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)
-                  THEN room.name END open_thread_name,
                 CASE WHEN workspace.visibility='public' THEN false ELSE a.yolo_mode END yolo_mode,
                 agent.name agent_name,beeline_workspace_handle(agent.id,room.workspace_id) agent_handle,agent.avatar agent_avatar,
                 owner.name owner_name,beeline_workspace_handle(owner.id,room.workspace_id) owner_handle,owner.avatar owner_avatar
@@ -108,15 +103,15 @@ export { daemonListAgentGrants } from './grant-lists.js';
     if (!context) throw new Error('agent not found');
     const source = await daemonApprovalSource(ctx, 'grant-request');
     const requesterRow = await daemonGrantRequester(ctx);
-    // Thread approvals bind to the machine this helper connection reported over itself.
+    // An Always reaches the machine this helper connection proved, when the ask may (`machineGrantEligibility`).
     const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
-    const { broad, machineName, offerMachine, turnScope } = await machineGrantOffer(ctx, agentId, input.roomId, requesterRow.id, machine, rule);
+    const { broad, machineName, machineEligible, turnScope } = await machineGrantEligibility(ctx, agentId, input.roomId, requesterRow.id, machine, rule);
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
     if (rule && !requireOwnerApproval) {
-      // The same authenticated turn lookup as execution: a "This thread" row is
-      // listed only in its own open thread, for this requester and machine.
+      // The same authenticated turn lookup as execution: a machine row is
+      // listed only for this requester's own turn on that machine.
       const live = await daemonListAgentGrants(ctx, agentId, input.roomId, { turnScope });
       const standing = standingCommandGrant(live.grants, rule, script, broad);
       if (standing) return { grantId: standing, status: 'approved' as const, auto: true, messageId: undefined };
@@ -231,8 +226,9 @@ export { daemonListAgentGrants } from './grant-lists.js';
           intent.purpose,
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
-          machine?.machine_id ?? null,
-          machine?.machine_key ?? null,
+          // Only an ask an Always may extend to the machine records it; the decision checks it again.
+          machineEligible ? machine!.machine_id : null,
+          machineEligible ? machine!.machine_key : null,
           machineName ?? null,
         ],
       );
@@ -246,14 +242,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...intent,
         ...(input.touches ? { touches: input.touches.trim() } : {}),
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
-        // "This thread" is offered only from an open thread, named on the card by the
-        // machine the asking connection reported; with no machine name it is withheld.
-        ...(machine && namesThreadAndMachine(context.open_thread_name, machine.machine_name)
-          ? { machine: machine.machine_name!.trim(), thread: context.open_thread_name! }
-          : offerMachine ? { machine: machineName! }
-          : context.machine_name ? { machine: context.machine_name } : {}),
-        // The server's verdict that "Allow on <machine>" may be offered; the decision checks it again.
-        ...(offerMachine ? { allowOnMachine: true as const } : {}),
+        // The machine is shown in Details only.
+        ...(machineName ? { machine: machineName } : context.machine_name ? { machine: context.machine_name } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,

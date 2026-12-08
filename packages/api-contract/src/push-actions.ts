@@ -13,8 +13,8 @@ export const PUSH_ACTION_CATEGORIES = {
   reply: 'beeline-reply',
 } as const;
 
-/** One button per in-app grant card choice (`No` / `Once` / `Always`). "This thread" and "Allow on <machine>" stay on the full card. */
-export const GRANT_PUSH_ACTIONS: Readonly<Record<Exclude<AgentGrantDecision, 'thread' | 'machine'>, string>> = {
+/** One button per grant card choice (`No` / `Once` / `Always`). */
+export const GRANT_PUSH_ACTIONS: Readonly<Record<AgentGrantDecision, string>> = {
   deny: 'grant-deny',
   once: 'grant-once',
   always: 'grant-always',

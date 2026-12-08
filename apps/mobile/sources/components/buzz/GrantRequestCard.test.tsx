@@ -275,86 +275,27 @@ describe('grant request card', () => {
     });
 });
 
-describe('"This thread" command card', () => {
-    const threadGrant = { ...grant, machine: 'otter-box', thread: 'appimage-smoke' };
-    const threadMessage = { ...(message as any), grantRequest: { ...(message as any).grantRequest, grants: [threadGrant] } };
+describe('a command card stored with the older "This thread" and "Allow on <machine>" offers', () => {
+    const legacyGrant = { ...grant, machine: 'otter-box', thread: 'appimage-smoke', allowOnMachine: true };
+    const legacyMessage = { ...(message as any), grantRequest: { ...(message as any).grantRequest, grants: [legacyGrant] } };
 
-    it('leads with This thread and its one line, and keeps Always inside Details', () => {
+    it('shows only Always, Once and Deny, with Always first', () => {
         const onDecision = vi.fn();
-        const tree = render({ message: threadMessage, onDecision });
-        const line = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-thread-line');
-        expect(line.props.children).toBe('Allow @alan to run other commands, including new scripts, on otter-box in appimage-smoke until it closes.');
-        const first = tree.root.findAll((node: any) => node.type === 'Button' && typeof node.props.testID === 'string')[0];
-        expect(first.props.testID).toBe('grant-grant-1-thread');
-        expect(tree.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-always')).toHaveLength(0);
-        act(() => { button(tree, 'grant-grant-1-thread').props.onPress(); });
-        expect(onDecision).toHaveBeenCalledWith('grant-1', 'thread');
-        const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
-        act(() => { toggle.props.onPress(); });
+        const tree = render({ message: legacyMessage, onDecision });
+        const ids = tree.root.findAll((node: any) => node.type === 'Button' && /^grant-grant-1-/.test(node.props.testID))
+            .map((node: any) => node.props.testID);
+        expect([...new Set(ids)]).toEqual(['grant-grant-1-always', 'grant-grant-1-once', 'grant-grant-1-deny']);
+        expect(tree.root.findAll((node: any) => node.type === 'Text' && /^grant-grant-1-(thread|machine)-line$/.test(node.props.testID))).toHaveLength(0);
         act(() => { button(tree, 'grant-grant-1-always').props.onPress(); });
         expect(onDecision).toHaveBeenCalledWith('grant-1', 'always');
     });
 
-    it('withholds This thread when the card has no machine name to show', () => {
-        const unnamed = { ...threadMessage, grantRequest: { ...threadMessage.grantRequest, grants: [{ ...threadGrant, machine: undefined }] } };
-        const tree = render({ message: unnamed });
-        expect(tree.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-thread')).toHaveLength(0);
-        expect(button(tree, 'grant-grant-1-always')).toBeDefined();
-    });
-
-    it('settles as Allowed for this thread', () => {
-        const settled = { ...threadMessage, grantRequest: { ...threadMessage.grantRequest, grants: [{ ...threadGrant,
-            status: 'approved', scope: 'thread', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
+    it.each([['thread', 'Allowed for this thread'], ['machine', 'Allowed on otter-box']])('keeps the settled line of an older %s approval', (scope, label) => {
+        const settled = { ...legacyMessage, grantRequest: { ...legacyMessage.grantRequest, grants: [{ ...legacyGrant,
+            status: 'approved', scope, decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
         const tree = render({ message: settled });
         expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
         const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
-        expect(String(outcome.props.children)).toBe('Allowed for this thread · Run a script to Run the tests');
-    });
-});
-
-describe('"Allow on <machine>" command card', () => {
-    const machineGrant = { ...grant, machine: 'otter-box', allowOnMachine: true };
-    const machineMessage = { ...(message as any), grantRequest: { ...(message as any).grantRequest, grants: [machineGrant] } };
-    const buttons = (tree: any) => tree.root.findAll((node: any) => node.type === 'Button' && typeof node.props.testID === 'string');
-
-    it('leads with Allow on otter-box and one plain line, and keeps This thread and Always inside Details', () => {
-        const onDecision = vi.fn();
-        const inThread = { ...machineMessage, grantRequest: { ...machineMessage.grantRequest, grants: [{ ...machineGrant, thread: 'appimage-smoke' }] } };
-        const tree = render({ message: inThread, onDecision });
-        const line = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-machine-line');
-        expect(line.props.children).toBe('@alan can run any command or script on otter-box for you, as its user there, until you revoke it.');
-        expect(buttons(tree)[0].props.testID).toBe('grant-grant-1-machine');
-        expect(button(tree, 'grant-grant-1-machine').findAll((node: any) => node.type === 'Text' && node.props.children === 'Allow on otter-box')).not.toHaveLength(0);
-        expect(tree.root.findAll((node: any) => node.type === 'Button' && /^grant-grant-1-(always|thread)$/.test(node.props.testID))).toHaveLength(0);
-        act(() => { button(tree, 'grant-grant-1-machine').props.onPress(); });
-        expect(onDecision).toHaveBeenCalledWith('grant-1', 'machine');
-        const toggle = tree.root.find((node: any) => node.props.testID === 'grant-grant-1-details-toggle' && typeof node.props.onPress === 'function');
-        act(() => { toggle.props.onPress(); });
-        act(() => { button(tree, 'grant-grant-1-thread').props.onPress(); });
-        act(() => { button(tree, 'grant-grant-1-always').props.onPress(); });
-        expect(onDecision).toHaveBeenCalledWith('grant-1', 'thread');
-        expect(onDecision).toHaveBeenCalledWith('grant-1', 'always');
-    });
-
-    it('is not offered without the server verdict, without a machine name, or to anyone but the owner', () => {
-        for (const grants of [[{ ...machineGrant, allowOnMachine: undefined }], [{ ...machineGrant, machine: '  ' }]]) {
-            const tree = render({ message: { ...machineMessage, grantRequest: { ...machineMessage.grantRequest, grants } } });
-            expect(tree.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-machine')).toHaveLength(0);
-            expect(buttons(tree)[0].props.testID).toBe('grant-grant-1-always');
-        }
-        const other = render({ message: machineMessage, viewerPubkey: 'f'.repeat(64) });
-        expect(other.root.findAll((node: any) => node.type === 'Button' && node.props.testID === 'grant-grant-1-machine')).toHaveLength(0);
-    });
-
-    it.each(['otter-box', 'birch-desk'])('labels and settles with the asking machine\'s own name (%s)', (name) => {
-        const named = { ...machineMessage, grantRequest: { ...machineMessage.grantRequest, grants: [{ ...machineGrant, machine: name }] } };
-        const pending = render({ message: named });
-        expect(button(pending, 'grant-grant-1-machine').findAll((node: any) => node.type === 'Text' && node.props.children === `Allow on ${name}`)).not.toHaveLength(0);
-        const settled = { ...machineMessage, grantRequest: { ...machineMessage.grantRequest, grants: [{ ...machineGrant, machine: name,
-            status: 'approved', scope: 'machine', decidedBy: { pubkey: OWNER, kind: 'human', name: 'Dan' }, decidedAt: 1793700000 }] } };
-        const tree = render({ message: settled });
-        expect(tree.root.findAll((node: any) => node.type === 'Button')).toHaveLength(0);
-        const outcome = tree.root.find((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-outcome');
-        expect(String(outcome.props.children)).toBe(`Allowed on ${name} · Run a script to Run the tests`);
+        expect(String(outcome.props.children)).toBe(`${label} · Run a script to Run the tests`);
     });
 });

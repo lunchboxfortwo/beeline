@@ -35,8 +35,14 @@ export function isRequestableAgentGrantKind(
 export const AGENT_GRANT_STATUSES = ['pending', 'approved', 'once', 'denied', 'revoked'] as const;
 export type AgentGrantStatus = (typeof AGENT_GRANT_STATUSES)[number];
 
-/** The owner's taps on the card; 'thread' covers one open thread, 'machine' one paired machine. */
-export type AgentGrantDecision = 'always' | 'once' | 'deny' | 'thread' | 'machine';
+/** The owner's taps on the card. */
+export type AgentGrantDecision = 'always' | 'once' | 'deny';
+
+/**
+ * Taps an older phone may still send from a card that offered "This thread"
+ * or "Allow on <machine>". The server reads both as 'always'. Remove after one release.
+ */
+export type LegacyAgentGrantDecision = 'thread' | 'machine';
 
 export const AGENT_GRANT_TARGET_MAX_LENGTH = 512;
 export const AGENT_GRANT_REASON_MAX_LENGTH = 1_000;
@@ -209,14 +215,14 @@ export type GrantDecisionLine = {
   readonly target: string;
 };
 
-const DECISION_VERBS: Readonly<Record<Exclude<AgentGrantDecision, 'thread' | 'machine'>, string>> = {
+const DECISION_VERBS: Readonly<Record<AgentGrantDecision, string>> = {
   always: 'approved',
   once: 'approved once',
   deny: 'declined',
 };
 
 export function formatGrantDecisionLine(line: GrantDecisionLine): string {
-  return `${line.deciderName} ${DECISION_VERBS[line.decision === 'thread' || line.decision === 'machine' ? 'always' : line.decision]} ${line.kind} ${line.target}`;
+  return `${line.deciderName} ${DECISION_VERBS[line.decision]} ${line.kind} ${line.target}`;
 }
 
 const DECISION_LINE = new RegExp(

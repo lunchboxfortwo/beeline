@@ -256,8 +256,6 @@ export interface OutcomeNotification {
 const GRANT_DONE: Readonly<Record<AgentGrantDecision, string>> = {
   once: 'Accepted',
   always: 'Accepted',
-  thread: 'Accepted',
-  machine: 'Accepted',
   deny: 'Denied',
 };
 

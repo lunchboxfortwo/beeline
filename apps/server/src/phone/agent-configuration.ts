@@ -12,9 +12,7 @@ import { type SqlDatabase } from '../database.js';
 import { type AgentGrantDecision, type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
-import { lockCornerLifecycle } from '../corner-lifecycle-review-state.js';
-import { namesThreadAndMachine } from '@beeline/api-contract/agent-grant-views';
-import { prepareMachineGrantDecision } from '../daemon/machine-grants.js';
+import { machineGrantDecision } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -231,19 +229,16 @@ import { effortCatalogAxis } from './read-projection.js';
    */
   export async function phoneDecideAgentGrant(ctx: PhoneContext, input: Input<'decideAgentGrant'>, viewerId: string,
     defer?: (notification: () => void) => void) {
+    // An older phone may still send "This thread" or "Allow on <machine>": both are Always now.
     const decision: AgentGrantDecision | undefined =
-      input.decision === 'always' || input.decision === 'once' || input.decision === 'deny' ||
-      input.decision === 'thread' || input.decision === 'machine'
-        ? input.decision
+      input.decision === 'always' || input.decision === 'thread' || input.decision === 'machine' ? 'always'
+        : input.decision === 'once' || input.decision === 'deny' ? input.decision
         : undefined;
     if (!decision) throw new Error('grant decision is invalid');
     const grant = await phoneRequireGrantAuthority(ctx, input.grantId, viewerId);
     if (grant.kind === 'shared_asset' && decision === 'once')
       throw new Error('shared asset isolation: a standing approval is required');
     if (grant.status !== 'pending') throw new Error('grant decision conflict: already decided');
-    if (decision === 'thread' && grant.kind !== 'command')
-      throw new Error('grant decision is invalid: "This thread" covers commands only');
-    const broad = decision === 'thread' || decision === 'machine';
     // Existing pending Squire cards may still live in the source Room. Find
     // the card by its exact grant id so an upgrade settles either placement.
     const cardRoomIds =
@@ -262,38 +257,16 @@ import { effortCatalogAxis } from './read-projection.js';
       ).rows.map((row) => row.room_id);
     if (!cardRoomIds.length) cardRoomIds.push(grant.room_id);
     const status: AgentGrantStatus =
-      decision === 'always' || broad ? 'approved' : decision === 'once' ? 'once' : 'denied';
+      decision === 'always' ? 'approved' : decision === 'once' ? 'once' : 'denied';
     const decider = await phoneRequireIdentity(ctx, viewerId);
     await ctx.database.transaction(async (database) => {
-      if (decision === 'thread') {
-        // The same lock archiveCorner takes, so a tap that races the close
-        // either lands first and is revoked with the thread, or is refused.
-        // Lock first, then read the room in its own statement: a read joined to
-        // the lock wait would use a snapshot taken before archive committed.
-        await lockCornerLifecycle(database, grant.room_id);
-        const thread = (await database.query<{ archived_at: Date | null; parent_id: string | null }>(
-          `SELECT room.archived_at,room.parent_id FROM rooms room
-           WHERE room.id=$1 AND EXISTS (SELECT 1 FROM corner_facts fact WHERE fact.corner_id=room.id)`,
-          [grant.room_id],
-        )).rows[0];
-        if (!thread?.parent_id) throw new Error('grant decision is invalid: "This thread" needs a request from a thread');
-        if (thread.archived_at) throw new Error('grant decision conflict: this thread is closed');
-        // The same eligibility the card used: a bound machine, and a card that
-        // offered the choice because it could name that machine.
-        const offered = (await database.query<{ machine_id: string | null; thread: unknown; machine: unknown }>(
-          `SELECT g.machine_id,entry->'thread' thread,entry->'machine' machine FROM agent_grants g
-           LEFT JOIN messages card ON card.card_type='grant-request'
-           LEFT JOIN LATERAL jsonb_array_elements(card.card->'grants') entry ON true
-           WHERE g.id::text=$1 AND entry->>'grantId'=$1`, [input.grantId],
-        )).rows;
-        if (!offered.some(row => row.machine_id && namesThreadAndMachine(row.thread, row.machine)))
-          throw new Error('grant decision is invalid: "This thread" needs the machine the request came from');
-      }
-      // "Allow on <machine>": owner only, on the paired machine and key, and
-      // the one active approval for that tuple. It stands until revoked.
+      // Always on a command from a proven machine covers any command or
+      // script there for this requester until revoked (`machineGrantDecision`).
       // A duplicate tap converges onto the active approval (`converged`).
-      const converged = decision === 'machine' ? await prepareMachineGrantDecision(database, input.grantId, viewerId) : undefined;
-      const scope = broad ? decision : 'exact';
+      const reach = decision === 'always' && grant.kind === 'command'
+        ? await machineGrantDecision(database, input.grantId, viewerId) : { machine: false as const };
+      const scope = reach.machine ? 'machine' : 'exact';
+      const converged = reach.machine ? reach.converged : undefined;
       const updated = await database.query<{ decided_at: Date }>(
         `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4,
            expires_at=CASE WHEN $4='machine' THEN NULL ELSE expires_at END,
@@ -304,10 +277,7 @@ import { effortCatalogAxis } from './read-projection.js';
       const decidedAt = updated.rows[0]?.decided_at;
       if (!decidedAt) throw new Error('grant decision conflict: already decided or superseded; open the current card');
       for (const roomId of new Set(cardRoomIds))
-        await settleGrantCard(database, {
-          roomId, grantId: input.grantId, status, decidedBy: decider, decidedAt,
-          ...(broad ? { scope: decision } : {}),
-        });
+        await settleGrantCard(database, { roomId, grantId: input.grantId, status, decidedBy: decider, decidedAt });
       // The text this composes is exactly `formatGrantDecisionLine`'s shape
       // (`<decider> approved command npm test`): the daemon recognises the
       // owner's answer structurally with `parseGrantDecisionLine`, and the
@@ -322,7 +292,7 @@ import { effortCatalogAxis } from './read-projection.js';
         authorId: viewerId,
         subject: identitySubject({ id: decider.pubkey, kind: decider.kind, name: decider.name }),
         verb:
-          decision === 'always' || broad ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
+          decision === 'always' ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
         // A resume kind: it answers a turn already paused on the ask, and must
         // never start a second one (`RESUME_KINDS`).
         kind: 'grant-decided',

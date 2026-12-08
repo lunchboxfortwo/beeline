@@ -195,7 +195,7 @@ function ModelSection({ p, detail }: { p: AgentProfile; detail: AgentDetailView 
 }
 
 /**
- * Live "Allow on <machine>" approvals: scope, machine and requester, each with
+ * Live machine approvals (an Always on a command): scope, machine and requester, each with
  * Revoke. Shown only to the person who may revoke them.
  */
 function MachineApprovals({ p, detail }: { p: AgentProfile; detail: AgentDetailView }) {
