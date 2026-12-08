@@ -1,13 +1,13 @@
 [Unit]
 Description=Beeline production log collector for Fly app %i
-After=network-online.target
+After=network-online.target trusty-squire-broker.service
+Wants=trusty-squire-broker.service
 
 [Service]
-EnvironmentFile=%h/.config/beeline-log-walk-token.env
-LoadCredential=fly-api-token:%h/.config/beeline-log-walk/fly-api-token
-ExecStart=%h/.local/share/beeline-log-walk/token-checkout/packages/scripts/log-walk/collect.sh %i ${LOG_WALK_RAW}
+Environment=LOG_COLLECT_SQUIRE_SOCKET=%h/.trusty-squire/mcp.sock
+ExecStart=%h/.local/share/beeline-log-walk/token-checkout/packages/scripts/log-walk/collect.sh %i %h/.local/share/beeline-log-walk/raw
 Restart=always
-RestartPreventExitStatus=77 243
+RestartPreventExitStatus=77
 RestartSec=30
 
 [Install]
