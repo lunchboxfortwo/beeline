@@ -17,8 +17,7 @@ import { syncXAdReports } from "./x-ad-reports.js";
 import { syncXSiteVisits } from "./x-site-visits.js";
 import { parseScreenReport, ingestScreenReport } from "./x-ad-screen.js";
 import { parseDashboardPlatforms, readOperatorDashboard } from "./operator-dashboard.js";
-import { readMobileMinimums, writeMobileMinimum } from "./mobile-minimum.js";
-import { parseMobileMinimum } from "@beeline/api-contract/mobile-minimum";
+import { readMobileMinimums } from "./mobile-minimum.js";
 import { parseSigninFunnelEvent } from "@beeline/api-contract/signin-funnel";
 import { recordSigninFunnelEvent } from "./signin-funnel.js";
 import { GoogleSignInError } from "./auth.js";
@@ -36,7 +35,7 @@ import { routeAuthenticated } from './server-authenticated-routes.js';
 import { routePublicGet } from './server-public-routes.js';
 import { runClaimedGitHubWebhook } from './github-webhook-claim.js';
 import { reviewRoute } from './review-access.js';
-import { servingFeedbackRelease } from './feedback-shipped.js';
+import { routeReleaseNotification } from './release-notify.js';
 
 
 
@@ -500,80 +499,8 @@ a:focus-visible { outline: 3px solid #c8a8e8; outline-offset: 4px; }
     }
     return;
   }
-  if (method === 'POST' && url.pathname === '/v1/releases/mobile-minimum') {
-    if (!options.releaseNotify?.secret || !bearerSecretMatches(options.releaseNotify.secret, request)) {
-      json(response, 403, { error: 'release_notify_access_denied' });
-      return;
-    }
-    const input = await body(request);
-    const minimum = parseMobileMinimum(input);
-    if (!minimum || (input.platform !== 'android' && input.platform !== 'ios')) {
-      json(response, 400, { error: 'platform, valid minVersion and reason required' });
-      return;
-    }
-    await writeMobileMinimum(options.database, input.platform, minimum);
-    json(response, 200, { platform: input.platform, ...minimum });
-    return;
-  }
-  if (method === 'POST' && url.pathname === '/v1/releases/helper-minimum') {
-    if (
-      !options.releaseNotify?.secret ||
-      !bearerSecretMatches(options.releaseNotify.secret, request)
-    ) {
-      json(response, 403, { error: 'release_notify_access_denied' });
-      return;
-    }
-    const input = await body(request);
-    if (typeof input.minVersion !== 'string') {
-      json(response, 400, { error: 'minVersion_required' });
-      return;
-    }
-    try {
-      helperVersionGate.raise(input.minVersion);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'invalid minimum helper version';
-      json(response, reason.includes('cannot decrease') ? 409 : 400, { error: reason });
-      return;
-    }
-    json(response, 200, { minVersion: helperVersionGate.minimum });
-    return;
-  }
-  if (method === 'POST' && url.pathname === '/v1/releases/feedback-shipped') {
-    const notifier = options.releaseNotify;
-    if (!notifier?.secret || !bearerSecretMatches(notifier.secret, request))
-      throw new Error('release notify access denied');
-    const input = await body(request);
-    const release = servingFeedbackRelease();
-    if (!release || input.version !== release.version || input.sha !== release.sha) {
-      json(response, 409, { error: 'release_not_serving' });
-      return;
-    }
-    json(response, 200, { notified: await notifier.notifyReleasePublished(release) });
-    return;
-  }
-  if (method === 'POST' && url.pathname === '/v1/releases/notify') {
-    if (
-      !options.releaseNotify?.secret ||
-      !bearerSecretMatches(options.releaseNotify.secret, request)
-    )
-      throw new Error('release notify access denied');
-    const input = await body(request);
-    if (
-      typeof input.version !== 'string' ||
-      typeof input.sha !== 'string' ||
-      typeof input.changelogUrl !== 'string'
-    ) {
-      throw new Error('version, sha and changelogUrl are required');
-    }
-    json(
-      response,
-      200,
-      await options.releaseNotify.notifyReleaseDelivered({
-        version: input.version,
-        sha: input.sha,
-        changelogUrl: input.changelogUrl,
-      }),
-    );
+  if (method === 'POST' && url.pathname.startsWith('/v1/releases/') &&
+      await routeReleaseNotification(url.pathname, request, response, options, helperVersionGate)) {
     return;
   }
   if (method === 'POST' && url.pathname === '/v1/funnel/events') {

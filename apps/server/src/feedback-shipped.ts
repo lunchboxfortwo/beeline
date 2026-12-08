@@ -14,9 +14,9 @@ type ShippedItem = {
   occurrences: unknown;
 };
 
-export type FeedbackRelease = { readonly version: string; readonly sha: string };
+export type ReleaseIdentity = { readonly version: string; readonly sha: string };
 
-export function servingFeedbackRelease(): FeedbackRelease | undefined {
+export function servingFeedbackRelease(): ReleaseIdentity | undefined {
   const version = process.env.BEELINE_RELEASE_VERSION;
   const sha = process.env.BEELINE_RELEASE_SHA;
   if (version && sha && /^[a-f0-9]{40}$/i.test(sha)) return { version, sha };
@@ -25,21 +25,21 @@ export function servingFeedbackRelease(): FeedbackRelease | undefined {
 export async function notifyFeedbackShipped(
   database: SqlDatabase,
   { config, pullRequests }: FeedbackLoop,
-  release: FeedbackRelease,
+  release: ReleaseIdentity,
 ): Promise<number> {
   if (!pullRequests) return 0;
-  const pending = await database.query<{ issue_number: number }>(
+  const { rows: pending } = await database.query<{ issue_number: number }>(
     `SELECT DISTINCT issue_number FROM feedback_items
      WHERE status='resolved' AND agent_resolved_notified_at IS NULL
        AND issue_number IS NOT NULL AND lower(issue_repository)=lower($1)
      ORDER BY issue_number`,
     [config.repository],
   );
-  if (!pending.rows.length) return 0;
+  if (!pending.length) return 0;
   const firstPublishedVersion = await pullRequests.publishedFixes(config.repository, release);
   if (!firstPublishedVersion) return 0;
   let notified = 0;
-  for (const { issue_number: number } of pending.rows) {
+  for (const { issue_number: number } of pending) {
     let version: string | undefined;
     try {
       version = await firstPublishedVersion(number);
@@ -92,29 +92,18 @@ async function tellReporters(
         addReporter(agentId, typeof roomId === 'string' ? roomId : null, Date.parse(createdAt));
     }
   }
-  const live = await db.query<{ id: string }>(
-    `SELECT identity.id FROM identities identity WHERE identity.id=ANY($1::text[]) AND identity.kind='agent'`,
-    [[...reporters.keys()]],
-  );
-  const rooms = new Set(
-    (
-      await db.query<{ id: string }>(`SELECT id FROM rooms WHERE id::text=ANY($1::text[])`, [
-        [
-          ...new Set(
-            [...reporters.values()]
-              .map(({ roomId }) => roomId)
-              .filter((id): id is string => Boolean(id)),
-          ),
-        ],
-      ])
-    ).rows.map((row) => row.id),
+  const live = await db.query<{ id: string; room_id: string | null }>(
+    `SELECT identity.id, room.id AS room_id
+     FROM unnest($1::text[], $2::text[]) AS reporter(agent_id, room_id)
+     JOIN identities identity ON identity.id=reporter.agent_id AND identity.kind='agent'
+     LEFT JOIN rooms room ON room.id::text=reporter.room_id`,
+    [[...reporters.keys()], Array.from(reporters.values(), ({ roomId }) => roomId)],
   );
   const url = systemMessage('feedback.https-github-com-pull', repository, number);
   let notified = 0;
   if (live.rowCount) await ensureSystemIdentity(db);
-  for (const { id: agentId } of live.rows) {
-    const roomId = reporters.get(agentId)?.roomId;
-    if (!roomId || !rooms.has(roomId)) continue;
+  for (const { id: agentId, room_id: roomId } of live.rows) {
+    if (!roomId) continue;
     const line = await systemLine(db, {
       id: createHash('sha256')
         .update(`beeline-feedback-shipped:v1:${url.toLowerCase()}:${agentId}`)

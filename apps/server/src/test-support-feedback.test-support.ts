@@ -7,7 +7,7 @@ import { createAgentCommand } from './agent-command.js';
 
 import { DaemonService } from './daemon-service.js';
 
-import { type FeedbackConfig,type FeedbackPullRequests } from './feedback.js';
+import type { FeedbackConfig, FeedbackLoop } from './feedback.js';
 
 
 
@@ -46,6 +46,8 @@ export const REPOSITORY = 'Beeline-Work/beeline';
 export const CONFIG: FeedbackConfig = { repository: REPOSITORY, systemSenders: [CREATOR] };
 
 export const FIX_URL = `https://github.com/${REPOSITORY}/pull/7`;
+
+export type FeedbackPullRequests = NonNullable<FeedbackLoop['pullRequests']>;
 
 /** GitHub as the feedback loop reads it: pull request 7 merged, nothing else did. */
 export let merged: Set<number>;
@@ -315,7 +317,7 @@ export { createAgentCommand } from './agent-command.js';
 export { DAEMON_OPERATION_NAMES,DaemonService } from './daemon-service.js';
 export { FEEDBACK_TRIAGE_PULL_SQL } from './feedback-triage-workflow.js';
 export { feedbackConfigFromEnv } from './feedback.js';
-export type { FeedbackConfig,FeedbackPullRequests } from './feedback.js';
+export type { FeedbackConfig } from './feedback.js';
 export { LiveHub } from './live.js';
 export { hasSystemReportMention,taggedIdentityIdsSql } from './message-mentions.js';
 export { PhoneService } from './phone-service.js';

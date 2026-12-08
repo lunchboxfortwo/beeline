@@ -17,8 +17,9 @@ import {
   report,
   rootFixture,
   triageTurn,
+  type FeedbackPullRequests,
 } from './test-support-feedback.test-support.js';
-import { notifyFeedbackFixed, type FeedbackLoop, type FeedbackPullRequests } from './feedback.js';
+import { notifyFeedbackFixed, type FeedbackLoop } from './feedback.js';
 import { notifyFeedbackShipped } from './feedback-shipped.js';
 import { applyFeedbackDispositions } from './feedback-dispositions.js';
 import type { CommandRow } from './agent-command.js';

@@ -30,5 +30,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     version: process.env.RELEASE_VERSION,
     sha: process.env.RELEASE_SHA,
     secret: process.env.BEELINE_RELEASE_NOTIFY_SECRET,
-  }).catch(error => { console.error(error.message); process.exitCode = 1; });
+  }).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

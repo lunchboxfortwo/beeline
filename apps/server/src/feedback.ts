@@ -23,7 +23,8 @@ import type { SqlDatabase } from './database.js';
 import { ExpectedRefusalError, cancelledTurnMessage, reportsCancellation } from './command-refusal.js';
 import { PROHIBITED_SECRET_PATTERNS } from './institutional-memory-shadow.js';
 import { hasSystemReportMention } from './message-mentions.js';
-import { reconcileFeedbackShipped, type FeedbackRelease } from './feedback-shipped.js';
+import type { FeedbackGitHub } from './feedback-github.js';
+import { reconcileFeedbackShipped } from './feedback-shipped.js';
 import { runAfterCommit, type AfterCommit } from './institutional-memory-embeddings.js';
 import { sendSystemDirectMessage } from './system-line.js';
 
@@ -46,21 +47,10 @@ export type FeedbackConfig = {
   readonly systemSenders: readonly string[];
 };
 
-/** Reads a pull request in the feedback repository (the Beeline GitHub App). */
-export interface FeedbackPullRequests {
-  /** True only when the pull request exists and has merged. */
-  merged(repository: string, number: number): Promise<boolean>;
-  /** Returns a lookup for the first published version containing each fix, if the serving release is published. */
-  publishedFixes(
-    repository: string,
-    release: FeedbackRelease,
-  ): Promise<((number: number) => Promise<string | undefined>) | undefined>;
-}
-
 /** The feedback loop's server wiring: config plus the GitHub read it needs. */
 export type FeedbackLoop = {
   readonly config: FeedbackConfig;
-  readonly pullRequests?: FeedbackPullRequests;
+  readonly pullRequests?: Pick<FeedbackGitHub, 'merged' | 'publishedFixes'>;
 };
 
 export function feedbackConfigFromEnv(env: NodeJS.ProcessEnv = process.env): FeedbackConfig {
@@ -569,18 +559,13 @@ export async function notifyFeedbackFixed(
     );
     if (known.rowCount !== itemIds.length)
       throw new Error('item_ids names an unknown feedback item');
-    const resolved = await db.query<{
-      source_kind: string;
-      reporter_identity_id: string;
-      workspace_id: string;
-    }>(
+    const resolved = await db.query(
       // The fixing pull request is the item's link; the release step reads it
       // to tell reporting agents once that fix ships.
       `UPDATE feedback_items SET status='resolved',
          triaged_at=COALESCE(triaged_at,now()),
          issue_repository=$2,issue_number=$3
-       WHERE id=ANY($1::text[]) AND status<>'resolved'
-       RETURNING source_kind,reporter_identity_id,workspace_id`,
+       WHERE id=ANY($1::text[]) AND status<>'resolved'`,
       [itemIds, config.repository, number],
     );
     if (!notify) return { resolved: resolved.rowCount ?? 0, notified: 0 };
