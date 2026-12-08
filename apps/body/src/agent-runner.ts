@@ -215,7 +215,9 @@ export class AgentRunner {
           return { ok: true };
         }
         if (input.action === 'command') {
-          const item = session.command(typeof input.requestId === 'string' ? input.requestId : undefined);
+          // A stale request id falls back to the command being answered now.
+          const requested = typeof input.requestId === 'string' && input.requestId ? input.requestId : undefined;
+          const item = (requested && session.command(requested)) || session.command();
           return item ? {
             roomId: item.roomId, requestId: item.turnRequestId, taskId: item.rootCommandId, itemId: item.id,
             promptSectionIds: session.promptSectionIds,
@@ -605,8 +607,7 @@ export class AgentRunner {
         }
         if (!retirement.aborted) {
           if (started) place.waiting = place.waiting.filter((next) => !batched.has(next.id));
-          await place.session
-            .stop()
+          await this.stopSession(placeId, place)
             .catch((stopError) => console.warn('[body] session stop failed:', stopError));
         }
       }
@@ -785,8 +786,20 @@ export class AgentRunner {
 
   private sessionExited(placeId: string, place: Place): void {
     if (this.places.get(placeId) !== place || this.stopped || this.archived.has(placeId)) return;
+    this.revokeSessionKey(placeId, place);
     // deliver() stores closing output; the server retains unanswered requests.
     if (!place.running) void place.session.stop().then(() => this.pump(placeId));
+  }
+
+  /** The harness session ended or is being stopped: its key stops working now,
+   *  and the next session gets a new key. */
+  private revokeSessionKey(placeId: string, place: Place): void {
+    if (this.places.get(placeId) === place) this.grantRunnerServer.revokeCapability(placeId);
+  }
+
+  private stopSession(placeId: string, place: Place): Promise<void> {
+    this.revokeSessionKey(placeId, place);
+    return place.session.stop();
   }
 
   /** One stay-warm countdown per idle session; new work cancels it. */
@@ -800,7 +813,7 @@ export class AgentRunner {
     if (place.idleTimer) return;
     place.idleTimer = setTimeout(() => {
       place.idleTimer = undefined;
-      if (!place.running && !place.waiting.length) void place.session.stop();
+      if (!place.running && !place.waiting.length) void this.stopSession(placeId, place);
     }, SESSION_IDLE_MS);
     place.idleTimer.unref?.();
   }
@@ -810,7 +823,7 @@ export class AgentRunner {
     for (const [placeId, place] of this.places) {
       if (this.archived.has(placeId)) continue;
       place.session.configurationChanged();
-      if (!place.running) void place.session.stop().then(() => this.pump(placeId));
+      if (!place.running) void this.stopSession(placeId, place).then(() => this.pump(placeId));
     }
     void Promise.resolve(this.options.onConfigChanged?.()).catch((error) =>
       console.error('[body] config-change refresh failed', error),

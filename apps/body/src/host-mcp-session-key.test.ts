@@ -9,10 +9,11 @@ import type { BodyConfig } from './config.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { identityFromKey, type AgentRuntimeRecord } from './runtime.js';
 import { asCallingTurn, sessionToolRequest } from './session-tool-connection.js';
+import { activeCommandContext, commandRequest } from './read-only-mcp.js';
 
 const mockPlaceState = vi.hoisted(() => ({
   deliver: vi.fn(),
-  sessions: [] as Array<{ alive: boolean }>,
+  sessions: [] as Array<{ alive: boolean; options: { onExit(): void } }>,
 }));
 /** A harness session that stays up between turns until a test ends it. */
 vi.mock('./place-session.js', () => ({
@@ -22,7 +23,7 @@ vi.mock('./place-session.js', () => ({
     current?: AgentCommand;
     currentInvocation?: { id: string; requestId: string };
     resources = { context: { configuration: { isReviewer: false } }, refresh: vi.fn(), refreshConfiguration: vi.fn(), receiveCommand() {} };
-    constructor() { mockPlaceState.sessions.push(this); }
+    constructor(readonly options: { onExit(): void }) { mockPlaceState.sessions.push(this); }
     async start() {
       if (!this.alive) this.client = {};
       this.alive = true;
@@ -206,6 +207,53 @@ describe('host MCP session key', () => {
       .resolves.toEqual({ id: 'ok', createdAt: 1 });
     expect(h.execute).toHaveBeenLastCalledWith('getRoomMessage', expect.objectContaining(read), undefined);
     await h.finish(turn2);
+    await h.stop();
+  });
+
+  it('refuses the old key as soon as its harness exits or idles out, before a replacement starts', async () => {
+    const h = await harness();
+    const turn1 = await h.startTurn(h.command(1));
+    await h.finish(turn1);
+    // The harness process exits on its own.
+    mockPlaceState.sessions[0]!.alive = false;
+    mockPlaceState.sessions[0]!.options.onExit();
+    await expect(h.post(turn1.saved)).rejects.toThrow('capability expired or revoked');
+
+    // The next session's key is refused once that session idles out.
+    const idle = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
+      expect(turn2.saved.token).not.toBe(turn1.saved.token);
+      await h.finish(turn2);
+      await expect(h.post(turn2.saved)).resolves.toEqual({ id: 'ok', createdAt: 1 });
+      let shutdown: (() => void) | undefined;
+      await vi.waitFor(() => {
+        shutdown = idle.mock.calls.find(([, ms]) => ms === 30 * 60_000)?.[0] as () => void;
+        expect(shutdown).toBeDefined();
+      });
+      shutdown!();
+      await expect(h.post(turn2.saved)).rejects.toThrow('capability expired or revoked');
+    } finally {
+      idle.mockRestore();
+    }
+    await h.stop();
+  });
+
+  it('serves a command-dependent tool that names the previous request as the current command', async () => {
+    const h = await harness();
+    vi.stubEnv('BEELINE_GRANT_RUNNER_FILE', h.keyFile());
+    vi.stubEnv('BEELINE_DAEMON_ROOM_ID', 'room-1');
+    try {
+      const turn1 = await h.startTurn(h.command(1));
+      await h.finish(turn1);
+      const turn2 = await h.startTurn(h.command(2), turn1.saved.invocationId);
+      // The tool call still carries turn 1's request id.
+      const context = await commandRequest.run({ requestId: 'req-1' }, () => activeCommandContext());
+      expect(context).toMatchObject({ roomId: 'room-1', requestId: 'req-2' });
+      await h.finish(turn2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     await h.stop();
   });
 
