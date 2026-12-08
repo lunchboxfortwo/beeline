@@ -7,6 +7,9 @@ on:
         description: Finished Expo iOS build ID or direct HTTPS IPA URL
         type: string
         required: true
+      expo_build_id:
+        description: Finished Expo iOS build ID required when ipa_source is a URL
+        type: string
       app_version:
         description: Expected iOS display version
         type: string
@@ -45,15 +48,11 @@ jobs:
           EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
           EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_BUILD_ID_INPUT: ${{ !startsWith(inputs.ipa_source, 'https://') }}
         run: |
           for name in EXPO_ASC_KEY_ID EXPO_ASC_ISSUER_ID EXPO_ASC_API_KEY_P8; do
             test -n "${!name}" || { echo "$name is required for iOS store submission" >&2; exit 1; }
           done
-          if [[ "$EXPO_BUILD_ID_INPUT" == true && -z "$EXPO_TOKEN" ]]; then
-            echo 'EXPO_TOKEN is required to look up an Expo build ID' >&2
-            exit 1
-          fi
+          test -n "$EXPO_TOKEN" || { echo 'EXPO_TOKEN is required to verify the Expo build' >&2; exit 1; }
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

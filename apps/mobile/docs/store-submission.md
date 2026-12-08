@@ -58,8 +58,8 @@ service account key and the App Store Connect API key outside this repository.
    `production-ci` build profile uses those remote credentials; the
    local-credentials `production` profile stays for operator-machine builds.
 
-Android builds and iOS downloads by Expo build ID also use the existing
-`EXPO_TOKEN` repository secret.
+Android builds and iOS submissions also use the existing `EXPO_TOKEN`
+repository secret.
 
 ## Signing choice: EAS credentials, never the sideload keystore
 
@@ -189,8 +189,10 @@ listing publish cannot cancel a build already in review.
 After the owner authorizes the store submission, dispatch **Submit iOS store
 build** on `main` with the published release's commit, the approved display
 version and build number, and either the finished Expo build ID or a direct HTTPS
-IPA download URL. An Expo build ID also lets the workflow check the build's
-source commit in Expo. With a URL, use the download for the approved release.
+IPA download URL. For a direct URL, also pass `-f expo_build_id='<expo-build-id>'`.
+The workflow checks the Expo build's source commit, display version and build
+number. It accepts a direct download only when its SHA-256 digest matches the
+IPA downloaded from that verified Expo build.
 
 ```sh
 gh workflow run ios-store-submit.yml --ref main \

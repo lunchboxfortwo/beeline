@@ -29,7 +29,7 @@ test('Reproduction S1: iOS submission is manual and validates credentials first'
   assert.equal(review.if, 'inputs.submit_for_review');
   assert.equal(cleanup.if, 'always()');
   const env = {
-    PATH: process.env.PATH, EXPO_BUILD_ID_INPUT: 'true', EXPO_TOKEN: 'expo-fixture',
+    PATH: process.env.PATH, EXPO_TOKEN: 'expo-fixture',
     EXPO_ASC_KEY_ID: 'FIXTURE', EXPO_ASC_ISSUER_ID: 'issuer', EXPO_ASC_API_KEY_P8: 'encoded',
   };
   for (const name of Object.keys(upload.env)) {
@@ -37,8 +37,9 @@ test('Reproduction S1: iOS submission is manual and validates credentials first'
     assert.equal(result.status, 1);
     assert.equal(result.stderr, `${name} is required for iOS store submission\n`);
   }
-  assert.equal(shell(credentials, { ...env, EXPO_TOKEN: '' }).stderr, 'EXPO_TOKEN is required to look up an Expo build ID\n');
-  assert.equal(shell(credentials, { ...env, EXPO_BUILD_ID_INPUT: 'false', EXPO_TOKEN: '' }).status, 0);
+  const missingExpo = shell(credentials, { ...env, EXPO_TOKEN: '' });
+  assert.equal(missingExpo.status, 1);
+  assert.equal(missingExpo.stderr, 'EXPO_TOKEN is required to verify the Expo build\n');
 });
 
 function setup(t, scenario) {
@@ -57,6 +58,7 @@ function setup(t, scenario) {
   const sha = git('rev-parse', 'HEAD');
 
   const ipa = join(dir, 'fixture.ipa');
+  const mirrorIpa = scenario.differentIpa ? join(dir, 'different.ipa') : ipa;
   execFileSync('python3', ['-c', `
 import plistlib, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w') as ipa:
@@ -67,11 +69,18 @@ with zipfile.ZipFile(sys.argv[1], 'w') as ipa:
         'NSPhotoLibraryUsageDescription': 'Choose a photo',
     }))
     ipa.writestr('Payload/Beeline.app/Expo.plist', plistlib.dumps({'EXUpdatesRuntimeVersion': sys.argv[4]}))
-`, ipa, scenario.version ?? version, scenario.buildNumber ?? buildNumber, scenario.runtime ?? '42']);
+    ipa.writestr('Payload/Beeline.app/main.jsbundle', 'Approved build')
+if sys.argv[5] != sys.argv[1]:
+    with zipfile.ZipFile(sys.argv[1]) as trusted, zipfile.ZipFile(sys.argv[5], 'w') as mirror:
+        for name in trusted.namelist():
+            payload = b'Different release' if name.endswith('main.jsbundle') else trusted.read(name)
+            mirror.writestr(name, payload)
+`, ipa, scenario.version ?? version, scenario.buildNumber ?? buildNumber, scenario.runtime ?? '42', mirrorIpa]);
 
   const event = join(dir, 'dispatch.json');
   writeFileSync(event, JSON.stringify({ inputs: {
     ipa_source: scenario.useUrl ? 'https://example.invalid/build.ipa' : expoId,
+    expo_build_id: scenario.useUrl && !scenario.noExpoProof ? expoId : undefined,
     release_sha: sha.slice(0, 8), app_version: version, build_number: buildNumber,
     submit_for_review: String(scenario.review !== false),
   } }));
@@ -87,8 +96,12 @@ if (endpoint.endsWith('/tags/v0.3.3-rc.1')) {
 `, { mode: 0o755 });
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args.at(-1) !== 'https://example.invalid/build.ipa') throw Error('Unexpected download target');
-require('node:fs').copyFileSync(process.env.FIXTURE_IPA, args[args.indexOf('--output') + 1]);
+const files = {
+  'https://example.invalid/build.ipa': process.env.FIXTURE_MIRROR_IPA,
+  'https://expo.invalid/build.ipa': process.env.FIXTURE_IPA,
+};
+if (!Object.hasOwn(files, args.at(-1))) throw Error('Unexpected download target');
+require('node:fs').copyFileSync(files[args.at(-1)], args[args.indexOf('--output') + 1]);
 `, { mode: 0o755 });
   writeFileSync(join(bin, 'xcrun'), `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -131,7 +144,7 @@ globalThis.fetch = async (address, options) => {
     const metadata = { status: 'FINISHED', platform: 'IOS', distribution: 'STORE',
       gitCommitHash: process.env.FIXTURE_STATE === 'expo-mismatch' ? 'another-commit' : process.env.FIXTURE_SHA,
       appVersion: '${version}', appBuildVersion: '${buildNumber}', app: { id: '58f1e94e-5ce5-475e-9dde-3eaa9e36699c' },
-      artifacts: { applicationArchiveUrl: 'https://example.invalid/build.ipa' },
+      artifacts: { applicationArchiveUrl: 'https://expo.invalid/build.ipa' },
     };
     return Response.json({ data: { builds: { byId: metadata } } });
   }
@@ -173,10 +186,11 @@ globalThis.fetch = async (address, options) => {
     GIT_DIR: join(dir, '.git'), GIT_WORK_TREE: dir,
     GITHUB_REPOSITORY: 'lunchboxfortwo/beeline', GITHUB_EVENT_PATH: event,
     GITHUB_ENV: join(dir, 'env'), GITHUB_STEP_SUMMARY: join(dir, 'summary'),
-    RUNNER_TEMP: dir, EXPO_BUILD_ID_INPUT: String(!scenario.useUrl), EXPO_TOKEN: 'expo-fixture',
+    RUNNER_TEMP: dir, EXPO_TOKEN: 'expo-fixture',
     EXPO_ASC_KEY_ID: 'FIXTURE', EXPO_ASC_ISSUER_ID: 'issuer',
     EXPO_ASC_API_KEY_P8: Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'),
-    FIXTURE_UPLOADED: join(dir, 'uploaded'), FIXTURE_IPA: ipa, FIXTURE_SHA: sha, FIXTURE_STATE: scenario.state ?? '',
+    FIXTURE_UPLOADED: join(dir, 'uploaded'), FIXTURE_IPA: ipa, FIXTURE_MIRROR_IPA: mirrorIpa,
+    FIXTURE_SHA: sha, FIXTURE_STATE: scenario.state ?? '',
     FIXTURE_DELIVERY: 'efc5240a-3969-437c-8089-a7e1dcf7d982',
   };
 }
@@ -184,6 +198,8 @@ globalThis.fetch = async (address, options) => {
 for (const [name, scenario] of [
   ['Expo build reaches TestFlight and App Review', { result: 'WAITING_FOR_REVIEW' }],
   ['direct IPA URL reaches TestFlight only', { useUrl: true, review: false, result: 'Skipped by request' }],
+  ['direct IPA with identical metadata but different bytes blocks upload', { useUrl: true, differentIpa: true, invalidIpa: /does not match the verified Expo build/ }],
+  ['direct IPA without an Expo build ID blocks upload', { useUrl: true, noExpoProof: true, invalidIpa: /expo_build_id is required/ }],
   ['wrong Expo source commit blocks upload', { state: 'expo-mismatch', invalidIpa: /does not match the requested iOS store release/ }],
   ['wrong IPA version blocks upload', { useUrl: true, version: '0.2.30', invalidIpa: /IPA version '0.2.30' does not match 0.2.31/ }],
   ['wrong IPA build number blocks upload', { buildNumber: '123', invalidIpa: /IPA build number 123 does not match 124/ }],
@@ -202,6 +218,7 @@ for (const [name, scenario] of [
         assert.match(verified.stderr, scenario.invalidIpa);
         assert.equal(existsSync(env.FIXTURE_UPLOADED), false);
         assert.equal(existsSync(env.GITHUB_ENV), false);
+        assert.equal(existsSync(join(env.RUNNER_TEMP, 'ios-store-submit', 'ios-build.json')), false);
         return;
       }
       assert.equal(verified.status, 0, verified.stderr);

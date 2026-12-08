@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadAsset, RELEASE_RECORD_ASSET } from './release-record.mjs';
@@ -33,21 +34,38 @@ function publishedRelease(repository, sha) {
   throw new Error(`No published Beeline release record names ${sha}`);
 }
 
-async function ipaUrl(source, { sha, appVersion, buildNumber }) {
-  if (expoBuildId.test(source)) {
-    const build = await readEasBuild(source, process.env.EXPO_TOKEN);
-    if (build.status !== 'FINISHED' || build.platform !== 'IOS' || build.distribution !== 'STORE' ||
-        build.isForIosSimulator || build.gitCommitHash !== sha ||
-        build.appVersion !== appVersion || build.appBuildVersion !== buildNumber) {
-      throw new Error(`Expo build ${source} does not match the requested iOS store release`);
-    }
-    source = build.artifacts?.applicationArchiveUrl ?? build.artifacts?.buildUrl;
-  }
+function httpsUrl(source, message) {
   const url = URL.parse(source ?? '');
   if (url?.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('Provide an Expo build ID or a direct HTTPS IPA URL without user credentials');
+    throw new Error(message);
   }
   return url.href;
+}
+
+async function verifiedExpoIpaUrl(buildId, { sha, appVersion, buildNumber }) {
+  const build = await readEasBuild(buildId, process.env.EXPO_TOKEN);
+  if (build.status !== 'FINISHED' || build.platform !== 'IOS' || build.distribution !== 'STORE' ||
+      build.isForIosSimulator || build.gitCommitHash !== sha ||
+      build.appVersion !== appVersion || build.appBuildVersion !== buildNumber) {
+    throw new Error(`Expo build ${buildId} does not match the requested iOS store release`);
+  }
+  return httpsUrl(build.artifacts?.applicationArchiveUrl ?? build.artifacts?.buildUrl,
+    `Expo build ${buildId} has no downloadable HTTPS IPA`);
+}
+
+function downloadIpa(url, path) {
+  try {
+    execFileSync('curl', ['--disable', '--fail', '--silent', '--location', '--proto', '=https',
+      '--proto-redir', '=https', '--max-time', '300', '--output', path, '--', url], { stdio: 'ignore' });
+  } catch {
+    throw new Error('Could not download the IPA over HTTPS');
+  }
+}
+
+async function ipaDigest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 async function verifyIpa(inputs, directory) {
@@ -71,22 +89,30 @@ async function verifyIpa(inputs, directory) {
   if (recordedBuilds.some(build => build.runtimeVersion !== runtime)) {
     throw new Error(`The release record's iOS build ${buildNumber} disagrees with runtime pin ${runtime}`);
   }
-  const url = await ipaUrl(inputs.ipa_source, { sha, appVersion, buildNumber });
+  const source = inputs.ipa_source;
+  const directUrl = expoBuildId.test(source) ? null : httpsUrl(source,
+    'Provide an Expo build ID or a direct HTTPS IPA URL without user credentials');
+  const buildId = directUrl ? inputs.expo_build_id : source;
+  if (!expoBuildId.test(buildId)) throw new Error('A valid expo_build_id is required with a direct IPA URL');
+  const expoUrl = await verifiedExpoIpaUrl(buildId, { sha, appVersion, buildNumber });
   const marker = releaseMarker(record.version, sha);
   const ipaPath = join(directory, iosUploadFileName(marker));
-  const evidencePath = join(directory, 'ios-build.json');
+  const inspectedPath = join(directory, 'ipa-inspection.json');
   mkdirSync(directory, { mode: 0o700 });
-  try {
-    execFileSync('curl', ['--disable', '--fail', '--silent', '--location', '--proto', '=https',
-      '--proto-redir', '=https', '--max-time', '300', '--output', ipaPath, '--', url], { stdio: 'ignore' });
-  } catch {
-    throw new Error('Could not download the IPA over HTTPS');
-  }
+  downloadIpa(directUrl ?? expoUrl, ipaPath);
   const inspect = fileURLToPath(new URL('./ios-build-evidence.py', import.meta.url));
-  execFileSync('python3', [inspect, ipaPath, evidencePath, '--version', appVersion,
+  execFileSync('python3', [inspect, ipaPath, inspectedPath, '--version', appVersion,
     '--build-number', buildNumber, '--runtime', runtime], { stdio: 'inherit' });
-  const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
-  writeFileSync(evidencePath, `${JSON.stringify({ ...evidence, releaseMarker: marker, releaseSha: sha })}\n`);
+  const evidence = JSON.parse(readFileSync(inspectedPath, 'utf8'));
+  if (directUrl) {
+    const expoIpaPath = join(directory, 'expo-reference.ipa');
+    downloadIpa(expoUrl, expoIpaPath);
+    if (await ipaDigest(expoIpaPath) !== evidence.sha256) {
+      throw new Error(`The direct IPA does not match the verified Expo build ${buildId}`);
+    }
+  }
+  writeFileSync(join(directory, 'ios-build.json'),
+    `${JSON.stringify({ ...evidence, expoBuildId: buildId, releaseMarker: marker, releaseSha: sha })}\n`);
   writeFileSync(join(directory, 'release-notes.txt'), git('show', `${sha}:apps/mobile/store/listing/en-US/release-notes.txt`));
   console.log(`Verified against published release ${record.version} (${sha})`);
 }
