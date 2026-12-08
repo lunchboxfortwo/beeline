@@ -1,7 +1,6 @@
 import type { SqlDatabase } from '../database.js';
 import { workflowBackfillOnce } from '../workflow-cleanup.js';
 import { githubProviderKey } from '../providers/index.js';
-import { AGENT_MENTION_BACKFILL_SCHEMA, backfillAgentProfileMentions } from './agent-profile-mentions.js';
 
 import { clearAgentMembershipProfiles } from '../membership-join.js';
 
@@ -256,7 +255,191 @@ BEGIN
 END;
 $rename$;
 
-${AGENT_MENTION_BACKFILL_SCHEMA}
+CREATE TABLE IF NOT EXISTS agent_profile_mention_progress (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  plan jsonb NOT NULL,
+  target text,
+  cursor text[]
+);
+
+-- Match against the original string. In a chain such as @old -> @next ->
+-- @final, each original tag is replaced once and no temporary tag is stored.
+CREATE OR REPLACE FUNCTION beeline_migrate_agent_mentions(value text, mapping jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $mention$
+  WITH pattern AS (
+    SELECT '(?<![[:alnum:]_@+.-])'||(mapping->>'pattern')||'(?![[:alnum:]_-])' AS regex
+  )
+  SELECT CASE WHEN value ~* regex THEN (
+    SELECT string_agg(part.fragment||COALESCE('@'||(mapping->'handles'->>lower(substr(hit.tag[1],2))),''),
+      '' ORDER BY part.position)
+    FROM regexp_split_to_table(value,regex,'i') WITH ORDINALITY AS part(fragment,position)
+    LEFT JOIN regexp_matches(value,regex,'gi') WITH ORDINALITY AS hit(tag,position) USING (position)
+  ) ELSE value END FROM pattern;
+$mention$;
+
+CREATE OR REPLACE FUNCTION beeline_migrate_agent_mentions(value jsonb, mapping jsonb)
+RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT AS $mention$
+  SELECT CASE jsonb_typeof(value)
+    WHEN 'string' THEN to_jsonb(beeline_migrate_agent_mentions(value #>> '{}',mapping))
+    WHEN 'array' THEN (SELECT COALESCE(jsonb_agg(beeline_migrate_agent_mentions(item,mapping) ORDER BY position),'[]')
+      FROM jsonb_array_elements(value) WITH ORDINALITY AS parts(item,position))
+    WHEN 'object' THEN (SELECT COALESCE(jsonb_object_agg(key,beeline_migrate_agent_mentions(item,mapping)),'{}')
+      FROM jsonb_each(value) AS parts(key,item))
+    ELSE value END
+$mention$;
+CREATE OR REPLACE FUNCTION beeline_plan_agent_mention_backfill()
+RETURNS void LANGUAGE sql AS $mention$
+  WITH pending AS MATERIALIZED (
+    SELECT address.workspace_id,address.identity_id,old.handle AS previous,
+      lower(old.handle) AS source,address.handle AS destination
+    FROM workspace_handles address
+    JOIN identities person ON person.id=address.identity_id AND person.kind='agent'
+    CROSS JOIN LATERAL (SELECT to_jsonb(person)->>'handle' AS handle) old
+    WHERE lower(old.handle)<>lower(address.handle)
+      AND old.handle ~ '^[a-zA-Z0-9_-]+$' AND address.handle ~ '^[a-zA-Z0-9_-]+$'
+      AND NOT EXISTS (SELECT 1 FROM workflow_backfills
+        WHERE name='current-agent-profile-mentions-v1:'||address.workspace_id::text)
+      AND NOT EXISTS (SELECT 1 FROM agent_profile_mention_progress)
+  ), workspace_sources AS (
+    SELECT DISTINCT ON (workspace_id,source) workspace_id,source,destination
+    FROM pending ORDER BY workspace_id,source,identity_id
+  ), workspace_mappings AS (
+    SELECT workspace_id,jsonb_build_object('handles',jsonb_object_agg(source,destination),
+      'pattern','@(?:'||string_agg(source,'|' ORDER BY source)||')') AS mapping
+    FROM workspace_sources GROUP BY workspace_id
+  ), agent_mappings AS (
+    -- Agent instructions use the first pending Workspace, matching the original traversal.
+    SELECT DISTINCT ON (identity_id) identity_id,
+      jsonb_build_object('handles',jsonb_build_object(source,destination),
+        'pattern','@(?:'||source||')') AS mapping
+    FROM pending ORDER BY identity_id,workspace_id
+  )
+  INSERT INTO agent_profile_mention_progress(plan,target)
+  SELECT jsonb_build_object(
+    'workspaces',(SELECT jsonb_object_agg(workspace_id,mapping) FROM workspace_mappings),
+    'agents',(SELECT jsonb_object_agg(identity_id,mapping) FROM agent_mappings),
+    'oldHandles',(SELECT jsonb_agg(DISTINCT previous) FROM pending)
+  ), 'messages'
+  WHERE EXISTS (SELECT 1 FROM pending)
+  ON CONFLICT DO NOTHING;
+$mention$;
+
+CREATE OR REPLACE FUNCTION beeline_rewrite_agent_mention_batch()
+RETURNS boolean LANGUAGE plpgsql AS $mention$
+DECLARE
+  progress agent_profile_mention_progress%ROWTYPE;
+  relation record;
+  scope_key text;
+  room_join text := '';
+  keys text;
+  selected_keys text;
+  cursor_order text;
+  cursor_values text;
+  cursor_filter text := 'true';
+  key_match text;
+  fields text;
+  replacements text;
+  assignments text;
+  rewritten_fields text;
+  next_cursor text[];
+BEGIN
+  SELECT * INTO progress FROM agent_profile_mention_progress
+    WHERE singleton AND target IS NOT NULL FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+
+  SELECT * INTO STRICT relation FROM (
+    SELECT *,lead(table_name) OVER (ORDER BY step) AS next_table FROM (VALUES
+      (1,'messages','room',ARRAY['id'],ARRAY['text'],
+        ARRAY['text','card','system_event','system_transcript','legacy_event','activity']),
+      (2,'agent_commands','room',ARRAY['id'],ARRAY['text'],ARRAY['message','private_payload']),
+      (3,'rooms_mcp_event_deliveries','room',ARRAY['event_id'],ARRAY['text'],ARRAY['body']),
+      (4,'work_questions','room',ARRAY['message_id'],ARRAY['text'],ARRAY['question','brief']),
+      (5,'room_choices','workspace',ARRAY['id'],ARRAY['uuid'],ARRAY['prompt','constraint_text','options']),
+      (6,'workspace_join_notifications','workspace',ARRAY['id'],ARRAY['text'],ARRAY['text']),
+      (7,'agent_turn_traces','room',ARRAY['room_id','request_id','agent_id'],ARRAY['uuid','text','text'],ARRAY['trace']),
+      (8,'agent_schedules','workspace',ARRAY['id'],ARRAY['uuid'],ARRAY['message']),
+      (9,'agents','agent',ARRAY['agent_id'],ARRAY['text'],ARRAY['soul'])
+    ) AS targets(step,table_name,scope,key_names,key_types,columns)
+  ) AS targets WHERE table_name=progress.target;
+
+  CASE relation.scope
+    WHEN 'room' THEN
+      scope_key := 'room.workspace_id';
+      room_join := 'JOIN rooms room ON room.id=item.room_id';
+    WHEN 'workspace' THEN scope_key := 'item.workspace_id';
+    WHEN 'agent' THEN scope_key := 'item.agent_id';
+  END CASE;
+
+  SELECT string_agg(format('%I',name),',' ORDER BY pos),
+    string_agg(format('item.%I',name),',' ORDER BY pos),
+    string_agg(format('%I DESC',name),',' ORDER BY pos),
+    string_agg(format('%I::text',name),',' ORDER BY pos),
+    string_agg(format('item.%I=changes.%I',name,name),' AND ' ORDER BY pos)
+  INTO keys,selected_keys,cursor_order,cursor_values,key_match
+  FROM unnest(relation.key_names) WITH ORDINALITY AS key(name,pos);
+  IF progress.cursor IS NOT NULL THEN
+    SELECT format('ROW(%s) > ROW(%s)',keys,
+      string_agg(format('($2::text[])[%s]::%I',pos,key_type),',' ORDER BY pos))
+    INTO cursor_filter FROM unnest(relation.key_types) WITH ORDINALITY AS key(key_type,pos);
+  END IF;
+  SELECT string_agg(format('item.%I',name),',' ORDER BY pos),
+    string_agg(format('beeline_migrate_agent_mentions(%I,mapping) AS %I',name,name),',' ORDER BY pos),
+    string_agg(format('%I=changes.%I',name,name),',' ORDER BY pos),
+    string_agg(format('changes.%I',name),',' ORDER BY pos)
+  INTO fields,replacements,assignments,rewritten_fields
+  FROM unnest(relation.columns) WITH ORDINALITY AS column_name(name,pos);
+
+  PERFORM set_config('beeline.profile_rewrite','on',true);
+  -- Scan a key window and lock a smaller set of candidate rows. A saturated
+  -- candidate set checkpoints only through its last key so nothing is skipped.
+  -- All interpolated identifiers and casts come from the target list above.
+  EXECUTE format($batch$
+    WITH batch AS MATERIALIZED (
+      SELECT %1$s FROM %2$I WHERE %3$s ORDER BY %1$s LIMIT 500
+    ), candidates AS MATERIALIZED (
+      SELECT %14$s,%4$s,scope.mapping
+      FROM batch JOIN %2$I item USING (%1$s)
+      %5$s
+      CROSS JOIN LATERAL (SELECT $1::jsonb->%6$L->(%7$s)::text AS mapping) scope
+      WHERE concat_ws(' ',%4$s) ~* (scope.mapping->>'pattern')
+      ORDER BY %14$s LIMIT 100
+      FOR NO KEY UPDATE OF item
+    ), changes AS MATERIALIZED (
+      SELECT %1$s,%8$s FROM candidates
+    ), rewritten AS (
+      UPDATE %2$I item SET %9$s FROM changes
+      WHERE %10$s AND ROW(%4$s) IS DISTINCT FROM ROW(%11$s)
+    ), covered AS (
+      SELECT %1$s FROM batch WHERE (SELECT count(*) FROM candidates)<100
+      UNION ALL
+      SELECT %1$s FROM candidates
+    )
+    SELECT ARRAY[%12$s] FROM covered ORDER BY %13$s LIMIT 1
+  $batch$,keys,relation.table_name,cursor_filter,fields,room_join,
+    CASE WHEN relation.scope='agent' THEN 'agents' ELSE 'workspaces' END,
+    scope_key,replacements,assignments,key_match,rewritten_fields,cursor_values,cursor_order,selected_keys)
+  INTO next_cursor USING progress.plan,progress.cursor;
+
+  IF next_cursor IS NOT NULL THEN
+    UPDATE agent_profile_mention_progress SET cursor=next_cursor;
+    RETURN true;
+  END IF;
+  IF relation.next_table IS NOT NULL THEN
+    UPDATE agent_profile_mention_progress SET target=relation.next_table,cursor=NULL;
+    RETURN true;
+  END IF;
+  DELETE FROM identity_handle_counters counter
+    WHERE counter.name IN (SELECT jsonb_array_elements_text(plan->'oldHandles') FROM agent_profile_mention_progress)
+      AND NOT EXISTS(SELECT 1 FROM workspace_handles address WHERE address.handle=counter.name)
+      AND NOT EXISTS(SELECT 1 FROM identities person WHERE person.person_handle=counter.name);
+  INSERT INTO workflow_backfills(name)
+    SELECT 'current-agent-profile-mentions-v1:'||jsonb_object_keys(plan->'workspaces')
+    FROM agent_profile_mention_progress ON CONFLICT DO NOTHING;
+  UPDATE agent_profile_mention_progress SET plan='{}',target=NULL,cursor=NULL;
+  RETURN false;
+END;
+$mention$;
+
 CREATE OR REPLACE FUNCTION beeline_copy_current_agent_profiles()
 RETURNS void LANGUAGE plpgsql AS $backfill$
 BEGIN
@@ -316,6 +499,15 @@ export function migrateAgentProfiles(database: SqlDatabase) {
     // have been physically dropped. Only human usernames are copied forward.
     await db.query('SELECT beeline_copy_current_agent_profiles()');
     await clearAgentMembershipProfiles(db);
-    await backfillAgentProfileMentions(db);
+    await db.query('SELECT beeline_plan_agent_mention_backfill()');
+    while ((await db.transaction(async tx => {
+      await tx.query(`SELECT set_config('statement_timeout',
+        CASE WHEN current_setting('statement_timeout')::interval = interval '0'
+                  OR current_setting('statement_timeout')::interval > interval '2 seconds'
+          THEN '2s' ELSE current_setting('statement_timeout') END,true)`);
+      return tx.query('SELECT 1 WHERE beeline_rewrite_agent_mention_batch()');
+    })).rowCount) {
+      // Each batch commits the row changes and checkpoint together.
+    }
   });
 }
