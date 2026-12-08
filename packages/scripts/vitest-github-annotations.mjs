@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { MAX_CI_ANNOTATIONS, formatGitHubAnnotation, sanitizeAnnotationText, toRepoRelativePath } from './ci-annotations.mjs';
+import { formatStepAnnotations, sanitizeAnnotationText, toRepoRelativePath } from './ci-annotations.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -50,21 +50,11 @@ export default class VitestGitHubAnnotationsReporter {
   }
 
   onFinished(files = [], errors = []) {
-    const seen = new Set();
-    let emitted = 0;
-    const emit = annotation => {
-      if (emitted >= MAX_CI_ANNOTATIONS) return;
-      const line = formatGitHubAnnotation(annotation);
-      if (!line || seen.has(line)) return;
-      seen.add(line);
-      emitted++;
-      if (this.ctx?.logger?.log) this.ctx.logger.log(line);
-      else console.log(line);
-    };
+    const items = [];
 
     for (const error of errors ?? []) {
       const loc = errorLocation(error, undefined, 1);
-      emit({ file: loc.file, line: loc.line, title: 'Unhandled error', message: errorSummary(error) });
+      items.push({ file: loc.file, line: loc.line, title: 'Unhandled error', message: errorSummary(error) });
     }
 
     for (const file of files ?? []) {
@@ -72,7 +62,7 @@ export default class VitestGitHubAnnotationsReporter {
       if (!failed.length && file.result?.state === 'fail') {
         for (const error of file.result.errors ?? []) {
           const loc = errorLocation(error, file.filepath, 1);
-          emit({ file: loc.file, line: loc.line, title: toRepoRelativePath(file.filepath, REPO_ROOT) ?? file.name, message: errorSummary(error) });
+          items.push({ file: loc.file, line: loc.line, title: toRepoRelativePath(file.filepath, REPO_ROOT) ?? file.name, message: errorSummary(error) });
         }
         continue;
       }
@@ -81,9 +71,14 @@ export default class VitestGitHubAnnotationsReporter {
         const taskErrors = task.result?.errors?.length ? task.result.errors : [{ message: 'test failed' }];
         for (const error of taskErrors) {
           const loc = errorLocation(error, file.filepath, task.location?.line);
-          emit({ file: loc.file, line: loc.line, title, message: errorSummary(error) });
+          items.push({ file: loc.file, line: loc.line, title, message: errorSummary(error) });
         }
       }
+    }
+
+    for (const line of formatStepAnnotations(items)) {
+      if (this.ctx?.logger?.log) this.ctx.logger.log(line);
+      else console.log(line);
     }
   }
 }

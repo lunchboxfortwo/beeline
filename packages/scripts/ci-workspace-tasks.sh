@@ -4,9 +4,19 @@ set -euo pipefail
 # TYPECHECK runs its checks sequentially; MOBILE SUITE owns a separate checkout.
 # Keep architecture and trusted-base phone/UI policy checks equivalent to TYPECHECK.
 
+run_node_tests() {
+  if [[ "${GITHUB_ACTIONS:-}" == "true" || "${CI_EMIT_ANNOTATIONS:-}" == "true" ]]; then
+    node --test --test-reporter=spec --test-reporter-destination=stdout \
+      --test-reporter=./packages/scripts/node-test-github-annotations.mjs --test-reporter-destination=stdout "$@"
+  else
+    node --test "$@"
+  fi
+}
+
 typecheck() {
   # Live GitHub operations must target the current account
-  npm run lint:repositories
+  node packages/scripts/check-repository-targets.mjs
+  run_node_tests packages/scripts/check-repository-targets.test.mjs
   # Enforce the shared UI component registry
   export UI_POLICY_BASE="$CI_BASE_SHA"
   git fetch --no-tags origin "$UI_POLICY_BASE"
@@ -15,17 +25,17 @@ typecheck() {
   node packages/scripts/check-mobile-grammar.mjs
   node packages/scripts/generate-stone-css.mjs --check
   node packages/scripts/check-stone-surfaces.mjs
-  node --test packages/scripts/check-stone-surfaces.test.mjs
+  run_node_tests packages/scripts/check-stone-surfaces.test.mjs
   # Allow no phone network channel besides the main live socket
   export CHANNEL_BASE="$CI_BASE_SHA"
   git fetch --no-tags origin "$CHANNEL_BASE"
   node packages/scripts/check-phone-network-channels.mjs --base "$CHANNEL_BASE"
   node packages/scripts/check-router-boundaries.mjs --base "$CHANNEL_BASE"
   node packages/scripts/check-no-emulator-start.mjs
-  node --test packages/scripts/no-emulator-start.test.mjs
+  run_node_tests packages/scripts/no-emulator-start.test.mjs
   # Nothing but the walls in docs/walls.md may refuse or hold a request
   node packages/scripts/check-walls.mjs
-  node --test packages/scripts/check-walls.test.mjs
+  run_node_tests packages/scripts/check-walls.test.mjs
   # Keep each module's sinks in their owner files
   export ARCHITECTURE_BASE="$CI_BASE_SHA"
   git fetch --no-tags origin "$ARCHITECTURE_BASE"
@@ -41,9 +51,10 @@ typecheck() {
   npm run typecheck --prefix apps/mobile
   npx tsc -p packages/scripts/tsconfig.scripts.json
   # Check no script, workflow, unit or skill names a deleted file
-  npm run lint:referenced-paths
+  node packages/scripts/verify-referenced-paths.mjs
+  run_node_tests packages/scripts/verify-referenced-paths.test.mjs
   # Check CI routing, partitioning and build provenance
-  node --test --test-concurrency=1  packages/scripts/run-workspace-tests.test.mjs packages/scripts/ci-annotations.test.mjs packages/scripts/report-main-checks.test.mjs packages/scripts/architecture-invariants.test.mjs packages/scripts/architecture-module-simplicity.test.mjs packages/scripts/architecture-chat-scroll.test.mjs packages/scripts/integration-shards.test.mjs packages/scripts/mobile-ui-policy-moves.test.mjs packages/scripts/mobile-grammar-policy.test.mjs packages/scripts/connection-ui-policy.test.mjs packages/scripts/server-timers.test.mjs packages/scripts/helper-waits.test.mjs packages/scripts/machine-connection-boundaries.test.mjs packages/scripts/corner-machine-boundary.test.mjs packages/scripts/system-transcript-boundary.test.mjs packages/scripts/legal-pages.test.mjs
+  run_node_tests --test-concurrency=1 packages/scripts/run-workspace-tests.test.mjs packages/scripts/ci-annotations.test.mjs packages/scripts/report-main-checks.test.mjs packages/scripts/architecture-invariants.test.mjs packages/scripts/architecture-module-simplicity.test.mjs packages/scripts/architecture-chat-scroll.test.mjs packages/scripts/integration-shards.test.mjs packages/scripts/mobile-ui-policy-moves.test.mjs packages/scripts/mobile-grammar-policy.test.mjs packages/scripts/connection-ui-policy.test.mjs packages/scripts/server-timers.test.mjs packages/scripts/helper-waits.test.mjs packages/scripts/machine-connection-boundaries.test.mjs packages/scripts/corner-machine-boundary.test.mjs packages/scripts/system-transcript-boundary.test.mjs packages/scripts/legal-pages.test.mjs
   # Test nightly Checks orchestration
 }
 

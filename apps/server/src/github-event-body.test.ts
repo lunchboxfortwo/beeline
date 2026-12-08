@@ -89,6 +89,55 @@ describe('check-failure annotation wake details', () => {
     expect(capped).toMatch(/\nand \d+ more$/);
   });
 
+  it('preserves the omitted count from a 10-annotation GitHub Actions step payload', () => {
+    // GitHub Actions keeps at most 10 error annotations per step: 9 real entries + 1 overflow marker for 15 total failures.
+    const raw = [
+      ...Array.from({ length: 9 }, (_, index) => ({
+        path: `packages/usebeeline/src/file-${index + 1}.ts`,
+        start_line: index + 1,
+        annotation_level: 'failure',
+        title: 'TS2322',
+        message: `Error ${index + 1}`,
+      })),
+      {
+        path: '.github',
+        start_line: 120,
+        annotation_level: 'failure',
+        title: '',
+        message: 'and 6 more',
+      },
+    ];
+    const details = summarizeCheckFailureAnnotations(parseCheckRunAnnotations(raw));
+    expect(details.split('\n')).toEqual([
+      ...Array.from({ length: 9 }, (_, index) => `packages/usebeeline/src/file-${index + 1}.ts:${index + 1} TS2322 — Error ${index + 1}`),
+      'and 6 more',
+    ]);
+    const body = checkFailureLogBody({
+      kind: 'check-failed',
+      payload: {
+        failedJobs: [{ name: 'TYPECHECK', url: 'https://github.com/o/r/actions/runs/1/job/101', details }],
+      },
+    });
+    expect(body).toContain('> packages/usebeeline/src/file-9.ts:9 TS2322 — Error 9');
+    expect(body).toContain('> and 6 more');
+
+    // When character limits also truncate the retained entries, both omitted counts combine.
+    const longWithOverflow = [
+      ...Array.from({ length: 9 }, (_, index) => ({
+        path: `apps/server/src/very-long-module-path-${index}.ts`,
+        startLine: 100 + index,
+        level: 'failure' as const,
+        title: 'TS2345',
+        message: 'y'.repeat(250),
+      })),
+      { path: '.github', startLine: 120, level: 'failure' as const, message: 'and 6 more' },
+    ];
+    const combined = summarizeCheckFailureAnnotations(longWithOverflow).split('\n');
+    const kept = combined.length - 1;
+    expect(kept).toBeLessThan(9);
+    expect(combined.at(-1)).toBe(`and ${9 - kept + 6} more`);
+  });
+
   it('reads check-run databaseId from GraphQL rollup and annotations from REST without touching job logs', async () => {
     const head = 'a'.repeat(40);
     const urls: string[] = [];

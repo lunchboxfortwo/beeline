@@ -1,16 +1,11 @@
-import { relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const MAX_CI_ANNOTATIONS = 50;
+// GitHub Actions retains at most 10 error annotations per step.
+export const MAX_STEP_ANNOTATIONS = 10;
+const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
-
-const WORKSPACE_PACKAGE_DIRS = Object.freeze({
-  '@beeline/server': 'apps/server',
-  '@beeline/body': 'apps/body',
-  '@beeline/api-contract': 'packages/api-contract',
-  '@beeline/nostr': 'packages/nostr',
-  '@beeline/design-tokens': 'packages/design-tokens',
-  '@beeline/test-helpers': 'packages/test-helpers',
-});
 
 function escapeAnnotationProperty(value) {
   return String(value)
@@ -61,6 +56,67 @@ export function formatGitHubAnnotation({ file, line, title, message }) {
   return `${header}${escapeAnnotationData(cleanMessage)}`;
 }
 
+/**
+ * Format deduplicated step annotations within GitHub Actions' 10-error-per-step cap.
+ * When more than `max` annotations exist, reserve the last slot for `::error::and M more`.
+ */
+export function formatStepAnnotations(items, max = MAX_STEP_ANNOTATIONS) {
+  if (max <= 0) return [];
+  const formatted = [];
+  const seen = new Set();
+  for (const item of items) {
+    const line = formatGitHubAnnotation(item);
+    if (!line || seen.has(line)) continue;
+    seen.add(line);
+    formatted.push(line);
+  }
+  if (formatted.length <= max) return formatted;
+  if (max === 1) return [formatGitHubAnnotation({ message: `and ${formatted.length} more` })];
+  const keep = max - 1;
+  return [...formatted.slice(0, keep), formatGitHubAnnotation({ message: `and ${formatted.length - keep} more` })];
+}
+
+/** Discover workspace package names and repo-relative directories from root package.json. */
+export function loadWorkspacePackageDirs(root = DEFAULT_ROOT) {
+  const dirs = {};
+  const manifestPath = join(root, 'package.json');
+  if (!existsSync(manifestPath)) return dirs;
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return dirs;
+  }
+  const workspaces = Array.isArray(manifest?.workspaces)
+    ? manifest.workspaces
+    : Array.isArray(manifest?.workspaces?.packages) ? manifest.workspaces.packages : [];
+  for (const entry of workspaces) {
+    if (typeof entry !== 'string' || !entry.trim()) continue;
+    const candidates = entry.endsWith('/*')
+      ? (() => {
+          const parent = join(root, entry.slice(0, -2));
+          if (!existsSync(parent)) return [];
+          return readdirSync(parent, { withFileTypes: true })
+            .filter(dirent => dirent.isDirectory())
+            .map(dirent => `${entry.slice(0, -2)}/${dirent.name}`);
+        })()
+      : [entry.replace(/\/+$/, '')];
+    for (const relDir of candidates) {
+      const pkgPath = join(root, relDir, 'package.json');
+      if (!existsSync(pkgPath)) continue;
+      try {
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+        if (typeof pkg?.name === 'string' && pkg.name.trim()) {
+          dirs[pkg.name.trim()] = relDir.replaceAll('\\', '/').replace(/^\.\//, '');
+        }
+      } catch {
+        // Ignore unreadable workspace manifests.
+      }
+    }
+  }
+  return dirs;
+}
+
 function resolveTypeScriptFile(rawFile, pkg, packageDirs) {
   const file = rawFile.trim().replaceAll('\\', '/').replace(/^\.\//, '');
   if (pkg && packageDirs[pkg] && !file.startsWith(`${packageDirs[pkg]}/`) && !/^(?:apps|packages)\//.test(file)) {
@@ -72,17 +128,16 @@ function resolveTypeScriptFile(rawFile, pkg, packageDirs) {
 
 /**
  * Extract structured CI failure diagnostics from TYPECHECK workspace output.
- * Only recognized diagnostic lines become annotations; arbitrary log lines are ignored.
+ * Node test failures are reported directly by `node-test-github-annotations.mjs`,
+ * so arbitrary stdout lines are never scraped or promoted into annotations.
  */
 export function extractWorkspaceCheckAnnotations(output, options = {}) {
-  const packageDirs = { ...WORKSPACE_PACKAGE_DIRS, ...(options.packageDirs ?? {}) };
-  const root = options.root;
-  const max = options.max ?? MAX_CI_ANNOTATIONS;
+  const root = options.root ?? DEFAULT_ROOT;
+  const packageDirs = { ...loadWorkspacePackageDirs(root), ...(options.packageDirs ?? {}) };
   const results = [];
   const seen = new Set();
 
   const push = item => {
-    if (results.length >= max) return;
     const message = sanitizeAnnotationText(item.message, 300);
     if (!message) return;
     const file = item.file ? toRepoRelativePath(item.file, root) : undefined;
@@ -95,15 +150,15 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
   };
 
   const lines = String(output ?? '').replace(ANSI_ESCAPE, '').split(/\r?\n/);
-  for (let i = 0; i < lines.length && results.length < max; i++) {
+  for (let i = 0; i < lines.length; i++) {
     const raw = lines[i].trim();
-    if (!raw) continue;
+    if (!raw || /^::(?:error|warning|notice)[ :]/i.test(raw)) continue;
 
     // 1. TypeScript compiler errors (optionally prefixed by turbo `<pkg>:<task>: `)
     let pkg;
     let body = raw;
     const turboPrefix = /^(@?[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?):[a-z0-9_-]+:\s+(.+)$/i.exec(raw);
-    if (turboPrefix && turboPrefix[1] in packageDirs) {
+    if (turboPrefix) {
       pkg = turboPrefix[1];
       body = turboPrefix[2].trim();
     }
@@ -163,29 +218,6 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
     if (repoFile) {
       push({ file: repoFile[1], line: 1, message: repoFile[2] });
       continue;
-    }
-
-    // 7. Node test runner failures: `✖ <test name>`
-    const nodeTestFail = /^✖\s+(.+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?$/.exec(raw);
-    if (nodeTestFail) {
-      const testName = nodeTestFail[1].trim();
-      let file;
-      let line;
-      let message = 'test failed';
-      for (let j = i + 1; j < Math.min(lines.length, i + 15); j++) {
-        const next = lines[j].trim();
-        if (!next) continue;
-        if (/^[✖✔ℹ▶]/.test(next)) break;
-        const loc = /((?:apps|packages|docs|\.github)\/[^:\s')]+):(\d+)(?::\d+)?/.exec(next);
-        if (loc && !file) {
-          file = loc[1];
-          line = Number(loc[2]);
-        }
-        if (message === 'test failed' && !/^at\s/.test(next) && !/^stack:/.test(next) && !/^location:/.test(next)) {
-          message = next.replace(/^(?:error|failureType):\s*/i, '');
-        }
-      }
-      push({ file, line, title: testName, message });
     }
   }
 

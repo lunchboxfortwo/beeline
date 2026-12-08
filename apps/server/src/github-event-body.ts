@@ -7,12 +7,10 @@ export interface GitHubCheckAnnotation {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-const clean = (v: string) => {
-  const t = v.replace(/\u001b\[[0-9;]*m/g, '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
-  return t.length > 220 ? `${t.slice(0, 219)}…` : t;
-};
+const clean = (v: string) =>
+  v.replace(/\u001b\[[0-9;]*m/g, '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().replace(/^(.{219}).+$/, '$1…');
 
-function cap(items: string[], limit: number, maxChars: number, label: string) {
+function cap(items: string[], limit: number, maxChars: number, label: string, extra = 0) {
   const out: string[] = [];
   let chars = 0;
   for (const s of items) {
@@ -20,35 +18,41 @@ function cap(items: string[], limit: number, maxChars: number, label: string) {
     out.push(s);
     chars += s.length + 1;
   }
-  return items.length > out.length ? [...out, `and ${items.length - out.length} ${label}`] : out;
+  return (extra += items.length - out.length) > 0 ? [...out, `and ${extra} ${label}`] : out;
 }
 
 /** Normalize raw GitHub REST check-run annotation rows. */
 export function parseCheckRunAnnotations(entries: readonly Record<string, unknown>[]): GitHubCheckAnnotation[] {
-  return entries.flatMap(e => {
-    const level = e.annotation_level as GitHubCheckAnnotation['level'], message = str(e.message), title = str(e.title);
-    if (!/^(?:failure|warning|notice)$/.test(level) || !message) return [];
-    return [{ path: str(e.path), startLine: Math.max(0, Number(e.start_line) | 0), level, ...(title && { title }), message }];
+  return entries.flatMap(({ path, start_line, annotation_level, title, message }) => {
+    const level = annotation_level as GitHubCheckAnnotation['level'], msg = str(message), t = str(title);
+    return /^(?:failure|warning|notice)$/.test(level) && msg
+      ? [{ path: str(path), startLine: Math.max(0, Number(start_line) | 0), level, ...(t && { title: t }), message: msg }]
+      : [];
   });
 }
 
 /** Format failure annotations as bounded `file:line rule/test — message` lines. */
 export function summarizeCheckFailureAnnotations(annotations: readonly GitHubCheckAnnotation[]): string {
+  let extra = 0;
   const all = annotations.flatMap(({ path, startLine, level, title, message }) => {
     const file = path.trim().replace(/^\.github$/, ''), msg = message.trim().split(/\r?\n/, 1)[0] ?? '';
     if (level !== 'failure' || !msg || (!file && /^Process completed with exit code \d+\.?$/i.test(msg))) return [];
-    const head = [file && (startLine > 0 ? `${file}:${startLine}` : file), title].filter(Boolean).join(' ');
+    const more = !file && /^and (\d+) more$/i.exec(msg);
+    if (more) {
+      extra += +more[1]!;
+      return [];
+    }
+    const head = [file && (startLine ? `${file}:${startLine}` : file), title].filter(Boolean).join(' ');
     return [clean(head ? `${head} — ${msg}` : msg)];
   });
-  return cap(all, 10, 1_500, 'more').join('\n');
+  return cap(all, 10, 1_500, 'more', extra).join('\n');
 }
 
 /** Wake-prompt text for a GitHub check failure: structured annotations only, never raw log text. */
 export function checkFailureLogBody(event: { kind?: string; payload?: unknown } | null): string {
-  const raw = event?.kind === 'check-failed' && (event.payload as { failedJobs?: unknown[] })?.failedJobs;
+  const raw = event?.kind === 'check-failed' && Object(event.payload).failedJobs;
   const jobs = Array.isArray(raw) ? raw.flatMap(v => {
-    const { name, url, details } = Object(v) as Record<string, unknown>;
-    const n = str(name), u = str(url), d = str(details);
+    const { name, url, details } = Object(v), n = str(name), u = str(url), d = str(details);
     return n ? [`${n}${u && ` ${u}`}${d && `\n${d.replace(/^/gm, '> ')}`}`] : [];
   }) : [];
   return jobs.length
@@ -58,6 +62,6 @@ export function checkFailureLogBody(event: { kind?: string; payload?: unknown } 
 
 /** Name the commit a GitHub system line reports on, so a stale run is distinguishable. */
 export function reportedHeadBody(event: { object?: unknown } | null): string {
-  const headSha = str((event?.object as { headSha?: unknown })?.headSha);
-  return headSha ? `\nReported head ${headSha}` : '';
+  const sha = str(Object(event?.object).headSha);
+  return sha ? `\nReported head ${sha}` : '';
 }

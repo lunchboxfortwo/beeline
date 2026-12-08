@@ -3,7 +3,11 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractWorkspaceCheckAnnotations, formatGitHubAnnotation } from './ci-annotations.mjs';
+import { MAX_STEP_ANNOTATIONS, extractWorkspaceCheckAnnotations, formatStepAnnotations } from './ci-annotations.mjs';
+
+export function shouldEmitWorkspaceCheckAnnotations(name, env = process.env) {
+  return name === 'typecheck' && (env.GITHUB_ACTIONS === 'true' || env.CI_EMIT_ANNOTATIONS === 'true');
+}
 
 export const workspaceChecks = {
   typecheck: 'RUN_TYPECHECK',
@@ -58,33 +62,35 @@ async function main() {
       const minutes = { typecheck: 30, 'dead-code': 15,
         'native-fingerprint': 15, 'mobile-export-reachability': 30 };
       const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+      const emitAnnotations = shouldEmitWorkspaceCheckAnnotations(name);
       const child = spawn('timeout', [`${minutes[name]}m`, 'bash', '--noprofile', '--norc', '-e', '-o', 'pipefail',
         fileURLToPath(new URL('./ci-workspace-tasks.sh', import.meta.url)), name], {
         cwd: repoRoot,
         env: { ...process.env, CI_TEST_WORKERS: '1' },
         detached: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: emitAnnotations ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'],
       });
-      const emitAnnotations = process.env.GITHUB_ACTIONS === 'true' || process.env.CI_EMIT_ANNOTATIONS === 'true';
       let captured = '';
-      const record = (chunk, stream) => {
-        stream.write(chunk);
-        if (!emitAnnotations) return;
-        const text = chunk.toString('utf8');
-        captured = captured.length + text.length > 512_000
-          ? `${captured}${text}`.slice(-512_000)
-          : `${captured}${text}`;
-      };
-      child.stdout.on('data', chunk => record(chunk, process.stdout));
-      child.stderr.on('data', chunk => record(chunk, process.stderr));
+      if (emitAnnotations) {
+        const record = (chunk, stream) => {
+          stream.write(chunk);
+          const text = chunk.toString('utf8');
+          captured = captured.length + text.length > 512_000
+            ? `${captured}${text}`.slice(-512_000)
+            : `${captured}${text}`;
+        };
+        child.stdout.on('data', chunk => record(chunk, process.stdout));
+        child.stderr.on('data', chunk => record(chunk, process.stderr));
+      }
       children.add(child);
       child.once('error', error => { console.error(`${name}: ${error.message}`); });
       child.once('close', (code, signal) => {
         children.delete(child);
         if (emitAnnotations && code !== 0) {
-          for (const annotation of extractWorkspaceCheckAnnotations(captured, { root: repoRoot })) {
-            const formatted = formatGitHubAnnotation(annotation);
-            if (formatted) console.log(formatted);
+          const alreadyEmitted = (captured.match(/^::error[ :]/gm) ?? []).length;
+          const remaining = Math.max(0, MAX_STEP_ANNOTATIONS - alreadyEmitted);
+          for (const formatted of formatStepAnnotations(extractWorkspaceCheckAnnotations(captured, { root: repoRoot }), remaining)) {
+            console.log(formatted);
           }
         }
         timings.push({ name, startedAt, completedAt: new Date().toISOString(), code, signal });
