@@ -144,10 +144,10 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
   if (quoteMsgId !== undefined && (typeof quoteMsgId !== 'string' || !quoteMsgId))
     throw new CommandRefusalError('No message exists with an empty quoteMsgId; quote a message you can read.', 400);
   const pending = parent?.state === 'pending';
-  const fallback = await defaultReplyMessage(db, parent);
+  const defaultMessage = await defaultReplyMessage(db, parent);
   // Quoting the waking message (for a schedule, the scheduler's line) means the default.
-  const own = quoteMsgId === undefined || quoteMsgId === fallback?.id || quoteMsgId === parent?.source_message_id;
-  const id = own ? fallback?.id : quoteMsgId;
+  const own = quoteMsgId === undefined || quoteMsgId === defaultMessage?.id || quoteMsgId === parent?.source_message_id;
+  const id = own ? defaultMessage?.id : quoteMsgId;
   // With no message to answer, the reply is a post here; the closing text still answers the turn.
   if (!id) return { to: { agent: null, place: roomId }, quote: null, answers: false };
   const row = (await db.query<{ place: string; origin: string; author: string | null; live: boolean; member: boolean }>(
@@ -159,7 +159,7 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
        EXISTS (SELECT 1 FROM room_access access JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL
          WHERE access.room_id=target.room_id AND access.identity_id=$2 AND access.removed_at IS NULL) member
      FROM messages target WHERE target.id=$1`, [id, agent])).rows[0];
-  const recorded = own ? fallback?.to : undefined;
+  const recorded = own ? defaultMessage?.to : undefined;
   if (!row && !recorded) throw new CommandRefusalError(`No message ${id.slice(0, 8)} exists; quote a message you can read.`, 400);
   if (!recorded && !row!.member)
     throw new CommandRefusalError(`Message ${id.slice(0, 8)} is in a chat you are not a member of; you cannot post there.`, 400);
