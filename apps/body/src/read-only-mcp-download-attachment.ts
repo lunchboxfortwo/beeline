@@ -260,13 +260,14 @@ export async function namedPrivateFiles(
  * id. The file is uploaded and queued like post_artifact, so it reaches the
  * caller's own place, and the brief carries its object id; the server then
  * binds it to the corner and the worker downloads and checks the same bytes.
- * A file that cannot be read refuses the call by name. A private file the
- * spec names but does not attach also refuses, because the worker cannot
- * open it.
+ * A file that cannot be read refuses the call by name. Host paths mentioned
+ * only in prose never refuse the brief; when `onHint` is provided, they are
+ * reported as a non-blocking hint naming `brief.attachments`.
  */
 export async function bindBriefFiles(
   brief: JsonObject,
   given?: PostArtifactDeps,
+  onHint?: (hint: string) => void,
 ): Promise<JsonObject> {
   const roots = given?.roots ?? attachRootsFromEnv();
   const attachments = Array.isArray(brief.attachments) ? (brief.attachments as JsonObject[]) : [];
@@ -317,15 +318,17 @@ export async function bindBriefFiles(
     const { path: _path, ...rest } = item;
     bound.push({ ...rest, objectId });
   }
-  const unattached = (
-    await namedPrivateFiles(roots, typeof brief.spec === 'string' ? brief.spec : '')
-  ).filter((file) => !attached.has(file.resolved));
-  if (unattached.length)
-    throw new Error(
-      `the brief names ${unattached.map((file) => file.named).join(', ')}, which only you can open; ` +
-        `attach each with brief.attachments [{path, purpose, required}] so the worker receives it, ` +
-        `or name a repository file by its repository-relative path`,
-    );
+  if (onHint) {
+    const unattached = (
+      await namedPrivateFiles(roots, typeof brief.spec === 'string' ? brief.spec : '')
+    ).filter((file) => !attached.has(file.resolved));
+    if (unattached.length) {
+      onHint(
+        `the brief mentions ${unattached.map((file) => file.named).join(', ')}; ` +
+          `if the worker needs those files, attach each with brief.attachments [{path, purpose, required}]`,
+      );
+    }
+  }
   return attachments.length ? { ...brief, attachments: bound } : brief;
 }
 

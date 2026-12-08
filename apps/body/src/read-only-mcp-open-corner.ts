@@ -33,7 +33,10 @@ export async function openCorner(args: JsonObject, toolCallId: string): Promise<
     throw new Error('open_thread requires a complete verified repository binding');
   }
   const requestId = (await activeCommandContext()).requestId;
-  const brief = args.brief ? await bindBriefFiles(asObject(args.brief)) : undefined;
+  const hints: string[] = [];
+  const brief = args.brief
+    ? await bindBriefFiles(asObject(args.brief), undefined, (hint) => hints.push(hint))
+    : undefined;
   const idempotencyKey = createHash('sha256')
     .update(`open_thread\0${requestId}\0${toolCallId}`)
     .digest('hex');
@@ -65,6 +68,7 @@ export async function openCorner(args: JsonObject, toolCallId: string): Promise<
   if (typeof created.cornerId !== 'string' || !created.cornerId) {
     throw new Error('createCorner returned no thread id');
   }
+  const allNotes = [...(notes ?? []), ...hints];
   return JSON.stringify({
     address: created.cornerId,
     name: typeof created.name === 'string' ? created.name : name,
@@ -72,7 +76,7 @@ export async function openCorner(args: JsonObject, toolCallId: string): Promise<
     ...(typeof created.implementer === 'string' ? { implementer: created.implementer } : {}),
     ...(created.approvedBy ? { approvedBy: created.approvedBy } : {}),
     ...(typeof created.receipt === 'string' ? { receipt: created.receipt } : {}),
-    ...(notes?.length ? { notes } : {}),
+    ...(allNotes.length ? { notes: allNotes } : {}),
     ...(args.brief ? { briefRevision: 1 } : {}),
     ...(created.watch ? { watch: created.watch } : {}),
     ...(Array.isArray(created.warnings) ? { warnings: created.warnings } : {}),
@@ -87,24 +91,28 @@ export async function openCorner(args: JsonObject, toolCallId: string): Promise<
 export async function reviseCornerBrief(args: JsonObject): Promise<string> {
   const cornerId = typeof args.cornerId === 'string' ? args.cornerId : requiredEnv('BEELINE_DAEMON_CORNER_ID');
   const requestId = (await activeCommandContext()).requestId;
-  const bound = await bindBriefFiles({ spec: args.spec, attachments: args.attachments } as JsonObject);
-  return JSON.stringify(
-    await daemonExecute('reviseCornerBrief', {
-      cornerId,
-      roomId: (await activeCommandContext()).roomId,
-      requestId,
-      expectedRevision: args.expectedRevision as number,
-      reviewer: args.reviewer as string | undefined,
-      brief: {
-        spec: args.spec as string,
-        repositoryWork: args.repositoryWork as boolean | undefined,
-        approval: args.approval as import('@beeline/api-contract/daemon').CornerBriefDraft['approval'],
-        change: args.change as string | undefined,
-        attachments:
-          bound.attachments as import('@beeline/api-contract/daemon').CornerBriefDraft['attachments'],
-      },
-    }),
+  const hints: string[] = [];
+  const bound = await bindBriefFiles(
+    { spec: args.spec, attachments: args.attachments } as JsonObject,
+    undefined,
+    (hint) => hints.push(hint),
   );
+  const revised = await daemonExecute('reviseCornerBrief', {
+    cornerId,
+    roomId: (await activeCommandContext()).roomId,
+    requestId,
+    expectedRevision: args.expectedRevision as number,
+    reviewer: args.reviewer as string | undefined,
+    brief: {
+      spec: args.spec as string,
+      repositoryWork: args.repositoryWork as boolean | undefined,
+      approval: args.approval as import('@beeline/api-contract/daemon').CornerBriefDraft['approval'],
+      change: args.change as string | undefined,
+      attachments:
+        bound.attachments as import('@beeline/api-contract/daemon').CornerBriefDraft['attachments'],
+    },
+  });
+  return JSON.stringify(hints.length ? { ...revised, notes: hints } : revised);
 }
 
 
