@@ -374,10 +374,8 @@ async function main() {
   // The Google Play review link. Absent secret = the endpoint refuses like any
   // wrong secret; rotating the value revokes every future use of the link.
   const review = new ReviewAccess({ secret: process.env.BEELINE_REVIEW_SECRET, mint: () => auth.exchangeReviewIdentity(), database });
-  // The release pipeline's one caller (unified-release.yml's delivery_report
-  // job) posts a release-announcement DM to every person once a release is
-  // confirmed delivered. Absent secret = the endpoint refuses like any wrong
-  // secret, same as the Play review link above.
+  // The release pipeline uses this secret for helper delivery and for feedback
+  // notices after the production release publishes.
   const releaseNotify = new ReleaseNotifier(jobsDatabase, {
     live,
     feedback,

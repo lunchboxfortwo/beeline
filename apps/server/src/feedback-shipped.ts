@@ -14,26 +14,35 @@ type ShippedItem = {
   occurrences: unknown;
 };
 
-type ShippedRelease = { readonly version: string; readonly sha: string };
+export type ReleaseIdentity = { readonly version: string; readonly sha: string };
+
+export function servingFeedbackRelease(): ReleaseIdentity | undefined {
+  const version = process.env.BEELINE_RELEASE_VERSION;
+  const sha = process.env.BEELINE_RELEASE_SHA;
+  if (version && sha && /^[a-f0-9]{40}$/i.test(sha)) return { version, sha };
+}
 
 export async function notifyFeedbackShipped(
   database: SqlDatabase,
   { config, pullRequests }: FeedbackLoop,
-  release: ShippedRelease,
+  release: ReleaseIdentity,
 ): Promise<number> {
   if (!pullRequests) return 0;
-  const pending = await database.query<{ issue_number: number }>(
+  const { rows: pending } = await database.query<{ issue_number: number }>(
     `SELECT DISTINCT issue_number FROM feedback_items
      WHERE status='resolved' AND agent_resolved_notified_at IS NULL
        AND issue_number IS NOT NULL AND lower(issue_repository)=lower($1)
      ORDER BY issue_number`,
     [config.repository],
   );
+  if (!pending.length) return 0;
+  const firstPublishedVersion = await pullRequests.publishedFixes(config.repository, release);
+  if (!firstPublishedVersion) return 0;
   let notified = 0;
-  for (const { issue_number: number } of pending.rows) {
-    let shipped: boolean;
+  for (const { issue_number: number } of pending) {
+    let version: string | undefined;
     try {
-      shipped = await pullRequests.shipped(config.repository, number, release.sha);
+      version = await firstPublishedVersion(number);
     } catch (error) {
       console.error(
         `[feedback] could not check pull request ${number} against ${release.version}`,
@@ -41,9 +50,9 @@ export async function notifyFeedbackShipped(
       );
       continue;
     }
-    if (shipped)
+    if (version)
       notified += await database.transaction((db) =>
-        tellReporters(db, config.repository, number, release.version),
+        tellReporters(db, config.repository, number, version),
       );
   }
   return notified;
@@ -83,29 +92,18 @@ async function tellReporters(
         addReporter(agentId, typeof roomId === 'string' ? roomId : null, Date.parse(createdAt));
     }
   }
-  const live = await db.query<{ id: string }>(
-    `SELECT identity.id FROM identities identity WHERE identity.id=ANY($1::text[]) AND identity.kind='agent'`,
-    [[...reporters.keys()]],
-  );
-  const rooms = new Set(
-    (
-      await db.query<{ id: string }>(`SELECT id FROM rooms WHERE id::text=ANY($1::text[])`, [
-        [
-          ...new Set(
-            [...reporters.values()]
-              .map(({ roomId }) => roomId)
-              .filter((id): id is string => Boolean(id)),
-          ),
-        ],
-      ])
-    ).rows.map((row) => row.id),
+  const live = await db.query<{ id: string; room_id: string | null }>(
+    `SELECT identity.id, room.id AS room_id
+     FROM unnest($1::text[], $2::text[]) AS reporter(agent_id, room_id)
+     JOIN identities identity ON identity.id=reporter.agent_id AND identity.kind='agent'
+     LEFT JOIN rooms room ON room.id::text=reporter.room_id`,
+    [[...reporters.keys()], Array.from(reporters.values(), ({ roomId }) => roomId)],
   );
   const url = systemMessage('feedback.https-github-com-pull', repository, number);
   let notified = 0;
   if (live.rowCount) await ensureSystemIdentity(db);
-  for (const { id: agentId } of live.rows) {
-    const roomId = reporters.get(agentId)?.roomId;
-    if (!roomId || !rooms.has(roomId)) continue;
+  for (const { id: agentId, room_id: roomId } of live.rows) {
+    if (!roomId) continue;
     const line = await systemLine(db, {
       id: createHash('sha256')
         .update(`beeline-feedback-shipped:v1:${url.toLowerCase()}:${agentId}`)
@@ -132,10 +130,6 @@ export async function reconcileFeedbackShipped(
   database: SqlDatabase,
   feedback: FeedbackLoop,
 ): Promise<void> {
-  const release = (
-    await database.query<ShippedRelease>(
-      'SELECT version,sha FROM helper_release_notifications WHERE singleton=true',
-    )
-  ).rows[0];
+  const release = servingFeedbackRelease();
   if (release) await notifyFeedbackShipped(database, feedback, release);
 }

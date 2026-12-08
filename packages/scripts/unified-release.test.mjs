@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'yaml';
+import { notifyFeedbackRelease } from './feedback-release-notify.mjs';
 import {
   RELEASE_COMPONENTS,
   changedPathsFromPublishedInputs,
@@ -24,6 +25,34 @@ const publishedRelease = () => {
   for (const entry of Object.values(previous.components)) entry.state = 'checked';
   return previous;
 };
+
+test('feedback notification follows publication and requires the serving release SHA', async () => {
+  const workflow = parse(readFileSync(new URL('../../.github/workflows/unified-release.yml', import.meta.url), 'utf8'));
+  for (const [job, publication] of [['promote', 'promote'], ['release_result', 'publish']]) {
+    const steps = workflow.jobs[job].steps;
+    const noticeIndex = steps.findIndex(step => step.run === 'node packages/scripts/feedback-release-notify.mjs');
+    const publishIndex = steps.findIndex(step => step.id === publication);
+    assert.ok(publishIndex >= 0 && noticeIndex > publishIndex);
+    assert.equal(steps[noticeIndex].if, `steps.${publication}.outcome == 'success'`);
+  }
+
+  const version = 'v0.3.3-rc.2';
+  const calls = [];
+  let sourceSha = previousSha;
+  const fetchImpl = async (url, options) => {
+    calls.push([new URL(url).pathname, options.method]);
+    if (url.endsWith('/version')) return Response.json({ version, sourceSha });
+    assert.equal(options.headers.authorization, 'Bearer test-secret');
+    assert.deepEqual(JSON.parse(options.body), { version, sha: releaseSha });
+    return Response.json({ notified: 1 });
+  };
+  const options = { version, sha: releaseSha, secret: 'test-secret', fetchImpl };
+  await notifyFeedbackRelease(options);
+  assert.deepEqual(calls, [['/version', undefined]]);
+  sourceSha = releaseSha;
+  await notifyFeedbackRelease(options);
+  assert.deepEqual(calls.slice(1), [['/version', undefined], ['/v1/releases/feedback-shipped', 'POST']]);
+});
 
 test('R1: runtime pin planning uses the shipped native source across intervening OTA releases', () => {
   const nativeSha = 'c'.repeat(40);
