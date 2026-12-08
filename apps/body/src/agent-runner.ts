@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
 import { answer } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
-import { startHostedBrowserShare } from './browser-share-host.js';
+import { startHostedBrowserShare, uploadHostArtifact } from './browser-share-host.js';
 import type { ChromiumPage } from './browser-share.js';
 import type { BodyConfig } from './config.js';
 import { captureConnectionUsage, ConnectorUsageRecorder } from './connector-runner.js';
@@ -20,7 +20,6 @@ import {
   authorizeHostMcpOperation,
   HostMcpAuthError,
 } from './host-mcp-authority.js';
-import { uploadHostArtifact } from './host-artifact-upload.js';
 import { mergeHarnessTurnMetrics } from './harness-turn-tokens.js';
 import type { StorageRoomState } from './helper-storage.js';
 import { openRouterRoutingCacheDir } from './openrouter-routing.js';
