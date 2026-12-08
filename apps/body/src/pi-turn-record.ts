@@ -9,12 +9,13 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { redactToolDetail } from './turn-failure-reason.js';
 
 export type PiTurnRecord =
   /** pi recorded a provider/model error for this turn. */
-  | { kind: 'error'; reason: string; text?: string; status?: number }
+  | { kind: 'error'; text?: string; status?: number }
   /** Pi recorded no closing assistant text. */
-  | { kind: 'empty'; stopReason: string }
+  | { kind: 'empty' }
   /** Pi recorded closing assistant text. */
   | { kind: 'answer'; text: string }
   /** pi recorded the prompt but no assistant message at all. */
@@ -71,7 +72,7 @@ export function stripPiPromptEcho(output: string, prompt: string): string {
  * Pi records provider refusals with a colon or space between the HTTP status
  * and the body. Keep the status separate from the diagnostic detail.
  */
-export function summarizeProviderError(errorMessage: string): { reason: string; text?: string; status?: number } {
+export function summarizeProviderError(errorMessage: string): { text?: string; status?: number } {
   const trimmed = errorMessage.trim();
   const statusMatch = /^([45]\d{2})(?::\s*|\s+|$)([\s\S]*)$/.exec(trimmed);
   const status = statusMatch ? Number(statusMatch[1]) : undefined;
@@ -100,12 +101,7 @@ export function summarizeProviderError(errorMessage: string): { reason: string; 
       /* not JSON; keep the text */
     }
   }
-  const text = body.trim();
-  const firstLine = text.split(/\r?\n/, 1)[0];
-  const reason = `provider error${status === undefined ? '' : ` ${status}`}${
-    firstLine ? `: ${firstLine.trim()}` : ''
-  }`;
-  return { reason, ...(text ? { text } : {}), ...(status === undefined ? {} : { status }) };
+  return { text: redactToolDetail(body).trim().slice(0, 2_000) || undefined, status };
 }
 
 /**
@@ -222,8 +218,5 @@ export async function readPiTurnRecord(input: {
   }
   const text = messageText(last.content);
   if (text && last.stopReason !== 'toolUse' && last.stopReason !== 'aborted') return { kind: 'answer', text };
-  return {
-    kind: 'empty',
-    stopReason: typeof last.stopReason === 'string' ? last.stopReason : 'unknown',
-  };
+  return { kind: 'empty' };
 }

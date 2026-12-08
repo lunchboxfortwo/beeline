@@ -317,7 +317,7 @@ export async function acpClientSessionPrompt(
   let promptRunId: string | undefined;
   let completed = false;
   const toolCalls = new PromptToolCalls(sessionId);
-  const messageRuns = onChunk ? new AgentMessageRunProjection(ctx.agentLabel) : undefined;
+  const messageRuns = onChunk ? new AgentMessageRunProjection() : undefined;
   const asyncTasks = new Map<string, ToolCallEntry>();
   const onUpdate = (u: SessionUpdate) => {
     const meta = u.update._meta && typeof u.update._meta === 'object' ? (u.update._meta as Record<string, unknown>) : undefined;
@@ -340,7 +340,7 @@ export async function acpClientSessionPrompt(
       asyncTasks.set(asyncTask.id, changed);
     }
     promptRunId ??= ctx.activeRunIdFromUpdate(u.update);
-    onActivity?.(agentStreamSnapshot(updates, ctx.agentLabel));
+    onActivity?.(agentStreamSnapshot(updates));
     if (changed) {
       const progress = meta?.['beeline/roomSafeProgress'];
       onToolCalls?.([changed], typeof progress === 'number' && Number.isInteger(progress) &&
@@ -375,7 +375,7 @@ export async function acpClientSessionPrompt(
     const agentText = providerError ? ''
       : piTurn?.kind === 'answer' ? piTurn.text
       : piTurn || piRetried ? ''
-      : finalAgentMessageText(updates, ctx.agentLabel);
+      : finalAgentMessageText(updates);
 
     completed = result?.stopReason !== 'cancelled';
     const tokenUsage = harnessTurnTokens(result, updates);

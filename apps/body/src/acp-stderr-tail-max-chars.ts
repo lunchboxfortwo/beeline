@@ -388,19 +388,6 @@ export function isPiAcpHarness(agentLabel: string | undefined): boolean {
 }
 
 
-/**
- * pi-acp 0.0.33 forwards the model's text deltas verbatim (`handlePiEvent` →
- * `text_delta` → `text: ame.delta`, no line-ending framing), so no
- * normalization is needed. This remains the named seam for the stream-delta
- * pipeline; the previous `withoutOneTrailingLineEnding` framing workaround
- * was deleted after that check — it ate authored line endings and glued
- * numbered-list items together.
- */
-export function normalizeStreamDelta(text: string, _agentLabel?: string): string {
-  return text;
-}
-
-
 type AgentMessageRun = { text: string; at: number };
 
 /** Decide where public runs split when the next text delta arrives. A harness
@@ -413,10 +400,8 @@ export class AgentMessageRunProjection {
   private readonly completed = new Map<string, AgentMessageRun>();
   private lastCompleted?: AgentMessageRun;
 
-  constructor(private readonly agentLabel?: string) {}
-
   push({ update }: SessionUpdate, index: number): string | undefined {
-    const delta = normalizeStreamDelta(agentMessageChunkText(update), this.agentLabel);
+    const delta = agentMessageChunkText(update);
     if (!delta) {
       this.lastWasText = false;
       if (TOOL_UPDATE_TYPES.has(String(update.sessionUpdate))) this.toolSinceText = true;
@@ -446,70 +431,18 @@ export class AgentMessageRunProjection {
 }
 
 /** Each message run with the index of the update that opened it. */
-export function agentMessageRunSpans(
-  updates: readonly SessionUpdate[],
-  agentLabel?: string,
-): AgentMessageRun[] {
-  const projection = new AgentMessageRunProjection(agentLabel);
+function agentMessageRunSpans(updates: readonly SessionUpdate[]): AgentMessageRun[] {
+  const projection = new AgentMessageRunProjection();
   for (const [index, update] of updates.entries()) projection.push(update, index);
   return projection.spans();
 }
 
 
-/**
- * Harness retry/backoff narration (pi flaking mid-turn is the live case:
- * `Retrying (attempt 1/3, waiting 2s)...Retrying...Retry finished, resuming.`)
- * arrives as ordinary `agent_message_chunk` text, so structurally it is
- * indistinguishable from prose. Classification is therefore by CONTENT, and
- * deliberately narrow: a message counts as pure narration only when, after
- * removing recognized retry-narration fragments, nothing but separators
- * remains. A genuine answer that merely mentions retries keeps most of its
- * words and never classifies as narration.
- */
-export const RETRY_NARRATION_FRAGMENTS: RegExp[] = [
-  // `Retrying (attempt 2/3, waiting 4s)` — the pi/ox-alpha shape.
-  /retrying\s*\((?:attempt|try)\s*\d+\s*\/\s*\d+(?:,\s*(?:waiting|backoff)\s*\d+(?:\.\d+)?s)?\)/gi,
-  // A bare `(attempt 2/3...)` or `[attempt 2/3]` qualifier on its own.
-  /[([](?:attempt|try)\s*\d+\s*\/\s*\d+(?:,\s*(?:waiting|backoff)\s*\d+(?:\.\d+)?s)?[))]\s*/gi,
-  // Standalone narration words with their optional trailing ellipsis.
-  /retrying\s*\.{0,3}/gi,
-  /retried\s*\.{0,3}/gi,
-  /retry\s+finished,?\s*/gi,
-  /retry\s+failed,?\s*/gi,
-  /resuming\.?/gi,
-  /waiting\s+\d+(?:\.\d+)?s/gi,
-];
-
-
-/** True only when the WHOLE text is harness retry/backoff narration. Empty
- *  text is not narration (callers treat emptiness separately), and any message
- *  with a single word of its own content left over is genuine prose. */
-export function isPureRetryNarration(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  let rest = trimmed;
-  for (const fragment of RETRY_NARRATION_FRAGMENTS) {
-    rest = rest.replace(fragment, '');
-  }
-  return !/[\w]/.test(rest);
-}
-
-
 /** Only the LAST assistant-message run is the turn's durable final output;
  *  earlier runs are progress narration around tool work and never join it
- *  (a corner may record those runs independently as durable output activity).
- *  Retry/backoff narration can never be the answer either: classify that last
- *  run and return empty when it is pure narration, so a flaked turn selects
- *  nothing (background work settles quietly; an unanswered request stays owed) while
- *  genuine prose — including prose that merely mentions retries — is kept.
- *  Never scan backwards past the last run: an earlier pre-tool progress
- *  sentence is not the answer just because the turn later degraded into
- *  retry narration. */
-export function finalAgentMessageText(
-  updates: readonly SessionUpdate[],
-  agentLabel?: string,
-): string {
-  const runs = agentMessageRunSpans(updates, agentLabel);
+ *  (a corner may record those runs independently as durable output activity). */
+export function finalAgentMessageText(updates: readonly SessionUpdate[]): string {
+  const runs = agentMessageRunSpans(updates);
   return runs[finalMessageRunIndex(updates, runs)]?.text ?? '';
 }
 
@@ -520,8 +453,7 @@ function finalMessageRunIndex(
   calls?: readonly { at: number }[],
 ): number {
   const final = finalRunIndex(runs);
-  const last = runs[final]?.text;
-  if (!last || isPureRetryNarration(last)) return -1;
+  if (final < 0) return -1;
   // A prompt can end after tools without ever producing closing prose. Its
   // earlier progress sentence is not an answer. Use the last text delta so
   // metadata interleaved inside a word and late results for an older tool do
@@ -604,19 +536,15 @@ function planSpans(updates: readonly SessionUpdate[]): { at: number; call: ToolC
  * text run except the final one (`finalAgentMessageText`) as a note, and
  * every tool call (plus any ACP plan update). A Room posts the final run as
  * the reply and these as the reply's steps, so text written before a tool call
- * is kept without leading the answer. Retry narration is harness noise, not
- * the agent's text, and is dropped.
+ * is kept without leading the answer.
  */
-export function agentTurnSteps(
-  updates: readonly SessionUpdate[],
-  agentLabel?: string,
-): AgentTurnStep[] {
-  const runs = agentMessageRunSpans(updates, agentLabel);
+export function agentTurnSteps(updates: readonly SessionUpdate[]): AgentTurnStep[] {
+  const runs = agentMessageRunSpans(updates);
   const calls = toolCallSpans(updates);
   const plans = planSpans(updates);
   const final = finalMessageRunIndex(updates, runs, calls);
   const steps: { at: number; step: AgentTurnStep }[] = runs.flatMap((run, index) =>
-    index === final || !run.text.trim() || isPureRetryNarration(run.text)
+    index === final || !run.text.trim()
       ? []
       : [{ at: run.at, step: { kind: 'note' as const, text: run.text.trim() } }],
   );
@@ -862,10 +790,7 @@ export const THOUGHT_UPDATE_TYPES = new Set([
 
 
 /** Derive the three-lane live view from the exact ordered ACP update stream. */
-export function agentStreamSnapshot(
-  updates: readonly SessionUpdate[],
-  agentLabel?: string,
-): AcpStreamSnapshot {
+export function agentStreamSnapshot(updates: readonly SessionUpdate[]): AcpStreamSnapshot {
   const completedMessages: string[] = [];
   let messageText = '';
   let lastWasMessage = false;
@@ -875,7 +800,7 @@ export function agentStreamSnapshot(
   for (const { update } of updates) {
     const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
     if (kind === 'agent_message_chunk') {
-      const delta = normalizeStreamDelta(agentMessageChunkText(update), agentLabel);
+      const delta = agentMessageChunkText(update);
       if (!delta) continue;
       if (
         !lastWasMessage &&
@@ -898,7 +823,7 @@ export function agentStreamSnapshot(
     }
     lastWasMessage = false;
     if (THOUGHT_UPDATE_TYPES.has(kind)) {
-      const delta = normalizeStreamDelta(updateText(update), agentLabel);
+      const delta = updateText(update);
       if (!delta) continue;
       if (!thoughtRunOpen) thoughtText = '';
       thoughtText += delta;
