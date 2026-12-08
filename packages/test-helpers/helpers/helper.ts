@@ -19,6 +19,45 @@ export function testTmpDir(): string {
   }
 }
 
+const ALLOWED_TEST_BEELINE_ENV_EXACT = new Set<string>([
+  // Native Linux lifecycle proof container flag (checked by helper-home.ts).
+  'BEELINE_NATIVE_PROOF',
+  // Opt-in test and proof flags read directly by specific integration and live tests.
+  'BEELINE_PROVE_BUILT_DELIVERY',
+  'BEELINE_SIGN_IN_PROOF',
+  'BEELINE_CORNER_CALLSITE_PROOF_OUTPUT',
+  'BEELINE_TRACE_ACTIVE_TURN',
+  'BEELINE_LIVE_WALLET_CHECK',
+]);
+
+const ALLOWED_TEST_BEELINE_ENV_PATTERNS: readonly RegExp[] = [
+  // Proof-runner controls (for example BEELINE_PROOF_PHASES, BEELINE_PROOF_ORIGIN).
+  /^BEELINE_PROOF_/,
+  // Explicit test-runner controls (for example BEELINE_TEST_BUILT, BEELINE_TEST_WEB_EXPORT_DIR).
+  /^BEELINE_TEST_/,
+  // Isolated PostgreSQL proof databases configured by CI and local proof runs.
+  /^BEELINE_[A-Z0-9_]+_TEST_POSTGRES_URL$/,
+];
+
+/** Whether a `BEELINE_*` environment variable is explicitly allowed to pass into tests. */
+export function isAllowedTestBeelineEnv(name: string): boolean {
+  return (
+    ALLOWED_TEST_BEELINE_ENV_EXACT.has(name) ||
+    ALLOWED_TEST_BEELINE_ENV_PATTERNS.some((pattern) => pattern.test(name))
+  );
+}
+
+/** Delete inherited agent-session `BEELINE_*` settings before tests or test children run. */
+export function stripInheritedBeelineEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+  const removed: string[] = [];
+  for (const key of Object.keys(env)) {
+    if (!key.startsWith('BEELINE_') || isAllowedTestBeelineEnv(key)) continue;
+    delete env[key];
+    removed.push(key);
+  }
+  return removed;
+}
+
 /**
  * Headless login output as the real programs printed it (ANSI colour
  * removed). Codes and challenges are from abandoned attempts.
