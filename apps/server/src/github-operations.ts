@@ -410,15 +410,7 @@ async readCornerPullRequest(cornerId: string, options?: { pullRequest?: number |
         for (const roomId of new Set(changed)) this.onRoomChanged?.(roomId);
       }
       assertActive();
-      if (
-        event === 'push' ||
-        event === 'issues' ||
-        event === 'pull_request' ||
-        event === 'check_run' ||
-        event === 'check_suite' ||
-        event === 'workflow_run' ||
-        event === 'status'
-      ) {
+      if (['push', 'issues', 'pull_request', 'pull_request_review', 'check_run', 'check_suite', 'workflow_run', 'status'].includes(event)) {
         await this.processRepositoryEvent(event, body, install.id, claim);
         assertActive();
         await this.processCornerEvent(event, body, install.id, deliveryId, claim);
@@ -702,7 +694,7 @@ export function branchForEvent(event: string, body: GitHubRecord): string | unde
     const ref = text(body.ref);
     return ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : undefined;
   }
-  if (event === 'pull_request') return text(record(record(body.pull_request)?.head)?.ref);
+  if (event === 'pull_request' || event === 'pull_request_review') return text(record(record(body.pull_request)?.head)?.ref);
   if (event === 'check_run') return text(record(record(body.check_run)?.check_suite)?.head_branch);
   if (event === 'check_suite') return text(record(body.check_suite)?.head_branch);
   if (event === 'workflow_run') return text(record(body.workflow_run)?.head_branch);

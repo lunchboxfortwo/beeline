@@ -361,6 +361,16 @@ const scope1 = fixtureScope1();
         mergeability: 'clean',
       })),
       readCommitCheckRollup: vi.fn(async () => ({ state: 'failed', total: 1, failing: ['lint'], checks: [{ name: 'lint', status: 'failed' }] })),
+      queueGraphql: vi.fn(async () => ({
+        repository: {
+          pullRequest: {
+            headRefOid: headSha,
+            reviewDecision: null,
+            reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            latestOpinionatedReviews: { nodes: [] },
+          },
+        },
+      })),
       branchDeletionSafety: vi.fn(async () => ({ defaultBranch: 'main', aheadBy: 0, protected: false })),
       openPullRequestsForBranch: vi.fn(async () => []),
       deleteBranch: vi.fn(async () => undefined),

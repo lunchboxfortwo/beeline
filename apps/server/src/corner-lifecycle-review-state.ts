@@ -2,6 +2,7 @@ import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash } from 'node:crypto';
 import { reportAgentAttention } from './commander.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
+import type { GitHubCodeOwnerReview } from './auth/github-code-owner-review.js';
 import type { activeCornerHolds } from './corner-holds.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';
@@ -234,6 +235,7 @@ export type CornerMergeabilityInput = {
   reviewerExists: boolean;
   held: boolean;
   holds: readonly { id: string; holderId?: string; holderName?: string | null }[];
+  codeOwnerReview?: GitHubCodeOwnerReview;
   archived: boolean;
   merged?: boolean;
   repositoryMatches: boolean;
@@ -253,6 +255,11 @@ export function cornerMergeability(input: CornerMergeabilityInput) {
     !input.reviewerExists || input.approved ? '' : 'no yes on this head',
     input.held
       ? `a hold stands${input.holds.length ? `: ${input.holds.map((hold) => `${hold.id}${hold.holderName ? ` (${hold.holderName}, ${hold.holderId ?? ''})` : ''}`).join('; ')}` : ''}`
+      : '',
+    input.codeOwnerReview?.status === 'required' || input.codeOwnerReview?.status === 'unknown'
+      ? input.codeOwnerReview.status === 'unknown'
+        ? 'GitHub code-owner review state is unknown'
+        : `code-owner review required on GitHub${input.codeOwnerReview.reviewers.length ? ` (${input.codeOwnerReview.reviewers.join(', ')})` : ''}`
       : '',
     input.repositoryMatches === false ? 'the merge target no longer matches the linked GitHub repository' : '',
   ].filter(Boolean);

@@ -41,7 +41,7 @@ mutation('an idle notice cannot reply to the same commander who receives it', 'a
   'replyAddress,automatic:true', 'replyAddress:{agent:route.recipient,place:route.returnRoom},automatic:true');
 mutation('an orphan idle notice cannot invent an owner destination', 'apps/server/src/commander.ts',
   '(await recordedMessageRoute(db,senderTask)).from : undefined', '(await recordedMessageRoute(db,senderTask)).from : route.owner');
-mutation('a seventh merge condition fails', 'apps/server/src/corner-lifecycle-review-state.ts',
+mutation('an eighth merge condition fails', 'apps/server/src/corner-lifecycle-review-state.ts',
   'const reasons = [', "const reasons = [input.draft ? 'draft' : '',");
 mutation('a new refusal for an existing condition fails', 'apps/server/src/corner-lifecycle-review-state.ts',
   'the corner is closed', 'the corner needs more evidence');

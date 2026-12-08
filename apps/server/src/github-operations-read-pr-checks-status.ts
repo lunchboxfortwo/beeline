@@ -6,6 +6,8 @@ import { cornerRunOutcomeSql } from './corner-run.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
 import { GitHubAppClient, GitHubHttpError } from './auth/github.js';
+import { readLiveCodeOwnerReview } from './auth/github-code-owner-review.js';
+import { reviewerWakeFromFacts } from './corner-reviewer-wake.js';
 import type { CornerLifecycleView } from '@beeline/api-contract/phone';
 import type { CornerPullRequestResult } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
@@ -17,89 +19,7 @@ import { cachedZeroCheckSource, ciGateChecks, cornerCiGate, storedCornerCiGate, 
 import { GitHubOperations, Input, LandCornerOutcome, CornerWebhookTarget, record, text } from './github-operations.js';
 import type { GitHubWebhookClaim } from './github-webhook-claim.js';
 
-
-
-type ReviewerWakeStatus = 'unconfigured' | 'waiting' | 'dispatched';
-
-/** Whether the configured reviewer can be / was woken for this corner's current check state. */
-function reviewerWakeFromFacts(input: {
-  configuredReviewerId: string | null;
-  reviewerHandle: string | null;
-  /** The live GitHub check verdict for this head, never the stored lifecycle. */
-  checks: string | undefined;
-  /** The live CI gate verdict for this head (equals `checks` when no base-branch rule exists). */
-  gateChecks?: string | undefined;
-  /** The live GitHub mergeability verdict for this head, when known. */
-  mergeability?: string | undefined;
-  /** A review request was dispatched to the configured reviewer for this head. */
-  reviewWoken: boolean;
-  /** The stored cause recorded on the review wake command, when known. */
-  wakeCause?: string | null;
-}): { status: ReviewerWakeStatus; detail: string } {
-  const label = input.reviewerHandle ? `@${input.reviewerHandle}` : 'the configured reviewer';
-  if (!input.configuredReviewerId) {
-    return {
-      status: 'unconfigured',
-      detail: 'No reviewer is configured for this corner, so no agent is woken for review.',
-    };
-  }
-  if (input.reviewWoken) {
-    const cause = input.wakeCause ?? undefined;
-    const causeClause =
-      cause === 'checks-passed'
-        ? `The checks-passed transition woke ${label}`
-        : cause === 'required-checks-passed'
-          ? `Required checks passing woke ${label}`
-          : cause === 'no-required-checks'
-            ? `Review started for ${label} without waiting on checks (no required checks)`
-            : cause === 'brief-revised'
-              ? `A brief revision woke ${label}`
-              : `A review turn was dispatched to ${label}`;
-    if (cause === 'checks-passed' && input.checks === 'passed') {
-      return {
-        status: 'dispatched',
-        detail: `${causeClause}.`,
-      };
-    }
-    const currentChecks =
-      input.checks === 'passed'
-        ? 'checks are currently passing'
-        : input.checks === 'pending'
-          ? 'checks are currently pending'
-          : input.checks === 'failed'
-            ? 'checks are currently failing'
-            : 'current check state is unknown';
-    return {
-      status: 'dispatched',
-      detail: `${causeClause}; ${currentChecks}.`,
-    };
-  }
-  if (input.mergeability === 'dirty') {
-    return {
-      status: 'waiting',
-      detail: `The pull request has merge conflicts, so ${label} has not been woken yet.`,
-    };
-  }
-  const waitingChecks = input.gateChecks ?? input.checks;
-  if (waitingChecks === 'pending' || input.checks === 'pending') {
-    return {
-      status: 'waiting',
-      detail: `Checks are still pending, so ${label} has not been woken yet.`,
-    };
-  }
-  if (waitingChecks === 'failed' || input.checks === 'failed') {
-    return {
-      status: 'waiting',
-      detail: `Checks are failing, so ${label} has not been woken yet.`,
-    };
-  }
-  return {
-    status: 'waiting',
-    detail: `A review turn has not been dispatched to ${label} yet.`,
-  };
-}
-
-  export async function gitHubOperationsReadPrChecksStatus(ctx: GitHubOperations, input: { cornerId: string; pullRequest?: number | string }, confirmZeroChecks: boolean) {
+export async function gitHubOperationsReadPrChecksStatus(ctx: GitHubOperations, input: { cornerId: string; pullRequest?: number | string }, confirmZeroChecks: boolean) {
     const corner = (
       await ctx.database.query<{
         parent_id: string;
@@ -174,14 +94,13 @@ function reviewerWakeFromFacts(input: {
       await moveStoredCornerHead(ctx, input.cornerId, number, storedHead, pr.headSha);
       corner.lifecycle = await ctx.lifecycle(input.cornerId);
     }
-    // Required checks override the head's full rollup.
+    // Required checks override the head's full rollup. Read GitHub's live
+    // code-owner review requirement alongside checks without persisting it.
     const baseBranch = pr.baseRef || corner.lifecycle.pr?.targetBranch || undefined;
-    let rollup = await ctx.app.readCommitCheckRollup(
-      target.token,
-      target.repository,
-      pr.headSha,
-      baseBranch,
-    );
+    let [rollup, codeOwnerReview] = await Promise.all([
+      ctx.app.readCommitCheckRollup(target.token, target.repository, pr.headSha, baseBranch),
+      readLiveCodeOwnerReview(ctx.app, target.token, target.repository, number, pr, baseBranch, input.cornerId),
+    ]);
     let zeroChecksConfirmed = false;
     if (confirmZeroChecks && rollup.total === 0 && rollup.state === 'pending') {
       const absent = await ctx.app.confirmNoChecks(target.token, target.repository, pr.headSha);
@@ -285,6 +204,7 @@ function reviewerWakeFromFacts(input: {
       reviewerExists: gate.reviewerExists,
       held: gate.held,
       holds: gate.holds,
+      codeOwnerReview,
       archived: corner.archived,
       merged: pr.merged,
       repositoryMatches: pr.url.toLowerCase() === `https://github.com/${target.repository}/pull/${number}`.toLowerCase(),

@@ -96,6 +96,16 @@ export function fixtureScope1() {
     const app = {
       installationToken: vi.fn(async () => ({ token: 'room-token', expiresAt: '2030-01-01T00:00:00Z' })),
       readCommitCheckRollup: vi.fn(async () => ({ state: 'passed', total: 1, failing: [], checks: [] })),
+      queueGraphql: vi.fn(async () => ({
+        repository: {
+          pullRequest: {
+            headRefOid: headSha,
+            reviewDecision: null,
+            reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            latestOpinionatedReviews: { nodes: [] },
+          },
+        },
+      })),
       readPullRequest: vi.fn(async (_token: string, _repository: string, number: number) => ({ number,
         headSha, url: `https://github.com/owner/widgets/pull/${number}`, mergeability: 'clean' })),
       mergePullRequest: vi.fn(async () => undefined),

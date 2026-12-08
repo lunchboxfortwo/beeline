@@ -107,6 +107,7 @@ export let githubApp: {
   readPullRequestDiscussion: ReturnType<typeof vi.fn>;
   installationToken: ReturnType<typeof vi.fn>;
   readCommitCheckRollup: ReturnType<typeof vi.fn>;
+  queueGraphql: ReturnType<typeof vi.fn>;
   confirmNoChecks: ReturnType<typeof vi.fn>;
 };
 
@@ -171,6 +172,19 @@ beforeAll(async () => {
       failing: githubRollupState === 'failed' ? ['typecheck'] : [],
       checks: [{ name: 'typecheck', status: githubRollupState }],
     })),
+    queueGraphql: vi.fn(async () => {
+      const latestPr = await githubApp.readPullRequest.mock.results.at(-1)?.value;
+      return {
+        repository: {
+          pullRequest: {
+            headRefOid: latestPr?.headSha ?? githubHead,
+            reviewDecision: null,
+            reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            latestOpinionatedReviews: { nodes: [] },
+          },
+        },
+      };
+    }),
   };
   github = new GitHubOperations(
     db,
