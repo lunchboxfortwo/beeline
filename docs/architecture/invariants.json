@@ -4014,6 +4014,7 @@
         "toState": "existing before the registry; weekly audit reviews",
         "outcome": "existing before the registry; weekly audit reviews",
         "contents": "existing before the registry; weekly audit reviews",
+        "receipt": "A workflow handoff preserves the submitted summary and references alongside the recorded exit for that visit, which later run state cannot reconstruct.",
         "headSha": "existing before the registry; weekly audit reviews",
         "seq": "existing before the registry; weekly audit reviews",
         "sourceRoomId": "existing before the registry; weekly audit reviews",

@@ -76,7 +76,7 @@ export class ObjectService {
   constructor(
     private readonly database: SqlDatabase,
     private readonly storage: ObjectStorage | undefined,
-    private readonly publicOrigin: string,
+    readonly publicOrigin: string,
     /** The large-media ceiling for mint-and-finalize uploads; artifacts are
      *  capped separately and more tightly by `uploadArtifact`. */
     private readonly maximumBytes: number = Number.MAX_SAFE_INTEGER,
