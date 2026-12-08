@@ -1,4 +1,4 @@
-import { relative, sep, isAbsolute, join, resolve, basename } from 'node:path';
+import { relative, sep, isAbsolute, join, resolve, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
 import { realpathSync, existsSync, statSync, readFileSync } from 'node:fs';
 import {
@@ -159,8 +159,7 @@ export async function postArtifact(
     throw new Error(`file exceeds the ${MAX_ATTACH_BYTES}-byte artifact limit`);
   const bytes = readFileSync(resolved);
   const fileName = basename(resolved);
-  const extension = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : '';
-  let mime = stringArg(args, 'mime') ?? ARTIFACT_MIME_BY_EXTENSION[extension] ?? 'application/octet-stream';
+  let mime = stringArg(args, 'mime') ?? ARTIFACT_MIME_BY_EXTENSION[extname(fileName).toLowerCase()] ?? 'application/octet-stream';
   if (mime === 'application/octet-stream') mime = sniffArtifactMime(bytes);
   if (!isArtifactMime(mime)) throw new Error(`mime must be one of ${ARTIFACT_MIME_TYPES.join(', ')}`);
   const title = stringArg(args, 'title')?.trim() || fileName;
@@ -260,17 +259,15 @@ export async function namedPrivateFiles(
  * id. The file is uploaded and queued like post_artifact, so it reaches the
  * caller's own place, and the brief carries its object id; the server then
  * binds it to the corner and the worker downloads and checks the same bytes.
- * A file that cannot be read refuses the call by name. Host paths mentioned
- * only in prose never refuse the brief; when `onHint` is provided, they are
- * reported as a non-blocking hint naming `brief.attachments`.
+ * An unreadable attachment refuses the call; prose host paths only add a hint.
  */
 export async function bindBriefFiles(
   brief: JsonObject,
   given?: PostArtifactDeps,
-  onHint?: (hint: string) => void,
+  notes?: string[],
 ): Promise<JsonObject> {
   const roots = given?.roots ?? attachRootsFromEnv();
-  const attachments = Array.isArray(brief.attachments) ? (brief.attachments as JsonObject[]) : [];
+  const attachments = Array.isArray(brief.attachments) ? brief.attachments as JsonObject[] : [];
   const attached = new Set<string>();
   const bound: JsonObject[] = [];
   for (const item of attachments) {
@@ -296,19 +293,11 @@ export async function bindBriefFiles(
       );
     }
     const fileName = basename(resolved);
-    const extension = fileName.includes('.')
-      ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase()
-      : '';
-    const known = ARTIFACT_MIME_BY_EXTENSION[extension];
-    const mime =
-      known && !BRIEF_FILE_INERT_MIMES.has(known)
-        ? known
-        : known
-          ? 'text/plain'
-          : 'application/octet-stream';
+    const known = ARTIFACT_MIME_BY_EXTENSION[extname(fileName).toLowerCase()];
+    const mime = !known ? 'application/octet-stream' : BRIEF_FILE_INERT_MIMES.has(known) ? 'text/plain' : known;
     validateArtifact(mime, bytes, fileName);
     const uploaded = await deps.upload(bytes, mime, fileName);
-    const objectId = uploaded.url ? POSTED_MEDIA_ID.exec(uploaded.url)?.[1] : undefined;
+    const objectId = uploaded.url && POSTED_MEDIA_ID.exec(uploaded.url)?.[1];
     if (!objectId)
       throw new Error(
         `brief attachment ${path} cannot be delivered: the upload returned no object`,
@@ -318,17 +307,11 @@ export async function bindBriefFiles(
     const { path: _path, ...rest } = item;
     bound.push({ ...rest, objectId });
   }
-  if (onHint) {
-    const unattached = (
-      await namedPrivateFiles(roots, typeof brief.spec === 'string' ? brief.spec : '')
-    ).filter((file) => !attached.has(file.resolved));
-    if (unattached.length) {
-      onHint(
-        `the brief mentions ${unattached.map((file) => file.named).join(', ')}; ` +
-          `if the worker needs those files, attach each with brief.attachments [{path, purpose, required}]`,
-      );
-    }
-  }
+  const unattached = (
+    await namedPrivateFiles(roots, typeof brief.spec === 'string' ? brief.spec : '')
+  ).filter(file => !attached.has(file.resolved));
+  if (unattached.length)
+    notes?.push(`the brief mentions ${unattached.map(file => file.named).join(', ')}; attach any file the worker needs with brief.attachments [{path, purpose, required}]`);
   return attachments.length ? { ...brief, attachments: bound } : brief;
 }
 

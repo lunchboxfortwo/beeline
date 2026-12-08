@@ -419,9 +419,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
         ...(fixedName ? { name: fixedName.text } : {}),
         ...(args.reviewer !== undefined ? { reviewer: args.reviewer as string } : {}),
         ...(fixedObjective ? { objective: fixedObjective.text } : {}),
-        ...(args.brief !== undefined
-          ? { brief: await bindBriefFiles(asObject(args.brief), undefined, (hint) => hints.push(hint)) }
-          : {}),
+        ...(args.brief !== undefined ? { brief: await bindBriefFiles(asObject(args.brief), undefined, hints) } : {}),
       });
       const notes = [fixedName?.note, fixedObjective?.note].filter(Boolean).join('; ');
       const baseReceipt =
