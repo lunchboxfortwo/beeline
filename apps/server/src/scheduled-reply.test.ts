@@ -62,9 +62,10 @@ it.each(['create', 'update'] as const)('Reproduction standing-ask-reply: success
     const rendered = itemPrompt(run, { names: new Map([[A, 'Ruby']]) });
     expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in #Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
     expect(rendered).toContain(`Reply with quoteMsgId "${ask.id}".`);
-    await expect(reply(unrelated.id)).rejects.toThrow('woke this turn');
-    // A person's root request in another chat is not a scheduled reply target.
-    if (parent) await expect(reply(parent.root_source_message_id)).rejects.toThrow('in another chat');
+    // Another message is answered to its author without answering the run.
+    expect((await reply(unrelated.id)).destination?.agent).toBe(A);
+    // A person's root request in another chat is answered there.
+    if (parent) expect((await reply(parent.root_source_message_id!)).destination).toEqual({ agent: H, place: CHAT });
     // Quoting the scheduler's message replies to the saved request.
     const saved = await reply(occurrence ? ask.id : run.source.id);
     expect((await db.query(`SELECT room_id,reply_to_message_id,card_type,card->'recipient'->>'id' recipient
@@ -86,7 +87,7 @@ it.each(['create', 'update'] as const)('Reproduction standing-ask-reply: success
   expect(occurrences).toEqual(new Set(history.map(row => row.message_id)));
 });
 
-it('an unbound schedule cannot reply to its system wake or to a past ask', async () => {
+it('an unbound schedule posts its reply in its own chat, or to the author of a quoted past ask', async () => {
   const ask = await sendMessage(db, {
     route: { from: { agent: A, place: CHAT }, to: { agent: B, place: THREAD } }, text: 'Compare the CI runs.',
   });
@@ -95,6 +96,9 @@ it('an unbound schedule cannot reply to its system wake or to a past ask', async
   }, B);
   const { run, command, reply } = await fire(scheduleId);
   expect(run.source.id).toBe(command.source_message_id);
-  await expect(reply(run.source.id)).rejects.toThrow('This scheduled turn has no message to reply to. End the turn with your text; it posts in #Widget.');
-  await expect(reply(ask.id)).rejects.toThrow('woke this turn');
+  const here = await reply(run.source.id);
+  expect(here.receipt).toBe('Posted in #Widget');
+  expect((await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [here.id])).rows)
+    .toEqual([{ room_id: THREAD, reply_to_message_id: null }]);
+  expect((await reply(ask.id)).destination?.agent).toBe(A);
 });

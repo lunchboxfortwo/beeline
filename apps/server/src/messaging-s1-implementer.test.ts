@@ -56,8 +56,9 @@ describe('Review blockers', () => {
       const address = `${commander}@${thread}`;
       await expect(daemon.execute('message', { ...request, type: 'normal', address, text }, B))
         .rejects.toThrow('During review');
+      // The review wake is not a message, so an unquoted reply posts in the thread.
       await expect(daemon.execute('message', { ...request, type: 'reply', text }, B))
-        .rejects.toThrow('During review');
+        .resolves.toMatchObject({ receipt: expect.stringMatching(/^Posted in /) });
       await expect(daemon.execute('message', { ...request, type: 'reply', quoteMsgId: question.sourceMessageId, text: 'Yes.' }, B))
         .resolves.toMatchObject({ destination: { agent: H, place: thread } });
       const before = (await db.query<{ id: string }>('SELECT id FROM agent_commands')).rows.map(row => row.id);

@@ -148,14 +148,15 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
   // Quoting the waking message (for a schedule, the scheduler's line) means the default.
   const own = quoteMsgId === undefined || quoteMsgId === fallback?.id || quoteMsgId === parent?.source_message_id;
   const id = own ? fallback?.id : quoteMsgId;
-  if (!id) return { to: { agent: null, place: roomId }, quote: null, answers: pending };
+  // With no message to answer, the reply is a post here; the closing text still answers the turn.
+  if (!id) return { to: { agent: null, place: roomId }, quote: null, answers: false };
   // An author who left the chat, a system line, or the agent itself is not addressed.
   const row = (await db.query<{ place: string; author: string | null; live: boolean; member: boolean }>(
     `SELECT target.room_id::text place,
        CASE WHEN (target.system_event IS NULL OR target.deleted_by IS NOT NULL) AND EXISTS (SELECT 1 FROM room_access author
          WHERE author.room_id=target.room_id AND author.identity_id=target.author_id AND author.removed_at IS NULL)
          THEN target.author_id END author,
-       target.deleted_at IS NULL AND target.system_event IS NULL live,
+       target.deleted_at IS NULL live,
        EXISTS (SELECT 1 FROM room_access access JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL
          WHERE access.room_id=target.room_id AND access.identity_id=$2 AND access.removed_at IS NULL) member
      FROM messages target WHERE target.id=$1`, [id, agent])).rows[0];
@@ -164,7 +165,7 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
   if (!recorded && !row!.member)
     throw new CommandRefusalError(`Message ${id.slice(0, 8)} is in a chat you are not a member of; you cannot post there.`, 400);
   const answers = pending && (own || quoteMsgId === parent?.root_source_message_id);
-  const quote = row?.live ? id : null;
+  const quote = !row || row.live ? id : null;
   if (recorded) return { to: recorded, quote, answers };
   const author = row!.author && ![agent, SYSTEM_IDENTITY_ID, SCHEDULE_SCHEDULER_ID].includes(row!.author) ? row!.author : null;
   return { to: { agent: author, place: row!.place }, quote, answers };

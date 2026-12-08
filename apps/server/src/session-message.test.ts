@@ -560,13 +560,14 @@ describe('session-message blocked commander fallback and structured ask', () => 
     expect(scheduled.receipt).toBe('Posted in #beeline');
     expect(await here(scheduled)).toEqual({ room_id: CHAT, reply_to_message_id: null });
 
-    await db.query("UPDATE agent_commands SET reason='message',posted_reply_id=NULL,reply_tool_message_id=NULL WHERE id=$1", [wake.id]);
+    await db.query("UPDATE agent_commands SET reason='message' WHERE id=$1", [wake.id]);
     await db.query(`UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
       [wake.id, SYSTEM_IDENTITY_ID]);
     const notice = await reply();
     expect(await here(notice)).toEqual({ room_id: CHAT, reply_to_message_id: null });
+    // With no message to answer, the closing text still answers the turn.
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
-      .toBe(notice.messageId);
+      .toBeNull();
 
     // Quoting a person's message from a system-notice turn answers that person.
     const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: OWNER, text: 'Fix replies' });
