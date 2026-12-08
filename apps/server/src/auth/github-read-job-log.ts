@@ -3,6 +3,15 @@ import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders,
 import { parseCheckRunAnnotations, type GitHubCheckAnnotation } from '../github-event-body.js';
 export type { GitHubCheckAnnotation };
 
+  async function readErrorMessage(response: Response): Promise<string | undefined> {
+    try {
+      const body = (await response.json()) as { message?: unknown };
+      return typeof body.message === 'string' && body.message ? body.message : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Structured annotations reported on one check run, without reading raw job logs. */
   export async function gitHubAppClientReadCheckRunAnnotations(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, checkRunId: number): Promise<GitHubCheckAnnotation[]> {
     if (!Number.isSafeInteger(checkRunId) || checkRunId <= 0) throw new Error('invalid GitHub check run id');
@@ -99,16 +108,12 @@ export type { GitHubCheckAnnotation };
       repositoryIds: [repositoryId],
       permissions: { contents: 'write' },
     });
-    const repositoryPath = fullName
-      .split('/')
-      .map((part) => encodeURIComponent(part))
-      .join('/');
     const branchPath = branch
       .split('/')
       .map((part) => encodeURIComponent(part))
       .join('/');
     const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath}/git/refs/heads/${branchPath}`,
+      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/git/refs/heads/${branchPath}`,
       { method: 'DELETE', headers: githubHeaders(token.token) },
     );
     // A 404 means GitHub's delete-on-merge setting already removed the ref.
@@ -191,12 +196,8 @@ export type { GitHubCheckAnnotation };
       }
       return 'queued';
     }
-    const encodedRepositoryPath = fullName
-      .split('/')
-      .map((part) => encodeURIComponent(part))
-      .join('/');
     const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${encodedRepositoryPath}/pulls/${pullRequestNumber}/merge`,
+      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/pulls/${pullRequestNumber}/merge`,
       {
         method: 'PUT',
         headers: { ...githubHeaders(token.token), 'content-type': 'application/json' },
@@ -204,13 +205,9 @@ export type { GitHubCheckAnnotation };
       },
     );
     if (!response.ok) {
-      let reason = '';
-      try {
-        const body = (await response.json()) as { message?: unknown };
-        if (typeof body.message === 'string') reason = `: ${body.message}`;
-      } catch {}
+      const reason = await readErrorMessage(response);
       const error = new GitHubHttpError('GitHub pull request merge', response.status);
-      error.message += reason;
+      if (reason) error.message += `: ${reason}`;
       throw Object.assign(error, { mergeAttempted: true });
     }
   }
@@ -246,12 +243,8 @@ export type { GitHubCheckAnnotation };
       },
     );
     if (!response.ok) {
-      let reason = '';
-      try {
-        const body = (await response.json()) as { message?: unknown };
-        if (typeof body.message === 'string') reason = `: ${body.message}`;
-      } catch {}
-      throw new Error(`GitHub pull request close failed: HTTP ${response.status}${reason}`);
+      const reason = await readErrorMessage(response);
+      throw new Error(`GitHub pull request close failed: HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
     }
   }
 
@@ -480,15 +473,10 @@ export type { GitHubCheckAnnotation };
           const racedHead = await readBranch();
           if (racedHead) return racedHead;
         }
-        let message: string | undefined;
-        try {
-          const parsed = (await refResponse.json()) as { message?: unknown };
-          if (typeof parsed.message === 'string' && parsed.message) message = parsed.message;
-        } catch {}
         throw new GitHubRequestError(
           'GitHub branch bootstrap',
           refResponse.status,
-          message,
+          await readErrorMessage(refResponse),
           responseRetryAfter(refResponse),
         );
       }
@@ -578,15 +566,10 @@ export type { GitHubCheckAnnotation };
           }
         }
       }
-      let message: string | undefined;
-      try {
-        const parsed = (await putResponse.json()) as { message?: unknown };
-        if (typeof parsed.message === 'string' && parsed.message) message = parsed.message;
-      } catch {}
       throw new GitHubRequestError(
         'GitHub repository bootstrap',
         putResponse.status,
-        message,
+        await readErrorMessage(putResponse),
         responseRetryAfter(putResponse),
       );
     }

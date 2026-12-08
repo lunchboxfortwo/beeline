@@ -241,10 +241,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
       const result = await ctx.service.readRepositoryJson(accessToken, fullName,
         `actions/workflows/unified-release.yml/runs?status=${status}&per_page=1`);
       if (!Array.isArray(result.workflow_runs)) throw new Error('Invalid production release run listing');
-      if (result.workflow_runs.length) {
-        const run = result.workflow_runs[0] as { id?: unknown };
-        throw new ProductionReleaseBusyError();
-      }
+      if (result.workflow_runs.length) throw new ProductionReleaseBusyError();
     }
     const response = await ctx.service.request(
       `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/actions/workflows/unified-release.yml/dispatches`,
