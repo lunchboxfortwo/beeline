@@ -69,7 +69,7 @@ describe('Review blockers', () => {
       expect(commands).toEqual(expect.arrayContaining([expect.objectContaining({ id: sent.commandId, from: { agent: B, place: thread }, source: expect.objectContaining({ body: text }) })]));
       expect(await daemon.execute('message', blocker, B)).toMatchObject({ messageId: sent.messageId });
       await expect(daemon.execute('message', { ...request, type: 'blocked', address, text }, B))
-        .rejects.toThrow('During review');
+        .rejects.toThrow('Send type "blocked" with text to report a block.');
       await daemon.execute('postRoomMessage', { ...request, text: '', harnessEnded: true }, B);
       await advanceCorner(db, thread, { kind: 'reconcile' });
       expect((await db.query(`SELECT id,agent_id,room_id,state,reason,message->>'body' body,

@@ -323,13 +323,11 @@ export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: 
       if (request.resetId !== undefined)
         await assertAgentPlaceReset(db, agentId, request.roomId, request.resetId);
       const reply = request.type === 'reply';
-      // A reply quoting a message that did not wake this turn still belongs to the current turn.
       const parent = await currentInvocationCommand(db,agentId,request.roomId,
         reply ? { quote: request.quoteMsgId } : undefined)
-        ?? (reply ? await currentInvocationCommand(db,agentId,request.roomId)
-          : request.requestId ? await authorizeCommandOutput(db,request.roomId,agentId,request.requestId) : undefined);
-      const blocker = request.type === 'blocked' && request.address === undefined && request.quoteMsgId === undefined;
-      if (!blocker && (!reply || request.address !== undefined)) assertCanSendNewMessage(parent);
+        ?? (!reply && request.requestId
+          ? await authorizeCommandOutput(db,request.roomId,agentId,request.requestId) : undefined);
+      if (request.type === 'normal') assertCanSendNewMessage(parent);
       return sendSessionMessage(db,agentId,request,parent,messageId);
     }) as Promise<Output<Name>>;
   }
