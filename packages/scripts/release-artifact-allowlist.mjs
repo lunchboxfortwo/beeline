@@ -21,6 +21,7 @@ export const RELEASE_WORKFLOWS = [
   '.github/workflows/desktop.yml',
   MAC_DESKTOP_WORKFLOW,
   '.github/workflows/mobile-ota-rollback.yml',
+  '.github/workflows/ios-store-submit.yml',
   '.github/workflows/server-rollback.yml',
   '.github/workflows/server-image.yml',
   '.github/workflows/release-preflight.yml',

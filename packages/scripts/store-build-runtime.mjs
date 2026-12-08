@@ -3,6 +3,33 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const EXPO_API = 'https://api.expo.dev/graphql';
+const EXPO_PROJECT_ID = '58f1e94e-5ce5-475e-9dde-3eaa9e36699c';
+
+export async function readEasBuild(buildId, token, fetchImpl = fetch) {
+  if (!token) throw new Error('EXPO_TOKEN is required to look up an Expo build ID');
+  const response = await fetchImpl(EXPO_API, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query: `query IosStoreBuild($id: ID!) {
+        builds { byId(buildId: $id) {
+          status platform distribution gitCommitHash appVersion appBuildVersion
+          isForIosSimulator app { id } artifacts { applicationArchiveUrl buildUrl }
+        } }
+      }`,
+      variables: { id: buildId },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`Expo build lookup HTTP ${response.status}`);
+  const result = await response.json();
+  const build = result.data?.builds?.byId;
+  if (result.errors?.length || build?.app?.id !== EXPO_PROJECT_ID) {
+    throw new Error(`Unable to verify Expo build ${buildId} belongs to Beeline`);
+  }
+  return build;
+}
+
 // Play's track/bundle APIs expose version codes, not Expo's custom runtime.
 // Read the native stamp in Play's generated base APK when no upload record exists.
 // https://developers.google.com/android-publisher/api-ref/rest/v3/generatedapks/list
@@ -53,9 +80,9 @@ export async function easBuildInventory(env = process.env, fetchImpl = fetch) {
   if (!env.EXPO_TOKEN) return [];
   const builds = [];
   for (let offset = 0; ; offset += 100) {
-    const response = await fetchImpl('https://api.expo.dev/graphql', {
+    const response = await fetchImpl(EXPO_API, {
       method: 'POST', headers: { Authorization: `Bearer ${env.EXPO_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: `query { app { byId(appId:"58f1e94e-5ce5-475e-9dde-3eaa9e36699c") { builds(limit:100,offset:${offset}) { platform appBuildVersion runtimeVersion } } } }` }),
+      body: JSON.stringify({ query: `query { app { byId(appId:"${EXPO_PROJECT_ID}") { builds(limit:100,offset:${offset}) { platform appBuildVersion runtimeVersion } } } }` }),
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`EAS build inventory HTTP ${response.status}`);

@@ -413,12 +413,13 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
       const cornerId = targetCornerId(args);
       const fixedName = args.name === undefined && args.reviewer !== undefined ? undefined : fixCornerText('name', args.name);
       const fixedObjective = args.objective === undefined ? undefined : fixCornerText('objective', args.objective);
+      const hints: string[] = [];
       const result = await daemonExecute('renameCorner', {
         cornerId,
         ...(fixedName ? { name: fixedName.text } : {}),
         ...(args.reviewer !== undefined ? { reviewer: args.reviewer as string } : {}),
         ...(fixedObjective ? { objective: fixedObjective.text } : {}),
-        ...(args.brief !== undefined ? { brief: await bindBriefFiles(asObject(args.brief)) } : {}),
+        ...(args.brief !== undefined ? { brief: await bindBriefFiles(asObject(args.brief), undefined, hints) } : {}),
       });
       const notes = [fixedName?.note, fixedObjective?.note].filter(Boolean).join('; ');
       const baseReceipt =
@@ -431,6 +432,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
         cornerId,
         name: result.name,
         ...(result.approvedBy ? { approvedBy: result.approvedBy } : {}),
+        ...(hints.length ? { notes: hints } : {}),
         receipt: notes ? `${baseReceipt} (${notes})` : baseReceipt,
       });
     }

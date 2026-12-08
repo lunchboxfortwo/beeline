@@ -1,41 +1,56 @@
 # Production raw log collectors
 
-Fly keeps about 100 lines of log history. Three collectors on squire stream
-`beeline-server`, `beeline-free-agents` and `beeline-voice-livekit` into daily
-files. The daily report walk has been retired; these collectors remain live.
+The collectors on squire poll Fly for `beeline-server`, `beeline-free-agents`
+and `beeline-voice-livekit`. They write daily logs to
+`~/.local/share/beeline-log-walk/raw/<app>/<UTC date>.log` and keep eight days.
 
-An operator with vault access stages the existing Fly org deploy token in
-`~/.config/beeline-log-walk/fly-api-token` on squire as a single line, owned by
-the host user with mode `0600`. systemd reads it on each collector start.
+The host user's Trusty Squire broker must be connected to the owner vault and
+serve `~/.trusty-squire/mcp.sock`. The collectors use the `fly / org-deploy`
+vault reference. Squire injects the Fly value into each request to
+`api.fly.io` or `api.machines.dev`. The unit runs under the same host user as
+the broker and needs no Fly credentials in its environment or on disk.
 
-Run `bash packages/scripts/log-walk/install-host.sh` as the host user to install
-or update all three collectors. It prepares their checkout of `main` at
-`~/.local/share/beeline-log-walk/token-checkout`, writes their environment, and
-installs, enables, and restarts their systemd units.
+Run `bash packages/scripts/log-walk/install-host.sh` as the host user to
+install or update the units. It checks out `main` at
+`~/.local/share/beeline-log-walk/token-checkout`, installs the units, and
+restarts the collectors. The units depend on the existing
+`trusty-squire-broker.service`.
 
-Raw logs land at
-`~/.local/share/beeline-log-walk/raw/<app>/<UTC date>.log`.
-Each app's `collector.err` and the systemd journal record collector failures.
+Live collectors request one page per app every fifteen seconds. They start at
+Fly's current tail on first install and save the pagination cursor after
+writing each page so a restart can resume. The hidden event index retains
+Fly identities across restarts and backfill. Daily log lines still use
+whole-second UTC timestamps, so distinct events can look identical in the
+archive. When logs stay stale, the collector
+checks whether a Fly Machine is running. It rechecks idle apps every minute
+and gives a waking app a fresh window. Adjust the freshness window and
+inventory interval with `LOG_COLLECT_MAX_AGE_SECONDS` and
+`LOG_COLLECT_MACHINE_POLL_SECONDS`.
 
-`collect.sh` reconnects `flyctl logs` every ten minutes, forcibly terminating
-streams that ignore SIGTERM. If the stream closes before that deadline, the
-collector records the exit status and systemd restarts it.
+Broker failures go to the journal and the app's `collector.err`. systemd
+retries after thirty seconds. Vault refusals and HTTP 401 or 403 leave the unit
+failed until an operator corrects the authorization and restarts it. On HTTP
+429, log requests back off from thirty seconds up to five minutes, honoring a
+longer `Retry-After` from Fly. A rate-limited inventory check delays both polls
+by at least thirty seconds.
 
-The freshness check runs alongside the stream and uses `jq` to read Fly's
-machine inventory when the newest raw entry is more than fifteen minutes old.
-If a machine is running, the collector reports the last timestamp and exits for
-systemd to restart it. If all machines are idle, it rechecks their state every
-minute and gives a waking app a fresh collection window. A failed inventory
-check is logged and retried. With an empty directory the freshness window starts
-when the collector starts. After a restart with old files, Fly gets a short
-chance to catch up. Set `LOG_COLLECT_MAX_AGE_SECONDS` and
-`LOG_COLLECT_MACHINE_POLL_SECONDS` to adjust the timing.
+After live collection resumes, backfill from an exact UTC timestamp by
+running the collector from the installed checkout as the host user.
 
-Collectors keep eight days of logs. If Fly rejects the token or systemd cannot
-load it, the affected service stays failed. Restart it after the credential is
-repaired.
+```sh
+base=~/.local/share/beeline-log-walk
+"$base/token-checkout/packages/scripts/log-walk/collect.sh" beeline-server "$base/raw" \
+  --backfill-from 2026-12-07T04:59:47Z
+```
 
-Run `bash packages/scripts/log-walk/test-systemd.sh` with a running user
-manager to test the credential setup failure using a disposable service.
-Run `bash packages/scripts/log-walk/test-collect.sh` to test stream exits and raw
-log freshness with a simulated Fly stream and machine inventory.
+Backfill requests one page every five seconds until it reaches the live log
+watermark. It merges completed days with the archive and reports the timestamp
+range Fly returned. The live collector keeps polling during backfill.
+For a host command grant with a time limit, start the same command with
+`systemd-run --user --unit=beeline-log-backfill-server --property=Type=exec`.
+Read the final coverage from that unit's journal.
+
+Run `bash packages/scripts/log-walk/test-collect.sh` to test socket failures,
+authorization, pagination and freshness against a simulated broker. Run
+`bash packages/scripts/log-walk/test-systemd.sh` with a running user manager
+to test the restart policy and host installer.

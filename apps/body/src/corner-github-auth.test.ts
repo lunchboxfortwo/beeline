@@ -399,3 +399,57 @@ it('routes launcher credentials through the real CLI command parser', async () =
   );
   expect(result.stdout).toBe('fixture-token');
 });
+
+it('surfaces both named-implementer and unclaimed 409 claim refusals cleanly through the real CLI', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'beeline-wrapper-claim-refusal-'));
+  roots.push(root);
+  const cli = join(root, 'credential.mjs'),
+    binary = join(root, 'git');
+  await writeFile(
+    cli,
+    `
+    import { DaemonApiClient, DaemonApiError } from ${JSON.stringify(new URL('./daemon-api-client.ts', import.meta.url).href)};
+    DaemonApiClient.readRepositoryCredential = async () => {
+      throw new DaemonApiError('refused', 409, false, process.env.TEST_REFUSAL_CODE);
+    };
+    await import(${JSON.stringify(new URL('./cli.ts', import.meta.url).href)});
+  `,
+  );
+  await writeFile(
+    binary,
+    '#!/bin/sh\ncase "$*" in *show-ref*) exit 1;; *symbolic-ref*) echo feature/test;; *) echo unexpected-exec;; esac\n',
+  );
+  await chmod(binary, 0o755);
+  await installCornerGitHubWrappers({
+    root,
+    runtimeConfigPath: join(root, 'runtime.json'),
+    roomId: 'chat',
+    cornerId: 'thread',
+    cliEntrypoint: cli,
+    gitBinary: binary,
+    featureBranch: 'feature/test',
+    targetBranch: 'main',
+  });
+  for (const code of [
+    "@ruby is this thread's implementer; call claim_thread to take it over before pushing or opening a PR.",
+    'Call claim_thread before pushing or opening a PR for this thread.',
+  ]) {
+    await expect(
+      promisify(execFile)(
+        process.execPath,
+        [join(root, 'beeline-github-bin/git'), 'push', 'origin', 'feature/test'],
+        {
+          env: {
+            ...process.env,
+            TEST_REFUSAL_CODE: code,
+            BEELINE_SENTRY_DSN: '',
+            NODE_OPTIONS: `--import ${createRequire(import.meta.url).resolve('tsx')}`,
+            HOME: root,
+            XDG_CONFIG_HOME: join(root, 'config'),
+            XDG_STATE_HOME: join(root, 'state'),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: 1, stdout: '', stderr: `${code}\n` });
+  }
+}, 15_000);
