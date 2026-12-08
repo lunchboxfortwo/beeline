@@ -436,7 +436,7 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
             repository(owner:$owner,name:$name){object(expression:$expression){... on Commit{
               oid statusCheckRollup{state contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{
                 __typename
-                ... on CheckRun{name status conclusion completedAt detailsUrl checkSuite{app{databaseId}}}
+                ... on CheckRun{databaseId name status conclusion completedAt detailsUrl checkSuite{app{databaseId}}}
                 ... on StatusContext{context state description targetUrl}
               }}}
             }}}
@@ -521,14 +521,13 @@ import { nonBlockingCheckStates, GitHubAppClient, GitHubAppConfig, jsonObject, g
       const url = isRun ? context.detailsUrl : context.targetUrl;
       // Any reported result accounts for this context, regardless of its status.
       reported.push({ name: checkName, appId: isRun ? checkRunAppId(context) : null, status: checkState });
-      return [
-        {
-          name: checkName,
-          status: checkState,
-          ...(typeof conclusion === 'string' && conclusion ? { conclusion } : {}),
-          ...(typeof url === 'string' && url ? { url } : {}),
-        } as const,
-      ];
+      return [{
+        name: checkName,
+        status: checkState,
+        ...(isRun && Number(context.databaseId) > 0 ? { checkRunId: Number(context.databaseId) } : {}),
+        ...(typeof conclusion === 'string' && conclusion ? { conclusion } : {}),
+        ...(typeof url === 'string' && url ? { url } : {}),
+      } as const];
     });
     // A workflow can register before it creates a check run, and a suite can
     // already hold queued runs the rollup has not listed. An empty suite is

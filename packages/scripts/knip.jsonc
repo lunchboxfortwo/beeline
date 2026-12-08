@@ -17,6 +17,8 @@
     "apps/site/marketing/demo-source.mjs": ["exports"],
     // tsc compiles these phone view field checks; nothing imports the file.
     "packages/api-contract/src/phone-view.typecheck.ts": ["files"],
+    // Vitest and node:test load these default reporter exports dynamically by path.
+    "packages/scripts/{vitest,node-test}-github-annotations.mjs": ["exports"],
   },
   "workspaces": {
     ".": {
@@ -70,6 +72,9 @@
         "packages/scripts/helper-proof/prove-update-handoff.mjs",
         // CI and the local Android runner invoke these tools by path.
         "packages/scripts/latency-rig/*.{mjs,cjs}",
+        // Vitest and node:test load these CI annotation reporters by path.
+        "packages/scripts/vitest-github-annotations.mjs",
+        "packages/scripts/node-test-github-annotations.mjs",
       ],
       "project": [
         "packages/test-helpers/seams/**/*.ts",

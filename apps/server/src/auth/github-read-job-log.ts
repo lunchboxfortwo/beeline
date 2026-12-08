@@ -1,17 +1,16 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
 import { GitHubAppClient, GitHubAppConfig, jsonArray, jsonObject, githubHeaders, repositoryPath, GitHubHttpError, responseRetryAfter, GitHubCheckPermissionError, GitHubRequestError, GitHubInstallationRepository, GitHubInstallationAccount, GitHubOrganizationMembership } from './github.js';
+import { parseCheckRunAnnotations, type GitHubCheckAnnotation } from '../github-event-body.js';
+export type { GitHubCheckAnnotation };
 
-
-
-  /** A completed Actions job's log is available before its workflow run finishes. */
-  export async function gitHubAppClientReadJobLog(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, jobId: number): Promise<string> {
-    if (!Number.isSafeInteger(jobId) || jobId <= 0) throw new Error('invalid GitHub job id');
+  /** Structured annotations reported on one check run, without reading raw job logs. */
+  export async function gitHubAppClientReadCheckRunAnnotations(ctx: { service: GitHubAppClient; config: Required<GitHubAppConfig> }, accessToken: string, fullName: string, checkRunId: number): Promise<GitHubCheckAnnotation[]> {
+    if (!Number.isSafeInteger(checkRunId) || checkRunId <= 0) throw new Error('invalid GitHub check run id');
     const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/actions/jobs/${jobId}/logs`,
+      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/check-runs/${checkRunId}/annotations?per_page=100`,
       { headers: githubHeaders(accessToken) },
     );
-    if (!response.ok) throw new GitHubHttpError('GitHub job log', response.status, responseRetryAfter(response));
-    return response.text();
+    return parseCheckRunAnnotations(await jsonArray(response, 'GitHub check-run annotations'));
   }
 
 

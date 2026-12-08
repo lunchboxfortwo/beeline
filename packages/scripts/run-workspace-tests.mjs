@@ -28,6 +28,9 @@ function main() {
   const workers = Number(process.env.CI_TEST_WORKERS || 2);
   assert.ok(Number.isInteger(workers) && workers >= 1 && workers <= 2, 'Expected one or two workers');
   const args = [vitest, 'run', ...(files?.map(file => relative(directory, join(root, file))) ?? []), `--maxWorkers=${workers}`, '--minWorkers=1'];
+  if (process.env.GITHUB_ACTIONS === 'true' || process.env.CI_EMIT_ANNOTATIONS === 'true') {
+    args.push('--reporter=default', `--reporter=${fileURLToPath(new URL('./vitest-github-annotations.mjs', import.meta.url))}`);
+  }
   if (group === 'mobile') args.push('--exclude', 'sources/config/nativeFingerprint.test.ts');
   console.log(`${group}: ${files ? `${files.length} affected files` : 'full suite'} at ${sha}`);
   const result = spawnSync(process.execPath, args, { cwd: directory, stdio: 'inherit' });
