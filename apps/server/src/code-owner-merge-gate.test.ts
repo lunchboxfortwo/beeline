@@ -14,6 +14,7 @@ const H = 'a'.repeat(64);
 const A = 'b'.repeat(64);
 const REVIEWER = 'c'.repeat(64);
 const SHA = '8a706e8f' + '1'.repeat(32);
+const BASE_SHA = 'd'.repeat(40);
 const PR_NUMBER = 497;
 const PR_URL = `https://github.com/owner/widgets/pull/${PR_NUMBER}`;
 const DEFAULT_CODEOWNERS = [
@@ -52,8 +53,13 @@ describe('GitHub code-owner review in thread merge verdict', () => {
   let classicRequireCodeOwners: boolean | null;
   let rulesetRequireCodeOwners: boolean;
   let missingBaseRef: boolean;
+  let prBaseSha: string;
+  let baseRefTargetOid: string;
+  let codeOwnersByCommit: Record<string, string | null | { isBinary: true }>;
   let codeOwnersText: string | null | { isBinary: true };
-  let codeOwnersErrors: Array<{ line: number; column: number; kind: string; path?: string }>;
+  let codeOwnersErrors: Array<{ line: number; column: number; kind: string; path?: string; source?: string }>;
+  let codeOwnersErrorsByRef: Record<string, Array<{ line: number; column: number; kind: string; path?: string; source?: string }>>;
+  let validationRefs: string[];
   let failCodeOwnersValidation: number | 'invalid' | undefined;
   let prFiles: Array<{ path: string; changeType?: string }>;
   let prFilesTotalCount: number | undefined;
@@ -127,8 +133,13 @@ describe('GitHub code-owner review in thread merge verdict', () => {
     classicRequireCodeOwners = null;
     rulesetRequireCodeOwners = false;
     missingBaseRef = false;
+    prBaseSha = BASE_SHA;
+    baseRefTargetOid = BASE_SHA;
+    codeOwnersByCommit = {};
     codeOwnersText = DEFAULT_CODEOWNERS;
     codeOwnersErrors = [];
+    codeOwnersErrorsByRef = {};
+    validationRefs = [];
     failCodeOwnersValidation = undefined;
     prFiles = [{ path: 'packages/scripts/check-walls.mjs', changeType: 'MODIFIED' }];
     prFilesTotalCount = undefined;
@@ -159,7 +170,7 @@ describe('GitHub code-owner review in thread merge verdict', () => {
           state: 'open',
           merged: false,
           head: { sha: SHA, ref: cornerFeatureBranch(C) },
-          base: { ref: 'main', sha: 'd'.repeat(40) },
+          base: { ref: 'main', sha: prBaseSha },
           mergeable_state: mergeableState,
         });
       }
@@ -177,13 +188,15 @@ describe('GitHub code-owner review in thread merge verdict', () => {
         return new Response('not protected', { status: 404 });
       }
       if (url.includes('/codeowners/errors')) {
+        const ref = new URL(url).searchParams.get('ref') ?? '';
+        validationRefs.push(ref);
         if (typeof failCodeOwnersValidation === 'number') {
           return Response.json({ message: 'validation failed' }, { status: failCodeOwnersValidation });
         }
         if (failCodeOwnersValidation === 'invalid') {
           return Response.json({ errors: 'not-an-array' });
         }
-        return Response.json({ errors: codeOwnersErrors });
+        return Response.json({ errors: codeOwnersErrorsByRef[ref] ?? codeOwnersErrors });
       }
       if (url.includes('/check-suites?')) {
         return Response.json({ total_count: 1, check_suites: [{ status: 'completed', latest_check_runs_count: 1 }] });
@@ -203,10 +216,13 @@ describe('GitHub code-owner review in thread merge verdict', () => {
           if (failReviewQuery === 'graphql-error') {
             return Response.json({ errors: [{ message: 'Something went wrong' }] });
           }
-          const gh = codeOwnersText === null
+          const ghExpr = String(body.variables?.gh ?? '');
+          const exprCommit = ghExpr.split(':')[0] ?? '';
+          const selectedCodeOwners = exprCommit in codeOwnersByCommit ? codeOwnersByCommit[exprCommit]! : codeOwnersText;
+          const gh = selectedCodeOwners === null
             ? null
-            : typeof codeOwnersText === 'string'
-              ? { __typename: 'Blob', text: codeOwnersText, isBinary: false }
+            : typeof selectedCodeOwners === 'string'
+              ? { __typename: 'Blob', text: selectedCodeOwners, isBinary: false }
               : { __typename: 'Blob', text: null, isBinary: true };
           return Response.json({
             data: {
@@ -222,16 +238,17 @@ describe('GitHub code-owner review in thread merge verdict', () => {
                   baseRef: missingBaseRef
                     ? null
                     : {
+                        target: { oid: baseRefTargetOid },
                         refUpdateRule: classicRequireCodeOwners === null
                           ? null
                           : { requiresCodeOwnerReviews: classicRequireCodeOwners },
                         branchProtectionRule: classicRequireCodeOwners === null
                           ? null
-                          : { requiresCodeOwnerReviews: classicRequireCodeOwners, requireLastPushApproval: false },
+                          : { requiresCodeOwnerReviews: classicRequireCodeOwners },
                         rules: {
                           pageInfo: { hasNextPage: false, endCursor: null },
                           nodes: rulesetRequireCodeOwners
-                            ? [{ type: 'PULL_REQUEST', parameters: { requireCodeOwnerReview: true, requireLastPushApproval: false } }]
+                            ? [{ type: 'PULL_REQUEST', parameters: { requireCodeOwnerReview: true } }]
                             : [],
                         },
                       },
@@ -552,28 +569,90 @@ describe('GitHub code-owner review in thread merge verdict', () => {
 
     // Matching rule whose sole owner is nonexistent/ineligible: GitHub assigns no owner.
     codeOwnersText = '/packages/scripts/check-walls.mjs @nonexistent-user\n';
-    codeOwnersErrors = [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS' }];
+    codeOwnersErrors = [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @nonexistent-user' }];
     expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
 
     // Matching rule with an invalid owner after an earlier catch-all rule: still unowned, no fallback.
     codeOwnersText = '* @alice\n/packages/scripts/check-walls.mjs @nonexistent-user\n';
-    codeOwnersErrors = [{ line: 2, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS' }];
+    codeOwnersErrors = [{ line: 2, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @nonexistent-user' }];
     expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
 
     // Mixed rule with one invalid owner and one eligible owner: names only the eligible owner.
     codeOwnersText = '/packages/scripts/check-walls.mjs @nonexistent-user @lunchboxfortwo\n';
-    codeOwnersErrors = [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS' }];
+    codeOwnersErrors = [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @nonexistent-user @lunchboxfortwo' }];
     expect(await status()).toMatchObject({
       mergeAllowed: false,
       blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
     });
 
+    // Malformed syntax (Invalid owner such as docs@): skip the ENTIRE malformed rule so the earlier valid owner remains in effect.
+    const attemptsBeforeMalformed = mergeAttempts;
+    codeOwnersText = '* @lunchboxfortwo\n/packages/scripts/check-walls.mjs docs@\n';
+    codeOwnersErrors = [{ line: 2, column: 35, kind: 'Invalid owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs docs@' }];
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+    await expect(merge()).resolves.toMatchObject({
+      status: 'blocked',
+      blocker: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+    expect(mergeAttempts).toBe(attemptsBeforeMalformed);
+
+    // Valid intentional ownerless override (no owners, no syntax errors): clears the earlier valid owner.
+    codeOwnersText = '* @lunchboxfortwo\n/packages/scripts/check-walls.mjs\n';
+    codeOwnersErrors = [];
+    expect(await status()).toMatchObject({ checks: 'passed', approved: true, mergeAllowed: true });
+
     // Unmappable validation error fails closed as unknown.
-    codeOwnersErrors = [{ line: 1, column: 1, kind: 'Unknown owner', path: '.github/CODEOWNERS' }];
+    codeOwnersText = '/packages/scripts/check-walls.mjs @lunchboxfortwo\n';
+    codeOwnersErrors = [{ line: 1, column: 1, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @lunchboxfortwo' }];
     expect(await status()).toMatchObject({
       mergeAllowed: false,
       blockedReason: 'GitHub code-owner review state is unknown',
     });
+  });
+
+  it('pins CODEOWNERS and its validation to the same base commit and refuses merge on mismatched diagnostics', async () => {
+    const OLD_BASE = '1'.repeat(40);
+    const NEW_BASE = '2'.repeat(40);
+    classicRequireCodeOwners = true;
+    reviewDecision = null;
+    reviewRequestNodes = [];
+    opinionatedReviews = [];
+
+    // Base branch moved from OLD_BASE (readPullRequest) to NEW_BASE (baseRef.target.oid):
+    // both CODEOWNERS and codeowners/errors must be read at NEW_BASE.
+    prBaseSha = OLD_BASE;
+    baseRefTargetOid = NEW_BASE;
+    codeOwnersByCommit = {
+      [OLD_BASE]: '/packages/scripts/check-walls.mjs @nonexistent-user\n',
+      [NEW_BASE]: '/packages/scripts/check-walls.mjs @lunchboxfortwo\n',
+    };
+    codeOwnersErrorsByRef = {
+      [OLD_BASE]: [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @nonexistent-user' }],
+      [NEW_BASE]: [],
+    };
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'code-owner review required on GitHub (@lunchboxfortwo)',
+    });
+    expect(validationRefs.at(-1)).toBe(NEW_BASE);
+
+    // Mismatched diagnostic (error source from a newer/different file at the same line/column as a valid owner):
+    // must fail closed as unknown and send zero merge requests.
+    codeOwnersErrorsByRef = {
+      [NEW_BASE]: [{ line: 1, column: 35, kind: 'Unknown owner', path: '.github/CODEOWNERS', source: '/packages/scripts/check-walls.mjs @nonexistent-user' }],
+    };
+    expect(await status()).toMatchObject({
+      mergeAllowed: false,
+      blockedReason: 'GitHub code-owner review state is unknown',
+    });
+    await expect(merge()).resolves.toMatchObject({
+      status: 'blocked',
+      blocker: 'GitHub code-owner review state is unknown',
+    });
+    expect(mergeAttempts).toBe(0);
   });
 
   it('keeps person-set holds and GitHub code-owner review independent; clearing one leaves the other', async () => {

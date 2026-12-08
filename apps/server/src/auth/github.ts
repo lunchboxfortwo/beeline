@@ -637,22 +637,13 @@ export class GitHubAppClient {
 
 
   #installationAccountFrom(body: Record<string, unknown>): GitHubInstallationAccount {
-    const account = body.account;
-    const accountRecord =
-      account && typeof account === 'object' && !Array.isArray(account)
-        ? (account as Record<string, unknown>)
-        : undefined;
-    const id = accountRecord?.id;
-    const login = accountRecord?.login;
-    const type = accountRecord?.type;
-    const avatarUrl = accountRecord?.avatar_url;
+    const account = body.account && typeof body.account === 'object' && !Array.isArray(body.account)
+      ? (body.account as Record<string, unknown>) : undefined;
+    const { id, login, type, avatar_url: avatarUrl } = account ?? {};
     const repositorySelection = body.repository_selection;
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
-      throw new Error('GitHub installation account is invalid');
-    }
     if (
-      typeof login !== 'string' ||
-      !login ||
+      typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
+      typeof login !== 'string' || !login ||
       (type !== 'User' && type !== 'Organization') ||
       (repositorySelection !== 'all' && repositorySelection !== 'selected')
     ) {
@@ -667,7 +658,6 @@ export class GitHubAppClient {
     };
   }
 
-
   async installationAccount(installationId: number): Promise<GitHubInstallationAccount> {
     const body = await jsonObject(
       await this.request(`${this.#config.apiBaseUrl}/app/installations/${installationId}`, {
@@ -677,7 +667,6 @@ export class GitHubAppClient {
     );
     return this.#installationAccountFrom(body);
   }
-
 
   /**
    * Every installation of THIS App, authenticated by the App JWT alone.
@@ -722,4 +711,12 @@ export class GitHubAppClient {
   repositoryStarred = this.#bind(gitHubAppClientRepositoryStarred);
   starRepository = this.#bind(gitHubAppClientStarRepository);
   userInstallationIds = this.#bind(gitHubAppClientUserInstallationIds);
+}
+
+export function gitHubGet(ctx: GitHubAppClientCtx, path: string, token: string, method?: string, body?: unknown): Promise<Response> {
+  return ctx.service.request(`${ctx.config.apiBaseUrl}${path}`, {
+    ...(method ? { method } : {}),
+    headers: body === undefined ? githubHeaders(token) : { ...githubHeaders(token), 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 }

@@ -1,5 +1,5 @@
 import { ExternalServiceTimeoutError } from './external-fetch.js';
-import { type GitHubAppClientCtx, jsonArray, jsonObject, githubHeaders, repositoryPath, GitHubHttpError, responseRetryAfter, GitHubCheckPermissionError, GitHubRequestError, GitHubInstallationRepository, GitHubInstallationAccount, GitHubOrganizationMembership } from './github.js';
+import { type GitHubAppClientCtx, gitHubGet, jsonArray, jsonObject, githubHeaders, repositoryPath, GitHubHttpError, responseRetryAfter, GitHubCheckPermissionError, GitHubRequestError, GitHubInstallationRepository, GitHubInstallationAccount, GitHubOrganizationMembership } from './github.js';
 import { parseCheckRunAnnotations, type GitHubCheckAnnotation } from '../github-event-body.js';
 export type { GitHubCheckAnnotation };
 
@@ -15,10 +15,7 @@ export type { GitHubCheckAnnotation };
   /** Structured annotations reported on one check run, without reading raw job logs. */
   export async function gitHubAppClientReadCheckRunAnnotations(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, checkRunId: number): Promise<GitHubCheckAnnotation[]> {
     if (!Number.isSafeInteger(checkRunId) || checkRunId <= 0) throw new Error('invalid GitHub check run id');
-    const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/check-runs/${checkRunId}/annotations?per_page=100`,
-      { headers: githubHeaders(accessToken) },
-    );
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}/check-runs/${checkRunId}/annotations?per_page=100`, accessToken);
     return parseCheckRunAnnotations(await jsonArray(response, 'GitHub check-run annotations'));
   }
 
@@ -28,12 +25,7 @@ export type { GitHubCheckAnnotation };
     fullName: string,
     path: string,
   ): Promise<Record<string, unknown>> {
-    const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/${path}`,
-      {
-        headers: githubHeaders(accessToken),
-      },
-    );
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}/${path}`, accessToken);
     if (!response.ok) {
       // Only retain bounded diagnostic fields, never the raw response or auth headers.
       const diagnostic = (value: unknown): string | undefined => typeof value === 'string'
@@ -71,9 +63,7 @@ export type { GitHubCheckAnnotation };
 
   /** Read live repository and branch protection before destructive cleanup. */
   export async function gitHubAppClientBranchDeletionSafety(ctx: GitHubAppClientCtx, accessToken: string, fullName: string, branch: string) {
-    const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}`, {
-      headers: githubHeaders(accessToken),
-    });
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}`, accessToken);
     if (!response.ok) throw new GitHubHttpError('GitHub repository', response.status, responseRetryAfter(response));
     const repository = await response.json() as { default_branch?: unknown };
     if (typeof repository.default_branch !== 'string') throw new Error('GitHub default branch is missing');
@@ -142,10 +132,7 @@ export type { GitHubCheckAnnotation };
 
 
   export async function gitHubAppClientQueueGraphql(ctx: GitHubAppClientCtx, token: string, query: string, variables: Record<string, unknown>, label = 'GitHub merge queue') {
-    const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/graphql`, {
-      method: 'POST', headers: { ...githubHeaders(token), 'content-type': 'application/json' },
-      body: JSON.stringify({ query, variables }),
-    });
+    const response = await gitHubGet(ctx, '/graphql', token, 'POST', { query, variables });
     const body = await jsonObject(response, label);
     if (Array.isArray(body.errors) && body.errors.length) throw new Error(`${label} returned errors`);
     if (!body.data || typeof body.data !== 'object') throw new Error(`${label} returned no data`);
@@ -196,14 +183,7 @@ export type { GitHubCheckAnnotation };
       }
       return 'queued';
     }
-    const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/pulls/${pullRequestNumber}/merge`,
-      {
-        method: 'PUT',
-        headers: { ...githubHeaders(token.token), 'content-type': 'application/json' },
-        body: JSON.stringify({ merge_method: 'squash', sha: expectedHeadSha }),
-      },
-    );
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}/pulls/${pullRequestNumber}/merge`, token.token, 'PUT', { merge_method: 'squash', sha: expectedHeadSha });
     if (!response.ok) {
       const reason = await readErrorMessage(response);
       const error = new GitHubHttpError('GitHub pull request merge', response.status);
@@ -234,14 +214,7 @@ export type { GitHubCheckAnnotation };
       `pulls?state=open&base=${encodeURIComponent(head.ref)}&per_page=1`);
     if (!Array.isArray(dependents)) throw new Error('GitHub dependent pull requests are invalid');
     if (dependents.length) throw new Error('The pull request branch is the base of an open pull request');
-    const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/pulls/${pullRequestNumber}`,
-      {
-        method: 'PATCH',
-        headers: { ...githubHeaders(token.token), 'content-type': 'application/json' },
-        body: JSON.stringify({ state: 'closed' }),
-      },
-    );
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}/pulls/${pullRequestNumber}`, token.token, 'PATCH', { state: 'closed' });
     if (!response.ok) {
       const reason = await readErrorMessage(response);
       throw new Error(`GitHub pull request close failed: HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
@@ -262,17 +235,7 @@ export type { GitHubCheckAnnotation };
     path: string,
     body?: Record<string, unknown>,
   ): Promise<unknown> {
-    const response = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repositoryPath(fullName)}/${path}`,
-      {
-        method,
-        headers: {
-          ...githubHeaders(accessToken),
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-    );
+    const response = await gitHubGet(ctx, `/repos/${repositoryPath(fullName)}/${path}`, accessToken, method, body);
     let parsed: unknown;
     try {
       parsed = await response.json();
@@ -301,10 +264,7 @@ export type { GitHubCheckAnnotation };
     const repositories: GitHubInstallationRepository[] = [];
     for (let page = 1; ; page++) {
       const body = await jsonObject(
-        await ctx.service.request(
-          `${ctx.config.apiBaseUrl}/installation/repositories?per_page=100&page=${page}`,
-          { headers: githubHeaders(installation.token) },
-        ),
+        await gitHubGet(ctx, `/installation/repositories?per_page=100&page=${page}`, installation.token),
         'GitHub installation repositories',
       );
       if (!Array.isArray(body.repositories)) throw new Error('GitHub repository list is invalid');
@@ -358,14 +318,10 @@ export type { GitHubCheckAnnotation };
     let body: Record<string, unknown>;
     try {
       body = await jsonObject(
-        await ctx.service.request(`${ctx.config.apiBaseUrl}${path}`, {
-          method: 'POST',
-          headers: { ...githubHeaders(token), 'content-type': 'application/json' },
-          // GitHub creates README.md and the default-branch first commit in the
-          // same repository creation request. The Room can then fetch main on
-          // its first start, including for a selected installation account.
-          body: JSON.stringify({ ...input, auto_init: true }),
-        }),
+        // GitHub creates README.md and the default-branch first commit in the
+        // same repository creation request. The Room can then fetch main on
+        // its first start, including for a selected installation account.
+        await gitHubGet(ctx, path, token, 'POST', { ...input, auto_init: true }),
         'GitHub repository creation',
       );
     } catch (error) {
@@ -448,10 +404,7 @@ export type { GitHubCheckAnnotation };
     const repoPath = repositoryPath(fullName);
     const branch = targetBranch.trim() || 'main';
     const readBranch = async (name = branch): Promise<string | undefined> => {
-      const response = await ctx.service.request(
-        `${ctx.config.apiBaseUrl}/repos/${repoPath}/branches/${encodeURIComponent(name)}`,
-        { headers: githubHeaders(accessToken) },
-      );
+      const response = await gitHubGet(ctx, `/repos/${repoPath}/branches/${encodeURIComponent(name)}`, accessToken);
       if (response.status === 404) return undefined;
       const body = await jsonObject(response, 'GitHub branch lookup');
       const sha = (body.commit as { sha?: unknown } | undefined)?.sha;
@@ -460,14 +413,7 @@ export type { GitHubCheckAnnotation };
       return sha;
     };
     const createTargetBranchRef = async (headSha: string): Promise<string> => {
-      const refResponse = await ctx.service.request(
-        `${ctx.config.apiBaseUrl}/repos/${repoPath}/git/refs`,
-        {
-          method: 'POST',
-          headers: { ...githubHeaders(accessToken), 'content-type': 'application/json' },
-          body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: headSha }),
-        },
-      );
+      const refResponse = await gitHubGet(ctx, `/repos/${repoPath}/git/refs`, accessToken, 'POST', { ref: `refs/heads/${branch}`, sha: headSha });
       if (!refResponse.ok) {
         if (refResponse.status === 422) {
           const racedHead = await readBranch();
@@ -484,10 +430,7 @@ export type { GitHubCheckAnnotation };
     };
     const readRepositoryInfo = async () => {
       const repoBody = await jsonObject(
-        await ctx.service.request(
-          `${ctx.config.apiBaseUrl}/repos/${repoPath}`,
-          { headers: githubHeaders(accessToken) },
-        ),
+        await gitHubGet(ctx, `/repos/${repoPath}`, accessToken),
         'GitHub repository',
       );
       return {
@@ -507,10 +450,7 @@ export type { GitHubCheckAnnotation };
     ): Promise<BootstrapEmptyRepositoryResult> => {
       if (branch === defaultBranch) return { status: 'missing-branch' };
       const commit = await jsonObject(
-        await ctx.service.request(
-          `${ctx.config.apiBaseUrl}/repos/${repoPath}/commits/${encodeURIComponent(soleHeadSha)}`,
-          { headers: githubHeaders(accessToken) },
-        ),
+        await gitHubGet(ctx, `/repos/${repoPath}/commits/${encodeURIComponent(soleHeadSha)}`, accessToken),
         'GitHub bootstrap commit verification',
       );
       if (!isBootstrapCommit(commit, branch)) return { status: 'missing-branch' };
@@ -522,10 +462,7 @@ export type { GitHubCheckAnnotation };
     if (existingHead) return { status: 'already-initialized', headSha: existingHead };
 
     const branches = await jsonArray(
-      await ctx.service.request(
-        `${ctx.config.apiBaseUrl}/repos/${repoPath}/branches?per_page=2`,
-        { headers: githubHeaders(accessToken) },
-      ),
+      await gitHubGet(ctx, `/repos/${repoPath}/branches?per_page=2`, accessToken),
       'GitHub repository branches',
     );
     if (branches.length > 1) return { status: 'missing-branch' };
@@ -543,17 +480,10 @@ export type { GitHubCheckAnnotation };
     }
 
     // Omit `branch` on an empty repository so GitHub creates its default branch atomically.
-    const putResponse = await ctx.service.request(
-      `${ctx.config.apiBaseUrl}/repos/${repoPath}/contents/README.md`,
-      {
-        method: 'PUT',
-        headers: { ...githubHeaders(accessToken), 'content-type': 'application/json' },
-        body: JSON.stringify({
-          message: bootstrapCommitMessage(branch),
-          content: Buffer.from(`# ${repoName}\n`).toString('base64'),
-        }),
-      },
-    );
+    const putResponse = await gitHubGet(ctx, `/repos/${repoPath}/contents/README.md`, accessToken, 'PUT', {
+      message: bootstrapCommitMessage(branch),
+      content: Buffer.from(`# ${repoName}\n`).toString('base64'),
+    });
     if (!putResponse.ok) {
       if (putResponse.status === 409 || putResponse.status === 422) {
         const racedHead = await readBranch();
@@ -636,8 +566,7 @@ export type { GitHubCheckAnnotation };
 
   /** A linked installation may change owners only with an explicit admin grant. */
   export async function gitHubAppClientOrganizationAdmin(ctx: GitHubAppClientCtx, accessToken: string, organization: string): Promise<boolean> {
-    const response = await ctx.service.request(`${ctx.config.apiBaseUrl}/user/memberships/orgs/${encodeURIComponent(organization)}`,
-      { headers: githubHeaders(accessToken) });
+    const response = await gitHubGet(ctx, `/user/memberships/orgs/${encodeURIComponent(organization)}`, accessToken);
     if (!response.ok) return false;
     const body = await response.json() as Record<string, unknown>;
     return body.state === 'active' && body.role === 'admin';
@@ -667,10 +596,7 @@ export type { GitHubCheckAnnotation };
   ): Promise<GitHubOrganizationMembership> {
     let response: Response;
     try {
-      response = await ctx.service.request(
-        `${ctx.config.apiBaseUrl}/user/memberships/orgs/${encodeURIComponent(organization)}`,
-        { headers: githubHeaders(accessToken) },
-      );
+      response = await gitHubGet(ctx, `/user/memberships/orgs/${encodeURIComponent(organization)}`, accessToken);
     } catch {
       return 'unknown';
     }
@@ -700,9 +626,7 @@ export type { GitHubCheckAnnotation };
   export async function gitHubAppClientRepositoryStarred(ctx: GitHubAppClientCtx, accessToken: string, fullName: string): Promise<boolean | 'unknown'> {
     let response: Response;
     try {
-      response = await ctx.service.request(`${ctx.config.apiBaseUrl}/user/starred/${fullName}`, {
-        headers: githubHeaders(accessToken),
-      });
+      response = await gitHubGet(ctx, `/user/starred/${fullName}`, accessToken);
     } catch {
       return 'unknown';
     }
@@ -737,9 +661,7 @@ export type { GitHubCheckAnnotation };
     const installationIds: number[] = [];
     for (let page = 1; ; page++) {
       const body = await jsonObject(
-        await ctx.service.request(`${ctx.config.apiBaseUrl}/user/installations?per_page=100&page=${page}`, {
-          headers: githubHeaders(accessToken),
-        }),
+        await gitHubGet(ctx, `/user/installations?per_page=100&page=${page}`, accessToken),
         'GitHub user installations',
       );
       if (!Array.isArray(body.installations))
