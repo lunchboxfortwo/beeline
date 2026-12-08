@@ -1,6 +1,7 @@
 import { artifactFormat } from '../../mobile/sources/buzz/artifact.js';
+import { describedWorkflow } from './test-support.js';
 import {
-  describe, expect, fixtureScope1, fixtureScope3, it, OTHER, PRIVATE, randomUUID, ROOM, sharp, USER,
+  describe, expect, fixtureScope1, fixtureScope3, it, OTHER, PRIVATE, randomUUID, ROOM, sharp, USER, WORKSPACE,
 } from './test-support-rooms-mcp.test-support.js';
 
 describe('MCP byte artifact metadata', () => {
@@ -65,6 +66,67 @@ describe('MCP byte artifact metadata', () => {
     const bytes = Buffer.from('Release notes');
     const { content } = await openPosted({ title: 'notes.txt', mime: 'text/plain', bytes: bytes.toString('base64') });
     expect(content[1]).toMatchObject({ type: 'resource', resource: { mimeType: 'text/plain', blob: bytes.toString('base64') } });
+  });
+
+  it('H1: reads a workflow receipt file through the handoff with the original post’s visibility and expiry', async () => {
+    const { client, member } = await scope.connected();
+    const handle = (await scope.db.query<{ handle: string }>(
+      'SELECT beeline_room_handle($1,$2) handle', [member, ROOM],
+    )).rows[0]!.handle;
+    await scope.phone.execute('sendRoomMessage', { roomId: ROOM, text: `@${handle} run the handoff proof` }, USER);
+    const workflow = (tool: string, args: Record<string, unknown>) =>
+      tools.ok(client, 'app_tool', { address: ROOM, app: 'beeline:workflow', tool, args });
+    const name = 'handoff-file-proof';
+    await workflow('save', { contract: describedWorkflow({
+      version: 1, name, description: 'Deliver proof for review', roles: ['writer'], start: 'write',
+      handoffs: {
+        write: { role: 'writer', requires: [], on: { submitted: 'done' } },
+        done: { kind: 'terminal', status: 'done' },
+      },
+    }) });
+    const { runId, attempt } = await workflow('start', { name, roleBindings: { writer: member } });
+    const blob = Buffer.from('Handoff proof').toString('base64');
+    const post = (address: string, title: string, bytes: string) =>
+      tools.ok(client, 'post_artifact', { address, title, mime: 'text/plain', bytes });
+    const posted = await post(ROOM, 'proof.txt', blob);
+    await scope.db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      VALUES($1,$2,$3,'member')`, [WORKSPACE, PRIVATE, member]);
+    const privatePost = await post(PRIVATE, 'private-proof.txt', Buffer.from('Private proof').toString('base64'));
+    expect(privatePost.objectId).not.toBe(posted.objectId);
+
+    const read = (messageId: string) => tools.ok(client, 'read', { address: ROOM, facet: 'message', messageId });
+    const manifest = (await read(posted.messageId)).attachments;
+    expect(manifest).toEqual([expect.objectContaining({ attachmentId: posted.objectId, name: 'proof.txt' })]);
+    const open = (messageId: string, attachmentId = posted.objectId) => ({
+      address: ROOM, facet: 'attachment', messageId, attachmentId,
+    });
+    await workflow('advance', { runId, attempt, outcome: 'submitted', contents: {}, receipt: { refs: [
+      { kind: 'file', label: 'Proof', url: new URL(manifest[0].url, scope.origin).href },
+      { kind: 'file', label: 'Private proof', url: `${scope.origin}/v1/media/${privatePost.objectId}` },
+      { kind: 'file', label: 'External file', url: 'https://example.com/proof.txt' },
+    ] } });
+    const detail = await workflow('read', { runId });
+    const handoffId = detail.history[1].messageId;
+    expect.soft((await read(handoffId)).attachments).toEqual(manifest);
+    for (const messageId of [posted.messageId, handoffId]) {
+      const opened = await client.callTool({ name: 'read', arguments: open(messageId) });
+      expect(opened.isError, JSON.stringify(opened.content)).toBeFalsy();
+      expect(opened.content).toMatchObject([
+        { type: 'text', text: expect.stringContaining(messageId) },
+        { type: 'resource', resource: { mimeType: 'text/plain', blob } },
+      ]);
+    }
+
+    const refused = await tools.call(client, 'read', open(privatePost.messageId, privatePost.objectId));
+    expect(refused).toEqual({ error: true, text: 'Request refused: no attachment with this id is visible from this address.' });
+    expect(await tools.call(client, 'read', open(handoffId, privatePost.objectId))).toEqual(refused);
+    await scope.db.query('DELETE FROM memberships WHERE room_id=$1 AND identity_id=$2', [PRIVATE, member]);
+    expect(await tools.call(client, 'read', open(handoffId, privatePost.objectId))).toEqual(refused);
+
+    await scope.db.query('INSERT INTO object_expirations(id) VALUES($1)', [posted.objectId]);
+    const expired = await tools.call(client, 'read', open(posted.messageId));
+    expect(expired).toEqual({ error: true, text: 'Request refused: the file is no longer stored.' });
+    expect(await tools.call(client, 'read', open(handoffId))).toEqual(expired);
   });
 
   it('refuses an attachment the member cannot see', async () => {

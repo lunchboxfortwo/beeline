@@ -18,6 +18,7 @@ function boundMessageReplyExcerpt(text: string): string {
 type ReadableMessageRow = {
   body: string;
   attachments: DaemonAttachment[];
+  receipt_refs?: unknown;
   author_id?: string | null;
   author_handle?: string | null;
   created_at?: Date | null;
@@ -97,6 +98,40 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
   WHERE source.id=message.room_id
     AND ${roomAudienceCanReadSourceSql('COALESCE(output.parent_id,output.id)', 'COALESCE(source.parent_id,source.id)')})))`;
 
+async function workflowReceiptAttachments(
+  ctx: DaemonContext, refs: unknown, roomId: string, agentId: string, borrowedSource: boolean,
+): Promise<DaemonAttachment[]> {
+  if (!Array.isArray(refs)) return [];
+  const ids = new Set<string>();
+  for (const ref of refs) {
+    if (ref?.kind !== 'file' || typeof ref.url !== 'string') continue;
+    const id = mediaIdFromUrl(ref.url);
+    if (id) ids.add(id);
+  }
+  if (!ids.size) return [];
+
+  // Receipt links are agent-supplied. Resolve each through an original post
+  // in the same readable scope before exposing its stored attachment metadata.
+  const { rows } = await ctx.database.query<{ attachment: DaemonAttachment }>(
+    `SELECT original.attachment
+     FROM unnest($2::text[]) WITH ORDINALITY ref(id, position)
+     CROSS JOIN LATERAL (
+       SELECT file.attachment FROM messages message
+       CROSS JOIN LATERAL jsonb_array_elements(message.attachments) file(attachment)
+       WHERE message_attachment_media_ids(message.attachments) @> ARRAY[ref.id]
+         AND file.attachment->>'url' LIKE '%/v1/media/' || ref.id
+         AND ${readableScope}
+         AND NOT EXISTS (SELECT 1 FROM agent_commands command
+           WHERE command.id=message.id AND command.private_payload IS NOT NULL)
+       ORDER BY (message.room_id=$1) DESC, message.created_at, message.id
+       LIMIT 1
+     ) original
+     ORDER BY ref.position`,
+    [roomId, [...ids], agentId, borrowedSource],
+  );
+  return rows.map(row => row.attachment);
+}
+
   export async function daemonRoomMessage(ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string): Promise<RoomMessageResult> {
     let borrowedSource = false;
     await ctx.access(input.roomId, agentId).catch(async (error: unknown) => {
@@ -138,6 +173,7 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
       await ctx.database.query<ReadableMessageRow>(
         `SELECT CASE WHEN card_type='agent-command' THEN COALESCE(card->>'text',text) ELSE text END body,
                 attachments,
+                CASE WHEN card_type='workflow-handoff' THEN card->'receipt'->'refs' END receipt_refs,
                 ${messageMetadataColumns}
          FROM messages message
          WHERE message.id=$2 AND ${readableScope}`,
@@ -199,10 +235,10 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
       if (offset > characters.length) throw new CommandRefusalError('offset exceeds message body', 400);
       body = characters.slice(offset).join('');
     }
-    const attachments = markExpiredAttachments(
-      row.attachments ?? [],
-      await ctx.expiredMediaIds(row.attachments ?? []),
-    );
+    const files = row.attachments ?? [];
+    const referencedFiles = await workflowReceiptAttachments(ctx, row.receipt_refs, input.roomId, agentId, borrowedSource);
+    const allFiles = referencedFiles.length ? [...files, ...referencedFiles] : files;
+    const attachments = markExpiredAttachments(allFiles, await ctx.expiredMediaIds(allFiles));
     const replyExcerpt =
       typeof row.reply_to_excerpt === 'string' && row.reply_to_excerpt.trim()
         ? boundMessageReplyExcerpt(row.reply_to_excerpt)
