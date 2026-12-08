@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readPiTurnRecord, summarizeProviderError } from './pi-turn-record.js';
+import { readPiTurnRecord, stripPiPromptEcho, summarizeProviderError } from './pi-turn-record.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -128,6 +128,15 @@ describe('readPiTurnRecord', () => {
     });
   });
 
+  it('keeps prose before a tool call out of the closing answer', async () => {
+    const { agentEnv } = await piHome(
+      userTurn + assistant({ content: [{ type: 'text', text: 'I will look that up.' }], stopReason: 'toolUse' }),
+    );
+    expect(await readPiTurnRecord({ agentEnv, sessionId: SESSION_ID })).toEqual({
+      kind: 'empty', stopReason: 'toolUse',
+    });
+  });
+
   it('never attributes an earlier turn’s answer to a turn pi recorded no assistant message for', async () => {
     const { agentEnv } = await piHome(
       userTurn +
@@ -161,4 +170,26 @@ describe('summarizeProviderError', () => {
       text: 'fetch failed\n  at node:internal',
     });
   });
+
+  it('keeps a structured error code when there is no human-readable message', () => {
+    expect(summarizeProviderError('504: {"error":{"code":"router_timeout","metadata":{"request":"private"}}}')).toEqual({
+      status: 504,
+      reason: 'provider error 504: router_timeout',
+      text: 'router_timeout',
+    });
+  });
+});
+
+it('removes copied delivery context and keeps the assistant prose around it', () => {
+  const history = [
+    'New messages here since your last turn, oldest first:',
+    '[message id: 1] Grunt: I will check.',
+    '[message id: 2] BBC: FAIL',
+  ];
+  const prompt = ['Reply to the message below.', ...history].join('\n\n');
+  const answer = "I'll investigate the failure.";
+  expect(stripPiPromptEcho(`${prompt}\n${answer}`, prompt)).toBe(answer);
+  expect(stripPiPromptEcho(`I checked.\n${history.slice(0, 2).join('\n')}\n${answer}`, prompt))
+    .toBe(`I checked.\n${answer}`);
+  expect(stripPiPromptEcho('Ready.', 'Ready.')).toBe('Ready.');
 });

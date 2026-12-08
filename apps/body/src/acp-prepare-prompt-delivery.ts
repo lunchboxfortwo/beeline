@@ -8,7 +8,7 @@ import { escapeAntigravitySlashCommands, isAntigravityAcpHarness } from './antig
 import { harnessTurnTokens } from './harness-turn-tokens.js';
 
 import { installPiSystemPrompt, piCompactionMarker } from './pi-session-instructions.js';
-import { readPiTurnRecord } from './pi-turn-record.js';
+import { isPiRetryNotice, readPiTurnRecord, stripPiPromptEcho } from './pi-turn-record.js';
 
 import type { SessionMode } from './config.js';
 import { cornerAutonomyModeCandidates, roomModeCandidates } from './harness-capabilities.js';
@@ -28,6 +28,7 @@ import {
   ToolCallEntry,
   PromptResult,
   SessionUpdate,
+  agentMessageChunkText,
   asyncTaskCall,
   agentStreamSnapshot,
   finalAgentMessageText,
@@ -309,6 +310,10 @@ export async function acpClientSessionPrompt(
 ): Promise<PromptResult> {
   ctx.lastPromptByteCount = typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : undefined;
   const updates: SessionUpdate[] = [];
+  const pi = isPiAcpHarness(ctx.agentLabel);
+  const prompt: readonly AcpPromptBlock[] = typeof text === 'string' ? [{ type: 'text', text }] : text;
+  const piPrompt = pi ? prompt.flatMap(block => block.type === 'text' ? [block.text] : []).join('') : '';
+  let piRetried = false;
   let promptRunId: string | undefined;
   let completed = false;
   const toolCalls = new PromptToolCalls(sessionId);
@@ -320,6 +325,12 @@ export async function acpClientSessionPrompt(
       (typeof u.update.parentSessionId === 'string' ? u.update.parentSessionId : undefined) ??
       (typeof meta?.parentSessionId === 'string' ? meta.parentSessionId : undefined);
     if (u.sessionId !== sessionId && parentSessionId !== sessionId) return;
+    if (pi && u.update.sessionUpdate === 'agent_message_chunk') {
+      piRetried ||= isPiRetryNotice(agentMessageChunkText(u.update));
+      // Pi ACP labels retry notices as assistant deltas. After a retry, wait for
+      // Pi's recorded answer before publishing any more text from this turn.
+      if (piRetried) return;
+    }
     const { event, call } = toolCalls.push(u, updates.length);
     updates.push(event);
     const asyncTask = asyncTaskCall(u.update);
@@ -347,21 +358,24 @@ export async function acpClientSessionPrompt(
     let requestError: ProviderTurnError | undefined;
     const result = await ctx.request('session/prompt', {
       sessionId,
-      prompt: typeof text === 'string' ? [{ type: 'text', text }] : [...text],
+      prompt,
     }).catch(error => {
       if (!(error instanceof AcpRequestError) || !error.providerError) throw error;
       requestError = error.providerError;
       return { stopReason: 'error' };
     }) as { stopReason?: string; error?: Parameters<typeof acpProviderTurnError>[0] };
-    const agentText = finalAgentMessageText(updates, ctx.agentLabel);
     const stopReason = result?.stopReason ?? 'end_turn';
-    // Pi ACP maps a provider refusal to end_turn. The native record distinguishes
-    // a failed attempt (which may have streamed partial text) from a final answer.
-    const piTurn = isPiAcpHarness(ctx.agentLabel) && (stopReason === 'end_turn' || stopReason === 'error')
+    // Pi ACP can map a provider refusal to end_turn. Pi's own record gives us
+    // the terminal assistant outcome without ACP's notices or prompt replays.
+    const piTurn = pi && stopReason !== 'cancelled'
       ? await readPiTurnRecord({ agentEnv: ctx.agentEnv, sessionId, startedAt })
       : undefined;
-    const providerError = piTurn?.kind === 'error' ? { status: piTurn.status ?? requestError?.status }
+    const providerError = piTurn?.kind === 'error' ? { status: piTurn.status ?? requestError?.status, message: piTurn.text }
       : requestError ?? (stopReason === 'error' && result.error ? acpProviderTurnError(result.error) : undefined);
+    const agentText = providerError ? ''
+      : piTurn?.kind === 'answer' ? piTurn.text
+      : piTurn || piRetried ? ''
+      : finalAgentMessageText(updates, ctx.agentLabel);
 
     completed = result?.stopReason !== 'cancelled';
     const tokenUsage = harnessTurnTokens(result, updates);
@@ -369,7 +383,7 @@ export async function acpClientSessionPrompt(
     return {
       stopReason,
       updates,
-      agentText: providerError ? '' : agentText,
+      agentText: pi ? stripPiPromptEcho(agentText, piPrompt) : agentText,
       toolCalls: [...toolCalls.entries(), ...asyncTasks.values()],
       ...(providerError ? { providerError } : {}),
       ...(tokenUsage ? { tokenUsage } : {}),

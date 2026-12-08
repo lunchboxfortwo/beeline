@@ -1,7 +1,7 @@
 import type { SqlDatabase } from './database.js';
 import { recordStarPromptReply } from './github-star-prompt.js';
 import { assertMemberTranscript } from './message-origin.js';
-import { pgJsonText } from './postgres-text.js';
+import { pgJsonText, pgText } from './postgres-text.js';
 import { observeQueuedAnswer } from './signin-funnel.js';
 
 const MAX_REPLY_STEPS = 2_000;
@@ -88,9 +88,11 @@ export async function finishPublishedAnswer(db: SqlDatabase, agentId: string,
   else void after();
 }
 
-export function providerFailureNotice(status: unknown): string | undefined {
-  if (status === true || (typeof status === 'number' && /^[45]\d\d$/.test(String(status))))
-    return `Stopped: my model provider returned an error${status === true ? '' : ` (${status})`}.`;
+export function providerFailureNotice(status: unknown, reason: unknown): string | undefined {
+  if (status !== true && (typeof status !== 'number' || !/^[45]\d\d$/.test(String(status)))) return undefined;
+  const detail = typeof reason === 'string' ? pgText(reason.split(/\r?\n/, 1)[0]!.trim().slice(0, 2_000)) : '';
+  if (detail) return `Stopped: ${status === true ? '' : `HTTP ${status} · `}${detail}`;
+  return `Stopped: my model provider returned an error${status === true ? '' : ` (${status})`}.`;
 }
 
 // Check replies to other requests in the same invocation. A notice already
