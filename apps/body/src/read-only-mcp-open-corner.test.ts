@@ -254,3 +254,119 @@ it('forwards an explicit requestId that tools no longer advertise to the session
   expect(lookup).toHaveBeenCalledWith('req-explicit');
   expect(bodies.at(-1)).toMatchObject({ roomId: 'parent', requestId: 'req-explicit' });
 });
+
+it('Reproduction B1: accepts prose host paths with a non-blocking hint while still refusing unreadable brief.attachments', async () => {
+  const root = await mkdtemp(`${testTmpDir()}/beeline-brief-paths-`); roots.push(root);
+  await writeFile(join(root, 'notes.txt'), 'Attached notes');
+  vi.spyOn(sessionTools, 'sessionCommandContext').mockResolvedValue({ roomId: 'parent', requestId: 'req-b1' });
+  for (const [key, value] of Object.entries({
+    HOME: root,
+    BEELINE_ATTACH_ROOT: root,
+    BEELINE_DAEMON_ROOM_ID: 'parent',
+    BEELINE_DAEMON_CORNER_ID: '',
+    BEELINE_DAEMON_BASE_URL: 'http://daemon.test',
+    BEELINE_DAEMON_TOKEN: 'fixture',
+  })) vi.stubEnv(key, value);
+
+  const ops: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/v1/daemon/artifacts') {
+      ops.push('uploadArtifact');
+      return Response.json({ url: '/v1/media/11111111-1111-4111-8111-111111111111' });
+    }
+    const op = pathname.split('/').at(-1)!;
+    ops.push(op);
+    if (op === 'getRoomRepositoryState') return Response.json({ resolution: 'none' });
+    if (op === 'createCorner') return Response.json({ cornerId: 'corner-b1', name: 'prose-paths' });
+    if (op === 'reviseCornerBrief') return Response.json({ cornerId: 'corner-b1', revision: 2 });
+    if (op === 'renameCorner') return Response.json({ cornerId: 'corner-b1', name: 'prose-paths' });
+    return Response.json({ ok: true });
+  });
+
+  // Prose naming tilde and home-rooted paths is accepted with a non-blocking hint.
+  const opened = JSON.parse(
+    await openCorner(
+      {
+        name: 'prose-paths',
+        implementer: 'worker',
+        brief: {
+          spec: 'Inspect ~/.codex/config.toml and /home/lunchbox/old-checkout without attaching them.',
+        },
+      },
+      'call-b1-open',
+    ),
+  );
+  expect(opened).toMatchObject({ address: 'corner-b1', status: 'created' });
+  expect(opened.notes).toEqual([
+    expect.stringContaining('~/.codex/config.toml'),
+  ]);
+  expect(opened.notes[0]).toContain('/home/lunchbox/old-checkout');
+  expect(opened.notes[0]).toContain('brief.attachments');
+
+  // Revising or installing a brief with prose paths is likewise accepted with the hint.
+  const revised = JSON.parse(
+    await callAgentTool(
+      'revise_thread',
+      {
+        action: 'brief',
+        address: 'corner-b1',
+        expectedRevision: 1,
+        change: 'Describe systemd unit path',
+        brief: { spec: 'Unit lives at ~/.config/systemd/user/beeline-logs.service.' },
+      },
+      'call-b1-revise',
+    ),
+  );
+  expect(revised).toMatchObject({ cornerId: 'corner-b1', revision: 2 });
+  expect(revised.notes).toEqual([expect.stringContaining('brief.attachments')]);
+
+  const installed = JSON.parse(
+    await callAgentTool(
+      'revise_thread',
+      {
+        action: 'install_brief',
+        address: 'corner-b1',
+        name: 'prose-paths',
+        brief: { spec: 'Raw logs live under ~/.local/share/beeline/logs.' },
+      },
+      'call-b1-install',
+    ),
+  );
+  expect(installed).toMatchObject({ cornerId: 'corner-b1', name: 'prose-paths' });
+  expect(installed.notes).toEqual([expect.stringContaining('brief.attachments')]);
+
+  // Attaching the named file suppresses the redundant prose hint.
+  const withAttached = JSON.parse(
+    await openCorner(
+      {
+        name: 'attached-file',
+        implementer: 'worker',
+        brief: {
+          spec: 'See ~/notes.txt for the exact details.',
+          attachments: [{ path: '~/notes.txt', purpose: 'Notes', required: true }],
+        },
+      },
+      'call-b1-attached',
+    ),
+  );
+  expect(withAttached).toMatchObject({ address: 'corner-b1', status: 'created' });
+  expect(withAttached.notes).toBeUndefined();
+
+  // An unreadable declared attachment path is still refused before creating the thread.
+  const opsBeforeRefusal = ops.length;
+  await expect(
+    openCorner(
+      {
+        name: 'bad-attachment',
+        implementer: 'worker',
+        brief: {
+          spec: 'Attach missing file.',
+          attachments: [{ path: '~/missing.txt', purpose: 'Missing', required: true }],
+        },
+      },
+      'call-b1-unreadable',
+    ),
+  ).rejects.toThrow(/brief attachment ~\/missing\.txt cannot be delivered/);
+  expect(ops.slice(opsBeforeRefusal)).toEqual(['getRoomRepositoryState']);
+});
