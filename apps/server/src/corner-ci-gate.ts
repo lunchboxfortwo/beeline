@@ -87,8 +87,8 @@ const CODE_OWNER_REVIEW_QUERY = `query PullRequestCodeOwnerReview($owner:String!
       headRefOid baseRefName reviewDecision author{login}
       baseRef{
         refUpdateRule{requiresCodeOwnerReviews}
-        branchProtectionRule{requiresCodeOwnerReviews requireLastPushApproval}
-        rules(first:100,after:$ruleAfter){pageInfo{hasNextPage endCursor} nodes{type parameters{... on PullRequestParameters{requireCodeOwnerReview requireLastPushApproval}}}}
+        branchProtectionRule{requiresCodeOwnerReviews}
+        rules(first:100,after:$ruleAfter){pageInfo{hasNextPage endCursor} nodes{type parameters{... on PullRequestParameters{requireCodeOwnerReview}}}}
       }
       reviewRequests(first:100,after:$reqAfter){
         pageInfo{hasNextPage endCursor}
@@ -96,7 +96,7 @@ const CODE_OWNER_REVIEW_QUERY = `query PullRequestCodeOwnerReview($owner:String!
       }
       latestOpinionatedReviews(first:100,after:$revAfter){
         pageInfo{hasNextPage endCursor}
-        nodes{state commit{oid} author{login} onBehalfOf(first:100){pageInfo{hasNextPage} nodes{combinedSlug slug}}}
+        nodes{state author{login} onBehalfOf(first:100){pageInfo{hasNextPage} nodes{combinedSlug slug}}}
       }
       files(first:100,after:$fileAfter){totalCount pageInfo{hasNextPage endCursor} nodes{path changeType}}
     }
@@ -110,11 +110,11 @@ type GraphPr = {
   headRefOid?: string; baseRefName?: string; reviewDecision?: string | null; author?: { login?: string } | null;
   baseRef?: {
     refUpdateRule?: { requiresCodeOwnerReviews?: boolean } | null;
-    branchProtectionRule?: { requiresCodeOwnerReviews?: boolean; requireLastPushApproval?: boolean } | null;
-    rules?: Page<{ type?: string; parameters?: { requireCodeOwnerReview?: boolean; requireLastPushApproval?: boolean } | null }>;
+    branchProtectionRule?: { requiresCodeOwnerReviews?: boolean } | null;
+    rules?: Page<{ type?: string; parameters?: { requireCodeOwnerReview?: boolean } | null }>;
   } | null;
   reviewRequests?: Page<{ asCodeOwner?: boolean; requestedReviewer?: ({ __typename?: string; login?: string } & Slug) | null }>;
-  latestOpinionatedReviews?: Page<{ state?: string; commit?: { oid?: string } | null; author?: { login?: string } | null; onBehalfOf?: Page<Slug> }>;
+  latestOpinionatedReviews?: Page<{ state?: string; author?: { login?: string } | null; onBehalfOf?: Page<Slug> }>;
   files?: Page<{ path?: string; changeType?: string }> & { totalCount?: number };
 };
 type ReviewGraphRepo = { gh?: BlobObj; root?: BlobObj; docs?: BlobObj; pullRequest?: GraphPr | null };
@@ -179,9 +179,7 @@ export async function readLiveCodeOwnerReview(
       readPages(first, async (a) => pick((await readRepo(ref, { [k]: a })).pullRequest!));
     const ruleNodes = await all(base.rules, 'ruleAfter', (x) => x.baseRef?.rules, baseBranch);
     const classicRequired = base.branchProtectionRule?.requiresCodeOwnerReviews === true || base.refUpdateRule?.requiresCodeOwnerReviews === true;
-    const prRule = (k: 'requireCodeOwnerReview' | 'requireLastPushApproval') =>
-      ruleNodes.some((r) => r?.type === 'PULL_REQUEST' && r.parameters?.[k] === true);
-    const rulesetRequired = prRule('requireCodeOwnerReview');
+    const rulesetRequired = ruleNodes.some((r) => r?.type === 'PULL_REQUEST' && r.parameters?.requireCodeOwnerReview === true);
     if (!classicRequired && !rulesetRequired) return { status: 'not-required' };
 
     if (!effectiveBase) throw new Error('missing baseBranch');
@@ -203,11 +201,12 @@ export async function readLiveCodeOwnerReview(
       else if (!pending.has(lo(`@${h}`))) pending.set(lo(`@${h}`), `@${h}`);
     }
 
-    const requireLastPush = base.branchProtectionRule?.requireLastPushApproval === true || prRule('requireLastPushApproval');
+    // Keep latest-push approval separate from code-owner approval: GitHub itself
+    // marks stale reviews DISMISSED when dismiss_stale_reviews is enabled.
     const approvedHandles = new Set<string>();
     let approvedReviews = 0;
     for (const r of reviewNodes) {
-      if (r?.state !== 'APPROVED' || (requireLastPush && r.commit?.oid !== pr.headSha)) continue;
+      if (r?.state !== 'APPROVED') continue;
       if (r.onBehalfOf?.pageInfo?.hasNextPage) throw new Error('incomplete review onBehalfOf');
       approvedReviews++;
       if (r.author?.login) approvedHandles.add(lo(`@${r.author.login}`));
@@ -218,9 +217,42 @@ export async function readLiveCodeOwnerReview(
     }
 
     if (!['gh', 'root', 'docs'].every((k) => k in repo)) throw new Error('missing CODEOWNERS evidence');
-    const blob = [repo.gh, repo.root, repo.docs].find((o) => o && o.__typename !== 'Tree') ?? null;
-    if (!blob) return pending.size || unknownPending ? { status: 'unknown' } : { status: 'not-required' };
-    if (blob.isBinary || typeof blob.text !== 'string') throw new Error('unreadable CODEOWNERS');
+    const active = ([['.github/CODEOWNERS', repo.gh], ['CODEOWNERS', repo.root], ['docs/CODEOWNERS', repo.docs]] as const)
+      .find(([, o]) => o && o.__typename !== 'Tree');
+    if (!active) return pending.size || unknownPending ? { status: 'unknown' } : { status: 'not-required' };
+    const [activePath, blob] = active;
+    if (!blob || blob.isBinary || typeof blob.text !== 'string') throw new Error('unreadable CODEOWNERS');
+
+    const validation = await app.readRepositoryJson(token, fullName, `codeowners/errors?ref=${encodeURIComponent(effectiveBase)}`);
+    if (!Array.isArray(validation.errors)) throw new Error('invalid CODEOWNERS validation');
+
+    const parsed = blob.text.split(/\r?\n/).flatMap((raw, idx) => {
+      const lead = raw.length - raw.trimStart().length;
+      const trimmed = raw.slice(lead);
+      const pm = trimmed && trimmed[0] !== '#' && trimmed[0] !== '!' ? /^((?:\\ |[^\s#])+)/.exec(trimmed) : null;
+      if (!pm) return [];
+      const patEnd = lead + pm[1]!.length;
+      const tokens: { text: string; start: number; end: number; invalid?: boolean }[] = [];
+      for (const tm of raw.slice(patEnd).matchAll(/\S+/g)) {
+        if (tm[0][0] === '#') break;
+        const start = patEnd + tm.index + 1;
+        tokens.push({ text: tm[0], start, end: start + tm[0].length - 1 });
+      }
+      return [{ line: idx + 1, patEnd, re: codeOwnerRegex(pm[1]!), tokens, invalid: false }];
+    });
+    const byLine = new Map(parsed.map((r) => [r.line, r]));
+    for (const rawErr of validation.errors) {
+      const { line, column, kind, path } = (rawErr && typeof rawErr === 'object' ? rawErr : {}) as Record<string, unknown>;
+      if (typeof line !== 'number' || typeof column !== 'number' || typeof kind !== 'string')
+        throw new Error('invalid CODEOWNERS error');
+      if ((typeof path === 'string' && path.replace(/^\/+/, '') !== activePath) || kind === 'Unreachable pattern') continue;
+      const rule = byLine.get(line);
+      if (!rule) continue;
+      const tok = rule.tokens.find((t) => column >= t.start && column <= t.end);
+      if (tok) tok.invalid = true;
+      else if (column <= rule.patEnd && !/owner|collaborator/i.test(kind)) rule.invalid = true;
+      else throw new Error('unmapped CODEOWNERS validation error');
+    }
 
     const paths = fileNodes.flatMap((f) => (typeof f?.path === 'string' ? [f.path] : []));
     if (paths.length !== fileNodes.length) throw new Error('invalid pull request files');
@@ -230,18 +262,12 @@ export async function readLiveCodeOwnerReview(
       paths.push(...rest.files.flatMap((f) => (f.previousFilename ? [f.filename, f.previousFilename] : [f.filename])));
     }
 
-    const rules = blob.text.split(/\r?\n/).flatMap((raw) => {
-      const line = raw.trim();
-      const m = line && line[0] !== '#' && line[0] !== '!' ? /^((?:\\ |[^\s#])+)(.*)$/.exec(line) : null;
-      if (!m) return [];
-      const toks = m[2]!.trim().split(/\s+/).filter(Boolean);
-      const cut = toks.findIndex((t) => t[0] === '#');
-      return [{ re: codeOwnerRegex(m[1]!), owners: cut < 0 ? toks : toks.slice(0, cut) }];
-    });
     const groups = new Map<string, string[]>();
     for (const path of new Set(paths)) {
       let matched: string[] | undefined;
-      for (const rule of rules) if (rule.re.test(path)) matched = rule.owners;
+      for (const rule of parsed) {
+        if (!rule.invalid && rule.re.test(path)) matched = rule.tokens.filter((t) => !t.invalid).map((t) => t.text);
+      }
       if (!matched?.length) continue;
       const key = [...new Set(matched.map(lo))].sort().join('\0');
       if (!groups.has(key)) groups.set(key, [...new Set(matched)]);
