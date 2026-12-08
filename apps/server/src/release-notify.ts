@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './database.js';
 import type { FeedbackLoop } from './feedback.js';
-import { notifyFeedbackShipped } from './feedback-shipped.js';
+import { notifyFeedbackShipped, type FeedbackRelease } from './feedback-shipped.js';
 import type { LiveHub } from './live.js';
 
 export interface ReleaseNotifyInput {
@@ -46,7 +46,7 @@ export interface ReleaseNotifierOptions {
   /** Absent = the notify endpoint refuses like any wrong secret. */
   readonly secret?: string;
   readonly live?: LiveHub;
-  /** Tells reporting agents when a delivered release contains their fix. */
+  /** Tells reporting agents when a published release serving production contains their fix. */
   readonly feedback?: FeedbackLoop;
 }
 
@@ -56,8 +56,6 @@ export interface ReleaseNotifierOptions {
  */
 export class ReleaseNotifier {
   readonly secret: string | undefined;
-  /** The latest delivery's feedback notices, which never hold up the release response. */
-  feedbackNotices: Promise<number> = Promise.resolve(0);
   private readonly feedback: FeedbackLoop | undefined;
   private readonly listeners = new Set<(release: HelperRelease) => void>();
   private readInFlight?: Promise<void>;
@@ -78,8 +76,6 @@ export class ReleaseNotifier {
   }
 
   async notifyReleaseDelivered(input: ReleaseNotifyInput): Promise<ReleaseNotifyResult> {
-    // Release delivery wakes helpers. Its only message is the feedback notice
-    // for agents whose reported problem this release fixes.
     required(input.changelogUrl, 'changelogUrl');
     const release = {
       version: required(input.version, 'version'),
@@ -87,14 +83,11 @@ export class ReleaseNotifier {
     };
     await recordHelperRelease(this.database, release);
     this.accept(release);
-    if (this.feedback)
-      this.feedbackNotices = notifyFeedbackShipped(this.database, this.feedback, release).catch(
-        (error) => {
-          console.error('[release] feedback notices failed', error);
-          return 0;
-        },
-      );
     return { notified: 0, skipped: 0 };
+  }
+
+  async notifyReleasePublished(release: FeedbackRelease): Promise<number> {
+    return this.feedback ? notifyFeedbackShipped(this.database, this.feedback, release) : 0;
   }
 
   /** One initial read per process; commit notifications and reconnects carry later changes. */

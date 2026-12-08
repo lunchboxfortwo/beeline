@@ -23,7 +23,7 @@ import type { SqlDatabase } from './database.js';
 import { ExpectedRefusalError, cancelledTurnMessage, reportsCancellation } from './command-refusal.js';
 import { PROHIBITED_SECRET_PATTERNS } from './institutional-memory-shadow.js';
 import { hasSystemReportMention } from './message-mentions.js';
-import { reconcileFeedbackShipped } from './feedback-shipped.js';
+import { reconcileFeedbackShipped, type FeedbackRelease } from './feedback-shipped.js';
 import { runAfterCommit, type AfterCommit } from './institutional-memory-embeddings.js';
 import { sendSystemDirectMessage } from './system-line.js';
 
@@ -50,8 +50,11 @@ export type FeedbackConfig = {
 export interface FeedbackPullRequests {
   /** True only when the pull request exists and has merged. */
   merged(repository: string, number: number): Promise<boolean>;
-  /** True only when the pull request merged and its merge commit is in `sha`'s history. */
-  shipped(repository: string, number: number, sha: string): Promise<boolean>;
+  /** Returns a lookup for the first published version containing each fix, if the serving release is published. */
+  publishedFixes(
+    repository: string,
+    release: FeedbackRelease,
+  ): Promise<((number: number) => Promise<string | undefined>) | undefined>;
 }
 
 /** The feedback loop's server wiring: config plus the GitHub read it needs. */

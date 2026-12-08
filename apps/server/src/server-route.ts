@@ -36,6 +36,7 @@ import { routeAuthenticated } from './server-authenticated-routes.js';
 import { routePublicGet } from './server-public-routes.js';
 import { runClaimedGitHubWebhook } from './github-webhook-claim.js';
 import { reviewRoute } from './review-access.js';
+import { servingFeedbackRelease } from './feedback-shipped.js';
 
 
 
@@ -535,6 +536,19 @@ a:focus-visible { outline: 3px solid #c8a8e8; outline-offset: 4px; }
       return;
     }
     json(response, 200, { minVersion: helperVersionGate.minimum });
+    return;
+  }
+  if (method === 'POST' && url.pathname === '/v1/releases/feedback-shipped') {
+    const notifier = options.releaseNotify;
+    if (!notifier?.secret || !bearerSecretMatches(notifier.secret, request))
+      throw new Error('release notify access denied');
+    const input = await body(request);
+    const release = servingFeedbackRelease();
+    if (!release || input.version !== release.version || input.sha !== release.sha) {
+      json(response, 409, { error: 'release_not_serving' });
+      return;
+    }
+    json(response, 200, { notified: await notifier.notifyReleasePublished(release) });
     return;
   }
   if (method === 'POST' && url.pathname === '/v1/releases/notify') {

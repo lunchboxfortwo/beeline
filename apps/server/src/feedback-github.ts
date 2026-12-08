@@ -1,6 +1,12 @@
 import { GitHubHttpError, type GitHubAppClient } from './auth/github.js';
 import type { SqlDatabase } from './database.js';
 import type { FeedbackPullRequests } from './feedback.js';
+import type { FeedbackRelease } from './feedback-shipped.js';
+
+const versionTag = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
+const tagRef = (version: string) => encodeURIComponent(`refs/tags/${version}`);
+
+type PublishedRelease = { version: string; publishedAt: number; id: number };
 
 /**
  * The GitHub reads the feedback loop makes: whether a fix pull request in the
@@ -44,25 +50,50 @@ export class FeedbackGitHub implements FeedbackPullRequests {
     }
   }
 
-  async shipped(repository: string, number: number, sha: string): Promise<boolean> {
+  async publishedFixes(repository: string, release: FeedbackRelease) {
     const { token, fullName } = await this.token(repository, {
       pull_requests: 'read',
       contents: 'read',
     });
-    try {
-      const pull = await this.app.readPullRequest(token, fullName, number);
-      if (!pull.merged || !pull.mergeCommitSha) return false;
-      // `ahead` or `identical`: the merge commit is an ancestor of the release.
-      const comparison = await this.app.readRepositoryJson(
-        token,
-        fullName,
-        `compare/${encodeURIComponent(pull.mergeCommitSha)}...${encodeURIComponent(sha)}?per_page=1`,
+    const releases: PublishedRelease[] = [];
+    for (let page = 1; ; page++) {
+      const rows: unknown = await this.app.readRepositoryJson(
+        token, fullName, `releases?per_page=100&page=${page}`,
       );
-      return comparison.status === 'ahead' || comparison.status === 'identical';
-    } catch (error) {
-      if (error instanceof GitHubHttpError && (error.status === 404 || error.status === 422))
-        return false;
-      throw error;
+      if (!Array.isArray(rows)) throw new Error('GitHub release listing is invalid');
+      for (const row of rows as { draft?: boolean; tag_name?: string; published_at?: string; id: number }[]) {
+        if (row?.draft !== false || !row.tag_name || !versionTag.test(row.tag_name) || !row.published_at) continue;
+        const publishedAt = Date.parse(row.published_at);
+        if (!Number.isFinite(publishedAt) || !Number.isSafeInteger(row.id))
+          throw new Error('GitHub release has invalid publication metadata');
+        releases.push({ version: row.tag_name, publishedAt, id: row.id });
+      }
+      if (rows.length < 100) break;
     }
+    releases.sort((a, b) => a.publishedAt - b.publishedAt || a.id - b.id);
+    const serving = releases.findIndex(({ version }) => version === release.version);
+    if (serving < 0) return undefined;
+    const tag = await this.app.readRepositoryJson(token, fullName, `commits/${tagRef(release.version)}`);
+    if (tag.sha !== release.sha) return undefined;
+
+    const earlierReleases = releases.slice(0, serving);
+    const contains = async (mergeSha: string, commit: string) => {
+      if (mergeSha === commit) return true;
+      const comparison = await this.app.readRepositoryJson(
+        token, fullName, `compare/${encodeURIComponent(mergeSha)}...${commit}?per_page=1`,
+      );
+      if (comparison.status === 'ahead' || comparison.status === 'identical') return true;
+      if (comparison.status === 'behind' || comparison.status === 'diverged') return false;
+      throw new Error('GitHub release comparison has no valid status');
+    };
+    return async (number: number): Promise<string | undefined> => {
+      const pull = await this.app.readPullRequest(token, fullName, number);
+      if (!pull.merged || !pull.mergeCommitSha || !await contains(pull.mergeCommitSha, release.sha))
+        return undefined;
+      for (const { version } of earlierReleases) {
+        if (await contains(pull.mergeCommitSha, tagRef(version))) return version;
+      }
+      return release.version;
+    };
   }
 }

@@ -14,12 +14,18 @@ type ShippedItem = {
   occurrences: unknown;
 };
 
-type ShippedRelease = { readonly version: string; readonly sha: string };
+export type FeedbackRelease = { readonly version: string; readonly sha: string };
+
+export function servingFeedbackRelease(): FeedbackRelease | undefined {
+  const version = process.env.BEELINE_RELEASE_VERSION;
+  const sha = process.env.BEELINE_RELEASE_SHA;
+  if (version && sha && /^[a-f0-9]{40}$/i.test(sha)) return { version, sha };
+}
 
 export async function notifyFeedbackShipped(
   database: SqlDatabase,
   { config, pullRequests }: FeedbackLoop,
-  release: ShippedRelease,
+  release: FeedbackRelease,
 ): Promise<number> {
   if (!pullRequests) return 0;
   const pending = await database.query<{ issue_number: number }>(
@@ -29,11 +35,14 @@ export async function notifyFeedbackShipped(
      ORDER BY issue_number`,
     [config.repository],
   );
+  if (!pending.rows.length) return 0;
+  const firstPublishedVersion = await pullRequests.publishedFixes(config.repository, release);
+  if (!firstPublishedVersion) return 0;
   let notified = 0;
   for (const { issue_number: number } of pending.rows) {
-    let shipped: boolean;
+    let version: string | undefined;
     try {
-      shipped = await pullRequests.shipped(config.repository, number, release.sha);
+      version = await firstPublishedVersion(number);
     } catch (error) {
       console.error(
         `[feedback] could not check pull request ${number} against ${release.version}`,
@@ -41,9 +50,9 @@ export async function notifyFeedbackShipped(
       );
       continue;
     }
-    if (shipped)
+    if (version)
       notified += await database.transaction((db) =>
-        tellReporters(db, config.repository, number, release.version),
+        tellReporters(db, config.repository, number, version),
       );
   }
   return notified;
@@ -132,10 +141,6 @@ export async function reconcileFeedbackShipped(
   database: SqlDatabase,
   feedback: FeedbackLoop,
 ): Promise<void> {
-  const release = (
-    await database.query<ShippedRelease>(
-      'SELECT version,sha FROM helper_release_notifications WHERE singleton=true',
-    )
-  ).rows[0];
+  const release = servingFeedbackRelease();
   if (release) await notifyFeedbackShipped(database, feedback, release);
 }

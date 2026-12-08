@@ -1,4 +1,5 @@
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+import type { AddressInfo } from 'node:net';
 import {
   AGENT,
   CONFIG,
@@ -25,6 +26,12 @@ import type { AfterCommit } from './institutional-memory-embeddings.js';
 import { FEEDBACK_TRIAGE_CONTRACT } from './feedback-triage-workflow.js';
 import { handoff, saveWorkflow, startWorkflow } from './workflow-runs.js';
 import { ReleaseNotifier } from './release-notify.js';
+import { FeedbackGitHub } from './feedback-github.js';
+import type { GitHubAppClient } from './auth/github.js';
+import type { SqlDatabase } from './database.js';
+import { createBeelineServer, type ServerOptions } from './server.js';
+import { LiveHub } from './live.js';
+import { notifyFeedbackRelease } from '../../../packages/scripts/feedback-release-notify.mjs';
 
 const RELEASE = { version: 'v0.1.243', sha: '1'.repeat(40) };
 const EARLIER = { version: 'v0.1.242', sha: '2'.repeat(40) };
@@ -33,10 +40,16 @@ const ERROR = 'daemon operation report failed (503: GitHub PR checks failed: HTT
 /** GitHub as the release step reads it: pull request 7 is in RELEASE and nothing else. */
 const pullRequests: FeedbackPullRequests = {
   merged: async () => true,
-  shipped: async (repository, number, sha) =>
-    repository === REPOSITORY && number === 7 && sha === RELEASE.sha,
+  publishedFixes: async (repository, release) => async (number) =>
+    repository === REPOSITORY && number === 7 && release.sha === RELEASE.sha
+      ? RELEASE.version : undefined,
 };
 const loop: FeedbackLoop = { config: CONFIG, pullRequests };
+
+function serve(release: typeof RELEASE) {
+  vi.stubEnv('BEELINE_RELEASE_VERSION', release.version);
+  vi.stubEnv('BEELINE_RELEASE_SHA', release.sha);
+}
 
 async function shippedLines() {
   return (
@@ -64,6 +77,7 @@ async function notifiedAt(id: string) {
 
 describe('feedback fix shipped in a release', () => {
   const scope5 = fixtureScope5();
+  afterEach(() => vi.unstubAllEnvs());
 
   async function fixedAgentReport() {
     const { itemId } = await report({
@@ -130,12 +144,19 @@ describe('feedback fix shipped in a release', () => {
     await rootFixture.database.transaction((db) => applyFeedbackDispositions(db, command, value));
   }
 
-  it('reconciles a fix resolved after its containing release was delivered', async () => {
+  it('reconciles a fix resolved after its containing release was published', async () => {
     const { itemId } = await report({ summary: 'late resolution' });
-    const notifier = new ReleaseNotifier(rootFixture.database, { feedback: loop });
-    await notifier.notifyReleaseDelivered({ ...RELEASE, changelogUrl: 'https://example.test/243' });
-    await expect(notifier.feedbackNotices).resolves.toBe(0);
-    await scope5.notify({ itemIds: [itemId], notify: undefined });
+    serve(RELEASE);
+    const turn = await triageTurn();
+    const command = (
+      await rootFixture.database.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [
+        turn.requestId,
+      ])
+    ).rows[0]!;
+    await notifyFeedbackFixed(
+      rootFixture.database, loop, command, TRIAGE,
+      { itemIds: [itemId], title: 'Private fix title', prUrl: FIX_URL },
+    );
     await vi.waitFor(async () => expect(await shippedLines()).toHaveLength(1));
     expect(await shippedLines()).toEqual([
       expect.objectContaining({
@@ -155,8 +176,9 @@ describe('feedback fix shipped in a release', () => {
       ])
     ).rows[0]!;
     const tasks: Parameters<AfterCommit>[0][] = [];
-    const shipped = vi.fn(pullRequests.shipped);
-    const feedback = { config: CONFIG, pullRequests: { ...pullRequests, shipped } };
+    const publishedFixes = vi.fn(pullRequests.publishedFixes);
+    const feedback = { config: CONFIG, pullRequests: { ...pullRequests, publishedFixes } };
+    serve(RELEASE);
     await rootFixture.database.transaction(async (db) => {
       await notifyFeedbackFixed(
         db,
@@ -166,13 +188,11 @@ describe('feedback fix shipped in a release', () => {
         { itemIds: [itemId], title: 'Private fix title', prUrl: FIX_URL },
         (task) => tasks.push(task),
       );
-      expect(shipped).not.toHaveBeenCalled();
+      expect(publishedFixes).not.toHaveBeenCalled();
       expect(tasks).toHaveLength(1);
     });
-    const notifier = new ReleaseNotifier(rootFixture.database);
-    await notifier.notifyReleaseDelivered({ ...RELEASE, changelogUrl: 'https://example.test/243' });
     await tasks[0]!(rootFixture.database);
-    expect(shipped).toHaveBeenCalledWith(REPOSITORY, 7, RELEASE.sha);
+    expect(publishedFixes).toHaveBeenCalledWith(REPOSITORY, RELEASE);
     expect(await shippedLines()).toEqual([
       expect.objectContaining({
         text: `Fixed in ${RELEASE.version}: ${FIX_URL}`,
@@ -194,12 +214,8 @@ describe('feedback fix shipped in a release', () => {
           },
         ]);
       await scope5.notify({ itemIds: [actionItem], notify: undefined });
-      const notifier = new ReleaseNotifier(rootFixture.database, { feedback: loop });
-      await notifier.notifyReleaseDelivered({
-        ...RELEASE,
-        changelogUrl: 'https://example.test/243',
-      });
-      await expect(notifier.feedbackNotices).resolves.toBe(priorAgent ? 1 : 0);
+      await expect(notifyFeedbackShipped(rootFixture.database, loop, RELEASE)).resolves.toBe(priorAgent ? 1 : 0);
+      serve(RELEASE);
       const lateItem = (await report({ summary: 'late separate report' }, CORNER, OUTSIDER)).itemId;
       const turn = await triageTurn();
       const command = (
@@ -332,7 +348,7 @@ describe('feedback fix shipped in a release', () => {
       config: CONFIG,
       pullRequests: {
         ...pullRequests,
-        shipped: async () => {
+        publishedFixes: async () => async () => {
           throw new Error('GitHub unavailable');
         },
       },
@@ -344,13 +360,95 @@ describe('feedback fix shipped in a release', () => {
     await expect(notifyFeedbackShipped(rootFixture.database, loop, RELEASE)).resolves.toBe(2);
   });
 
-  it('runs on the release delivery step without holding up its response', async () => {
+  it('keeps the fix pending when the delivered helper release never publishes (shipped-8dec)', async () => {
     const { itemId } = await fixedAgentReport();
-    const notifier = new ReleaseNotifier(rootFixture.database, { feedback: loop });
+    const publishedFixes = vi.fn(pullRequests.publishedFixes);
+    const notifier = new ReleaseNotifier(rootFixture.database, {
+      feedback: { ...loop, pullRequests: { ...pullRequests, publishedFixes } },
+    });
     await expect(
       notifier.notifyReleaseDelivered({ ...RELEASE, changelogUrl: 'https://example.test/243' }),
     ).resolves.toEqual({ notified: 0, skipped: 0 });
-    await expect(notifier.feedbackNotices).resolves.toBe(2);
-    expect(await notifiedAt(itemId)).toBeTruthy();
+    expect(publishedFixes).not.toHaveBeenCalled();
+    expect(await shippedLines()).toEqual([]);
+    expect(await notifiedAt(itemId)).toBeNull();
+  });
+
+  it('sends after the published SHA is serving, names the first publication and is safe to retry', async () => {
+    const { itemId } = await fixedAgentReport();
+    const mergeSha = '3'.repeat(40);
+    const draft = { tag_name: 'v0.1.241', id: 1, draft: true, published_at: null };
+    const first = { tag_name: EARLIER.version, id: 4, draft: false, published_at: '2026-01-02T00:00:00Z' };
+    const publishedLater = { tag_name: 'v0.1.242-rc.1', id: 3, draft: false, published_at: '2026-01-02T01:00:00Z' };
+    const withoutFix = { tag_name: 'v0.1.240', id: 2, draft: false, published_at: '2026-01-01T00:00:00Z' };
+    const current = { tag_name: RELEASE.version, id: 5, draft: true, published_at: null as string | null };
+    const githubRead = vi.fn(async (_token: string, _repository: string, path: string) => {
+      if (path === 'releases?per_page=100&page=1') return [current, draft, publishedLater, first, withoutFix];
+      if (path === `commits/refs%2Ftags%2F${RELEASE.version}`) return { sha: RELEASE.sha };
+      if (path === `compare/${mergeSha}...${RELEASE.sha}?per_page=1`) return { status: 'ahead' };
+      if (path === `compare/${mergeSha}...refs%2Ftags%2F${withoutFix.tag_name}?per_page=1`)
+        return { status: 'behind' };
+      if ([EARLIER.version, publishedLater.tag_name].some(
+        (version) => path === `compare/${mergeSha}...refs%2Ftags%2F${version}?per_page=1`,
+      ))
+        return { status: 'ahead' };
+      throw new Error(`Unexpected GitHub request ${path}`);
+    });
+    const github = new FeedbackGitHub({
+      query: async () => ({ rows: [{ installation_id: '1', repository_id: '2', full_name: REPOSITORY }] }),
+    } as unknown as SqlDatabase, {
+      installationToken: async () => ({ token: 'read' }),
+      readPullRequest: async () => ({ merged: true, mergeCommitSha: mergeSha }),
+      readRepositoryJson: githubRead,
+    } as unknown as GitHubAppClient);
+    const releaseNotify = new ReleaseNotifier(rootFixture.database, {
+      secret: 'test-release',
+      feedback: { config: CONFIG, pullRequests: github },
+    });
+    const server = createBeelineServer({
+      database: rootFixture.database,
+      auth: {} as ServerOptions['auth'],
+      phone: {} as ServerOptions['phone'],
+      daemon: {} as ServerOptions['daemon'],
+      live: new LiveHub(),
+      mediaMaximumBytes: 1,
+      releaseNotify,
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const publish = (secret = 'test-release') => fetch(`${origin}/v1/releases/feedback-shipped`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify(RELEASE),
+    });
+    try {
+      serve({ ...RELEASE, sha: EARLIER.sha });
+      expect((await publish('wrong')).status).toBe(403);
+      expect((await publish()).status).toBe(409);
+      expect(githubRead).not.toHaveBeenCalled();
+
+      serve(RELEASE);
+      await expect((await publish()).json()).resolves.toEqual({ notified: 0 });
+      expect(await shippedLines()).toEqual([]);
+      expect(await notifiedAt(itemId)).toBeNull();
+
+      current.draft = false;
+      current.published_at = '2026-01-03T00:00:00Z';
+      await notifyFeedbackRelease({
+        ...RELEASE,
+        secret: 'test-release',
+        fetchImpl: (url: string, options: RequestInit) =>
+          fetch(new URL(new URL(url).pathname, origin), options),
+      });
+      expect(await shippedLines()).toMatchObject([
+        { room_id: ROOM, text: `Fixed in ${EARLIER.version}: ${FIX_URL}` },
+        { room_id: CORNER, text: `Fixed in ${EARLIER.version}: ${FIX_URL}` },
+      ]);
+      expect(await notifiedAt(itemId)).toBeTruthy();
+      await expect((await publish()).json()).resolves.toEqual({ notified: 0 });
+      expect(await shippedLines()).toHaveLength(2);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
   });
 });
