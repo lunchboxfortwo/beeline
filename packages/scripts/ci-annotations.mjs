@@ -1,9 +1,11 @@
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // GitHub Actions retains at most 10 error annotations per step.
-export const MAX_STEP_ANNOTATIONS = 10;
+const MAX_STEP_ANNOTATIONS = 10;
+const MAX_CAPTURED_BYTES = 512_000;
 const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
 
@@ -126,17 +128,9 @@ function resolveTypeScriptFile(rawFile, pkg, packageDirs) {
   return file;
 }
 
-/**
- * Extract structured CI failure diagnostics from TYPECHECK workspace output.
- * Node test failures are reported directly by `node-test-github-annotations.mjs`,
- * so arbitrary stdout lines are never scraped or promoted into annotations.
- */
-export function extractWorkspaceCheckAnnotations(output, options = {}) {
-  const root = options.root ?? DEFAULT_ROOT;
-  const packageDirs = { ...loadWorkspacePackageDirs(root), ...(options.packageDirs ?? {}) };
+function createAnnotationCollector(root) {
   const results = [];
   const seen = new Set();
-
   const push = item => {
     const message = sanitizeAnnotationText(item.message, 300);
     if (!message) return;
@@ -148,18 +142,29 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
     seen.add(key);
     results.push({ ...(file ? { file } : {}), ...(line ? { line } : {}), ...(title ? { title } : {}), message });
   };
+  return { results, push };
+}
+
+/**
+ * Extract TypeScript compiler diagnostics from compiler commands (`turbo run typecheck`, `tsc`).
+ * Rejects turbo-style prefixes whose package name is not a workspace in `packageDirs`.
+ */
+export function extractCompilerAnnotations(output, options = {}) {
+  const root = options.root ?? DEFAULT_ROOT;
+  const packageDirs = { ...loadWorkspacePackageDirs(root), ...(options.packageDirs ?? {}) };
+  const { results, push } = createAnnotationCollector(root);
 
   const lines = String(output ?? '').replace(ANSI_ESCAPE, '').split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i].trim();
+  for (const entry of lines) {
+    const raw = entry.trim();
     if (!raw || /^::(?:error|warning|notice)[ :]/i.test(raw)) continue;
 
-    // 1. TypeScript compiler errors (optionally prefixed by turbo `<pkg>:<task>: `)
     let pkg;
     let body = raw;
     const turboPrefix = /^(@?[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?):[a-z0-9_-]+:\s+(.+)$/i.exec(raw);
     if (turboPrefix) {
       pkg = turboPrefix[1];
+      if (!Object.hasOwn(packageDirs, pkg)) continue;
       body = turboPrefix[2].trim();
     }
     const tscParen = /^([^\s:(][^:(]*\.(?:[cm]?[jt]sx?|json))\((\d+),\d+\):\s*error\s+(TS\d+):\s*(.+)$/.exec(body);
@@ -170,18 +175,34 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
     const tscColon = /^([^\s:][^:]*\.(?:[cm]?[jt]sx?|json)):(\d+):\d+\s*-\s*error\s+(TS\d+):\s*(.+)$/.exec(body);
     if (tscColon) {
       push({ file: resolveTypeScriptFile(tscColon[1], pkg, packageDirs), line: Number(tscColon[2]), title: tscColon[3], message: tscColon[4] });
-      continue;
     }
+  }
 
-    // 2. UI component & mobile design grammar policy: `path:line [rule] message`
+  return results;
+}
+
+/**
+ * Extract policy/guard diagnostics from TYPECHECK policy scripts.
+ * Never parses TypeScript diagnostics or Node test output.
+ */
+export function extractPolicyAnnotations(output, options = {}) {
+  const root = options.root ?? DEFAULT_ROOT;
+  const { results, push } = createAnnotationCollector(root);
+
+  const lines = String(output ?? '').replace(ANSI_ESCAPE, '').split(/\r?\n/);
+  for (const entry of lines) {
+    const raw = entry.trim();
+    if (!raw || /^::(?:error|warning|notice)[ :]/i.test(raw)) continue;
+
+    // 1. UI component & mobile design grammar policy: `path:line [rule] message`
     const uiRule = /^((?:apps|packages|docs|\.github)\/[^:\s]+):(\d+)\s+\[([^\]]+)\]\s+(.+)$/.exec(raw);
     if (uiRule) {
       push({ file: uiRule[1], line: Number(uiRule[2]), title: uiRule[3], message: uiRule[4] });
       continue;
     }
 
-    // 3. Architecture invariants: `[rule.id] path(:line)? message` or `[rule.id] message`
-    const archRule = /^\[([a-z0-9_.-]+)\]\s+(.+)$/i.exec(raw);
+    // 2. Architecture invariants (dotted rule IDs): `[group.rule] path(:line)? message`
+    const archRule = /^\[([a-z0-9_-]+\.[a-z0-9_.-]+)\]\s+(.+)$/i.exec(raw);
     if (archRule) {
       const rule = archRule[1];
       const rest = archRule[2];
@@ -194,21 +215,21 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
       continue;
     }
 
-    // 4. Walls check: `not a wall: path fn: detail`
+    // 3. Walls check: `not a wall: path fn: detail`
     const wallError = /^not a wall:\s+((?:apps|packages|docs|\.github)\/\S+)\s+(.+)$/.exec(raw);
     if (wallError) {
       push({ file: wallError[1], line: 1, title: 'check-walls', message: wallError[2] });
       continue;
     }
 
-    // 5. Phone network channels: `... at path:line ...` or `(path:line)`
+    // 4. Phone network channels: `... at path:line ...` or `(path:line)`
     const phoneChannel = /^(?:new phone network call site|.*call sites in .+ grew).*?((?:apps|packages)\/[^:\s)]+):(\d+)/.exec(raw);
     if (phoneChannel) {
       push({ file: phoneChannel[1], line: Number(phoneChannel[2]), title: 'phone-network-channels', message: raw });
       continue;
     }
 
-    // 6. Generic repo file diagnostics: `apps/.../file.ext:line: message` or `apps/.../file.ext: message`
+    // 5. Repo file policy diagnostics: `apps/.../file.ext:line: message` or `apps/.../file.ext: message`
     const repoLoc = /^((?:apps|packages|docs|\.github)\/[^:\s]+):(\d+):\s+(.+)$/.exec(raw);
     if (repoLoc) {
       push({ file: repoLoc[1], line: Number(repoLoc[2]), message: repoLoc[3] });
@@ -217,9 +238,61 @@ export function extractWorkspaceCheckAnnotations(output, options = {}) {
     const repoFile = /^((?:apps|packages|docs|\.github)\/[^:\s]+\.[a-z0-9]+):\s+(.+)$/i.exec(raw);
     if (repoFile) {
       push({ file: repoFile[1], line: 1, message: repoFile[2] });
-      continue;
     }
   }
 
   return results;
+}
+
+async function runCommandWithAnnotations(argv) {
+  const mode = argv[0];
+  if (mode !== 'compiler' && mode !== 'policy') {
+    throw new Error(`Expected mode "compiler" or "policy", got ${JSON.stringify(mode)}`);
+  }
+  const sepIndex = argv[1] === '--' ? 2 : 1;
+  const [command, ...args] = argv.slice(sepIndex);
+  if (!command) throw new Error('Expected a command to execute');
+
+  const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+  let captured = '';
+  const record = (chunk, stream) => {
+    stream.write(chunk);
+    const text = chunk.toString('utf8');
+    captured = captured.length + text.length > MAX_CAPTURED_BYTES
+      ? `${captured}${text}`.slice(-MAX_CAPTURED_BYTES)
+      : `${captured}${text}`;
+  };
+  child.stdout.on('data', chunk => record(chunk, process.stdout));
+  child.stderr.on('data', chunk => record(chunk, process.stderr));
+
+  const forwardSignal = signal => {
+    try { child.kill(signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  };
+  const onInterrupt = () => forwardSignal('SIGINT');
+  const onTerminate = () => forwardSignal('SIGTERM');
+  process.on('SIGINT', onInterrupt);
+  process.on('SIGTERM', onTerminate);
+
+  const { code, signal } = await new Promise((resolveExit, rejectExit) => {
+    child.once('error', rejectExit);
+    child.once('close', (exitCode, exitSignal) => resolveExit({ code: exitCode, signal: exitSignal }));
+  });
+  process.removeListener('SIGINT', onInterrupt);
+  process.removeListener('SIGTERM', onTerminate);
+
+  if (code !== 0 && !signal) {
+    const alreadyEmitted = (captured.match(/^::error[ :]/gm) ?? []).length;
+    const remaining = Math.max(0, MAX_STEP_ANNOTATIONS - alreadyEmitted);
+    const items = mode === 'compiler'
+      ? extractCompilerAnnotations(captured, { root: DEFAULT_ROOT })
+      : extractPolicyAnnotations(captured, { root: DEFAULT_ROOT });
+    for (const formatted of formatStepAnnotations(items, remaining)) {
+      console.log(formatted);
+    }
+  }
+  process.exitCode = code ?? 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCommandWithAnnotations(process.argv.slice(2));
 }

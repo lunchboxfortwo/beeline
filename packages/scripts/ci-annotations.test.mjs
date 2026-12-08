@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  extractWorkspaceCheckAnnotations,
+  extractCompilerAnnotations,
+  extractPolicyAnnotations,
   formatGitHubAnnotation,
   formatStepAnnotations,
   loadWorkspacePackageDirs,
@@ -15,7 +16,7 @@ import { workspaceTestArgs } from './run-workspace-tests.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
-test('extractWorkspaceCheckAnnotations resolves every workspace from package.json and skips raw log lines', () => {
+test('extractCompilerAnnotations resolves every workspace from package.json and rejects unknown workspaces or non-compiler lines', () => {
   const packageDirs = loadWorkspacePackageDirs(REPO_ROOT);
   assert.equal(packageDirs.usebeeline, 'packages/usebeeline');
   assert.equal(packageDirs['@beeline/server'], 'apps/server');
@@ -24,19 +25,19 @@ test('extractWorkspaceCheckAnnotations resolves every workspace from package.jso
   const sample = [
     'Starting workspace check: typecheck',
     'SECRET_TOKEN=super-secret-value-not-a-diagnostic',
+    '[debug] unrelated bracket output',
+    "unknown:typecheck: src/index.ts(4,1): error TS2322: Type 'number' is not assignable to type 'string'.",
     "@beeline/server:typecheck: src/foo.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.",
     "usebeeline:typecheck: src/index.ts(4,1): error TS2322: Type 'number' is not assignable to type 'string'.",
     "sources/ui/Card.tsx(44,9): error TS2345: Argument of type 'null' is not assignable.",
     'apps/mobile/sources/ui/Button.tsx:18 [legacy-control] Reuse shared Button component',
     '[code.module-simplicity] apps/body/src/place-session.ts: 943 lines exceeds ceiling 932',
-    '[code.package-budgets] apps/body: 392898 comment-free AST tokens exceeds ceiling 392887.',
     'apps/server/src/bar.ts:7: live repository references must use lunchboxfortwo/',
     'not a wall: apps/server/src/agent-command.ts queueMessage: refuse without wall throw new Error()',
-    'Architecture check failed: 2 problem(s). See docs/architecture/invariants.json and docs/architecture/README.md.',
     '{"typecheck":"failure"}',
   ].join('\n');
 
-  const annotations = extractWorkspaceCheckAnnotations(sample, { root: REPO_ROOT });
+  const annotations = extractCompilerAnnotations(sample, { root: REPO_ROOT });
   assert.deepEqual(annotations, [
     {
       file: 'apps/server/src/foo.ts',
@@ -56,6 +57,32 @@ test('extractWorkspaceCheckAnnotations resolves every workspace from package.jso
       title: 'TS2345',
       message: "Argument of type 'null' is not assignable.",
     },
+  ]);
+
+  const formatted = annotations.map(formatGitHubAnnotation);
+  assert.equal(
+    formatted[1],
+    "::error file=packages/usebeeline/src/index.ts,line=4,title=TS2322::Type 'number' is not assignable to type 'string'.",
+  );
+  assert.equal(formatted.some(line => line.includes('super-secret-value')), false);
+});
+
+test('extractPolicyAnnotations parses policy diagnostics only and rejects [debug] tags and compiler output', () => {
+  const sample = [
+    'SECRET_TOKEN=super-secret-value-not-a-diagnostic',
+    '[debug] unrelated bracket output',
+    "@beeline/server:typecheck: src/foo.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "unknown:typecheck: src/index.ts(4,1): error TS2322: Type 'number' is not assignable to type 'string'.",
+    'apps/mobile/sources/ui/Button.tsx:18 [legacy-control] Reuse shared Button component',
+    '[code.module-simplicity] apps/body/src/place-session.ts: 943 lines exceeds ceiling 932',
+    '[code.package-budgets] apps/body: 392898 comment-free AST tokens exceeds ceiling 392887.',
+    'apps/server/src/bar.ts:7: live repository references must use lunchboxfortwo/',
+    'not a wall: apps/server/src/agent-command.ts queueMessage: refuse without wall throw new Error()',
+    'Architecture check failed: 2 problem(s). See docs/architecture/invariants.json and docs/architecture/README.md.',
+  ].join('\n');
+
+  const annotations = extractPolicyAnnotations(sample, { root: REPO_ROOT });
+  assert.deepEqual(annotations, [
     {
       file: 'apps/mobile/sources/ui/Button.tsx',
       line: 18,
@@ -86,13 +113,6 @@ test('extractWorkspaceCheckAnnotations resolves every workspace from package.jso
       message: 'queueMessage: refuse without wall throw new Error()',
     },
   ]);
-
-  const formatted = annotations.map(formatGitHubAnnotation);
-  assert.equal(
-    formatted[1],
-    "::error file=packages/usebeeline/src/index.ts,line=4,title=TS2322::Type 'number' is not assignable to type 'string'.",
-  );
-  assert.equal(formatted.some(line => line.includes('super-secret-value')), false);
 });
 
 test('formatStepAnnotations reserves the 10th GitHub step slot for the omitted failure count', () => {
@@ -149,7 +169,7 @@ test('vitest-github-annotations emits ::error file=,line=,title=:: and reserves 
   }
 });
 
-test('Reproduction F1: real red tsc run emits three file:line ::error annotations', () => {
+test('Reproduction F1: real red tsc run through compiler wrapper emits three file:line ::error annotations', () => {
   const dir = mkdtempSync(join(REPO_ROOT, 'packages/scripts/tmp-tsc-proof-'));
   try {
     const file = join(dir, 'three-errors.ts');
@@ -169,21 +189,19 @@ test('Reproduction F1: real red tsc run emits three file:line ::error annotation
       JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, files: ['three-errors.ts'] }),
     );
     const tsc = join(REPO_ROOT, 'node_modules/typescript/bin/tsc');
-    const result = spawnSync(process.execPath, [tsc, '-p', tsconfig], { cwd: REPO_ROOT, encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    const annotations = extractWorkspaceCheckAnnotations(`${result.stdout}\n${result.stderr}`, { root: REPO_ROOT });
-    assert.equal(annotations.length, 3);
-    assert.deepEqual(
-      annotations.map(item => `${item.file}:${item.line} ${item.title}`),
-      [
-        `${file.slice(REPO_ROOT.length)}:1 TS2322`,
-        `${file.slice(REPO_ROOT.length)}:2 TS2322`,
-        `${file.slice(REPO_ROOT.length)}:3 TS7006`,
-      ],
+    const wrapper = join(REPO_ROOT, 'packages/scripts/ci-annotations.mjs');
+    const result = spawnSync(
+      process.execPath,
+      [wrapper, 'compiler', '--', process.execPath, tsc, '-p', tsconfig],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
     );
-    for (const item of annotations) {
-      assert.match(formatGitHubAnnotation(item), /^::error file=packages\/scripts\/tmp-tsc-proof-[^,]+,line=[123],title=TS\d+::.+$/);
-    }
+    assert.notEqual(result.status, 0);
+    const errorLines = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter(line => line.startsWith('::error'));
+    assert.equal(errorLines.length, 3, `Expected 3 GitHub ::error lines, got:\n${errorLines.join('\n')}`);
+    const rel = file.slice(REPO_ROOT.length);
+    assert.match(errorLines[0], new RegExp(`^::error file=${rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},line=1,title=TS2322::`));
+    assert.match(errorLines[1], new RegExp(`^::error file=${rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},line=2,title=TS2322::`));
+    assert.match(errorLines[2], new RegExp(`^::error file=${rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},line=3,title=TS7006::`));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -226,15 +244,165 @@ test('node-test-github-annotations emits structured failures, reserves slot 10 f
     assert.match(match[3], /Expected values to be strictly equal|1 === 2/);
     assert.equal(errorLines[9], '::error::and 3 more');
     assert.equal(errorLines.some(line => line.includes('RAW_OUTPUT_CANARY')), false);
-    // The TYPECHECK parser must not scrape ✖ text or promote unrelated stdout beside a failed test.
-    const scraped = extractWorkspaceCheckAnnotations(output, { root: REPO_ROOT });
-    assert.equal(scraped.some(item => item.message.includes('RAW_OUTPUT_CANARY') || item.title?.includes('RAW_OUTPUT_CANARY')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('CI annotation emitters apply only to TYPECHECK and BODY SUITE', () => {
+test('TYPECHECK wrapper keeps Node test stdout in the job log and emits only the structured test failure', () => {
+  const dir = mkdtempSync(join(REPO_ROOT, 'packages/scripts/tmp-wrapper-node-proof-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const redFixture = join(dir, 'red-wrapper.test.mjs');
+    writeFileSync(
+      redFixture,
+      [
+        "import assert from 'node:assert/strict';",
+        "import test from 'node:test';",
+        "test('wrapper red node fixture', () => {",
+        "  console.log('[debug] unrelated bracket output');",
+        "  console.log(\"unknown:typecheck: src/fake.ts(4,1): error TS2322: Type 'number' is not assignable to type 'string'.\");",
+        "  console.log(\"@beeline/server:typecheck: src/fake.ts(9,2): error TS2322: fake compiler diagnostic in test stdout\");",
+        "  console.log('[code.module-simplicity] apps/body/src/fake.ts: 999 lines exceeds ceiling 900');",
+        "  console.log('apps/server/src/fake.ts:7: fake policy diagnostic in test stdout');",
+        "  console.log('RAW_OUTPUT_CANARY');",
+        '  assert.equal(1, 2);',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const nodeShim = join(bin, 'node');
+    writeFileSync(
+      nodeShim,
+      [
+        '#!/usr/bin/env bash',
+        'args=()',
+        'for arg in "$@"; do',
+        '  if [[ "$arg" == "packages/scripts/check-repository-targets.test.mjs" ]]; then',
+        `    args+=(${JSON.stringify(redFixture)})`,
+        '  else',
+        '    args+=("$arg")',
+        '  fi',
+        'done',
+        `exec ${JSON.stringify(process.execPath)} "\${args[@]}"`,
+        '',
+      ].join('\n'),
+    );
+    chmodSync(nodeShim, 0o700);
+    const githubOutput = join(dir, 'github-output');
+    writeFileSync(githubOutput, '');
+
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      RUN_TYPECHECK: 'true',
+      RUN_DEAD_CODE: 'false',
+      RUN_NATIVE_FINGERPRINT: 'false',
+      RUN_MOBILE_EXPORT: 'false',
+      GITHUB_ACTIONS: 'true',
+      GITHUB_OUTPUT: githubOutput,
+    };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.CI_EMIT_WORKSPACE_ANNOTATIONS;
+    delete env.RUNNER_TEMP;
+    delete env.GITHUB_STEP_SUMMARY;
+
+    const result = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'packages/scripts/run-ci-workspace-checks.mjs')],
+      { cwd: REPO_ROOT, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 1);
+    assert.match(readFileSync(githubOutput, 'utf8'), /^typecheck=failure$/m);
+
+    const output = `${result.stdout}\n${result.stderr}`;
+    // Unrelated Node test stdout stays in the job log.
+    assert.ok(output.includes('[debug] unrelated bracket output'), 'Expected [debug] stdout to remain in job log');
+    assert.ok(output.includes('unknown:typecheck: src/fake.ts(4,1): error TS2322'), 'Expected compiler-like stdout to remain in job log');
+    assert.ok(output.includes('RAW_OUTPUT_CANARY'), 'Expected canary stdout to remain in job log');
+
+    // Only the structured reporter failure becomes an annotation.
+    const errorLines = output.split(/\r?\n/).filter(line => /^::error[ :]/.test(line));
+    assert.equal(errorLines.length, 1, `Expected exactly 1 annotation, got:\n${errorLines.join('\n')}`);
+    const rel = redFixture.slice(REPO_ROOT.length);
+    const match = new RegExp(`^::error file=${rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},line=3,title=wrapper red node fixture::(.+)$`).exec(errorLines[0]);
+    assert.ok(match, `Unexpected annotation line:\n${errorLines[0]}`);
+    assert.match(match[1], /Expected values to be strictly equal|1 === 2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('TYPECHECK wrapper limits policy parsing to policy command output and ignores compiler or [debug] lines', () => {
+  const dir = mkdtempSync(join(REPO_ROOT, 'packages/scripts/tmp-wrapper-policy-proof-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const fakePolicy = join(dir, 'fake-policy.mjs');
+    writeFileSync(
+      fakePolicy,
+      [
+        "console.log('[debug] unrelated policy debug line');",
+        "console.error(\"@beeline/server:typecheck: src/foo.ts(12,5): error TS2322: fake compiler line\");",
+        "console.error('apps/server/src/bar.ts:7: live repository references must use lunchboxfortwo/');",
+        'process.exit(1);',
+        '',
+      ].join('\n'),
+    );
+    const nodeShim = join(bin, 'node');
+    writeFileSync(
+      nodeShim,
+      [
+        '#!/usr/bin/env bash',
+        'args=()',
+        'for arg in "$@"; do',
+        '  if [[ "$arg" == "packages/scripts/check-repository-targets.mjs" ]]; then',
+        `    args+=(${JSON.stringify(fakePolicy)})`,
+        '  else',
+        '    args+=("$arg")',
+        '  fi',
+        'done',
+        `exec ${JSON.stringify(process.execPath)} "\${args[@]}"`,
+        '',
+      ].join('\n'),
+    );
+    chmodSync(nodeShim, 0o700);
+    const githubOutput = join(dir, 'github-output');
+    writeFileSync(githubOutput, '');
+
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      RUN_TYPECHECK: 'true',
+      RUN_DEAD_CODE: 'false',
+      RUN_NATIVE_FINGERPRINT: 'false',
+      RUN_MOBILE_EXPORT: 'false',
+      GITHUB_ACTIONS: 'true',
+      GITHUB_OUTPUT: githubOutput,
+    };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.CI_EMIT_WORKSPACE_ANNOTATIONS;
+    delete env.RUNNER_TEMP;
+    delete env.GITHUB_STEP_SUMMARY;
+
+    const result = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'packages/scripts/run-ci-workspace-checks.mjs')],
+      { cwd: REPO_ROOT, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 1);
+    const output = `${result.stdout}\n${result.stderr}`;
+    const errorLines = output.split(/\r?\n/).filter(line => /^::error[ :]/.test(line));
+    assert.deepEqual(errorLines, [
+      '::error file=apps/server/src/bar.ts,line=7::live repository references must use lunchboxfortwo/',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CI annotation emitters apply only to TYPECHECK and BODY SUITE with command-scoped TYPECHECK runners', () => {
   const ciEnv = { GITHUB_ACTIONS: 'true' };
   assert.equal(shouldEmitWorkspaceCheckAnnotations('typecheck', ciEnv), true);
   for (const other of ['dead-code', 'native-fingerprint', 'mobile-export-reachability']) {
@@ -266,4 +434,6 @@ test('CI annotation emitters apply only to TYPECHECK and BODY SUITE', () => {
   const tasksScript = readFileSync(join(REPO_ROOT, 'packages/scripts/ci-workspace-tasks.sh'), 'utf8');
   const typecheckBody = tasksScript.slice(tasksScript.indexOf('typecheck() {'), tasksScript.indexOf('\n}\n', tasksScript.indexOf('typecheck() {')));
   assert.equal(/^\s*node --test\b/m.test(typecheckBody), false, 'TYPECHECK node --test calls must go through run_node_tests');
+  assert.equal(/^\s*(?:npx\s+(?:turbo|tsc)|npm\s+run\s+typecheck)\b/m.test(typecheckBody), false, 'TYPECHECK compiler commands must go through run_compiler_check');
+  assert.equal(/^\s*node\s+packages\/scripts\//m.test(typecheckBody), false, 'TYPECHECK policy commands must go through run_policy_check');
 });
