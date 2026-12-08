@@ -170,6 +170,13 @@ export const RETIRED_STOP_CONTROLS = `SELECT beeline_finish_agent_command(id,'ca
  * It closes the turn quietly; it is never shown. */
 export const LEGACY_EMPTY_TURN_REASON = 'Agent harness ended without a public answer';
 
+/** The harness ended its turn without text or error: close quietly, posting nothing. */
+export function closesQuietly(harnessEnded: boolean | undefined, invocationId: string | undefined,
+  silentCompletion: boolean | undefined, failureReason: string | undefined): boolean {
+  return harnessEnded === true && Boolean(invocationId) &&
+    (silentCompletion === true || failureReason === LEGACY_EMPTY_TURN_REASON);
+}
+
 export async function endAgentTurn(db: SqlDatabase, command: Pick<CommandRow, 'id'>,
   outcome: 'complete' | 'failed' | 'cancelled', reason?: string | null, resultMessageId?: string): Promise<boolean> {
   const ended = await db.query('SELECT * FROM beeline_finish_agent_command($1,$2,$3,$4)',
