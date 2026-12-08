@@ -3,62 +3,29 @@ set -euo pipefail
 
 collector="$(dirname "${BASH_SOURCE[0]}")/collect.sh"
 scratch="$(mktemp -d)"
-trap 'rm -r -- "$scratch"' EXIT
-mkdir "$scratch/credentials"
-printf 'test token\n' > "$scratch/credentials/fly-api-token"
-cat > "$scratch/flyctl" <<'FLYCTL'
-#!/usr/bin/env bash
-if [[ $1 == machine && $2 == list ]]; then
-  if [[ -f ${TEST_FLY_RETIRE_LOG:-} ]]; then
-    mv -- "$TEST_FLY_RETIRE_LOG" "$TEST_FLY_RETIRE_LOG.retired"
+broker_pid=''
+cleanup() {
+  if [[ -n $broker_pid ]]; then
+    kill "$broker_pid" 2>/dev/null || true
+    wait "$broker_pid" 2>/dev/null || true
   fi
-  if [[ -n ${TEST_FLY_MACHINES:-} ]]; then
-    printf '%s\n' "$TEST_FLY_MACHINES"
-    exit 0
-  fi
-  if [[ -n ${TEST_FLY_MACHINE_STATE_FILE:-} ]]; then
-    state=$(<"$TEST_FLY_MACHINE_STATE_FILE")
-  else
-    state=${TEST_FLY_MACHINE_STATE:-started}
-  fi
-  printf '[{"state":"%s"}]\n' "$state"
-  exit 0
-fi
-if [[ -n ${TEST_FLY_LINE:-} ]]; then
-  printf '%s\n' "$TEST_FLY_LINE"
-fi
-if [[ -n ${TEST_FLY_ERROR:-} ]]; then
-  printf '%s\n' "$TEST_FLY_ERROR" >&2
-fi
-if [[ -n ${TEST_FLY_EXIT:-} ]]; then
-  exit "$TEST_FLY_EXIT"
-fi
-if [[ ${TEST_FLY_IGNORE_TERM:-} == 1 ]]; then
-  trap '' TERM
-fi
-exec sleep "${TEST_FLY_WAIT:-15}"
-FLYCTL
-chmod +x "$scratch/flyctl"
+  rm -r -- "$scratch"
+}
+trap cleanup EXIT
 
-export CREDENTIALS_DIRECTORY="$scratch/credentials"
-export LOG_COLLECT_FLYCTL="$scratch/flyctl"
-export LOG_COLLECT_KILL_AFTER_SECONDS=0.1
+export LOG_COLLECT_SQUIRE_SOCKET="$scratch/mcp.sock"
 export LOG_COLLECT_PAUSE_SECONDS=0.1
-
+export LOG_COLLECT_BACKFILL_PAUSE_SECONDS=0.1
+export LOG_COLLECT_STARTUP_GRACE_SECONDS=0.2
+export LOG_COLLECT_MACHINE_POLL_SECONDS=0.2
 app=test-app
 old="$(date -u -d '20 minutes ago' +%FT%TZ)"
 fresh="$(date -u +%FT%TZ)"
 
-seed_log() {
-  local root="$1" timestamp="$2"
-  mkdir -p "$root/$app"
-  printf '%s seed line\nuntimestamped detail\n' "$timestamp" > "$root/$app/${timestamp:0:10}.log"
-}
-
 expect_exit() {
-  local expected="$1" time_limit="$2" window="$3" root="$4" status=0
-  LOG_COLLECT_WINDOW_SECONDS="$window" timeout "$time_limit" bash "$collector" "$app" "$root" \
-    2> "$scratch/stderr" || status=$?
+  local expected="$1" limit="$2" root="$3" status=0
+  shift 3
+  timeout "$limit" bash "$collector" "$app" "$root" "$@" 2>"$scratch/stderr" || status=$?
   if [[ $status != "$expected" ]]; then
     printf 'Expected collector exit %s, got %s\n' "$expected" "$status" >&2
     cat "$scratch/stderr" >&2
@@ -66,78 +33,225 @@ expect_exit() {
   fi
 }
 
-for status in 124 137 0 42; do
-  root="$scratch/exit-$status"
-  TEST_FLY_EXIT="$status" TEST_FLY_LINE="$fresh before disconnect" expect_exit 1 3 1 "$root"
-  grep -Fq "Fly log stream for $app ended with status $status" "$root/$app/collector.err"
-  grep -Fq "Fly log stream for $app ended with status $status" "$scratch/stderr"
-  grep -Fxq "$fresh before disconnect" "$root/$app/${fresh:0:10}.log"
-done
-
-TEST_FLY_EXIT=1 TEST_FLY_ERROR='HTTP 403 Forbidden: private error detail' expect_exit 77 3 1 "$scratch/auth"
-grep -Fq "Fly authentication failed for $app" "$scratch/auth/$app/collector.err"
-grep -Fq "Fly authentication failed for $app" "$scratch/stderr"
-if grep -Fq 'private error detail' "$scratch/auth/$app/collector.err" "$scratch/stderr"; then
-  printf 'Fly stderr leaked into collector diagnostics.\n' >&2
-  exit 1
-fi
-
-seed_log "$scratch/stale" "$old"
-TEST_FLY_LINE="$old seed line" expect_exit 1 3 0.2 "$scratch/stale"
-grep -Fq "Raw logs for $app are stale:" "$scratch/stale/$app/collector.err"
-grep -Fq "last timestamp: $old" "$scratch/stale/$app/collector.err"
-test "$(wc -l < "$scratch/stale/$app/${old:0:10}.log")" -eq 2
-
-older="$(date -u -d '2 days ago' +%FT%TZ)"
-for retained in none older; do
-  root="$scratch/retention-$retained"
-  if [[ $retained == older ]]; then
-    seed_log "$root" "$older"
+expect_error() {
+  grep -Fq "$2" "$1/$app/collector.err"
+  grep -Fq "$2" "$scratch/stderr"
+  if grep -Fq 'private response detail' "$1/$app/collector.err" "$scratch/stderr"; then
+    printf 'The collector printed private broker response details.\n' >&2
+    exit 1
   fi
-  seed_log "$root" "$old"
-  retired_log="$root/$app/${old:0:10}.log"
-  # Retire the newest file during the running-machine inventory check.
-  TEST_FLY_RETIRE_LOG="$retired_log" expect_exit 1 3 0.2 "$root"
-  test -f "$retired_log.retired"
-  grep -Fq "while Fly Machines are running" "$root/$app/collector.err"
-  grep -Fq "last timestamp: $old" "$root/$app/collector.err"
+}
+
+seed_log() {
+  local root="$1" stamp="$2"
+  mkdir -p "$root/$app"
+  printf '%s seed line\nuntimestamped detail\n' "$stamp" >"$root/$app/${stamp:0:10}.log"
+}
+
+expect_exit 1 3 "$scratch/down"
+expect_error "$scratch/down" 'Trusty Squire broker is unavailable'
+
+python3 - "$scratch" "$old" "$fresh" <<'PY' &
+import calendar
+import json
+import socketserver
+from pathlib import Path
+import sys
+import time
+
+root, old, fresh = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+def nanos(stamp):
+    return calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")) * 10**9
+
+def entry(stamp, fraction, msg):
+    return {"attributes": {
+        "timestamp": f"{stamp[:-1]}.{fraction}Z", "region": "iad",
+        "instance": "test", "level": "info", "message": f" {msg}",
+        "meta": {"event": {"provider": "app"}},
+    }}
+
+class Broker(socketserver.StreamRequestHandler):
+    def handle(self):
+        # The timed observation can stop a collector mid-request.
+        try:
+            self.exchange()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def reply(self, request, result):
+        self.wfile.write((json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}) + "\n").encode())
+
+    def exchange(self):
+        assert self.rfile.readline() == b"beeline-log-collector\n"
+        init = json.loads(self.rfile.readline() or b"null")
+        if init is None:
+            return
+        assert init["method"] == "initialize"
+        self.reply(init, {"protocolVersion": "2024-11-05"})
+        initialized = self.rfile.readline()
+        request = self.rfile.readline()
+        if not request:
+            return
+        assert json.loads(initialized)["method"] == "notifications/initialized"
+        request = json.loads(request)
+        assert request["method"] == "tools/call"
+        assert request["params"]["name"] == "use_credential"
+        args = request["params"]["arguments"]
+        assert args["reference"].startswith("vault://")
+        http = args["http"]
+        mode = (root / "mode").read_text().strip()
+        status = 200
+        headers = {}
+        if http["url"] == "https://api.machines.dev/v1/apps/test-app/machines":
+            assert http["headers"]["Authorization"] == "Bearer ${SECRET}"
+            state = (root / "machine-state").read_text().strip()
+            if state == "retire":
+                target = Path((root / "retire-target").read_text().strip())
+                target.rename(target.with_suffix(".retired"))
+                state = "started"
+            body = [{"state": state}] if state else []
+            if state == "invalid":
+                body = {"state": "stopped"}
+        else:
+            assert http["url"] == "https://api.fly.io/api/v1/apps/test-app/logs"
+            assert http["headers"]["Authorization"] == "${SECRET}"
+            cursor = http["query"].get("next_token", "")
+            with (root / "calls").open("a") as calls:
+                print(cursor or "initial", file=calls)
+            if mode == "refused":
+                self.reply(request, {"isError": True, "content": [
+                    {"type": "text", "text": "host_not_allowed: private response detail"}
+                ]})
+                return
+            records = []
+            if mode in ("401", "403", "429", "502"):
+                status = int(mode)
+                if status == 429:
+                    headers["Retry-After"] = "120"
+            elif mode == "replay":
+                first = str(nanos(fresh) + 1)
+                second = str(nanos(fresh) + 2)
+                if cursor in ("", first):
+                    records.append(entry(fresh, "000000001", "first"))
+                    if cursor == first:
+                        records.append(entry(fresh, "000000002", "second"))
+                    cursor = second if cursor == first else first
+            elif mode == "backfill":
+                if cursor == str(nanos(old)):
+                    records = [entry(old, "000000001", "historical")]
+                    cursor = str(nanos(old) + 1)
+                elif cursor == str(nanos(old) + 1):
+                    records = [entry(fresh, "000000001", "live")]
+                    records.append(entry(fresh, "000000002", "overlapping"))
+                    cursor = str(nanos(fresh) + 2)
+            elif mode == "recover" and not cursor:
+                records = [entry(fresh, "000000001", "recovered")]
+                cursor = str(nanos(fresh) + 1)
+            body = {"data": records, "meta": {"next_token": cursor}}
+            if status != 200:
+                body = {"error": "private response detail"}
+        response = {"response": {"status": status, "body": json.dumps(body),
+                                 "headers": headers, "truncated": False}}
+        if mode == "replay":
+            self.reply(request, {"content": [{"type": "text", "text": json.dumps(response)}]})
+        else:
+            self.reply(request, {"structuredContent": response})
+
+with socketserver.UnixStreamServer(str(root / "mcp.sock"), Broker) as server:
+    server.serve_forever()
+PY
+broker_pid=$!
+for ((try = 0; try < 30; try++)); do
+  if [[ -S "$LOG_COLLECT_SQUIRE_SOCKET" ]]; then
+    break
+  fi
+  sleep 0.05
+done
+test -S "$LOG_COLLECT_SQUIRE_SOCKET"
+printf 'started\n' >"$scratch/machine-state"
+
+for kind in 401 403 refused; do
+  printf '%s\n' "$kind" >"$scratch/mode"
+  expect_exit 77 3 "$scratch/$kind"
+  if [[ $kind == refused ]]; then
+    expect_error "$scratch/$kind" 'Trusty Squire refused the vaulted Fly request'
+  else
+    expect_error "$scratch/$kind" "rejected authorization (HTTP $kind)"
+  fi
 done
 
-seed_log "$scratch/fresh" "$fresh"
-expect_exit 124 1 0.2 "$scratch/fresh"
-test ! -s "$scratch/stderr"
-test ! -s "$scratch/fresh/$app/collector.err"
+printf '502\n' >"$scratch/mode"
+expect_exit 1 3 "$scratch/upstream"
+expect_error "$scratch/upstream" 'Fly returned HTTP 502'
 
+printf '429\n' >"$scratch/mode"
+: >"$scratch/calls"
+expect_exit 124 1 "$scratch/limited"
+expect_error "$scratch/limited" 'Retrying in 120 seconds'
+test "$(wc -l <"$scratch/calls")" -eq 1
+
+printf 'replay\n' >"$scratch/mode"
+day="${fresh:0:10}.log"
+expect_exit 124 1 "$scratch/replay"
+grep -Fxq "$fresh app[test] iad [info] first" "$scratch/replay/$app/$day"
+grep -Fxq "$fresh app[test] iad [info] second" "$scratch/replay/$app/$day"
+test "$(wc -l <"$scratch/replay/$app/$day")" -eq 2
+cursor="$(cat "$scratch/replay/$app/.cursor")"
+: >"$scratch/calls"
+expect_exit 124 1 "$scratch/replay"
+test "$(head -n1 "$scratch/calls")" = "$cursor"
+test "$(wc -l <"$scratch/replay/$app/$day")" -eq 2
+
+printf 'empty\n' >"$scratch/mode"
+seed_log "$scratch/stale" "$old"
+expect_exit 1 3 "$scratch/stale"
+expect_error "$scratch/stale" "while Fly Machines are running (limit 900 seconds, last timestamp: $old)"
+test "$(wc -l <"$scratch/stale/$app/${old:0:10}.log")" -eq 2
+
+printf 'retire\n' >"$scratch/machine-state"
+seed_log "$scratch/retention" "$old"
+retired_log="$scratch/retention/$app/${old:0:10}.log"
+printf '%s\n' "$retired_log" >"$scratch/retire-target"
+expect_exit 1 3 "$scratch/retention"
+test -f "${retired_log%.log}.retired"
+expect_error "$scratch/retention" "last timestamp: $old"
+printf 'started\n' >"$scratch/machine-state"
+
+printf 'recover\n' >"$scratch/mode"
 seed_log "$scratch/recover" "$old"
-TEST_FLY_LINE="$fresh recovered" expect_exit 124 1 0.2 "$scratch/recover"
-test "$(grep -Fxc "$fresh recovered" "$scratch/recover/$app/${fresh:0:10}.log")" -eq 1
+expect_exit 124 1 "$scratch/recover"
+grep -Fxq "$fresh app[test] iad [info] recovered" "$scratch/recover/$app/$day"
+test ! -s "$scratch/stderr"
 
-near_deadline="$(date -u -d '897 seconds ago' +%FT%TZ)"
-seed_log "$scratch/silent" "$near_deadline"
-# Rotate before the freshness deadline while Fly ignores SIGTERM. The
-# freshness failure must beat both the kill grace and the reconnect pause.
-TEST_FLY_WAIT=15 TEST_FLY_IGNORE_TERM=1 \
-  LOG_COLLECT_KILL_AFTER_SECONDS=30 LOG_COLLECT_PAUSE_SECONDS=5 \
-  expect_exit 1 9 1 "$scratch/silent"
-grep -Fq "last timestamp: $near_deadline" "$scratch/silent/$app/collector.err"
-
+printf 'empty\n' >"$scratch/mode"
 seed_log "$scratch/idle" "$old"
-TEST_FLY_MACHINE_STATE=stopped LOG_COLLECT_MACHINE_POLL_SECONDS=1 \
-  expect_exit 124 2 0.2 "$scratch/idle"
-test ! -s "$scratch/idle/$app/collector.err"
+for state in '' stopped; do
+  printf '%s\n' "$state" >"$scratch/machine-state"
+  expect_exit 124 0.7 "$scratch/idle"
+  test ! -s "$scratch/stderr"
+done
+printf 'invalid\n' >"$scratch/machine-state"
+expect_exit 124 0.7 "$scratch/idle"
+expect_error "$scratch/idle" 'could not check whether Fly Machines are running'
 
-seed_log "$scratch/unknown" "$old"
-TEST_FLY_MACHINES='{"state":"stopped"}' expect_exit 124 1 0.2 "$scratch/unknown"
-grep -Fq 'could not check whether Fly Machines are running' "$scratch/unknown/$app/collector.err"
-
-state_file="$scratch/machine-state"
-printf 'stopped\n' > "$state_file"
+printf 'stopped\n' >"$scratch/machine-state"
 seed_log "$scratch/waking" "$old"
-(sleep 2; printf 'started\n' > "$state_file") &
+(sleep 0.8; printf 'started\n' >"$scratch/machine-state") &
 wake_pid=$!
-TEST_FLY_MACHINE_STATE_FILE="$state_file" LOG_COLLECT_MAX_AGE_SECONDS=2 LOG_COLLECT_MACHINE_POLL_SECONDS=1 \
-  expect_exit 1 9 0.2 "$scratch/waking"
+LOG_COLLECT_MAX_AGE_SECONDS=1 expect_exit 1 4 "$scratch/waking"
 wait "$wake_pid"
-grep -Fq "while Fly Machines are running" "$scratch/waking/$app/collector.err"
+expect_error "$scratch/waking" 'while Fly Machines are running'
 
-printf 'Collector stream and freshness tests passed.\n'
+printf 'backfill\n' >"$scratch/mode"
+seed_log "$scratch/backfill" "$old"
+printf '%s app[test] iad [info] live\n' "$fresh" >>"$scratch/backfill/$app/$day"
+expect_exit 0 3 "$scratch/backfill" --backfill-from "$old"
+expect_exit 0 3 "$scratch/backfill" --backfill-from "$old"
+grep -Fxq "$old app[test] iad [info] historical" "$scratch/backfill/$app/${old:0:10}.log"
+grep -Fxq "$fresh app[test] iad [info] live" "$scratch/backfill/$app/$day"
+grep -Fxq "$fresh app[test] iad [info] overlapping" "$scratch/backfill/$app/$day"
+test "$(grep -Fxc "$old app[test] iad [info] historical" "$scratch/backfill/$app/${old:0:10}.log")" -eq 1
+test "$(grep -Fxc "$fresh app[test] iad [info] live" "$scratch/backfill/$app/$day")" -eq 1
+
+printf 'Collector socket, pagination, backfill and freshness tests passed.\n'
