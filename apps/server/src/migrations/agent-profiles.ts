@@ -1,6 +1,7 @@
 import type { SqlDatabase } from '../database.js';
 import { workflowBackfillOnce } from '../workflow-cleanup.js';
 import { githubProviderKey } from '../providers/index.js';
+import { AGENT_MENTION_BACKFILL_SCHEMA, backfillAgentProfileMentions } from './agent-profile-mentions.js';
 
 import { clearAgentMembershipProfiles } from '../membership-join.js';
 
@@ -255,40 +256,7 @@ BEGIN
 END;
 $rename$;
 
-CREATE OR REPLACE FUNCTION beeline_legacy_agent_mentions(place uuid)
-RETURNS void LANGUAGE plpgsql AS $legacy$
-DECLARE address record; staged jsonb := '[]'; temporary text;
-BEGIN
-  -- Claim and rewrite within one transaction per Workspace, including retries.
-  INSERT INTO workflow_backfills(name) VALUES('current-agent-profile-mentions-v1:'||place::text)
-    ON CONFLICT DO NOTHING;
-  IF NOT FOUND THEN RETURN; END IF;
-  FOR address IN
-    SELECT reservation.identity_id,to_jsonb(person)->>'handle' previous,reservation.handle current
-    FROM workspace_handles reservation JOIN identities person ON person.id=reservation.identity_id AND person.kind='agent'
-    WHERE reservation.workspace_id=place AND lower(to_jsonb(person)->>'handle')<>lower(reservation.handle)
-    ORDER BY reservation.identity_id
-  LOOP
-    -- A new address can also be another agent's old address. Keep the
-    -- intermediate token private until every original tag has been consumed.
-    IF EXISTS(SELECT 1 FROM workspace_handles other
-      JOIN identities person ON person.id=other.identity_id AND person.kind='agent'
-      WHERE other.workspace_id=place AND lower(to_jsonb(person)->>'handle')=lower(address.current)
-        AND lower(other.handle)<>lower(address.current)) THEN
-      temporary := 'beeline_profile_'||replace(gen_random_uuid()::text,'-','');
-      PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,temporary);
-      staged := staged || jsonb_build_object('identity_id',address.identity_id,'previous',temporary,'current',address.current);
-    ELSE
-      PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,address.current);
-    END IF;
-  END LOOP;
-  FOR address IN SELECT * FROM jsonb_to_recordset(staged)
-    AS row(identity_id text,previous text,current text)
-  LOOP
-    PERFORM beeline_rewrite_agent_mentions(place,address.identity_id,address.previous,address.current);
-  END LOOP;
-END;
-$legacy$;
+${AGENT_MENTION_BACKFILL_SCHEMA}
 CREATE OR REPLACE FUNCTION beeline_copy_current_agent_profiles()
 RETURNS void LANGUAGE plpgsql AS $backfill$
 BEGIN
@@ -348,12 +316,6 @@ export function migrateAgentProfiles(database: SqlDatabase) {
     // have been physically dropped. Only human usernames are copied forward.
     await db.query('SELECT beeline_copy_current_agent_profiles()');
     await clearAgentMembershipProfiles(db);
-    const places = await db.query<{ workspace_id: string }>(`
-      SELECT DISTINCT address.workspace_id
-      FROM workspace_handles address JOIN identities person ON person.id=address.identity_id AND person.kind='agent'
-      WHERE lower(to_jsonb(person)->>'handle')<>lower(address.handle)
-      ORDER BY address.workspace_id`);
-    for (const { workspace_id } of places.rows)
-      await db.query('SELECT beeline_legacy_agent_mentions($1)', [workspace_id]);
+    await backfillAgentProfileMentions(db);
   });
 }
