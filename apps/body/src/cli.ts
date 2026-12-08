@@ -140,6 +140,10 @@ async function main(): Promise<void> {
   if (args.length === 0) usage();
 
   const command = args[0];
+  const flagValue = (flag: string): string | undefined => {
+    const index = args.indexOf(flag);
+    return index >= 0 ? args[index + 1] : undefined;
+  };
   if (command === CURSOR_ACP_BRIDGE_FLAG) {
     await runCursorAcpStdioServer();
     return;
@@ -205,10 +209,8 @@ async function main(): Promise<void> {
   }
 
   if (command === 'corner-read-token') {
-    const configFlag = args.indexOf('--config');
-    const roomFlag = args.indexOf('--room');
-    const configPath = configFlag >= 0 ? args[configFlag + 1] : undefined;
-    const roomId = roomFlag >= 0 ? args[roomFlag + 1] : undefined;
+    const configPath = flagValue('--config');
+    const roomId = flagValue('--room');
     if (!configPath || !roomId) throw new Error('thread-read-token requires --config and --room');
     const credential = await DaemonApiClient.readRepositoryCredential(
       resolve(configPath),
@@ -216,7 +218,12 @@ async function main(): Promise<void> {
       undefined,
       args.includes('--write'),
     ).catch((error) => {
-      if (error?.code === 'Call claim_thread before pushing or opening a PR for this thread.') {
+      if (
+        error?.status === 409 &&
+        /^(?:Call claim_thread before pushing or opening a PR for this thread\.|@[^\s;]+ is this thread's implementer; call claim_thread to take it over before pushing(?: or opening a PR)?\.)$/.test(
+          error.code,
+        )
+      ) {
         process.stderr.write(`${error.code}\n`);
         process.exit(1);
       }
@@ -295,10 +302,8 @@ async function main(): Promise<void> {
 
   if (command === 'daemon') {
     installUnhandledRejectionGuard();
-    const configFlag = args.indexOf('--config');
-    const agentFlag = args.indexOf('--agent');
-    const configPath = configFlag >= 0 ? args[configFlag + 1] : undefined;
-    const agentPubkey = agentFlag >= 0 ? args[agentFlag + 1] : undefined;
+    const configPath = flagValue('--config');
+    const agentPubkey = flagValue('--agent');
     if (agentPubkey && !configPath) {
       if (!/^[0-9a-f]{64}$/i.test(agentPubkey))
         throw new DaemonExitError(`unknown agent ${agentPubkey}`, 'failed');
