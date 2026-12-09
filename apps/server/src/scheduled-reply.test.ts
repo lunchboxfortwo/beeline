@@ -61,7 +61,7 @@ it.each(['create', 'update'] as const)('Reproduction standing-ask-reply: success
     const { run, command, reply } = await fire(scheduleId);
     const rendered = itemPrompt(run, { names: new Map([[A, 'Ruby']]) });
     expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in #Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
-    expect(rendered).toContain(`Reply with quoteMsgId "${ask.id}" or no quoteMsgId`);
+    expect(rendered).toContain(`A reply with no quoteMsgId answers message "${ask.id}"`);
     // Another message is answered to its author without answering the run.
     expect((await reply(unrelated.id)).destination?.agent).toBe(A);
     // A person's root request in another chat is answered there.

@@ -117,13 +117,14 @@ async function resolveHumanCommander(
  * quoteMsgId it answers the message that woke the turn; for a schedule, the
  * message its wake recorded, so editing or deleting the schedule cannot move
  * it. With none, it posts here unquoted. The agent must be a member of the
- * quoted message's chat and of the destination, except on the return route of
- * an order delivered to it. A system line, the agent's
- * own message, or an author who left the quoted message's chat is answered
- * unaddressed there. An order's sender who left the place they sent it from
- * is still addressed, so the recipient check refuses it: a private order's
- * answer never falls back to a public post. Only a reply to the turn's own
- * request answers the turn.
+ * quoted message's chat (its delivery chat when no line was stored) and of
+ * the destination, except on the return route of an order delivered to it
+ * (brief rule 1: a reply goes back to where the sender sent from). A system
+ * line, the agent's own message, or a post whose author left its chat is
+ * answered unaddressed there, still quoting it. An order's sender stays
+ * addressed even after leaving, so the recipient check refuses the reply and
+ * the turn stays pending: an order's answer never becomes an unaddressed post.
+ * Only a reply to the turn's own request answers the turn.
  */
 async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<Record<string, any>> {
   const wake = replyableWake(parent);
@@ -134,7 +135,7 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
   const command = id === wake?.id ? parent : (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [id])).rows[0];
   const from = command && (await recordedMessageRoute(db, command)).from;
   const target = (await db.query(`WITH target AS (
-      SELECT message.room_id::text room,message.deleted_at IS NULL live,CASE WHEN message.id IS NULL THEN $3
+      SELECT COALESCE(message.room_id,(SELECT room_id FROM agent_commands WHERE id=$1))::text room,message.deleted_at IS NULL live,CASE WHEN message.id IS NULL THEN $3
         WHEN (message.system_event IS NULL OR message.deleted_by IS NOT NULL)
           AND message.author_id NOT IN ($2,'${SCHEDULE_SCHEDULER_ID}','${SYSTEM_IDENTITY_ID}') THEN message.author_id END author
       FROM (SELECT 1) one LEFT JOIN messages message ON message.id=$1 WHERE message.id IS NOT NULL OR $3 IS NOT NULL),
@@ -142,11 +143,11 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
     member AS (SELECT access.room_id::text room,access.identity_id who FROM room_access access
       JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL WHERE access.removed_at IS NULL)
     SELECT place,CASE WHEN live IS NOT false THEN $1 END quote,
-      CASE WHEN place IS DISTINCT FROM destination.room OR EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
+      CASE WHEN author=$3 OR EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
       -- An order delivered to this agent carries its sender's return route, which the agent need not belong to.
       (EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=place)
         OR EXISTS(SELECT 1 FROM agent_commands delivered WHERE delivered.id=$1 AND delivered.agent_id=$2))
-        AND (destination.room IS NULL OR EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=destination.room)) member
+        AND EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=destination.room) member
     FROM destination`, [id, agent, from?.agent, from?.place])).rows[0];
   if (!target?.member) throw new CommandRefusalError(target ? `Message ${id.slice(0, 8)} is in, or was sent from, a chat you are not a member of; you cannot post there.`
     : `No message ${id.slice(0, 8)} exists; quote a message you can read.`, 400);
