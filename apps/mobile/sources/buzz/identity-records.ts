@@ -13,6 +13,7 @@ import type {
 } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { useSyncExternalStore } from 'react';
+import equal from 'fast-deep-equal';
 import { subscribeClientReset } from '@/sync/client-reset';
 
 export type WorkspaceHeaderChange = { id: string; name: string; avatar?: string };
@@ -246,35 +247,40 @@ export function selectIdentities(address: SurfaceCacheAddress, value: unknown, s
   return value;
 }
 
-/** Keep local history navigable while the live read supplies agent profiles. */
-export function withoutStoredAgentProfiles<T>(value: T): T {
-  if (Array.isArray(value)) {
-    const items = value.map(withoutStoredAgentProfiles);
-    return items.every((item, index) => item === value[index]) ? value : items as T;
+/**
+ * Builds from 7 Dec 2026 saved every agent as a bare "Agent" with no handle,
+ * avatar or face. A saved copy holding that exact shape is treated as absent,
+ * so the screen waits for a read with real names. It is not deleted: on web a
+ * deleted Room page tells other tabs the Room was lost.
+ */
+export function holdsPlaceholderAgent(raw: string): boolean {
+  if (!raw.includes('"Agent"')) return false;
+  try {
+    return placeholderAgent(JSON.parse(raw) as unknown);
+  } catch {
+    return false;
   }
-  if (!value || typeof value !== 'object') return value;
+}
+
+function placeholderAgent(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(placeholderAgent);
+  if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
-  const fields = Object.fromEntries(Object.entries(record)
-    .map(([key, item]) => [key, withoutStoredAgentProfiles(item)]));
-  if (fields.kind === 'agent' && (typeof fields.pubkey === 'string' || typeof fields.id === 'string')) {
-    fields.name = 'Agent';
-    delete fields.handle;
-    delete fields.avatar;
-    delete fields.face;
-  }
-  if (fields.soul && typeof fields.soul === 'object' && (fields.kind === 'agent' || fields.agent)) {
-    const soul = fields.soul as Record<string, unknown>;
-    if (soul.name !== 'Agent' || 'avatar' in soul) {
-      const { avatar: _avatar, ...rest } = soul;
-      fields.soul = { ...rest, name: 'Agent' };
-    }
-    delete fields.avatarGenerationId;
-  }
-  if (typeof fields.agentId === 'string') {
-    if (typeof fields.agentName === 'string') fields.agentName = 'Agent';
-    delete fields.agentHandle;
-    delete fields.agentAvatar;
-  }
-  return Object.keys(fields).length === Object.keys(record).length &&
-    Object.entries(fields).every(([key, item]) => item === record[key]) ? value : fields as T;
+  if (record.kind === 'agent' && (typeof record.pubkey === 'string' || typeof record.id === 'string') &&
+      record.name === 'Agent' && !('handle' in record) && !('avatar' in record) && !('face' in record)) return true;
+  if (typeof record.agentId === 'string' && record.agentName === 'Agent' &&
+      !('agentHandle' in record) && !('agentAvatar' in record)) return true;
+  return Object.values(record).some(placeholderAgent);
+}
+
+/** Rows kept from an earlier read take each author's identity from the fresh
+ * read, so a rename (or a name the cache lacked) shows on them too. */
+export function currentAuthors(fresh: RoomView): (row: RoomViewMessage) => RoomViewMessage {
+  const identities = new Map<string, RoomViewIdentity>();
+  for (const member of fresh.members) identities.set(member.identity.pubkey, member.identity);
+  for (const row of fresh.messages) identities.set(row.author.pubkey, row.author);
+  return (row) => {
+    const identity = identities.get(row.author.pubkey);
+    return identity && !equal(identity, row.author) ? { ...row, author: identity } : row;
+  };
 }

@@ -313,6 +313,19 @@ it('records a hosted startup failure visibly and terminates the item without an 
   expect(room.messages.some(message => message.text?.includes('connect again'))).toBe(false);
 });
 
+it('closes an older hosted helper empty-turn report quietly', async () => {
+  const daemon = new DaemonService(fixture.db, live);
+  await send('first message');
+  await lab('suspended', image).service().reconcile(MODEL_AGENT);
+  const item = (await daemon.execute('getAgentCommands', {}, MODEL_AGENT)).commands[0]!;
+  await daemon.execute('startAgentTurn', { roomId: MODEL_ROOM, requestId: item.id, available: false,
+    failureReason: 'Agent harness ended without a public answer' }, MODEL_AGENT);
+  expect((await daemon.execute('getAgentCommands', {}, MODEL_AGENT)).commands).toEqual([]);
+  const room = (await phone.readRoom(MODEL_ROOM, MODEL_OWNER))!;
+  expect(room.latestAgentTurns.find(turn => turn.requestId === item.id)).toMatchObject({ status: 'complete' });
+  expect(room.messages.some(message => message.systemEvent)).toBe(false);
+});
+
 it('does not replace the image on queue or reconnect signals', async () => {
   const runtime = lab('started');
   await send('saved work');
