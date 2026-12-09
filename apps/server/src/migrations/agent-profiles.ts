@@ -325,7 +325,11 @@ RETURNS void LANGUAGE sql AS $mention$
 $mention$;
 
 CREATE OR REPLACE FUNCTION beeline_rewrite_agent_mention_batch()
-RETURNS boolean LANGUAGE plpgsql AS $mention$
+RETURNS boolean LANGUAGE plpgsql
+-- Follow the explicit joins so the batch matches item on its full key
+-- before the room join can run the mention regex on unrelated rows.
+SET join_collapse_limit = 1
+AS $mention$
 DECLARE
   progress agent_profile_mention_progress%ROWTYPE;
   relation record;

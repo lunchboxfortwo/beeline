@@ -23,7 +23,8 @@ export async function settleGrantCard(
     status: AgentGrantStatus;
     decidedBy: RoomViewIdentity;
     decidedAt: Date;
-    scope?: 'thread' | 'machine';
+    /** Always was decided as a machine approval that reaches every workspace. */
+    alwaysCoversMachine?: true;
   },
 ) {
   const card = (
@@ -45,7 +46,7 @@ export async function settleGrantCard(
           status: input.status,
           decidedBy: input.decidedBy,
           decidedAt: unix(input.decidedAt),
-          ...(input.scope ? { scope: input.scope } : {}),
+          ...(input.alwaysCoversMachine ? { alwaysCoversMachine: true as const } : {}),
         }
       : entry,
   );

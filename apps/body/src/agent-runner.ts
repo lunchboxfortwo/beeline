@@ -28,6 +28,7 @@ import { PlaceStorage } from './place-storage.js';
 import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
 import { distillTurnFailureReason, redactToolDetail, turnClosing } from './turn-failure-reason.js';
+import { turnTraceDirectory } from './turn-trace.js';
 import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
@@ -259,6 +260,7 @@ export class AgentRunner {
       agentPrivateRoot: resolve(workspaceRoot, 'agent-private'),
       agentMemoryRoot: resolve(runtimeDir, 'memory'),
       openRouterRoutingCacheDir: openRouterRoutingCacheDir(runtimeDir),
+      turnTraceDir: turnTraceDirectory(runtimeDir),
       agentHomeRoot: resolve(workspaceRoot, 'agent-home'),
     };
   }

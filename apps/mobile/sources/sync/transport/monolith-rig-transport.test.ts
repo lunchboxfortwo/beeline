@@ -353,44 +353,59 @@ describe('monolith Room send path', () => {
     });
   });
 
-  it('dispatches the composer reply path through the monolith-only transport', async () => {
+  it('QR-1 writes a tagged quote on the same tick even while an earlier message is in flight', async () => {
+    const connection = sharedLiveConnection();
+    vi.mocked(connection.request).mockRestore();
+    const requests: Array<{ id: string; op: string; args: { messageId: string } }> = [];
+    let socket: TestWebSocket;
+    class TestWebSocket {
+      static readonly OPEN = 1;
+      readyState = 1;
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() { socket = this; }
+      send(value: string) {
+        const frame = JSON.parse(value);
+        if (frame.t === 'req') requests.push(frame);
+      }
+      close() { this.readyState = 3; }
+    }
+    vi.stubGlobal('WebSocket', TestWebSocket);
     const transport = new MonolithRigTransport(identity);
-    const event = await driveHandleSendPath(transport, () =>
-      transport.composeReplyMessage(
-        '@Terra What is your soul?',
-        {
-          channelId: ROOM,
-          eventId: 'terra-message-id',
-          rootId: 'terra-message-id',
-        },
-        'terra-agent-id',
-        [
-          {
-            url: 'https://server.example/v1/media/image-id',
-            name: 'soul.png',
-            mimeType: 'image/png',
-            size: 42,
-          },
-        ],
-        ['terra-agent-id'],
-      ),
-    );
+    const stop = await transport.surfaceSubscribe([{ '#h': [ROOM] }], () => undefined);
+    await vi.waitFor(() => expect(socket?.onopen).toBeTypeOf('function'));
+    socket!.onopen?.();
+    const outbox = createRoomOutbox(RELAY, identity, ROOM);
+    configureMessageOutboxDelivery({ send: event => transport.publishPreparedMessage(event), rejection: () => undefined });
+    await getMessageOutbox(RELAY, identity).connectionChanged(true);
+    const plain = { ...transport.composeMessage({ sessionId: ROOM, text: 'First message' }), id: '11'.repeat(32) };
+    const pending = outbox.enqueueAndSend(plain, optimisticRow(plain, plain.content));
+    expect(requests.map(frame => frame.op)).toEqual(['sendRoomMessage']);
 
-    expect(controls.request.mock.calls[0]![1]).toEqual({
+    const attachment = { url: 'https://server.example/v1/media/image-id', name: 'soul.png', mimeType: 'image/png', size: 42 };
+    const event = transport.composeReplyMessage(
+      '@Terra What is your soul?',
+      { channelId: ROOM, eventId: 'terra-message-id', rootId: 'terra-message-id' },
+      'terra-agent-id', [attachment], ['terra-agent-id'],
+    );
+    const receipt = outbox.enqueueAndSend(event, optimisticRow(event, event.content));
+    expect(requests.map(frame => frame.op)).toEqual(['sendRoomMessage', 'sendRoomReply']);
+    expect(requests[1]!.args).toEqual({
       roomId: ROOM,
       messageId: event.id,
       text: '@Terra What is your soul?',
       mentions: ['terra-agent-id'],
-      attachments: [
-        {
-          url: 'https://server.example/v1/media/image-id',
-          name: 'soul.png',
-          mimeType: 'image/png',
-          size: 42,
-        },
-      ],
+      attachments: [attachment],
       parentMessageId: 'terra-message-id',
     });
+    for (const frame of [...requests].reverse()) {
+      socket!.onmessage?.({ data: JSON.stringify({
+        t: 'res', id: frame.id, ok: true, result: { messageId: frame.args.messageId },
+      }) });
+    }
+    await expect(receipt).resolves.toEqual({ messageId: event.id });
+    await pending;
+    stop();
   });
 
   it('still rejects an unsigned legacy Room event', async () => {

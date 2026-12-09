@@ -3,7 +3,7 @@ import { AcpClient } from './acp.js';
 import { startAgentProcess, stopAgentProcess } from './agent-process.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { roomPermissionDecision } from './room-permissions.js';
-import { AgentTurnStream } from './turn-stream.js';
+import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 
 // Model the adapter's documented INITIAL_AGENT_MODE policy across both open
 // paths, using a child process so this covers the actual spawn environment.
@@ -145,11 +145,9 @@ it('replaces the live draft after each tool and settles with only the closing te
     return { stopReason: 'end_turn' };
   };
 
-  const result = await client.sessionPrompt(
-    'live', 'Find the messages', stream.onChunk, undefined, stream.onToolCalls,
-  );
+  const result = await client.sessionPrompt('live', 'Find the messages', stream.onChunk);
   stream.close();
-  expect((await stream.answer(result)).text).toBe('I found the requested messages.');
+  expect(durableReplyText(result.agentText)).toBe('I found the requested messages.');
   expect(drafts).toEqual([
     "I'll start by reading",
     "I'll start by reading my session context.",

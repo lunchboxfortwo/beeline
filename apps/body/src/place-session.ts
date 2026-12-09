@@ -6,6 +6,7 @@ import { homedir, hostname } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import {
   AcpClient,
+  agentTurnSteps,
   openAcpConversation,
   type AcpPromptBlock,
   type McpServerWire,
@@ -13,7 +14,7 @@ import {
   type ToolCallEntry,
 } from './acp.js';
 import { agentCommandCatalogPublisher } from './agent-command-catalog.js';
-import { AntigravityHooksError } from './antigravity-acp.js';
+import { AntigravityScheduleGuardError } from './antigravity-acp.js';
 import { deliverAttachments } from './attachment-delivery.js';
 import { agentGitIdentityEnv } from './agent-git-identity.js';
 import {
@@ -59,6 +60,8 @@ import type { PromptSurface } from './prompt-assembly.js';
 import { SessionRules, type BriefFreeContext } from './session-rules.js';
 import { roomPermissionDecision, unsandboxedPermissionDecision } from './room-permissions.js';
 import { beelineAgentMcpServer, readOnlyMcpServer } from './room-session.js';
+import { LiveTurnSteps } from './live-turn-steps.js';
+import { roomReplySteps } from './room-turn-steps.js';
 import type { AgentRuntimeRecord } from './runtime.js';
 import { runtimeDirectory } from './runtime.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
@@ -72,7 +75,7 @@ import {
 } from './session-running-model.js';
 import type { SquireTaskRelay } from './squire-task-relay.js';
 import { CLIPROXY_SIGNED_OUT } from './turn-failure-reason.js';
-import { AgentTurnStream } from './turn-stream.js';
+import { AgentTurnStream, durableReplyText } from './turn-stream.js';
 import { WarmTranscript } from './warm-transcript.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';
 import { linkedRoomCheckoutPath, prepareWorkspaceCheckout, readWorkspaceCheckout } from './workspace-checkout.js';
@@ -362,7 +365,6 @@ export class PlaceSession {
     this.notes = [
       'Trusty Squire uses app_tool(app:"registry-mcp:squire").',
     ];
-    this.windowDelivered = false;
     const sandbox = Boolean(this.options.config.bwrapPath);
     if (!sandbox)
       this.notes.push(
@@ -372,7 +374,7 @@ export class PlaceSession {
       await this.activate(sandbox);
     } catch (error) {
       if (
-        this.retirement.aborted || !sandbox || error instanceof AntigravityHooksError ||
+        this.retirement.aborted || !sandbox || error instanceof AntigravityScheduleGuardError ||
         this.options.config.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN
       ) throw error;
       await this.stop();
@@ -646,7 +648,6 @@ export class PlaceSession {
     const mode = editing ? 'edit' : 'readonly';
     const opened = await openAcpConversation({
       client,
-      agentCommand: harnessLabel,
       resumeSessionId: this.warm.resumeSessionId(fingerprint),
       cwd: folder,
       mcpServers: sessionServers,
@@ -663,7 +664,7 @@ export class PlaceSession {
     });
     this.retirement.throwIfAborted();
     this.warm.rememberSession(opened.sessionId, fingerprint);
-    this.sessionId = opened.sessionId;
+    ({ sessionId: this.sessionId, resumed: this.windowDelivered } = opened);
     // The owner asked that a commanded model switch simply take effect
     // (22 Nov 2026): the first prompt after a model change follows the
     // harness's answer to the setter.
@@ -803,7 +804,7 @@ export class PlaceSession {
         : itemPrompt(item, options);
     this.notes = [];
     const { api, agent, parentRoomId, placeId, resetId } = this.options;
-    const stream = this.stream = new AgentTurnStream({
+    const turn = {
       api,
       agentId: agent.publicKey,
       roomId: item.roomId,
@@ -814,7 +815,11 @@ export class PlaceSession {
       label: `place ${item.roomId}`,
       resetId,
       corner: Boolean(parentRoomId),
-    });
+    };
+    const stream = this.stream = new AgentTurnStream(turn);
+    const liveSteps = parentRoomId || stream.supportsActiveTools
+      ? new LiveTurnSteps(api, turn)
+      : undefined;
     let result: PromptResult;
     this.current = item;
     this.currentInvocation = invocation;
@@ -826,7 +831,10 @@ export class PlaceSession {
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
         stream.onChunk,
         undefined,
-        stream.onToolCalls,
+        (calls, progress) => {
+          stream.onToolCalls(calls, progress);
+          liveSteps?.onToolCalls(calls);
+        },
       );
       this.resources.refresh();
       this.running.prompt();
@@ -847,7 +855,20 @@ export class PlaceSession {
       this.batchedCommands = [];
       if (!signal.aborted) this.resources.refreshThreads();
     }
-    return stream.answer(result);
+    const text = durableReplyText(result.agentText);
+    let steps: Answer['steps'] = [];
+    try {
+      const collected = agentTurnSteps(result.updates ?? []);
+      steps = roomReplySteps(liveSteps ? await liveSteps.remaining(collected) : collected);
+    } catch (error) {
+      console.warn('[body] optional answer history omitted:', error);
+    }
+    return {
+      text, steps, stopReason: result.stopReason, toolCalls: result.toolCalls, trace: stream.replay(),
+      ...(result.providerError ? { providerError: result.providerError } : {}),
+      ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+      cleanup: () => stream.retract(),
+    };
   }
 
   /** Stop: end the running prompt now. A harness may ignore session/cancel,
@@ -855,6 +876,7 @@ export class PlaceSession {
    * starts a fresh session. */
   cancel(): void {
     this.options.cancelGrantedCommands?.();
+    this.warm.forgetSession();
     if (this.client && this.sessionId) this.client.sessionCancel(this.sessionId);
     if (this.current) this.squireRelay.cancel(this.current.turnRequestId);
     void this.stop().catch((error) =>

@@ -147,11 +147,11 @@ import { personText } from '../message-origin.js';
 
   export async function phoneSendMessage(ctx: PhoneContext,
     input: Input<'sendRoomMessage'> | Input<'sendRoomReply'>,
-    author: string, sourceClient?: { id: string; name: string }, familyId?: string,
+    author: string, sourceClient?: { id: string; name: string }, familyId?: string, matchOwedMention = false,
   ): Promise<Output<'sendRoomMessage'>> {
     const saved = await queueMessage(ctx.database, { kind: 'post', roomId: input.roomId,
       authorId: author, text: personText(input.text), id: input.messageId, attachments: input.attachments,
-      replyTo: 'parentMessageId' in input ? input.parentMessageId : undefined, sourceClient,
+      replyTo: 'parentMessageId' in input ? input.parentMessageId : undefined, sourceClient, matchOwedMention,
     });
     const pending = saved.commands.filter(command => command.state === 'pending');
     // The queue has committed; neither offline presentation nor feedback can hold delivery.
@@ -172,7 +172,11 @@ import { personText } from '../message-origin.js';
     })) };
   }
 
-  export const phoneSendReply = phoneSendMessage;
+  export function phoneSendReply(ctx: PhoneContext, input: Input<'sendRoomReply'>,
+    author: string, sourceClient?: { id: string; name: string }, familyId?: string,
+  ): Promise<Output<'sendRoomReply'>> {
+    return phoneSendMessage(ctx, input, author, sourceClient, familyId, true);
+  }
 
 
   export async function phoneReactToMessage(ctx: PhoneContext, input: Input<'reactToMessage'>, viewerId: string): Promise<Output<'reactToMessage'>> {

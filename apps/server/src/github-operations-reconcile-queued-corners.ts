@@ -485,6 +485,17 @@ import type { GitHubWebhookClaim } from './github-webhook-claim.js';
           await lockCornerLifecycle(tx, target.corner_id);
           if (claim) await claim.assertOwned(tx);
           if (head) {
+            // The installation bot is shared. The new head's committer identifies
+            // the Beeline agent that performed the push through that installation.
+            const previousHead = text(body.before);
+            const commit = record(body.head_commit);
+            const email = text(record(commit?.committer)?.email)?.toLowerCase();
+            const pushedAt = record(body.repository)?.pushed_at;
+            const at = new Date(typeof pushedAt === 'number' ? pushedAt * 1000 : text(pushedAt) ?? NaN);
+            const appSlug = ctx.app.publicInstallUrl?.split('/').at(-3);
+            if (appSlug && actorLogin === `${appSlug}[bot]` && previousHead && previousHead !== head &&
+                commit?.id === head && email && Number.isFinite(at.getTime()))
+              await tx.query('SELECT answer_implementer_blocks($1,$2,NULL,$3)', [target.corner_id, at, email]);
             const lifecycle = await ctx.lifecycle(target.corner_id, tx);
             await ctx.updateLifecycle(
               target.corner_id,

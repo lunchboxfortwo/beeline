@@ -76,7 +76,6 @@ import {
 } from './acp-stderr-tail-max-chars.js';
 import { CodexPromptDelivery } from './codex-prompt-delivery.js';
 import type { SessionMode } from './config.js';
-import { harnessSupportsNativeSessionResume } from './harness-capabilities.js';
 import { McpLaunchFiles } from './mcp-launch-files.js';
 import { cgroupOomKillProbe, OomKillTracker, type OomKillDetector } from './oom-kill.js';
 export {
@@ -739,14 +738,12 @@ export class AcpClient extends EventEmitter {
 
 export interface OpenAcpConversationOptions {
   client: AcpClient;
-  /** Configured harness command, not a bwrap wrapper command. */
-  agentCommand: string | undefined;
   /** Logical conversation id retained across suspension or a helper restart. */
   resumeSessionId?: string;
   cwd: string;
   mcpServers?: McpServerWire[];
   mode?: SessionMode;
-  /** Lazily builds the bounded re-prime and creates a genuinely new session. */
+  /** Creates a new session that will receive the bounded conversation window. */
   create(): Promise<{ sessionId: string; raw: unknown }>;
   onResumeFailure?(error: unknown): void;
 }
@@ -754,23 +751,18 @@ export interface OpenAcpConversationOptions {
 export type OpenAcpConversationResult = {
   sessionId: string;
   raw: unknown;
-  kind: 'resumed' | 'created';
+  resumed: boolean;
 };
 
 /**
  * Prefer the harness's own persisted conversation on an idle wake or helper restart.
- * The `create` callback is deliberately lazy: reading durable transcript and
- * constructing `session-reprime.ts` output must happen only when no native
- * conversation exists (expired idle lease, unsupported harness, or failed load).
+ * An absent session ID, unsupported load, or failed load takes the same
+ * fresh-session path.
  */
 export async function openAcpConversation(
   options: OpenAcpConversationOptions,
 ): Promise<OpenAcpConversationResult> {
-  if (
-    options.resumeSessionId &&
-    harnessSupportsNativeSessionResume(options.agentCommand) &&
-    options.client.canLoadSession()
-  ) {
+  if (options.resumeSessionId && options.client.canLoadSession()) {
     try {
       const resumed = await options.client.sessionLoad({
         sessionId: options.resumeSessionId,
@@ -778,14 +770,14 @@ export async function openAcpConversation(
         ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
         ...(options.mode ? { mode: options.mode } : {}),
       });
-      return { ...resumed, kind: 'resumed' };
+      return { ...resumed, resumed: true };
     } catch (error) {
       options.onResumeFailure?.(error);
     }
   }
 
   const created = await options.create();
-  return { ...created, kind: 'created' };
+  return { ...created, resumed: false };
 }
 
 /** claude-agent-acp forwards SDK rate_limit_event.rate_limit_info here. */

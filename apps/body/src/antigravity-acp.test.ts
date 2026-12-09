@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -7,9 +6,9 @@ import { AcpClient } from './acp.js';
 import {
   ANTIGRAVITY_WAIT_INSTRUCTION,
   escapeAntigravitySlashCommands,
-  installAntigravityHooks,
+  installAntigravityScheduleGuard,
 } from './antigravity-acp.js';
-import { ffmpegRenderScript, humanTurn, promptPaths } from './antigravity-acp.test-support.js';
+import { humanTurn, promptPaths } from './antigravity-acp.test-support.js';
 import { itemPrompt, offlineBatchPrompt } from './place-prompt.js';
 import { assembleSessionPrompt, PROMPT_SURFACES } from './prompt-assembly.js';
 
@@ -210,17 +209,16 @@ it.each(PROMPT_SURFACES)('teaches Antigravity to use wake on %s', (surface) => {
   ).not.toContain(ANTIGRAVITY_WAIT_INSTRUCTION);
 });
 
-it('installs the schedule denial and preserves existing private hooks across launches', async () => {
+it('installs the schedule-only denial and preserves existing private hooks across launches', async () => {
   const home = await mkdtemp(join(tmpdir(), 'beeline-agy-hook-'));
   try {
     const directory = join(home, '.gemini', 'config');
     const path = join(directory, 'hooks.json');
     const existing = { other: { enabled: false } };
     await mkdir(directory, { recursive: true });
-    await writeFile(path, JSON.stringify({ ...existing, 'beeline-command-limit': { enabled: true } }));
-    await installAntigravityHooks(home);
+    await writeFile(path, JSON.stringify(existing));
+    await installAntigravityScheduleGuard(home);
     const configured = await readFile(path, 'utf8');
-    expect(JSON.parse(configured)).not.toHaveProperty('beeline-command-limit');
     expect(JSON.parse(configured)).toMatchObject({
       ...existing,
       'beeline-wake': {
@@ -238,104 +236,12 @@ it('installs the schedule denial and preserves existing private hooks across lau
         ],
       },
     });
-    await installAntigravityHooks(home);
+    await installAntigravityScheduleGuard(home);
     expect(await readFile(path, 'utf8')).toBe(configured);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
 });
-
-it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0)(
-  'guards delayed FFmpeg stderr reads and leaves healthy commands alone',
-  async () => {
-    const home = await mkdtemp(join(tmpdir(), 'beeline-agy-ffmpeg-pipe-'));
-    try {
-      await installAntigravityHooks(home);
-      const hooks = JSON.parse(await readFile(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
-      const [{ matcher, hooks: [{ command }] }] = hooks['beeline-ffmpeg-pipe'].PreToolUse;
-      expect(matcher).toBe('^run_command$');
-      function runHook(CommandLine: string, IsDaemon?: boolean) {
-        const result = spawnSync('/bin/bash', ['-c', command], {
-          input: JSON.stringify({ cwd: home, toolCall: { args: { CommandLine, IsDaemon } } }),
-          encoding: 'utf8',
-        });
-        expect(result.status).toBe(0);
-        return result.stdout ? JSON.parse(result.stdout) : undefined;
-      }
-      await writeFile(join(home, 'render frames.py'), ffmpegRenderScript);
-      expect(runHook("python3 'render frames.py'")).toMatchObject({
-        decision: 'deny',
-        reason: expect.stringContaining('piped stderr'),
-      });
-      expect(runHook("python3 'render frames.py'", true)).toBeUndefined();
-      await mkdir(join(home, 'renders'));
-      await writeFile(join(home, 'renders', 'regular.txt'), '');
-      await symlink('regular.txt', join(home, 'renders', 'progress-link.txt'));
-      await symlink('/dev/stderr', join(home, 'renders', 'progress.txt'));
-      await symlink('renders', join(home, 'linked-renders'));
-      await symlink('/dev/stderr', join(home, 'report.log'));
-      for (const [options, allowed] of [
-        ['"-v", "-8"', true],
-        ['"-loglevel", "quiet", "-autorotate", "1"', true],
-        ['"-loglevel", "quiet", "-autorotate", "-stats"', false],
-        ['"-loglevel", "quiet", "-autorotate", "-progress", "pipe:2"', false],
-        ['"-loglevel", "quiet", "-v", "debug"', false],
-        ['"-loglevel", "quiet", "-stats"', false],
-        ['"-loglevel", "quiet", "-stats", "-nostats"', true],
-        ['"-loglevel", "quiet", "-nostats", "-stats"', false],
-        ['"-loglevel", "quiet", "-stats", "-progress", "-nostats"', false],
-        ['"-loglevel", "quiet", "-progress", "pipe:2"', false],
-        ['"-loglevel", "quiet", "-progress", "pipe:02"', false],
-        ['"-loglevel", "quiet", "-progress", "/dev/fd/2"', false],
-        ['"-loglevel", "quiet", "-progress", "//dev/fd/2"', false],
-        ['"-loglevel", "quiet", "-progress", "file:/proc/self/fd/2"', false],
-        ['"-loglevel", "quiet", "-progress", "/dev/" + "fd/2"', false],
-        ['"-loglevel", "quiet", "-progress", "progress" + ".txt"', true],
-        ['"-loglevel", "quiet", "-progress", "linked-renders/progress" + ".txt"', false],
-        ['"-loglevel", "quiet", "-progress", "linked-renders/progress-link" + ".txt"', true],
-        ['"-loglevel", "quiet", "-progress", "file:linked-renders/progress.txt"', false],
-        ['"-loglevel", "quiet", "-progress", output_path', false],
-        ['"-loglevel", "quiet", "-vstats_file", "renders/progress.txt"', false],
-        ['"-loglevel", "quiet", "-vstats_file", "renders/progress-link.txt"', true],
-        ['"-loglevel", "quiet", "-report", "-stats"', false],
-      ] as const) {
-        await writeFile(join(home, 'logging.py'), ffmpegRenderScript.replace('"-loglevel", "debug"', options));
-        expect.soft(runHook('python3 logging.py')?.decision, options).toBe(allowed ? undefined : 'deny');
-      }
-      const quietScript = ffmpegRenderScript.replace('"debug"', '"quiet"');
-      for (const [options, allowed] of [
-        ['"-autoscale", "1"', true],
-        ['"-stats", "-passlogfile", "-no" + "stats"', false],
-        ['"-metadata:s:v", "-stats"', true],
-        ['"-stats", "-passlogfile:v:0", "-nostats"', false],
-        ['"-nostats", "-vstats_file", "-sta" + "ts"', true],
-      ] as const) {
-        await writeFile(join(home, 'logging.py'), quietScript.replace('"-i", "-",', `"-i", "-", ${options},`));
-        expect.soft(runHook('python3 logging.py')?.decision, options).toBe(allowed ? undefined : 'deny');
-      }
-      await writeFile(join(home, 'logging.py'), quietScript
-        .replace('"quiet"', '"quiet", "-progress", "progress" + ".txt"')
-        .replace('stdin=subprocess.PIPE', 'cwd="renders", stdin=subprocess.PIPE'));
-      expect.soft(runHook('python3 logging.py')?.decision).toBe('deny');
-
-      await writeFile(join(home, 'logging.py'), quietScript
-        .replace('"quiet"', '"quiet", "-report"')
-        .replace('stdin=subprocess.PIPE', 'env={"FFREPORT": "level=48:file=report" + ".log"}, stdin=subprocess.PIPE'));
-      expect.soft(runHook('python3 logging.py')?.decision).toBe('deny');
-      await writeFile(join(home, 'safe.py'), ffmpegRenderScript.replace(
-        'stderr=subprocess.PIPE', 'stderr=subprocess.DEVNULL',
-      ));
-      expect(runHook('python3 safe.py')).toBeUndefined();
-      await writeFile(join(home, 'file-input.py'), ffmpegRenderScript.replace(
-        '"-i", "-"', '"-i", "input.mp4"',
-      ));
-      expect(runHook('python3 file-input.py')).toBeUndefined();
-      expect(runHook('make render')).toBeUndefined();
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  },
-);
 
 it.each([
   { agentLabel: 'agy', name: 'schedule', optionId: 'deny' },

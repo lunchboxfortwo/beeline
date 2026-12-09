@@ -3,18 +3,6 @@ import type { AgentCommand } from '@beeline/api-contract/daemon';
 export const promptPaths =
   'https://example.com/goal /tmp/goal /goal/file /goal.txt /goal?x /goal#anchor';
 
-export const ffmpegRenderScript = [
-  'import subprocess, tempfile, time',
-  'command = ["ffmpeg", "-hide_banner", "-loglevel", "debug", "-debug_ts", "-f", "rawvideo", "-pixel_format", "gray", "-video_size", "8x8", "-i", "-", "-f", "null", "-"]',
-  'child = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)',
-  'for frame in range(32768):',
-  '    child.stdin.write(bytes(64))',
-  'child.stdin.close()',
-  'errors = child.stderr.read()',
-  'if child.wait(): raise RuntimeError(errors[-1024:])',
-  'print("RENDER_COMPLETE")',
-].join('\n');
-
 export const humanTurn: AgentCommand = {
   id: 'request',
   turnRequestId: 'request',

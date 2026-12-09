@@ -258,7 +258,7 @@ const fixture = monolithFixture();
         roomId: ROOM,
         requestId: ask.messageId,
         kind: 'command',
-        target: 'cat /home/other/.env.production',
+        target: 'python3 suite.py',
         reason: 'run the suite',
       })
     ).json()) as { grantId: string; messageId: string };

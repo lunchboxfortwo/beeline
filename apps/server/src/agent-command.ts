@@ -6,14 +6,14 @@ import { parseAgentAccessPolicy,senderMayAddressAgent } from '@beeline/api-contr
 import { attachQueuedContext } from './agent-command-context.js';
 import { initializeThreadImplementer } from './corner-lifecycle.js';
 import { sendMessage } from './agent-messaging.js';
-import { deliveredMessageRoute, queuedReplyTargetSql, recordedMessageRoute, replyableWake } from './message-route.js';
+import { deliveredMessageRoute, replyParentSql, queuedReplyTargetSql, queuedRoomRoutingSql, recordedMessageRoute, type QueuedRoomRouting, replyableWake } from './message-route.js';
 import { ensureSystemIdentity } from './system-line.js';
 import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,MessageAsk } from '@beeline/api-contract/daemon';
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createHash,randomBytes } from 'node:crypto';
 import { type AgentCommandInput,lockTaggedRestartTarget,parseTaggedAgentLifecycleCommand,routeTaggedLifecycleCommand } from './agent-command-create-agent-command.js';
-import { queuedWorkflowWakeDetail,squireDecisionDetail,type WorkflowWakeCard } from './agent-input-context.js';
+import { queuedWorkflowWakeDetail,squireDecisionDetail } from './agent-input-context.js';
 import { agentPostText } from './agent-post-text.js';
 import { subscriptionPromptBody } from './agent-subscriptions.js';
 import { endAgentTurn, failAgentTurn, PERSON_STOP_REASON } from './agent-turn-end.js';
@@ -21,12 +21,11 @@ import { finishPublishedAnswer,holdFinalAfterReply,INVOCATION_REPLIED_SQL,provid
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
 import { currentIdleReportSql } from './corner-idle.js';
-import { greenReviewRequestSql,reviewChecksSql } from './corner-lifecycle-values.js';
-import { cornerOpeningSql } from './corner-opening.js';
+import { greenReviewRequestSql } from './corner-lifecycle-values.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
-import { cornerImplementerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
 import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,typedMentionHandles } from './message-mentions.js';
+import { owedMentionReplyId } from './owed-mentions.js';
 import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
@@ -350,6 +349,7 @@ export type QueuedPost = {
   /** A member posts under its own name: a person's words or its agent's model text. */
   kind: 'post'; roomId: string; authorId: string; text: MemberText; id?: string;
   replyTo?: string; attachments?: readonly Attachment[]; requestId?: string; commandRoomId?: string;
+  matchOwedMention?: boolean;
   sourceClient?: { id: string; name: string }; tags?: unknown; presentation?: 'message' | 'card'; cardType?: string;
   parent?: CommandRow; card?: unknown; replyCard?: (text: string, id: string) => Promise<unknown>; agentIds?: readonly string[];
   /** Only the answer exit supplies a recorded audience outside the execution chat. */
@@ -370,16 +370,6 @@ export type QueuedOrder = {
   kind: 'order'; roomId: string; authorId: string; agent?: string; text: AgentVoice;
   parent?: CommandRow; id?: string;
 };
-type Member = { id: string; kind: 'human' | 'agent'; handle: string | null; name: string;
-  callback: string | null; client_id: string | null; client_name: string | null; mcp: boolean; starter: string | null; owner_id: string | null; access_policy: unknown };
-type Chat = { id: string; parent_id: string | null; archived: boolean; backlog: boolean; direct_participants: string[] | null;
-  workflow_owner_id:string|null;
-  worker: string | null; source_member: boolean; source_archived: boolean; source_parent_id: string | null;
-  opening_root: { author_id: string; room_id: string } | null; members: Member[]; opening: CommandRow | null;
-  brief_revision: number | null;
-  source: { text: string; author_id: string; room_id: string; system_event: AgentCommand['source']['systemEvent']; attachments?: readonly Attachment[]; presentation?: string; reply_to_message_id?: string | null; card_type?: string; card?: WorkflowWakeCard } | null;
-  parent_source: { author_id: string; room_id: string } | null;
-  review: {agentId:string;headSha:string;pullRequest:number;briefRevision:number;checks:unknown;cornerId:string} | null };
 export type QueuedPostReceipt = { id: string; createdAt: number; commands: CommandRow[]; woken: string[];
   notWoken: { handle: string; reason: string }[]; stopped: boolean; stored: boolean; visible: boolean; receipt: string };
 type DeliveryReceipt = {
@@ -397,6 +387,8 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
   raw={...raw,roomId:raw.roomId.toLowerCase()};
   const input = 'text' in raw ? { ...raw, text: pgText<typeof raw.text>(raw.text) } as typeof raw : raw.privatePayload
     ? { ...raw, privatePayload: { ...raw.privatePayload, text: pgText(raw.privatePayload.text) } } : raw;
+  const mentionReply = 'kind' in raw && raw.kind === 'post' && raw.matchOwedMention && raw.replyTo
+    ? { author: raw.authorId, parent: raw.replyTo, text: raw.text } : undefined;
   const db = new CornerAccessDatabase(database);
   return db.transaction(async db => {
     const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
@@ -410,51 +402,12 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
       await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
     const parent = input.parent;
     const origin=post ? input.origin : command?.privatePayload?.route?.from;
-    const chat = (await db.query<Chat>(
-      `WITH audience AS MATERIALIZED (
-         SELECT member.identity_id id,identity.kind,identity.name,
-           beeline_workspace_handle(identity.id,member.workspace_id) handle,
-           COALESCE(app.callback_url,client.callback_url) callback,client.id client_id,client.name client_name,app.member_id IS NOT NULL mcp,
-           starter.starter_role starter,worker.owner_id,worker.access_policy
-         FROM rooms room JOIN memberships member ON member.room_id=COALESCE(room.parent_id,room.id)
-           AND member.removed_at IS NULL
-         JOIN identities identity ON identity.id=member.identity_id
-         LEFT JOIN agents worker ON worker.agent_id=identity.id
-         LEFT JOIN rooms_mcp_members app ON app.member_id=identity.id
-         LEFT JOIN rooms_mcp_clients client ON client.id=app.client_id
-         LEFT JOIN free_agents starter ON starter.agent_id=identity.id AND starter.removed_at IS NULL
-         WHERE room.id::text=$1 FOR SHARE OF room,member
-       ) SELECT room.id,room.parent_id,room.archived_at IS NOT NULL archived,COALESCE(fact.machine->>'backlog','false')='true' backlog,
-         room.direct_participants,
-         ($4::text IS NULL OR $5='${SYSTEM_IDENTITY_ID}' OR EXISTS(SELECT 1 FROM rooms source JOIN memberships source_member
-           ON source_member.room_id=COALESCE(source.parent_id,source.id)
-           AND source_member.identity_id=$5 AND source_member.removed_at IS NULL
-           WHERE source.id::text=$4)) source_member,
-         COALESCE((SELECT archived_at IS NOT NULL FROM rooms WHERE id::text=$4),false) source_archived,
-         (SELECT parent_id FROM rooms WHERE id::text=$4) source_parent_id,
-         ${cornerImplementerSql('fact', 'room')} worker,
-         (SELECT jsonb_build_object('agentId',${cornerReviewerSql('room','review_parent')},'cornerId',room.id,
-           'headSha',gh.lifecycle->'pr'->>'headSha','pullRequest',gh.lifecycle->'pr'->'number',
-           'briefRevision',COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=room.id),0),
-           'checks',${reviewChecksSql.replaceAll('lifecycle','gh.lifecycle')})
-          FROM corner_github_cache gh JOIN rooms review_parent ON review_parent.id=room.parent_id
-          WHERE gh.corner_id=room.id) review,
-         COALESCE((SELECT jsonb_agg(audience) FROM audience),'[]'::jsonb) members,
-         to_jsonb(initial) opening,
-         (SELECT owner.id FROM messages workflow JOIN messages start ON start.id=workflow.card->>'runId'
-           AND start.room_id=workflow.room_id JOIN identities owner ON owner.id=start.card->>'ownerId'
-           AND owner.kind='human' WHERE workflow.id=$2 AND workflow.card_type='workflow-handoff') workflow_owner_id,
-         (SELECT jsonb_build_object('author_id',author_id,'room_id',room_id) FROM messages
-           WHERE id=initial.root_source_message_id) opening_root,
-         (SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=room.id) brief_revision,
-         (SELECT jsonb_build_object('text',text,'author_id',author_id,'room_id',room_id,'system_event',system_event,'attachments',attachments,'presentation',presentation,'reply_to_message_id',reply_to_message_id,'card_type',card_type,'card',card)
-           FROM messages WHERE id=$2) source,
-         (SELECT jsonb_build_object('author_id',author_id,'room_id',room_id) FROM messages WHERE id=$3) parent_source
-       FROM rooms room LEFT JOIN corner_facts fact ON fact.corner_id=room.id
-       LEFT JOIN LATERAL (${cornerOpeningSql('room.id')}) initial ON true WHERE room.id::text=$1`,
+    const chat = (await db.query<QueuedRoomRouting>(
+      queuedRoomRoutingSql(),
       [input.roomId, command?.sourceMessageId ?? null,
         parent?.source_message_id ?? parent?.root_source_message_id ?? command?.reportSource?.root_source_message_id ?? command?.scheduledHumanCommandMessageId ?? null,
-        delivery ? input.sourceRoomId : origin?.place ?? null, delivery ? input.authorId : origin?.agent ?? null],
+        delivery ? input.sourceRoomId : origin?.place ?? null, delivery ? input.authorId : origin?.agent ?? null,
+        mentionReply?.parent ?? null, mentionReply?.author ?? null],
     )).rows[0];
     const audience = chat?.members ?? [];
     const actor = delivery ? input.recipientId ?? input.authorId : post ? input.audienceId ?? input.authorId : order ? input.authorId
@@ -495,7 +448,11 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message', lockedRestartAgentId);
+    if (post) {
+      const message = mentionReply && chat.owes_mention_reply
+        ? { ...input, id: owedMentionReplyId(mentionReply.author, mentionReply.parent, mentionReply.text) } : input;
+      return postMessage(db, message, chat, (input.presentation ?? 'message') === 'message', lockedRestartAgentId);
+    }
     if (order) {
       if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
         feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
@@ -505,7 +462,7 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
     return insertAgentCommand(db, command!, chat);
   });
 }
-async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clearBacklog = false, lockedRestartAgentId?: string): Promise<QueuedPostReceipt> {
+async function postMessage(db: SqlDatabase, input: QueuedPost, chat: QueuedRoomRouting, clearBacklog = false, lockedRestartAgentId?: string): Promise<QueuedPostReceipt> {
   assertMemberTranscript(input.authorId, input.presentation);
   const author = chat.members.find(member => member.id === input.authorId);
   input = author?.kind === 'agent' ? { ...input, text: modelText(normalizeAgentIdMentions(agentPostText(input.text), chat.members)) } : input;
@@ -527,7 +484,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
      `INSERT INTO messages(id,room_id,author_id,text,attachments,source_client,presentation,request_id,card,reply_to_message_id,root_message_id,legacy_event,card_type,agent_model)
      SELECT $1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,parent.id,COALESCE(parent.root_message_id,parent.id),$11::jsonb,$12,
        (SELECT selected_model FROM agents WHERE agent_id=$3)
-     FROM (SELECT 1) source LEFT JOIN messages parent ON parent.id=$10 AND (parent.room_id=$2 OR parent.id=$13 AND parent.room_id=$14) AND parent.deleted_at IS NULL
+     FROM (SELECT 1) source LEFT JOIN messages parent ON parent.id=$10 AND ${replyParentSql} AND parent.deleted_at IS NULL
      ON CONFLICT(id) DO NOTHING RETURNING id,created_at,reply_to_message_id`,
     [id, chat.id, input.authorId, input.text, attachments, input.sourceClient ? json(input.sourceClient) : author?.client_id ? json({id:author.client_id,name:author.client_name}) : null,
       input.presentation ?? 'message', input.requestId ?? null, input.card ? json(input.card) : null, input.replyTo ?? null, input.tags ? json(input.tags) : null,input.cardType ?? null,
@@ -609,7 +566,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
     stored: true, visible: true, receipt: 'Message stored and visible.' + (author?.kind === 'agent' && !woken.length ? ' No agents woken.' : '') };
 }
 /** Appending is private to the entry above; it never checks membership again. */
-async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, chat: Chat): Promise<CommandRow | undefined> {
+async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, chat: QueuedRoomRouting): Promise<CommandRow | undefined> {
   const sender = chat.members.find(member => member.id === (input.privatePayload?.authorId ?? chat.source?.author_id));
   const target = chat.members.find(member => member.id === input.agentId);
   const cancelled = input.reason === 'mcp_call' && input.parent?.id ? (await db.query<{ state: string; cancellation_reason: string | null }>(`SELECT command.state,command.cancellation_reason FROM agent_commands command WHERE command.id=$1

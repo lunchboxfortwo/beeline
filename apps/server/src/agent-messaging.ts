@@ -14,6 +14,7 @@ import { deliveredTranscriptIdSql } from './message-route.js';
 import { postRoomChoice } from './room-choice.js';
 import { reportRecipient } from './message-route.js';
 import { updateWorkItem } from './work-board.js';
+import { refreshCornerAttention } from './corner-attention.js';
 
 /** Validate the advertised ask schema before any lookup or publication. */
 export function validateAskInput(ask: MessageAsk): void {
@@ -138,6 +139,12 @@ export async function sendMessage(db: SqlDatabase, input: {
         WHERE member.room_id=$1 AND member.identity_id=$2 AND member.removed_at IS NULL`,[to.place,to.agent])).rowCount)
         refuseMessageMembership();
       const kind = replyTo ? 'reply' : 'message';
+      // A direct request to the configured reviewer takes the lifecycle lock before queueing.
+      const reviewRequest = (!type || type === 'normal') && !addressedReply && sender !== to.agent && originRoom === to.place &&
+        (await tx.query(`SELECT 1 FROM corner_facts fact JOIN rooms corner ON corner.id=fact.corner_id
+          JOIN rooms parent ON parent.id=corner.parent_id
+          WHERE corner.id=$1 AND fact.implementer_agent_id=$2 AND ${cornerReviewerSql('corner','parent')}=$3
+          FOR UPDATE OF fact`, [originRoom, sender, to.agent])).rowCount > 0;
       const command = transcriptOnly ? undefined : await queueMessage(tx, {
         id, roomId: to.place, agentId: to.agent,sourceMessageId:null,
         audienceId:replyTo || reportStatus ? to.agent : undefined,
@@ -146,6 +153,10 @@ export async function sendMessage(db: SqlDatabase, input: {
           text:modelText(text),authorId:sender,fromRoomId:originRoom,
           returnIdentityId:sender,attachments,...(selfWake ? {selfWake:true} : {})},
       });
+      if (reviewRequest && command?.review_context?.headSha) {
+        await tx.query('SELECT answer_implementer_blocks($1,$2,$3)', [originRoom, command.created_at, sender]);
+        await refreshCornerAttention(tx, originRoom);
+      }
       // A transcript reference shares a delivered command's identity, but is
       // never a source message or another wake. Room reads enforce place access;
       // card presentation keeps this reference out of agent conversation context.

@@ -45,7 +45,7 @@ export async function currentAgentInvocation(db: SqlDatabase, agent: string, roo
   return receipt.reset_id === (reset?.id ?? null);
 }
 
-/** Select the quoted wake or default a reply to the primary wake. */
+/** Select the quoted wake, else the primary wake. */
 export async function currentInvocationCommand(db: SqlDatabase, agent: string, room: string,
   reply?: { quote: string | undefined }): Promise<CommandRow | undefined> {
   return (await db.query<CommandRow>(`WITH current_turn AS (
@@ -58,13 +58,16 @@ export async function currentInvocationCommand(db: SqlDatabase, agent: string, r
     WHERE turn.status='working' AND NOT receipt.ended AND first.state<>'cancelled'
       AND wake.agent_id=$1 AND wake.room_id=$2 AND wake.action='input'
       AND (NOT $3::boolean AND (wake.id=first.id OR wake.reason='corner_review_dispatch' AND wake.state='pending')
-        OR $3 AND wake.state='pending' AND (wake.message->>'id'=$4 OR $4 IS NULL AND wake.id=first.id
+        -- A reply belongs to the wake it quotes, else to the turn's first wake.
+        OR $3 AND (wake.id=first.id OR wake.state='pending' AND (wake.message->>'id'=$4
           -- A reply may also quote the request that started the wake's chain.
           OR wake.root_source_message_id=$4
           -- A scheduled reply may quote the scheduler's message instead of the saved request.
-          OR wake.reason='schedule' AND wake.source_message_id=$4))
+          OR wake.reason='schedule' AND wake.source_message_id=$4)))
     ORDER BY (NOT $3 AND wake.reason='corner_review_dispatch') DESC,
-      COALESCE(wake.message->>'id'=$4,false) DESC,(wake.id=first.id) DESC,wake.inbox_sequence
+      COALESCE(wake.message->>'id'=$4,false) DESC,
+      COALESCE($3 AND wake.state='pending' AND (wake.root_source_message_id=$4 OR wake.reason='schedule' AND wake.source_message_id=$4),false) DESC,
+      (wake.id=first.id) DESC,wake.inbox_sequence
     LIMIT 1 FOR UPDATE OF receipt,wake`,
     [agent,room,Boolean(reply),reply?.quote ?? null])).rows[0];
 }

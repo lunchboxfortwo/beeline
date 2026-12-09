@@ -56,8 +56,9 @@ describe('Review blockers', () => {
       const address = `${commander}@${thread}`;
       await expect(daemon.execute('message', { ...request, type: 'normal', address, text }, B))
         .rejects.toThrow('During review');
+      // The review wake is not a message, so an unquoted reply posts in the thread.
       await expect(daemon.execute('message', { ...request, type: 'reply', text }, B))
-        .rejects.toThrow('During review');
+        .resolves.toMatchObject({ receipt: expect.stringMatching(/^Posted in /) });
       await expect(daemon.execute('message', { ...request, type: 'reply', quoteMsgId: question.sourceMessageId, text: 'Yes.' }, B))
         .resolves.toMatchObject({ destination: { agent: H, place: thread } });
       const before = (await db.query<{ id: string }>('SELECT id FROM agent_commands')).rows.map(row => row.id);
@@ -68,7 +69,7 @@ describe('Review blockers', () => {
       expect(commands).toEqual(expect.arrayContaining([expect.objectContaining({ id: sent.commandId, from: { agent: B, place: thread }, source: expect.objectContaining({ body: text }) })]));
       expect(await daemon.execute('message', blocker, B)).toMatchObject({ messageId: sent.messageId });
       await expect(daemon.execute('message', { ...request, type: 'blocked', address, text }, B))
-        .rejects.toThrow('During review');
+        .rejects.toThrow('Send type "blocked" with text to report a block.');
       await daemon.execute('postRoomMessage', { ...request, text: '', harnessEnded: true }, B);
       await advanceCorner(db, thread, { kind: 'reconcile' });
       expect((await db.query(`SELECT id,agent_id,room_id,state,reason,message->>'body' body,

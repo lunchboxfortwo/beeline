@@ -1,7 +1,8 @@
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { MessageAddress, MessageAsk } from '@beeline/api-contract/daemon';
-import type { CommandRow } from './agent-command.js';
+import { queueMessage, type CommandRow, type QueuedPostReceipt } from './agent-command.js';
+import { modelText } from './message-origin.js';
 import { sendMessage, validateAskInput } from './agent-messaging.js';
 import { CommandRefusalError } from './command-refusal.js';
 import { messageLinkSql } from './daemon/values.js';
@@ -110,28 +111,50 @@ async function resolveHumanCommander(
 }
 
 /**
- * A scheduled turn answers the message its wake recorded: the saved request,
- * else the person message the schedule answered. The wake keeps that target,
- * so editing or deleting the schedule cannot move the reply. Quoting the
- * scheduler's message means the same target. A person is answered only in the
- * schedule's chat; a deleted target (now a tombstone line) posts there without a quote.
+ * A reply goes to the quoted message's author where they sent it from (a
+ * delivered order's recorded route, else the message's chat), quoting it. A
+ * deleted message (now a tombstone line) is answered without a quote. Without
+ * quoteMsgId it answers the message that woke the turn; for a schedule, the
+ * message its wake recorded, so editing or deleting the schedule cannot move
+ * it. With none, it posts here unquoted. The agent must be a member of the
+ * quoted message's chat (its delivery chat when no line was stored) and of
+ * the destination, except on the return route of an order delivered to it
+ * within the same workspace (brief rule 1: a reply goes back to where the
+ * sender sent from). A system line, the agent's own message, or a public post
+ * (including a mention that woke the turn) whose author left its chat is
+ * answered unaddressed there, still quoting it. A routed message's sender
+ * stays addressed even after leaving, so the recipient check refuses the reply
+ * and the turn stays pending: an order's answer never becomes an unaddressed post.
+ * Only a reply to the turn's own request answers the turn.
  */
-async function scheduleReplyTarget(db: SqlDatabase, parent: CommandRow, roomId: string, quoteMsgId: string | undefined) {
+async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<any> {
   const wake = replyableWake(parent);
-  const root = parent.root_source_message_id !== parent.source_message_id ? parent.root_source_message_id : null;
-  const quote = quoteMsgId === undefined || quoteMsgId === parent.source_message_id ? wake?.id ?? root : quoteMsgId;
-  if (quote && quote !== wake?.id && quote !== root)
-    throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
-  const saved = quote === wake?.id ? wake?.from : undefined;
-  const row = (await db.query<{ chat: string; agent: string | null; place: string; elsewhere: boolean; live: boolean }>(
-    `SELECT COALESCE('#'||NULLIF(room.name,''),'this chat') chat,COALESCE($3,target.author_id) agent,COALESCE($4,target.room_id::text) place,
-       COALESCE($4,target.room_id::text)<>room.id::text AND (author.kind='human' OR $3 IS NULL) elsewhere,target.deleted_at IS NULL live
-     FROM rooms room LEFT JOIN messages target ON target.id=$2 AND (target.system_event IS NULL OR target.deleted_by IS NOT NULL)
-     LEFT JOIN identities author ON author.id=COALESCE($3,target.author_id)
-     WHERE room.id=$1`, [roomId, quote, saved?.agent ?? null, saved?.place ?? null])).rows[0]!;
-  if (!row.agent || row.elsewhere) throw new CommandRefusalError(`${row.agent ? 'The message this schedule answers is in another chat'
-    : 'This scheduled turn has no message to reply to'}. End the turn with your text; it posts in ${row.chat}.`, 400);
-  return { to: { agent: row.agent, place: row.place }, quote: row.live ? quote : null };
+  const root = parent?.root_source_message_id;
+  const id = quoteMsgId ?? wake?.id ?? (parent?.reason === 'schedule' && root !== parent.source_message_id ? root : undefined);
+  if (id == null) return { place: roomId };
+  // The turn's own message, or a delivered order, is answered where its sender sent it from.
+  const command = id === wake?.id ? parent : (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [id])).rows[0];
+  const from = command && (await recordedMessageRoute(db, command)).from;
+  const target = (await db.query(`WITH target AS (
+      SELECT COALESCE(message.room_id,(SELECT room_id FROM agent_commands WHERE id=$1))::text room,message.deleted_at IS NULL live,CASE WHEN message.id IS NULL THEN $3
+        WHEN (message.system_event IS NULL OR message.deleted_by IS NOT NULL)
+          AND message.author_id NOT IN ($2,'${SCHEDULE_SCHEDULER_ID}','${SYSTEM_IDENTITY_ID}') THEN message.author_id END author,
+        message.id IS NULL OR message.card ?| array['recipient','route'] routed
+      FROM (SELECT 1) one LEFT JOIN messages message ON message.id=$1 WHERE message.id IS NOT NULL OR $3 IS NOT NULL),
+    destination AS (SELECT *,CASE WHEN author=$3 THEN $4 ELSE room END place FROM target),
+    member AS (SELECT access.room_id::text room,access.identity_id who FROM room_access access
+      JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL WHERE access.removed_at IS NULL)
+    SELECT place,CASE WHEN live IS NOT false THEN $1 END quote,
+      CASE WHEN author=$3 AND routed OR EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
+      -- An order delivered to this agent carries its sender's return route in its workspace, which the agent need not belong to.
+      (EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=place)
+        OR EXISTS(SELECT 1 FROM agent_commands delivered JOIN rooms here ON here.id=delivered.room_id
+          JOIN rooms there ON there.id::text=destination.place AND there.workspace_id=here.workspace_id WHERE delivered.id=$1 AND delivered.agent_id=$2))
+        AND EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=destination.room) member
+    FROM destination`, [id, agent, from?.agent, from?.place])).rows[0];
+  if (!target?.member) throw new CommandRefusalError(target ? `Message ${id.slice(0, 8)} is in, or was sent from, a chat you are not a member of; you cannot post there.`
+    : `No message ${id.slice(0, 8)} exists; quote a message you can read.`, 400);
+  return { ...target, answers: parent?.state === 'pending' && [wake?.id, root, parent.source_message_id].includes(id) };
 }
 
 export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
@@ -172,28 +195,19 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       if (!target.allowed) throw new CommandRefusalError('A thread must address a thread agent session.', 400);
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
-      const wake = replyableWake(parent);
-      // A scheduled turn answers its recorded message; other system notices take no reply.
-      if (parent?.reason === 'schedule' && parent.state === 'pending') {
-        ({ to, quote } = await scheduleReplyTarget(db, parent, input.roomId, input.quoteMsgId));
-      } else if (!wake && parent?.state === 'pending') {
-        throw new CommandRefusalError('This turn was started by a system notice, which takes no reply. End the turn with your text instead.', 400);
-      } else {
-        // Besides the wake, a reply may quote the request that started this chain;
-        // it then goes to that request's author in that request's place.
-        quote = input.quoteMsgId ?? wake?.id;
-        const root = quote !== wake?.id && quote === parent?.root_source_message_id
-          ? (await db.query<MessageAddress>(
-            `SELECT source.author_id agent,source.room_id place FROM messages source
-             JOIN rooms source_room ON source_room.id=source.room_id
-             JOIN rooms here ON here.id=$2 AND here.workspace_id=source_room.workspace_id
-             WHERE source.id=$1 AND source.system_event IS NULL AND source.deleted_at IS NULL`,
-            [quote, input.roomId])).rows[0]
-          : undefined;
-        if (!wake || parent?.state !== 'pending' || quote !== wake.id && !root)
-          throw new CommandRefusalError('Quote a message that woke this turn, or omit quoteMsgId to reply to the current request.', 400);
-        to = root ?? (await recordedMessageRoute(db, parent)).from;
+      if (!input.text.trim()) throw new CommandRefusalError('Write the reply text; an empty reply is not sent.', 400);
+      const target = await replyTarget(db, agent, input.roomId, input.quoteMsgId, parent);
+      if (!target.agent) {
+        // With no one to address, the reply posts in its chat like closing text.
+        const saved = await queueMessage(db, { kind: 'post', roomId: target.place, authorId: agent, text: modelText(input.text),
+          agentIds: [], id, replyTo: target.quote }) as QueuedPostReceipt;
+        const { chat } = (await db.query("SELECT COALESCE('#'||NULLIF(name,''),left(id::text,8)) chat FROM rooms WHERE id=$1", [target.place])).rows[0]!;
+        return saved.stored ? { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` } : { receipt: saved.receipt };
       }
+      // A reply that does not answer this turn is not recorded as the turn's answer.
+      quote = target.quote;
+      if (!target.answers) parent = undefined;
+      to = { agent: target.agent, place: target.place };
       // Files uploaded this turn go with a reply to a person in this place.
       // Elsewhere they stay with the closing text, so this place still gets them.
       // A retry of a saved reply to this request and destination sends the
@@ -202,9 +216,9 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       const replayed = id ? (await db.query<{ attachments: CommandRow['answer_attachments'] }>(
         `SELECT attachments FROM messages WHERE id=$1 AND author_id=$2 AND room_id=$3
            AND request_id=$4 AND card->'route'->'to'->>'agent'=$5`,
-        [id, agent, to.place, parent.turn_request_id, to.agent])).rows[0] : undefined;
+        [id, agent, to.place, parent?.turn_request_id, to.agent])).rows[0] : undefined;
       if (replayed) attachments = replayed.attachments?.length ? replayed.attachments : undefined;
-      else if (parent.answer_attachments?.length && to.place === input.roomId &&
+      else if (parent?.answer_attachments?.length && to.place === input.roomId &&
           (await db.query("SELECT 1 FROM identities WHERE id=$1 AND kind='human'", [to.agent])).rowCount)
         attachments = parent.answer_attachments;
     } else if (input.type === 'blocked' && input.address === undefined && input.quoteMsgId === undefined) {
@@ -219,12 +233,12 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         return sendMessage(db, { type: 'blocked', route: { from, to: { agent: implementer.id, place: input.roomId } },
           text: input.text, parent, id });
       }
-      // Lock corner_facts before rooms to match queueMessage, closeBlock and room-choice settlement.
+      // Lock corner_facts before rooms to match queueMessage, ask closure and room-choice settlement.
       await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
       const room = (await db.query<{ id: string; parent_id: string | null; created_by: string; workspace_id: string }>(
         'SELECT id,parent_id,created_by,workspace_id FROM rooms WHERE id=$1 FOR UPDATE', [input.roomId])).rows[0];
       const escalating = parent?.private_payload?.reportStatus === 'blocked';
-      const assignment = escalating ? await assignmentBeforeBlock(db,parent) : parent;
+      const assignment = escalating ? await assignmentBeforeBlock(db,parent!) : parent;
       const resumedSource = parent && await visibleSourceForHiddenWake(db,parent);
       const isSchedule = assignment?.reason === 'schedule';
       const order = assignment?.private_payload;
@@ -236,7 +250,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       } else if (!assignment && escalating && !room?.parent_id) {
         taskSender = (await db.query<MessageAddress>(`SELECT source.author_id agent,source.room_id place FROM messages source
           JOIN identities author ON author.id=source.author_id AND author.kind='human'
-          WHERE source.id=$1 AND source.room_id=$2 AND source.system_event IS NULL`,[parent.root_source_message_id,input.roomId])).rows[0];
+          WHERE source.id=$1 AND source.room_id=$2 AND source.system_event IS NULL`,[parent!.root_source_message_id,input.roomId])).rows[0];
       }
       const useTaskSender = Boolean(
         taskSender

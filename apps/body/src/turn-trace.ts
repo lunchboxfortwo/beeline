@@ -181,6 +181,8 @@ export class TurnTrace {
   private promptWindow?: { promptBytes: number; modelContextTokens: number };
   private searchMemoryCalls?: number;
   private searchMemoryMisses?: number;
+  /** Every distinct tool call id this turn has seen, across retries. */
+  private readonly toolCallIds = new Set<string>();
 
   constructor(private readonly options: TurnTraceOptions) {
     this.now = options.now ?? (() => performance.now());
@@ -337,6 +339,7 @@ export class TurnTrace {
         }
       }
       attempt.toolCallIds.add(id);
+      this.toolCallIds.add(`${attempt.attempt}:${id}`);
     });
     if (attempt.outstandingToolIds.size) {
       attempt.toolWorkOpenedAt ??= now;
@@ -375,6 +378,16 @@ export class TurnTrace {
     if (input.provider) next.provider = input.provider;
     if (input.reason) next.retryReason = input.reason;
     this.attempts.push(next);
+  }
+
+  /**
+   * How much work this turn did, as the harness's own stream counted it. A
+   * retry re-reports the same call with the same id on its new attempt, so the
+   * set is keyed by attempt as well — the second attempt's own re-issue of a
+   * call IS work, while a repeated snapshot inside one attempt is not.
+   */
+  get toolCallsTotal(): number {
+    return this.toolCallIds.size;
   }
 
   /** The content-free wire projection, included with the existing receipt. */

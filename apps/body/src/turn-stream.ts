@@ -2,10 +2,8 @@ import type { AgentInvocation } from '@beeline/api-contract/daemon';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { HelperOverlayOwner } from './helper-overlay.js';
 import { ActiveToolSteps } from './active-tool-step.js';
-import { agentTurnSteps, type PromptResult, type ToolCallEntry } from './acp.js';
-import { LiveTurnSteps } from './live-turn-steps.js';
+import type { ToolCallEntry } from './acp.js';
 import { sanitizeAgentReply } from './reply-sanitizer.js';
-import { roomReplySteps } from './room-turn-steps.js';
 import { TurnTrace } from './turn-trace.js';
 
 /** The provisional draft and durable reply share a turn identifier. */
@@ -29,6 +27,11 @@ export interface AgentTurnStreamOptions {
   corner?: boolean;
 }
 
+/** Sanitize the closing message selected by ACP for the durable reply. */
+export function durableReplyText(agentText: string): string {
+  return sanitizeAgentReply(agentText);
+}
+
 export class AgentTurnStream {
   /**
    * The newest snapshot not yet handed to a write. A draft is a picture of the
@@ -50,7 +53,6 @@ export class AgentTurnStream {
 
   private readonly overlay:HelperOverlayOwner|undefined;
   private readonly activeTools: ActiveToolSteps | undefined;
-  private readonly liveSteps?: LiveTurnSteps;
   private readonly trace: TurnTrace;
   constructor(private readonly options: AgentTurnStreamOptions) {
     const transport=options.api.channel?.overlay;
@@ -65,9 +67,12 @@ export class AgentTurnStream {
         ...options, activityGeneration: options.invocation?.id ?? options.requestId,
       }, step => overlay.updateActiveTool(step));
     }
-    if (options.corner || this.activeTools) this.liveSteps = new LiveTurnSteps(options.api, options);
     this.trace = new TurnTrace({ ...options, surface: options.corner ? 'corner' : 'room' });
     this.trace.promptSent();
+  }
+
+  get supportsActiveTools(): boolean {
+    return this.activeTools !== undefined;
   }
 
   readonly onToolCalls = (calls: readonly ToolCallEntry[], roomSafeProgress?: number): void => {
@@ -75,14 +80,14 @@ export class AgentTurnStream {
     this.trace.toolCalls(calls);
     if (this.options.current?.() === false) return;
     for (const call of calls) this.activeTools?.accept(call, roomSafeProgress);
-    this.liveSteps?.onToolCalls(calls);
   };
 
   /** Replace the draft with the current ACP message. */
   readonly onChunk = (currentRun: string): void => {
+    if (this.closed) return;
     this.trace.firstModelOutput();
     const text = sanitizeAgentReply(currentRun);
-    if (!text || this.closed) return;
+    if (!text) return;
     this.pending = text;
     this.publishPending();
   };
@@ -129,19 +134,8 @@ export class AgentTurnStream {
     this.trace.promptSettled();
   }
 
-  async answer({ agentText, updates, stopReason, toolCalls, providerError, tokenUsage }: PromptResult) {
-    const trace = this.trace.replay();
-    let steps: ReturnType<typeof roomReplySteps> = [];
-    try {
-      const collected = agentTurnSteps(updates ?? []);
-      steps = roomReplySteps(this.liveSteps ? await this.liveSteps.remaining(collected) : collected);
-    } catch (error) {
-      console.warn('[body] optional answer history omitted:', error);
-    }
-    return {
-      text: sanitizeAgentReply(agentText), steps, stopReason, toolCalls,
-      trace, providerError, tokenUsage, cleanup: () => this.retract(),
-    };
+  replay() {
+    return this.trace.replay();
   }
 
   abandon(): void {

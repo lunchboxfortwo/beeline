@@ -45,7 +45,9 @@ export async function fixture(corner = false, temporaryRoot = tmpdir()) {
     sessionPrompt: prompt,
     supportsStructuredSystemPrompt: false,
     promptDelivery: () => undefined,
-    canLoadSession: () => false,
+    canLoadSession: vi.fn(() => false),
+    sessionLoad: vi.fn(async () => ({ sessionId: 'live', raw: {} })),
+    sessionCancel: vi.fn(),
     canPromptWithImages: () => false,
   });
   const execute = vi.fn((name: string) => {
@@ -62,7 +64,7 @@ export async function fixture(corner = false, temporaryRoot = tmpdir()) {
     mcpBinary: 'fixture',
   } as BodyConfig;
   const spawn = vi.fn(() => client as unknown as AcpClient);
-  const session = new PlaceSession({
+  const createSession = () => new PlaceSession({
     agent: { publicKey: 'a'.repeat(64), name: 'Agent' },
     runtime: { supervisorRoot: root, agent: { publicKey: 'a'.repeat(64) } } as AgentRuntimeRecord,
     config,
@@ -99,5 +101,5 @@ export async function fixture(corner = false, temporaryRoot = tmpdir()) {
       type: 'message',
     },
   } as AgentCommand;
-  return { session, item, prompt, execute, config, spawn, client };
+  return { session: createSession(), createSession, item, prompt, execute, config, spawn, client };
 }

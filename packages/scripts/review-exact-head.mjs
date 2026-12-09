@@ -16,6 +16,8 @@
  *       Also run `npm test -w <pkg> -- --run <glob>` for each target.
  *   node packages/scripts/review-exact-head.mjs <sha> --typecheck <pkg> [--typecheck <pkg> ...]
  *       Also run each package's `npm run typecheck`.
+ *   node packages/scripts/review-exact-head.mjs <sha> --prompt-audit
+ *       Run the prompt audit after dependencies and exports are ready.
  *
  * `@beeline/mobile` is not a root workspace (it is deliberately installed and
  * run on its own), so a mobile target or typecheck runs `npm` with
@@ -31,11 +33,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, readdirSync, lstatSync, readlinkSync, symlinkSync, cpSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join, resolve, relative, dirname, isAbsolute } from 'node:path';
+import { basename, join, resolve, relative, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = `Usage:
-  node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> ...] [--keep] [--] [<pkg>:<glob> ...]
+  node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> ...] [--prompt-audit] [--keep] [--] [<pkg>:<glob> ...]
 `;
 
 /** Packages whose dist/ exports the server and body tests import. */
@@ -56,6 +58,7 @@ export function parseReviewArgs(argv) {
   const positional = [];
   const typechecks = [];
   let keep = false;
+  let promptAudit = false;
   let afterDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -69,6 +72,10 @@ export function parseReviewArgs(argv) {
     }
     if (arg === '--keep') {
       keep = true;
+      continue;
+    }
+    if (arg === '--prompt-audit') {
+      promptAudit = true;
       continue;
     }
     if (arg === '--typecheck') {
@@ -97,7 +104,7 @@ export function parseReviewArgs(argv) {
       throw new Error(`${USAGE}\ntarget must be <pkg>:<glob>, got: ${target}`);
     }
   }
-  return { sha, typechecks, targets: positional, keep };
+  return { sha, typechecks, targets: positional, keep, promptAudit };
 }
 
 function defaultRun(command, args, opts) {
@@ -118,16 +125,48 @@ function defaultGit(args) {
   };
 }
 
+function workspaceName(pkg, lockfile) {
+  const prefix = 'node_modules/';
+  const roots = Object.entries(lockfile.packages ?? {})
+    .filter(([path, entry]) => path.startsWith(prefix) && entry.link && entry.resolved)
+    .map(([path, entry]) => ({ name: path.slice(prefix.length), folder: entry.resolved }));
+  const exact = roots.find(({ name, folder }) => pkg === name || pkg === folder);
+  if (exact) return exact.name;
+  const matches = roots.filter(({ name, folder }) => pkg === basename(name) || pkg === basename(folder));
+  if (matches.length > 1) throw new Error(`Ambiguous workspace ${pkg}. Use its full package name.`);
+  return matches[0]?.name ?? pkg;
+}
+
+function reviewInstallIdentity(root, mobile) {
+  // Match the install inputs used by Body's npmInstallIdentity.
+  const files = ['package.json', '.npmrc'];
+  if (mobile) {
+    files.push('scripts/patch-livekit-abort.cjs', 'scripts/patch-livekit-owned.cjs');
+    const patches = join(root, 'patches');
+    if (existsSync(patches)) {
+      for (const file of readdirSync(patches).sort()) files.push(`patches/${file}`);
+    }
+  }
+  const contents = files.map(file => {
+    const path = join(root, file);
+    return [file, existsSync(path) ? readFileSync(path, 'base64') : null];
+  });
+  return createHash('sha256').update(JSON.stringify(contents)).digest('hex');
+}
+
 /** Reuse only the installed generation for this exact lockfile and runtime. */
 export function reuseReviewDependencies(source, target, sourceRoot = source, targetRoot = target) {
   try {
     const lock = readFileSync(join(target, 'package-lock.json'));
     if (!lock.equals(readFileSync(join(source, 'package-lock.json')))) return false;
     const marker = JSON.parse(readFileSync(join(source, 'node_modules/.beeline-generation'), 'utf8'));
-    const key = createHash('sha256')
+    const hash = createHash('sha256')
       .update(`v2\0${process.platform}\0${process.arch}\0${process.versions.modules}\0`)
-      .update(lock).digest('hex').slice(0, 32);
-    if (marker.key !== key) return false;
+      .update(lock);
+    const identity = reviewInstallIdentity(target, relative(targetRoot, target) === join('apps', 'mobile'));
+    const key = hash.copy().update(`\0${identity}`).digest('hex').slice(0, 32);
+    const legacyKey = hash.digest('hex').slice(0, 32);
+    if (marker.key !== key && marker.key !== legacyKey) return false;
     const packages = JSON.parse(lock).packages;
     const trees = new Set();
     for (const [path, pkg] of Object.entries(packages)) {
@@ -173,7 +212,7 @@ export function reviewExactHead(argv, deps = {}) {
     log = (line) => process.stdout.write(`${line}\n`),
   } = deps;
 
-  const { sha, typechecks, targets, keep } = parseReviewArgs(argv);
+  const { sha, typechecks, targets, keep, promptAudit } = parseReviewArgs(argv);
   const verdicts = [];
   let worktreeDir = null;
 
@@ -245,10 +284,18 @@ export function reviewExactHead(argv, deps = {}) {
       build.status === 0 ? '' : `exit ${build.status}`,
     );
 
+    if (promptAudit && build.status === 0) {
+      const audit = run('npm', ['run', 'prompt-audit'], { cwd: worktreeDir });
+      note('prompt audit', audit.status === 0, audit.status === 0 ? '' : `exit ${audit.status}`);
+    }
+
+    const lockfile = typechecks.length || targets.length
+      ? JSON.parse(readFileSync(join(worktreeDir, 'package-lock.json'), 'utf8')) : undefined;
+
     for (const pkg of typechecks) {
       const step = isMobilePackage(pkg)
         ? run('npm', ['run', 'typecheck', '--prefix', 'apps/mobile'], { cwd: worktreeDir })
-        : run('npm', ['run', 'typecheck', '-w', pkg], { cwd: worktreeDir });
+        : run('npm', ['run', 'typecheck', '-w', workspaceName(pkg, lockfile)], { cwd: worktreeDir });
       note(`typecheck ${pkg}`, step.status === 0, step.status === 0 ? '' : `exit ${step.status}`);
     }
 
@@ -256,7 +303,7 @@ export function reviewExactHead(argv, deps = {}) {
       const [pkg, glob] = target.split(':');
       const step = isMobilePackage(pkg)
         ? run('npm', ['test', '--prefix', 'apps/mobile', '--', '--run', glob], { cwd: worktreeDir })
-        : run('npm', ['test', '-w', pkg, '--', '--run', glob], { cwd: worktreeDir });
+        : run('npm', ['test', '-w', workspaceName(pkg, lockfile), '--', '--run', glob], { cwd: worktreeDir });
       note(`test ${pkg} ${glob}`, step.status === 0, step.status === 0 ? '' : `exit ${step.status}`);
     }
 
