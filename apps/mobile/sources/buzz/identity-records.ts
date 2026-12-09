@@ -13,6 +13,7 @@ import type {
 } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { useSyncExternalStore } from 'react';
+import equal from 'fast-deep-equal';
 import { subscribeClientReset } from '@/sync/client-reset';
 
 export type WorkspaceHeaderChange = { id: string; name: string; avatar?: string };
@@ -270,4 +271,16 @@ function placeholderAgent(value: unknown): boolean {
   if (typeof record.agentId === 'string' && record.agentName === 'Agent' &&
       !('agentHandle' in record) && !('agentAvatar' in record)) return true;
   return Object.values(record).some(placeholderAgent);
+}
+
+/** Rows kept from an earlier read take each author's identity from the fresh
+ * read, so a rename (or a name the cache lacked) shows on them too. */
+export function currentAuthors(fresh: RoomView): (row: RoomViewMessage) => RoomViewMessage {
+  const identities = new Map<string, RoomViewIdentity>();
+  for (const member of fresh.members) identities.set(member.identity.pubkey, member.identity);
+  for (const row of fresh.messages) identities.set(row.author.pubkey, row.author);
+  return (row) => {
+    const identity = identities.get(row.author.pubkey);
+    return identity && !equal(identity, row.author) ? { ...row, author: identity } : row;
+  };
 }

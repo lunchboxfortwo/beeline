@@ -17,8 +17,7 @@ import { isRoomPurged, purgeCutoff, roomStoreKey } from './room-fence';
 import { nextSurfaceStamp } from './surface-clock';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
-import { holdsPlaceholderAgent } from './identity-records';
-import { currentAuthors } from './room-authors';
+import { currentAuthors, holdsPlaceholderAgent } from './identity-records';
 
 /**
  * A Room's messages live in one TanStack infinite query per (identity scope,
