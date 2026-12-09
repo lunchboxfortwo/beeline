@@ -55,6 +55,17 @@ export async function prepareMachineGrantDecision(database: SqlDatabase, grantId
   let rule: CommandGrantRule;
   try { rule = parseCommandGrantTarget(grant.target); } catch { return undefined; }
   if (!broadGrantMayCover(rule)) return undefined;
+  // The request's own verdict that the requester's turn was proven: new cards
+  // carry alwaysCoversMachine; a card from before this change carries the old
+  // server's allowOnMachine. A card without either (an older "This thread"
+  // offer, or an agent-only turn) gets an exact approval its turn can run.
+  const verdict = await database.query(
+    `SELECT 1 FROM messages card CROSS JOIN LATERAL jsonb_array_elements(card.card->'grants') entry
+     WHERE card.card_type='grant-request' AND entry->>'grantId'=$1
+       AND (entry->'alwaysCoversMachine'='true'::jsonb OR entry->'allowOnMachine'='true'::jsonb) LIMIT 1`,
+    [grantId],
+  );
+  if (!verdict.rowCount) return undefined;
   // One approval, one revoke: an earlier approval for the same tuple bound to
   // a replaced key ends here. One on the current key stays the active row, so
   // its ID (and any Revoke already showing it) stays valid; this request

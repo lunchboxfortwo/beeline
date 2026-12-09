@@ -101,6 +101,8 @@ export type RequestAgentGrantResult = {
   };
   /** Why yolo did not cover this ask, when it did not (C94). */
   readonly escalations?: readonly AgentGrantEscalation[];
+  /** True when Always on this pending ask would cover any command on the paired machine. */
+  readonly alwaysCoversMachine?: true;
 };
 
 export type { AgentGrantListResult, AgentGrantRequestView, AgentGrantRequestListResult } from './agent-grant-views.js';

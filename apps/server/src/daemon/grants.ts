@@ -373,6 +373,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
           }
         : {}),
       ...(escalations.length ? { escalations } : {}),
+      ...(!auto && machineEligible && machineName ? { alwaysCoversMachine: true as const } : {}),
     };
   }
 

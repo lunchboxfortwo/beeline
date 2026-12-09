@@ -251,7 +251,10 @@ export async function requestGrant(
     `pending, card posted: ${ask} [grant ${grantId}]. ` +
     (because ? `A human always answers this one because ${because}. ` : '') +
     (script
-      ? `The card shows ${script.path} in full. Once covers these bytes for one run; Always on the paired machine also covers later edits and new commands until revoked. `
+      ? `The card shows ${script.path} in full. Once covers these bytes for one run; ` +
+        (result.alwaysCoversMachine === true
+          ? 'Always also covers later edits and new commands on this machine until revoked. '
+          : 'Always covers this exact command and script; for a secret or credential file, only this one run. ')
       : '') +
     `${authority} must answer ${kind === 'command' || kind === 'secret' ? 'Always, Once, or Deny' : 'ALWAYS, ONCE, or NO'} ${destination}; ` +
     'your turn is paused on this grant. Tell the human what you are waiting for and end your turn now; ' +

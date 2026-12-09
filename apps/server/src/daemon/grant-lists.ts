@@ -1,6 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
+import { protectedGrantAsk } from './machine-grants.js';
 import { seconds } from './values.js';
 import type { SqlDatabase } from '../database.js';
 
@@ -208,7 +209,10 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
       )
     : rows.rows;
   return {
-    grants: matched.filter(row => row.kind !== 'host' || parseHostGrantTarget(row.target)).map((row) => ({
+    // A person's standing approval of a secret or credential-file ask, saved
+    // before Always covered that ask only, is never reused (`protectedGrantAsk`).
+    grants: matched.filter(row => (row.kind !== 'host' || parseHostGrantTarget(row.target)) &&
+      (row.auto || row.status !== 'approved' || !protectedGrantAsk(row))).map((row) => ({
       grantId: row.id,
       workspaceId: row.workspace_id,
       roomId: row.room_id,

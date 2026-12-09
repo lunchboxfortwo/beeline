@@ -326,11 +326,61 @@ describe('monolith integration: Always on a command from the paired machine', ()
     expect((await turnGrants(ROOM, 'agent-order')).map(grant => grant.grantId)).not.toContain(first.grantId);
     // No person asked, so Always approves only this exact command, and that turn can run it.
     expect(await cardEntry(asked.grantId)).not.toHaveProperty('alwaysCoversMachine');
+    // A card asked before this change recorded the machine on every proven ask.
+    await db().query(`UPDATE agent_grants SET machine_id='machine-a',machine_key='key:machine-a' WHERE id::text=$1`, [asked.grantId]);
     expect((await decide(asked.grantId, 'always')).status).toBe(200);
     expect(await row(asked.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
     expect((await turnGrants(ROOM, 'agent-order')).map(grant => grant.grantId)).toContain(asked.grantId);
     expect(await ask({ ...edits[0]!, requestId: 'agent-order' })).toMatchObject({ grantId: asked.grantId, auto: true });
     expect(await ask({ ...edits[1]!, requestId: 'agent-order' })).toMatchObject({ status: 'pending', auto: false });
+    // The real runner runs the approved command for that turn.
+    const cwd = await mkdtemp(join(tmpdir(), 'agent-order-replay-'));
+    try {
+      const runner = new GrantCommandRunner({
+        agentId: AGENT,
+        env: { PATH: process.env.PATH, HOME: cwd },
+        api: { execute: async (operation: string, input: unknown) =>
+          (await fixture.daemonOperation(operation, input, undefined, CONN)).json() } as never,
+      });
+      runner.register(ROOM, { workspaceId: WORKSPACE, cwd, turn: () => ({ requestId: 'agent-order' }), writePolicy: () => CHAT_POLICY } as never);
+      await writeFile(join(cwd, edits[0]!.script.path), edits[0]!.script.contents);
+      const ran = await runner.run({ roomId: ROOM, argv: edits[0]!.argv });
+      expect([ran.exitCode, ran.output.trim()]).toEqual([0, 'sweep v2']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('honours the old server\'s "Allow on <machine>" verdict on a card asked before this change', async () => {
+    await setup();
+    const first = await ask({ target: 'node sweep.js', script: sweep });
+    const card = (await db().query<{ id: string; card: Card }>(
+      `SELECT id,card FROM messages WHERE card_type='grant-request' AND card->'grants' @> $1::jsonb`,
+      [JSON.stringify([{ grantId: first.grantId }])])).rows[0]!;
+    await db().query(`UPDATE messages SET card=$2::jsonb WHERE id=$1`, [card.id, JSON.stringify({ ...card.card,
+      grants: card.card.grants.map(({ alwaysCoversMachine: _drop, ...entry }) => ({ ...entry, allowOnMachine: true })) })]);
+    expect((await decide(first.grantId, 'machine')).status).toBe(200);
+    expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+  });
+
+  it('stops reusing a person\'s standing approval of a secret or credential file saved before this change', async () => {
+    await setup();
+    const saved = async (kind: string, target: string) => {
+      const id = randomUUID();
+      await db().query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,decided_by,decided_at)
+        VALUES($1,$2,$3,$4,$5,'saved before',$6,$7,'approved',$6,now())`, [id, AGENT, WORKSPACE, kind, target, HUMAN, ROOM]);
+      return id;
+    };
+    const credential = await saved('command', 'cat /home/other/.env');
+    const secret = await saved('secret', 'FLY_TOKEN');
+    const plain = await saved('command', 'npm test');
+    const listed = (await turnGrants(ROOM, 'chat-turn')).map(grant => grant.grantId);
+    expect(listed).not.toContain(credential);
+    expect(listed).not.toContain(secret);
+    expect(listed).toContain(plain);
+    const again = await ask({ target: 'cat /home/other/.env', requestId: 'chat-turn' });
+    expect(again).toMatchObject({ status: 'pending', auto: false });
+    expect(again.grantId).not.toBe(credential);
   });
 
   it('binds to the paired machine ID and key: reconnects keep it, a new ID or a new key end it', async () => {

@@ -128,8 +128,9 @@ export function readAgentGrantDecision(value: unknown): AgentGrantDecision | und
  * The line beside Always on an ask it extends to the machine. It states the
  * real reach: code the agent runs there has that machine user's access.
  */
-export function alwaysMachineLine(grant: { agentName: string; machine: string }): string {
-  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine.trim()} for you, as its user there, until you revoke it.`;
+export function alwaysMachineLine(grant: { agentName: string; machine: string; requesterName?: string }): string {
+  const forWhom = grant.requesterName ? `@${grant.requesterName.replace(/^@/, '')}` : 'you';
+  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine.trim()} for ${forWhom}, as its user there, until you revoke it.`;
 }
 
 /** The settled line on a card approved for one thread (cards from before the three-button card). */

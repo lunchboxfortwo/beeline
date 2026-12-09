@@ -299,6 +299,11 @@ describe('command card choices', () => {
             .toBe('Always lets @alan run any command or script on otter-box for you, as its user there, until you revoke it.');
         expect(line(render({ message: covers, viewerPubkey: 'f'.repeat(64) }))).toHaveLength(0);
         expect(line(render({ message: legacyMessage }))).toHaveLength(0);
+        // Another person's ask: the line names that person, not the decider.
+        const forMember = { ...covers, grantRequest: { ...covers.grantRequest,
+            requester: { pubkey: 'b'.repeat(64), kind: 'human', name: 'Bea', handle: 'bea' } } };
+        expect(line(render({ message: forMember }))[0].props.children)
+            .toBe('Always lets @alan run any command or script on otter-box for @bea, as its user there, until you revoke it.');
     });
 
     it('labels a secret card Always, Once and Deny', () => {
