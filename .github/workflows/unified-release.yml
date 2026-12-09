@@ -99,6 +99,7 @@ jobs:
       - name: Install npm with OIDC publish and dist-tag support
         run: npm install --global npm@^11.21.0
       - name: Move production to the published candidate
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -116,6 +117,14 @@ jobs:
           MOBILE_STORE_MINIMUM: ${{ inputs.mobile_store_minimum }}
           PUBLISH_LISTING: ${{ inputs.publish_listing }}
         run: node packages/scripts/release-promote.mjs promote "$RUNNER_TEMP/promotion"
+      - name: Notify feedback reporters after publication
+        if: steps.promote.outcome == 'success'
+        continue-on-error: true
+        env:
+          RELEASE_VERSION: ${{ steps.promote.outputs.version }}
+          RELEASE_SHA: ${{ steps.promote.outputs.sha }}
+          BEELINE_RELEASE_NOTIFY_SECRET: ${{ secrets.BEELINE_RELEASE_NOTIFY_SECRET }}
+        run: node packages/scripts/feedback-release-notify.mjs
   initialize:
     if: inputs.channel != 'latest' && inputs.selection != 'npm-publish'
     runs-on: ubuntu-latest
@@ -1317,6 +1326,7 @@ jobs:
           node packages/scripts/release-delivery.mjs record "$state"
           node -e 'const fs=require("node:fs");const p=process.argv[1];const r=JSON.parse(fs.readFileSync(p,"utf8"));r.runId=Number(process.env.GITHUB_RUN_ID);fs.writeFileSync(p,JSON.stringify(r,null,2)+"\n")' "$state"
       - name: Publish the next record and staged artifacts
+        id: publish
         if: steps.result.outputs.outcome == 'success' && steps.result.outputs.no_op != 'true'
         env:
           CLOUDFLARE_R2_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
@@ -1340,6 +1350,14 @@ jobs:
           done
           ghr_upload_verified "$RELEASE_VERSION" "$RUNNER_TEMP/release/release.json"
           gh release edit "$RELEASE_VERSION" --draft=false --prerelease --latest=false --notes 'Next dogfood release with staged desktop and website artifacts. Production promotion is owner-commanded.'
+      - name: Notify feedback reporters after publication
+        if: steps.publish.outcome == 'success'
+        continue-on-error: true
+        env:
+          RELEASE_VERSION: ${{ needs.initialize.outputs.release_version }}
+          RELEASE_SHA: ${{ needs.initialize.outputs.release_sha }}
+          BEELINE_RELEASE_NOTIFY_SECRET: ${{ secrets.BEELINE_RELEASE_NOTIFY_SECRET }}
+        run: node packages/scripts/feedback-release-notify.mjs
       - name: Remove drafts this release supersedes
         if: steps.result.outputs.outcome == 'success' && steps.result.outputs.no_op != 'true'
         continue-on-error: true

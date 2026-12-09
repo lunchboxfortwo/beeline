@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -135,7 +135,8 @@ async function main([command, directory, web, pages, version, sourceSha], env) {
   const previous = latest && readPublishedRecord(repo, [latest]);
   const stable = stableVersion(next);
   if (previous?.version === stable && previous.promotedFrom === next.version && previous.sourceSha === next.sourceSha) {
-    return console.log(`${stable} is already latest`);
+    console.log(`${stable} is already latest`);
+    return { version: stable, sha: next.sourceSha };
   }
   if (latest?.id !== release.id && latest?.published_at > release.published_at) throw new Error('The candidate is older than latest');
   const existing = releases.find(item => item.tag_name === stable);
@@ -158,8 +159,12 @@ async function main([command, directory, web, pages, version, sourceSha], env) {
   }
   await promote(directory, next, JSON.parse(staged), previous, dispatch, env, execFileSync, runEas, fetch,
     prepareArtifacts, existing && { record });
+  return { version: stable, sha: next.sourceSha };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  main(process.argv.slice(2), process.env).catch(error => { console.error(error.message); process.exitCode = 1; });
+  main(process.argv.slice(2), process.env).then(release => {
+    if (release && process.env.GITHUB_OUTPUT)
+      appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\nsha=${release.sha}\n`);
+  }).catch(error => { console.error(error.message); process.exitCode = 1; });
 }

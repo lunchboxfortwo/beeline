@@ -116,8 +116,8 @@ export class GrantRunnerServer {
     if (!current()) this.unbindCapability(item.roomId, invocationId);
   }
 
-  /** End or stop a turn: the place keeps its key, but the key acts for no
-   *  invocation until the next `bindCapability`, so calls between turns are refused. */
+  /** A person stopped the turn: the place keeps its key, but the key acts for
+   *  nothing until the next `bindCapability`. A normal turn end does not unbind. */
   unbindCapability(placeId: string, invocationId?: string) {
     const token = this.activePlaceToken.get(placeId) ?? '';
     if (!invocationId || this.capabilities.get(token)?.invocationId === invocationId) this.capabilities.delete(token);
@@ -129,14 +129,13 @@ export class GrantRunnerServer {
     this.activePlaceToken.delete(placeId);
   }
 
-  /** Verifies that a capability token has not been revoked or replaced. */
-  private isLiveCapability(bearer: string | undefined, expected: HostMcpCapability): boolean {
-    if (!bearer) return false;
-    const live = this.capabilities.get(bearer);
-    return (
-      live?.invocationId === expected.invocationId &&
-      this.activePlaceToken.get(expected.placeId) === bearer
-    );
+  /** The key's binding now, or undefined once it was revoked or replaced. A same-key
+   *  rebind during a request yields the new turn, so one call never mixes two turns. */
+  private liveCapability(bearer: string | undefined, expected: HostMcpCapability): HostMcpCapability | undefined {
+    const live = bearer ? this.capabilities.get(bearer) : undefined;
+    return live?.placeId === expected.placeId && this.activePlaceToken.get(expected.placeId) === bearer
+      ? live
+      : undefined;
   }
 
   async start(): Promise<GrantRunnerEndpoint> {
@@ -171,7 +170,7 @@ export class GrantRunnerServer {
       response.end(JSON.stringify(body));
     };
     const bearer = headers.authorization?.match(/^Bearer (.*)$/s)?.[1];
-    const capability = bearer ? this.capabilities.get(bearer) : undefined;
+    let capability = bearer ? this.capabilities.get(bearer) : undefined;
     if (!capability && (this.options?.requireCapability || bearer !== token)) {
       return send(401, {
         error: this.options?.requireCapability
@@ -207,15 +206,15 @@ export class GrantRunnerServer {
         throw new Error('invalid JSON request body');
       const body = parsed as Record<string, any>;
       const requestedPlaceId = url === '/run' || url === '/secrets' ? body.roomId : body.placeId;
+      // Revalidate after the body arrives, and act for the binding as it is now.
+      if (capability && !(capability = this.liveCapability(bearer, capability))) {
+        return finish(401, { error: 'capability expired or revoked' });
+      }
       if (capability) {
-        // Capability-bound endpoint: never trust a caller-supplied place, invocation,
+        // Capability-bound endpoint: never trust a caller-supplied place,
         // reset generation, or agent identity to cross boundaries.
         if (typeof requestedPlaceId === 'string' && requestedPlaceId && requestedPlaceId !== capability.placeId) {
           return finish(403, { error: 'capability is bound to another place' });
-        }
-        // The key lasts the whole session; each call must name the turn it acts for.
-        if (body.invocationId !== capability.invocationId) {
-          return finish(403, { error: 'capability invocation mismatch' });
         }
         const resetHeader = headers['x-beeline-place-reset'];
         const normalizedReset = Array.isArray(resetHeader) ? resetHeader[0] : resetHeader;
@@ -229,11 +228,6 @@ export class GrantRunnerServer {
         ) {
           return finish(403, { error: 'capability agent mismatch' });
         }
-      }
-      // Revalidate capability immediately before dispatch across all routes so
-      // a revocation or turn replacement during body streaming cannot execute.
-      if (capability && !this.isLiveCapability(bearer, capability)) {
-        return finish(401, { error: 'capability expired or revoked' });
       }
       const placeId = capability ? capability.placeId : requestedPlaceId;
       if (typeof placeId === 'string' && this.currentSession &&
