@@ -500,16 +500,16 @@ describe('session-message blocked commander fallback and structured ask', () => 
     const reply = (quoteMsgId: string | undefined, text = 'Noted') => daemon.execute('message',
       { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', text, ...(quoteMsgId && { quoteMsgId }) }, RUBY);
     const stored = async (id?: string) => (await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [id])).rows[0];
-    const order = async (place: string, from: { agent: string; place: string }) => {
-      const sent = await sendMessage(db, { route: { from: { agent: PEER_AGENT, place }, to: { agent: RUBY, place } }, text: 'Ship it' });
+    const order = async (place: string, from: { agent: string; place: string }, to = RUBY) => {
+      const sent = await sendMessage(db, { route: { from: { agent: PEER_AGENT, place }, to: { agent: to, place } }, text: 'Ship it' });
       expect((await db.query(`UPDATE agent_commands SET message=jsonb_set(message,'{route,from}',$2::jsonb),
         private_payload=jsonb_set(private_payload,'{route,from}',$2::jsonb) WHERE id=$1`, [sent.id, JSON.stringify(from)])).rowCount).toBe(1);
       await db.query('UPDATE messages SET author_id=$2 WHERE id=$1', [sent.id, from.agent]);
       return sent.id!;
     };
 
-    // An order Ruby can read, sent from a chat Ruby is not in, is refused and nothing is posted there.
-    const foreign = await order(CHAT, { agent: PEER_AGENT, place: OTHER_WS_CHAT });
+    // An order to another agent that Ruby can read, sent from a chat Ruby is not in, is refused and nothing is posted there.
+    const foreign = await order(CHAT, { agent: PEER_AGENT, place: OTHER_WS_CHAT }, REVIEWER);
     expect(await stored(foreign)).toEqual({ room_id: CHAT, reply_to_message_id: null });
     await expect(reply(foreign)).rejects.toThrow('a chat you are not a member of');
     expect((await db.query('SELECT 1 FROM messages WHERE room_id=$1', [OTHER_WS_CHAT])).rowCount).toBe(0);

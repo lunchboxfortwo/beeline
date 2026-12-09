@@ -117,9 +117,13 @@ async function resolveHumanCommander(
  * quoteMsgId it answers the message that woke the turn; for a schedule, the
  * message its wake recorded, so editing or deleting the schedule cannot move
  * it. With none, it posts here unquoted. The agent must be a member of the
- * quoted message's chat and of the destination. A system line, the agent's
- * own message, or an author no longer in the destination is answered
- * unaddressed there. Only a reply to the turn's own request answers the turn.
+ * quoted message's chat and of the destination, except on the return route of
+ * an order delivered to it. A system line, the agent's
+ * own message, or an author who left the quoted message's chat is answered
+ * unaddressed there. An order's sender who left the place they sent it from
+ * is still addressed, so the recipient check refuses it: a private order's
+ * answer never falls back to a public post. Only a reply to the turn's own
+ * request answers the turn.
  */
 async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<Record<string, any>> {
   const wake = replyableWake(parent);
@@ -138,8 +142,10 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
     member AS (SELECT access.room_id::text room,access.identity_id who FROM room_access access
       JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL WHERE access.removed_at IS NULL)
     SELECT place,CASE WHEN live IS NOT false THEN $1 END quote,
-      CASE WHEN EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
-      EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=place)
+      CASE WHEN place IS DISTINCT FROM destination.room OR EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
+      -- An order delivered to this agent carries its sender's return route, which the agent need not belong to.
+      (EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=place)
+        OR EXISTS(SELECT 1 FROM agent_commands delivered WHERE delivered.id=$1 AND delivered.agent_id=$2))
         AND (destination.room IS NULL OR EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=destination.room)) member
     FROM destination`, [id, agent, from?.agent, from?.place])).rows[0];
   if (!target?.member) throw new CommandRefusalError(target ? `Message ${id.slice(0, 8)} is in, or was sent from, a chat you are not a member of; you cannot post there.`
