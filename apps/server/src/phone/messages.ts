@@ -147,7 +147,7 @@ import { personText } from '../message-origin.js';
 
   export async function phoneSendMessage(ctx: PhoneContext,
     input: Input<'sendRoomMessage'> | Input<'sendRoomReply'>,
-    author: string, sourceClient?: { id: string; name: string }, familyId?: string, matchOwedMention?: true,
+    author: string, sourceClient?: { id: string; name: string }, familyId?: string, matchOwedMention = false,
   ): Promise<Output<'sendRoomMessage'>> {
     const saved = await queueMessage(ctx.database, { kind: 'post', roomId: input.roomId,
       authorId: author, text: personText(input.text), id: input.messageId, attachments: input.attachments,

@@ -33,7 +33,7 @@ import { REVIEW_LOCKED_OPERATIONS } from './operation-names.js';
 import { REVIEW_IDENTITY_MESSAGE, messageId, token, AGENT_OWNER_AUTHORITY_MESSAGE } from './values.js';
 import { phoneReadScheduledWork, phoneListRoomSchedules, phoneDeleteRoomSchedule, phoneListRoomWorkflowRuns, phoneReadWorkflowRun } from './schedules.js';
 import { phoneReadWelcomeCards, phoneCompleteWelcomeCards } from './live-reads.js';
-import { phoneSendMessage, phoneObserveSentMessage, phoneSendReply, phoneReactToMessage, phoneDeleteRoomMessage, phoneSetMessageBookmark, phoneClearMessageBookmarks, phoneUploadMedia } from './messages.js';
+import { phoneSendMessage, phoneObserveSentMessage, phoneReactToMessage, phoneDeleteRoomMessage, phoneSetMessageBookmark, phoneClearMessageBookmarks, phoneUploadMedia } from './messages.js';
 import { phoneBeginAgentSignIn, phoneDecideAgentGrant, phoneRevokeAgentGrant, phoneCreatePairing, phoneUpdateAgentSoul, phoneUpdateAgentModel, phoneRefreshAgentModelCatalog, phoneCompleteAgentSignIn, phoneStartAgentSignIn } from './agent-configuration.js';
 import { phoneListMessageBookmarks, phoneReadNeedsYou, phoneReadTray, phoneCountNeedsYou, phoneClearNeedsYou, phoneClearNeedsYouSection } from './tray.js';
 import { phoneHasRoomAccess, phoneRequireWorkspaceAgent, phoneRequireWorkspaceMember, phoneRequireHumanRoomWorkspaceManager, phoneRequireGitHub } from './access.js';
@@ -129,16 +129,12 @@ import { phoneReadConnectionDetail, phoneRevokeConnectionGrants } from './connec
           ctx.github,
           [ctx.publicOrigin, ...(process.env.BEELINE_WEB_APP_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean)],
         )) as Output<Name>;
-      case 'sendRoomMessage': {
-        const sent = await phoneSendMessage(ctx, input as Input<'sendRoomMessage'>, viewerId, sourceClient, familyId);
-        phoneBeginAgentSignIn(ctx, input as Input<'sendRoomMessage'>, sent.messageId);
-        await phoneObserveSentMessage(ctx, (input as Input<'sendRoomMessage'>).roomId, viewerId, deferPostCommitObservation);
-        return sent as Output<Name>;
-      }
+      case 'sendRoomMessage':
       case 'sendRoomReply': {
-        const sent = await phoneSendReply(ctx, input as Input<'sendRoomReply'>, viewerId, sourceClient, familyId);
-        phoneBeginAgentSignIn(ctx, input as Input<'sendRoomReply'>, sent.messageId);
-        await phoneObserveSentMessage(ctx, (input as Input<'sendRoomReply'>).roomId, viewerId, deferPostCommitObservation);
+        const message = input as Input<'sendRoomMessage' | 'sendRoomReply'>;
+        const sent = await phoneSendMessage(ctx, message, viewerId, sourceClient, familyId, name === 'sendRoomReply');
+        phoneBeginAgentSignIn(ctx, message, sent.messageId);
+        await phoneObserveSentMessage(ctx, message.roomId, viewerId, deferPostCommitObservation);
         return sent as Output<Name>;
       }
       case 'reactToMessage':

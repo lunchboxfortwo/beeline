@@ -349,7 +349,7 @@ export type QueuedPost = {
   /** A member posts under its own name: a person's words or its agent's model text. */
   kind: 'post'; roomId: string; authorId: string; text: MemberText; id?: string;
   replyTo?: string; attachments?: readonly Attachment[]; requestId?: string; commandRoomId?: string;
-  matchOwedMention?: true;
+  matchOwedMention?: boolean;
   sourceClient?: { id: string; name: string }; tags?: unknown; presentation?: 'message' | 'card'; cardType?: string;
   parent?: CommandRow; card?: unknown; replyCard?: (text: string, id: string) => Promise<unknown>; agentIds?: readonly string[];
   /** Only the answer exit supplies a recorded audience outside the execution chat. */
