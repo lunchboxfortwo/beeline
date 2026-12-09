@@ -27,8 +27,7 @@ import { PlaceSession, type Answer } from './place-session.js';
 import { PlaceStorage } from './place-storage.js';
 import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
-import { distillTurnFailureReason, redactToolDetail } from './turn-failure-reason.js';
-import { turnClosing } from './empty-turn-close.js';
+import { distillTurnFailureReason, redactToolDetail, turnClosing } from './turn-failure-reason.js';
 import { TurnTrace, turnTraceDirectory } from './turn-trace.js';
 import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
@@ -501,7 +500,6 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const { providerError } = answer;
       const { failureReason, silentCompletion } = turnClosing(answer);
       if (pendingBatch.length || this.completed.has(item.id))
         await this.store({
@@ -514,7 +512,7 @@ export class AgentRunner {
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
           text: answer.text,
           harnessEnded: true,
-          ...(providerError ? { providerError: providerError.status ?? true } : {}),
+          ...(answer.providerError ? { providerError: answer.providerError.status ?? true } : {}),
           ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,

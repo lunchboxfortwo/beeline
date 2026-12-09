@@ -1,4 +1,5 @@
 import { ModelSelectionUnavailableError } from './model-config.js';
+import type { Answer } from './place-session.js';
 import { classifyTurnSilence, type TurnReceiptReasonKind } from '@beeline/api-contract/daemon';
 
 /**
@@ -208,4 +209,16 @@ export function distillTurnFailureReason(error: unknown): DistilledTurnFailureRe
         ? 'hiccup'
         : classified.kind;
   return { text, kind };
+}
+
+/**
+ * How a finished turn closes its request. A successful turn without text
+ * closes quietly; refusals and errors stay failures; a cancel closes as is.
+ * Older servers close an empty turn only through the legacy reason and show
+ * it as a failure card; current servers recognize it and close quietly.
+ */
+export function turnClosing({ text, stopReason, providerError }: Answer) {
+  const silentCompletion = !providerError && !text && !/^(cancelled|refusal|error)$/.test(stopReason);
+  return { silentCompletion, failureReason: providerError ? providerError.message : !text && (silentCompletion
+    ? 'Agent harness ended without a public answer' : stopReason !== 'cancelled' && `Agent harness stopped (${stopReason})`) };
 }
