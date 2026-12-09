@@ -502,7 +502,7 @@ export type PostRoomMessageInput = TurnOutputAuthority &
     readonly harnessEnded?: boolean;
     /** An ended invocation's diagnostic when it could not answer its request. */
     readonly failureReason?: string;
-    /** The harness completed without output, so a scheduled wake may close quietly. */
+    /** The harness completed without output or error, so its request closes quietly. */
     readonly silentCompletion?: boolean;
     /** The provider's HTTP status, or true when the harness did not report one. */
     readonly providerError?: boolean | number;

@@ -27,13 +27,12 @@ import { PlaceSession, type Answer } from './place-session.js';
 import { PlaceStorage } from './place-storage.js';
 import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
-import { distillTurnFailureReason, redactToolDetail } from './turn-failure-reason.js';
+import { distillTurnFailureReason, redactToolDetail, turnClosing } from './turn-failure-reason.js';
 import { TurnTrace, turnTraceDirectory } from './turn-trace.js';
 import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
 const SESSION_IDLE_MS = resolveSessionIdleMs();
-const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
 const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
 
@@ -478,11 +477,7 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const { providerError } = answer;
-      const failureReason = providerError?.message ?? (
-        !providerError && !answer.text && answer.stopReason !== 'cancelled' ? EMPTY_ANSWER_REASON : undefined);
-      const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
-        pendingBatch.some((next) => next.reason === 'schedule');
+      const { failureReason, silentCompletion } = turnClosing(answer);
       if (pendingBatch.length || this.completed.has(item.id))
         await this.store({
           itemId: (pendingBatch[0] ?? item).id,
@@ -494,7 +489,7 @@ export class AgentRunner {
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
           text: answer.text,
           harnessEnded: true,
-          ...(providerError ? { providerError: providerError.status ?? true } : {}),
+          ...(answer.providerError ? { providerError: answer.providerError.status ?? true } : {}),
           ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,
@@ -729,14 +724,14 @@ export class AgentRunner {
                 answer.harnessEnded &&
                 (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
                   this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
-              if (hosted)
+              if (hosted && answer.failureReason)
                 for (const item of pending.filter((next) => next.reason !== 'schedule'))
                   await api.execute('startAgentTurn', {
                     roomId: item.roomId,
                     requestId: item.turnRequestId,
                     resetId: answer.resetId ?? null,
                     available: false,
-                    failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
+                    failureReason: answer.failureReason,
                   });
               // Pending schedules and personal requests can run on the next delivery.
               await this.answers.remove(answer);
