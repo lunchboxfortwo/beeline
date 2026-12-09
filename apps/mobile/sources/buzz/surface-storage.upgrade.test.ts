@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 const mmkv = vi.hoisted(() => {
   const stores = new Map<string, Map<string, string>>();
   const reads: Array<{ id: string; key: string }> = [];
-  return { stores, reads };
+  const writes: Array<{ id: string; key: string }> = [];
+  return { stores, reads, writes };
 });
 
 vi.mock('react-native-mmkv', () => ({
@@ -27,10 +28,12 @@ vi.mock('react-native-mmkv', () => ({
     }
 
     set(key: string, value: string) {
+      mmkv.writes.push({ id: this.id, key });
       this.values.set(key, value);
     }
 
     delete(key: string) {
+      mmkv.writes.push({ id: this.id, key });
       this.values.delete(key);
     }
 
@@ -45,7 +48,7 @@ import {
   mobileSurfaceCache,
   surfaceAddress,
 } from './surface-storage';
-import { isRoomView } from '@beeline/api-contract/phone';
+import { isRoomView, type RoomView } from '@beeline/api-contract/phone';
 import { surfaceCacheKey } from '@/buzz/surface-registry';
 
 const LEGACY_STORE = 'buzz-local-cache';
@@ -96,26 +99,63 @@ describe('STATE-UPGRADE gate — server-indexed surface storage', () => {
       .toEqual(['saved before the upgrade']);
   });
 
-  it('removes old agent profiles from a saved surface while preserving people and conversation', async () => {
+  it('shows no saved copy holding a bare "Agent" placeholder, without deleting it or adopting it', async () => {
     const responseStore = mmkv.stores.get('buzz-surface-responses')!;
-    const address = surfaceAddress('https://usebeeline.app', 'viewer', '/workspace/:id/chats');
-    const key = `surface.${encodeURIComponent(surfaceCacheKey(address))}`;
-    const human = { pubkey: 'person', kind: 'human', name: 'Ada', handle: 'ada' };
-    responseStore.delete('agent-profile-cache-version');
-    responseStore.set(key, JSON.stringify({
-      author: { pubkey: 'agent', kind: 'agent', name: 'Minerva', handle: 'minerva', avatar: '/old.webp' },
-      viewer: human,
-      text: 'Work in progress.',
-    }));
+    const viewer = 'b'.repeat(64);
+    const roomId = '11111111-1111-4111-8111-111111111111';
+    const legacyRoomId = '33333333-3333-4333-8333-333333333333';
+    const address = (endpoint: string) => surfaceAddress('https://usebeeline.app', viewer, endpoint);
+    const key = (endpoint: string) => `surface.${encodeURIComponent(surfaceCacheKey(address(endpoint)))}`;
+    const any = (value: unknown): value is unknown => Boolean(value);
+    const placeholder = { pubkey: 'd'.repeat(64), kind: 'agent', name: 'Agent' };
+    const roomView = (id: string, author: object) => ({
+      room: { id, workspaceId: '22222222-2222-4222-8222-222222222222', name: 'Room', archived: false, createdAt: 1, updatedAt: 1 },
+      messages: [{ id: '1'.repeat(64), text: 'saved', createdAt: 1, presentation: 'message', author }],
+      members: [], latestAgentTurns: [], repositoryResolution: 'none', watchFilters: [{ '#h': [id] }],
+      viewer: { identity: { pubkey: viewer, kind: 'human', name: 'Captain' }, role: 'owner', permissions: { send: true, manage: true } },
+    });
+    const scrubbedChats = JSON.stringify({ chats: [{ latestMessage: { author: placeholder } }] });
+    const scrubbedAgents = JSON.stringify({ items: [{ agentId: 'agent', agentName: 'Agent' }] });
+    const systemAgent = JSON.stringify({ author: { ...placeholder, handle: 'agent' } });
+    responseStore.set(key('/workspace/:id/chats'), scrubbedChats);
+    responseStore.set(key('/workspace/:id/agents'), scrubbedAgents);
+    responseStore.set(key('/workspace/:id/bookmarks'), systemAgent);
+    responseStore.set(key(`/room/${legacyRoomId}`), JSON.stringify(roomView(legacyRoomId, placeholder)));
+    const outbox = mmkv.stores.get('buzz-surface-outbox') ?? new Map<string, string>();
+    mmkv.stores.set('buzz-surface-outbox', outbox);
+    outbox.set('outbox.v2:unsent', '{"text":"not sent yet"}');
 
+    // The page a 7 Dec build saved, through the current save path.
     vi.resetModules();
     await import('./surface-storage');
+    const saver = await import('./room-query');
+    const { identityScope } = await import('./identity-records');
+    const scope = identityScope('https://usebeeline.app', viewer);
+    saver.roomQueryClient.setQueryData(saver.roomQueryKey(scope, roomId),
+      saver.replaceRoomTail(undefined, roomView(roomId, placeholder) as unknown as RoomView, 1));
+    await saver.flushPersistedRooms();
+    const savedRoom = [...responseStore.keys()].find((name) => name.startsWith('room-') && name.includes(roomId))!;
+    mmkv.writes.length = 0;
 
-    expect(JSON.parse(responseStore.get(key)!)).toEqual({
-      author: { pubkey: 'agent', kind: 'agent', name: 'Agent' },
-      viewer: human,
-      text: 'Work in progress.',
-    });
+    vi.resetModules();
+    const storage = await import('./surface-storage');
+    const { readPersistedRoom } = await import('./room-query');
+
+    // A Room an earlier build saved with the placeholder is not carried over.
+    expect(readPersistedRoom(scope, legacyRoomId)).toBeUndefined();
+    expect([...responseStore.keys()].some((name) => name.startsWith('room-') && name.includes(legacyRoomId))).toBe(false);
+    // A scrubbed Room page or response is not shown; the next read replaces it.
+    expect(readPersistedRoom(scope, roomId)).toBeUndefined();
+    await expect(storage.mobileSurfaceCache.read(address('/workspace/:id/chats'), any)).resolves.toBeNull();
+    await expect(storage.mobileSurfaceCache.read(address('/workspace/:id/agents'), any)).resolves.toBeNull();
+    // A real agent named "Agent" keeps its saved copy.
+    await expect(storage.mobileSurfaceCache.read(address('/workspace/:id/bookmarks'), any))
+      .resolves.toEqual(JSON.parse(systemAgent));
+    // Nothing was deleted, so another web tab gets no Room-removed signal and keeps its unsent message.
+    expect(mmkv.writes.filter((write) => write.key === savedRoom || write.id === 'buzz-surface-outbox')).toEqual([]);
+    expect(responseStore.has(savedRoom)).toBe(true);
+    expect(responseStore.get(key('/workspace/:id/chats'))).toBe(scrubbedChats);
+    expect(outbox.get('outbox.v2:unsent')).toBe('{"text":"not sent yet"}');
   });
 
   it('boots beside the release-v3 WorkspaceSnapshot without reading or rewriting it', async () => {

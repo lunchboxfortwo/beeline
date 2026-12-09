@@ -1,4 +1,3 @@
-import { withoutStoredAgentProfiles } from './identity-records';
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import { selectIdentities } from './identity-records';
@@ -12,7 +11,7 @@ import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './roo
 import {
   adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved,
 } from './room-query';
-import { identityScope } from './identity-records';
+import { holdsPlaceholderAgent, identityScope } from './identity-records';
 import { CONTRACT_VERSION, parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-store';
@@ -38,49 +37,34 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-const avatarCacheVersion = 'agent-profile-cache-version';
-const profileCacheUpgrade = responses.getString(avatarCacheVersion) !== '1';
-
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
-  if (decoded === null && !(profileCacheUpgrade && key.startsWith('room-'))) continue;
+  if (decoded === null) continue;
   try {
-    if (decoded !== null) {
-      const address = JSON.parse(decoded) as unknown;
-      if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
-      if (address[3] === '/workspace/:id/needs-you') {
-        responses.delete(key);
-        continue;
-      }
-      const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
-      if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
-        adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
-        responses.delete(key);
-        continue;
-      }
+    const address = JSON.parse(decoded) as unknown;
+    if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
+    if (address[3] === '/workspace/:id/needs-you') {
+      responses.delete(key);
+      continue;
     }
-    if (profileCacheUpgrade) {
-      const raw = responses.getString(key);
-      if (!raw) continue;
-      const stored: unknown = JSON.parse(raw);
-      const scrubbed = withoutStoredAgentProfiles(stored);
-      if (scrubbed !== stored) responses.set(key, JSON.stringify(scrubbed));
+    const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
+    if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
+      adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
+      responses.delete(key);
     }
   } catch {
     // Restore already evicts invalid responses under a known address.
   }
 }
 
-if (profileCacheUpgrade) {
-  void import('expo-image').then(async ({ Image }) => {
-    await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-    responses.set(avatarCacheVersion, '1');
-  }).catch(() => undefined);
+function savedResponse(key: string): string | null {
+  const raw = responses.getString(storageKey(key));
+  return raw === undefined || holdsPlaceholderAgent(raw) ? null : raw;
 }
 
 const durableSurfaceCache = new SurfaceResponseCache(
   {
-    get: async (key) => responses.getString(storageKey(key)) ?? null,
+    get: async (key) => savedResponse(key),
     set: async (key, value) => {
       responses.set(storageKey(key), value);
     },
@@ -120,7 +104,7 @@ export function restoreStoredSurface<T>(
   guard: (value: unknown) => value is T,
 ): T | null {
   return mobileSurfaceCache.restoreStored(address, guard,
-    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null));
+    (key) => parseStoredSurface(savedResponse(key)));
 }
 
 // Another tab's write or removal of one response reaches this tab's copy of

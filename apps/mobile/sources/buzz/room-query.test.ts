@@ -63,6 +63,8 @@ const message = (id: string, createdAt: number, text = id): RoomViewMessage => (
 });
 const loaded = (view: RoomView) => replaceRoomTail(undefined, view, 1);
 const ids = (view: RoomView | undefined) => view?.messages.map((row) => row.id);
+const equalAuthor = (row: RoomViewMessage, author: RoomViewMessage['author']) =>
+  JSON.stringify(row.author) === JSON.stringify(author);
 const cached = () => roomQueryClient.getQueryData<RoomPages>(key);
 
 beforeEach(() => {
@@ -176,6 +178,20 @@ describe('Room query updates', () => {
     expect(olderRows(appendOlderPage(data, page, before)).map((row) => row.id)).toEqual(['old']);
     const replaced = replaceRoomTail(data, { ...emptyRoom(), messages: [message('newer', 50)] }, 2);
     expect(appendOlderPage(replaced, page, before)).toBe(replaced);
+  });
+
+  it('shows a live rename on held rows: a newer cached edit and an older history page', () => {
+    const minerva = { pubkey: AGENT, kind: 'agent' as const, name: 'Minerva', handle: 'minerva', avatar: '/minerva.webp' };
+    const juno = { ...minerva, name: 'Juno', handle: 'juno', avatar: '/juno.webp' };
+    const by = (author: typeof minerva) => (row: RoomViewMessage) => ({ ...row, author });
+    const data: RoomPages = {
+      pages: [{ kind: 'tail', view: { ...emptyRoom(), messages: [{ ...message('edited', 10, 'edited'), version: 2 }].map(by(minerva)) }, stamp: 1 },
+        { kind: 'older', messages: [message('old', 5)].map(by(minerva)), stamp: 1 }],
+      pageParams: [null, { createdAt: 10, id: 'edited' }],
+    };
+    const live = replaceRoomTail(data, { ...emptyRoom(), messages: [{ ...message('edited', 10, 'first'), version: 1 }].map(by(juno)) }, 2);
+    expect(tailView(live)?.messages).toEqual([{ ...message('edited', 10, 'edited'), version: 2, author: juno }]);
+    expect(olderRows(live)).toEqual([{ ...message('old', 5), author: juno }]);
   });
 
   it('keeps rows that slid out of a fresh tail instead of skipping them', () => {
@@ -480,6 +496,24 @@ describe('Room reads', () => {
     const restored = readPersistedRoom(scope, ROOM);
     expect(restored?.pages).toHaveLength(1);
     expect(ids(tailView(restored))).toEqual(rows.slice(15).map((row) => row.id));
+  });
+
+  it('Reproduction cached-agent-names: keeps agent names and avatars through save, restore and a live read', async () => {
+    const hex = (n: number) => n.toString(16).padStart(64, '0');
+    const minerva = { pubkey: AGENT, kind: 'agent' as const, name: 'Minerva', handle: 'minerva', avatar: '/minerva.webp' };
+    const rows = Array.from({ length: 30 }, (_, index) => ({ ...message(hex(index + 1), index + 1), author: minerva }));
+    roomQueryClient.setQueryData<RoomPages>(key, loaded({ ...emptyRoom(), messages: rows }));
+    await flushPersistedRooms();
+    roomQueryClient.clear();
+    // Offline open: the saved page alone.
+    const restored = readPersistedRoom(scope, ROOM);
+    expect(tailView(restored)?.messages.every((row) => equalAuthor(row, minerva))).toBe(true);
+    // A live read of the newest rows (the oldest slid out) after the agent was renamed.
+    const renamed = { ...minerva, name: 'Juno', handle: 'juno', avatar: '/juno.webp' };
+    const live = replaceRoomTail(restored, { ...emptyRoom(), messages: [...rows.slice(10), message(hex(31), 31)]
+      .map((row) => ({ ...row, author: renamed })) }, 2);
+    expect(tailView(live)?.messages).toHaveLength(31);
+    expect(tailView(live)?.messages.every((row) => equalAuthor(row, renamed))).toBe(true);
   });
 
   it('reads older pages until a notification target is loaded', async () => {
