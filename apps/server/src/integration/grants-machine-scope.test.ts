@@ -33,7 +33,7 @@ function script(path: string, contents: string) {
 
 type Card = { grants: Array<Record<string, unknown>> };
 
-describe('monolith integration: "Allow on <machine>" command approvals', () => {
+describe('monolith integration: Always on a command from the paired machine', () => {
   const fixture = monolithFixture();
   const db = () => fixture.database;
 
@@ -92,7 +92,7 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
   const approveMachine = async () => {
     const first = await ask({ target: 'node sweep.js', script: sweep, ttlSeconds: 600 });
     expect(first).toMatchObject({ status: 'pending', auto: false });
-    const decided = await decide(first.grantId, 'machine');
+    const decided = await decide(first.grantId, 'always');
     expect(decided.status, JSON.stringify(await decided.clone().json())).toBe(200);
     return first;
   };
@@ -106,15 +106,21 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     return source;
   };
 
-  it('Reproduction chat-card-1: one "Allow on <machine>" covers edited scripts and new commands in every chat and thread', async () => {
+  it('Reproduction crayon-8dec: one Always covers edited scripts and new commands in every chat and thread', async () => {
     await setup();
     const first = await ask({ target: 'node sweep.js', script: sweep, ttlSeconds: 600 });
-    // The card offers the choice and names the proven machine.
-    expect(await cardEntry(first.grantId)).toMatchObject({ allowOnMachine: true, machine: 'otter-box', status: 'pending' });
-    expect((await decide(first.grantId, 'machine')).status).toBe(200);
+    // The card names the proven machine and carries no retired offer.
+    const pending = await cardEntry(first.grantId);
+    expect(pending).toMatchObject({ machine: 'otter-box', status: 'pending' });
+    expect(pending).not.toHaveProperty('allowOnMachine');
+    expect(pending).not.toHaveProperty('thread');
+    expect((await decide(first.grantId, 'always')).status).toBe(200);
     // Until revoked: the request's TTL is cleared.
     expect(await row(first.grantId)).toEqual({ status: 'approved', scope: 'machine', expires_at: null });
-    expect(await cardEntry(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    // The card settles as Always, as before.
+    const settled = await cardEntry(first.grantId);
+    expect(settled).toMatchObject({ status: 'approved' });
+    expect(settled).not.toHaveProperty('scope');
     expect(await cards()).toBe(1);
     // The daemon's runner asks the same service, over the same connection, before each run.
     const cwd = await mkdtemp(join(tmpdir(), 'machine-grant-replay-'));
@@ -155,19 +161,34 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     expect((await turnGrants(ROOM, 'after-revoke')).map(grant => grant.grantId)).not.toContain(first.grantId);
   });
 
-  it('a foreign requester is not offered the choice and does not ride the owner\'s approval', async () => {
+  it('another requester\'s Always covers that person\'s own later commands, and neither approval covers the other', async () => {
     await setup();
     const first = await approveMachine();
     const source = await memberMessage(ROOM, 'machine-member');
     const foreign = await ask({ ...edits[0]!, requestId: source });
     expect(foreign).toMatchObject({ status: 'pending', auto: false });
-    expect((await cardEntry(foreign.grantId)).allowOnMachine).toBeUndefined();
     expect((await turnGrants(ROOM, source)).map(grant => grant.grantId)).not.toContain(first.grantId);
-    // The owner cannot turn a foreign ask into a machine approval either.
-    const refused = await decide(foreign.grantId, 'machine');
-    expect(refused.status).not.toBe(200);
-    expect(JSON.stringify(await refused.json())).toContain('only your own requests');
-    expect((await row(foreign.grantId)).status).toBe('pending');
+    // The owner answers the member's card with Always.
+    expect((await decide(foreign.grantId, 'always')).status).toBe(200);
+    expect(await row(foreign.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    // The member's edited script and a new script now run with no card.
+    const memberTurn = sha('machine-member-later');
+    await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the report')`,
+      [memberTurn, OTHER_THREAD, sha('github:machine-member')]);
+    expect(await ask({ ...edits[1]!, roomId: OTHER_THREAD, requestId: memberTurn }))
+      .toMatchObject({ grantId: foreign.grantId, status: 'approved', auto: true });
+    const memberListed = (await turnGrants(OTHER_THREAD, memberTurn)).map(grant => grant.grantId);
+    expect(memberListed).toContain(foreign.grantId);
+    expect(memberListed).not.toContain(first.grantId);
+    expect((await turnGrants(ROOM, 'chat-turn')).map(grant => grant.grantId)).not.toContain(foreign.grantId);
+  });
+
+  it.each(['machine', 'thread'])('reads an older phone\'s "%s" choice as Always', async (legacy) => {
+    await setup();
+    const first = await ask({ target: 'node sweep.js', script: sweep });
+    expect((await decide(first.grantId, legacy)).status).toBe(200);
+    expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    expect(await ask({ ...edits[1]!, requestId: 'after-legacy' })).toMatchObject({ grantId: first.grantId, auto: true });
   });
 
   /** A wake turn whose command inherits `parent`, as schedules and GitHub subscriptions do. */
@@ -326,14 +347,14 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
   it('names each machine from its own connection and keeps one machine\'s approval off another', async () => {
     await setup();
     const first = await approveMachine();
-    expect(await cardEntry(first.grantId)).toMatchObject({ machine: 'otter-box', scope: 'machine' });
+    expect(await cardEntry(first.grantId)).toMatchObject({ machine: 'otter-box', status: 'approved' });
     // The agent moves to a second machine with its own ID, key and name.
     await pair('machine-c');
     await connect(CONN_B, 'machine-c', 'birch-desk');
     const second = await ask({ ...edits[0]!, requestId: 'second-machine' }, CONN_B);
     expect(second).toMatchObject({ status: 'pending', auto: false });
-    expect(await cardEntry(second.grantId)).toMatchObject({ allowOnMachine: true, machine: 'birch-desk' });
-    expect((await decide(second.grantId, 'machine')).status).toBe(200);
+    expect(await cardEntry(second.grantId)).toMatchObject({ machine: 'birch-desk' });
+    expect((await decide(second.grantId, 'always')).status).toBe(200);
     const bound = (await db().query<{ id: string; machine_id: string; machine_key: string; machine_name: string }>(
       `SELECT id::text,machine_id,machine_key,machine_name FROM agent_grants WHERE scope='machine' ORDER BY created_at`)).rows;
     expect(bound).toEqual([
@@ -346,24 +367,20 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     expect(listed).not.toContain(first.grantId);
   });
 
-  it('is not offered or accepted without a proven machine, or after the key is replaced', async () => {
+  it('approves only the exact command without a proven machine, or after the key is replaced', async () => {
     await setup();
-    // A connection that did not prove the paired key gets no offer.
+    // A connection that did not prove the paired key.
     await connect(CONN, 'machine-a', 'otter-box', 'key:wrong');
     const unproven = await ask({ target: 'node sweep.js', script: sweep, requestId: 'unproven' });
-    expect((await cardEntry(unproven.grantId)).allowOnMachine).toBeUndefined();
-    const refused = await decide(unproven.grantId, 'machine');
-    expect(refused.status).not.toBe(200);
-    expect((await row(unproven.grantId)).status).toBe('pending');
-    // Offered, then the machine is re-paired with a new key before the tap.
+    expect((await decide(unproven.grantId, 'always')).status).toBe(200);
+    expect(await row(unproven.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
+    // Asked from the proven machine, then the machine is re-paired with a new key before the tap.
     await connect(CONN, 'machine-a', 'otter-box');
-    const offered = await ask({ target: 'node sweep.js', script: sweep, requestId: 'offered' });
-    expect((await cardEntry(offered.grantId)).allowOnMachine).toBe(true);
+    const asked = await ask({ ...edits[1]!, requestId: 'asked' });
     await pair('machine-a', 'key:replaced');
-    const stale = await decide(offered.grantId, 'machine');
-    expect(stale.status).not.toBe(200);
-    expect(JSON.stringify(await stale.json())).toContain('paired machine');
-    expect((await row(offered.grantId)).status).toBe('pending');
+    expect((await decide(asked.grantId, 'always')).status).toBe(200);
+    expect(await row(asked.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
+    expect(await activeMachineRows()).toEqual([]);
   });
 
   it('two taps leave one approval, one revoke ends it, and a fresh command shows a card', async () => {
@@ -371,7 +388,7 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     const first = await ask({ target: 'node sweep.js', script: sweep });
     const second = await ask({ ...edits[1]!, requestId: 'second-turn' });
     expect(second.grantId).not.toBe(first.grantId);
-    const [a, b] = await Promise.all([decide(first.grantId, 'machine'), decide(second.grantId, 'machine')]);
+    const [a, b] = await Promise.all([decide(first.grantId, 'always'), decide(second.grantId, 'always')]);
     expect([a.status, b.status]).toEqual([200, 200]);
     const active = await activeMachineRows();
     expect(active).toHaveLength(1);
@@ -384,15 +401,15 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     await setup();
     const first = await ask({ target: 'node sweep.js', script: sweep });
     const second = await ask({ ...edits[1]!, requestId: 'second-turn' });
-    expect((await decide(first.grantId, 'machine')).status).toBe(200);
+    expect((await decide(first.grantId, 'always')).status).toBe(200);
     const profile = async () => ((await (await fixture.operation('readAgentProfile', { workspaceId: WORKSPACE, agentId: AGENT })).json()) as {
       agent: { grants: Array<{ grantId: string; scope?: string; status: string }> } }).agent.grants
       .filter(grant => grant.scope === 'machine' && grant.status === 'approved').map(grant => grant.grantId);
     const between = await profile();
     expect(between).toEqual([first.grantId]);
-    expect((await decide(second.grantId, 'machine')).status).toBe(200);
+    expect((await decide(second.grantId, 'always')).status).toBe(200);
     // Both cards read as allowed; the first row stays the one active approval and the only one listed.
-    expect(await cardEntry(second.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    expect(await cardEntry(second.grantId)).toMatchObject({ status: 'approved' });
     expect(await activeMachineRows()).toEqual([first.grantId]);
     expect(await profile()).toEqual([first.grantId]);
     expect(await ask({ ...edits[0]!, requestId: 'covered' })).toMatchObject({ grantId: first.grantId, auto: true });
@@ -402,22 +419,25 @@ describe('monolith integration: "Allow on <machine>" command approvals', () => {
     expect(await ask({ ...edits[0]!, requestId: 'fresh' })).toMatchObject({ status: 'pending', auto: false });
   });
 
-  it('never covers a secret or a credential file, and never offers the choice on one', async () => {
+  it('never covers a secret or a credential file; Always on one covers that ask only', async () => {
     await setup();
     const first = await approveMachine();
     for (const target of ['fly deploy --with FLY_TOKEN', 'cat /home/other/.env']) {
       const ask2 = await ask({ target, requestId: `credential-${target.length}` });
       expect(ask2).toMatchObject({ status: 'pending', auto: false });
       expect(ask2.grantId).not.toBe(first.grantId);
-      expect((await cardEntry(ask2.grantId)).allowOnMachine).toBeUndefined();
-      expect((await decide(ask2.grantId, 'machine')).status).not.toBe(200);
+      expect((await decide(ask2.grantId, 'always')).status).toBe(200);
+      expect(await row(ask2.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
     }
+    expect(await activeMachineRows()).toEqual([first.grantId]);
   });
 
   it('upgrades a database with a live "This thread" grant: the thread row keeps working and closes with its thread', async () => {
     await setup();
     const thread = await ask({ target: 'node sweep.js', script: sweep, roomId: THREAD, requestId: 'thread-turn' });
-    expect((await decide(thread.grantId, 'thread')).status).toBe(200);
+    // A row approved through the retired "This thread" choice.
+    await db().query(`UPDATE agent_grants SET status='approved',scope='thread',decided_by=$2,decided_at=now() WHERE id::text=$1`,
+      [thread.grantId, HUMAN]);
     // The installed schema before this change: the old CHECK, no key or name columns, no unique index.
     await db().query(`ALTER TABLE agent_grants DROP CONSTRAINT agent_grants_scope_check;
       DROP INDEX agent_grants_machine_scope_one;

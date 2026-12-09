@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { threadGrantChoiceLine } from './agent-grant-views.js';
 import {
+  readAgentGrantDecision,
   grantPresentation,
   hostGrantSshArgv,
   parseHostGrantTarget,
@@ -401,9 +401,9 @@ describe('host grants', () => {
 });
 
 
-describe('threadGrantChoiceLine', () => {
-  it('names the agent, machine and thread, and says new scripts are covered', () => {
-    expect(threadGrantChoiceLine({ agentName: 'jellybean', machine: 'squire', thread: 'appimage-smoke' }))
-      .toBe('Allow @jellybean to run other commands, including new scripts, on squire in appimage-smoke until it closes.');
+describe('readAgentGrantDecision', () => {
+  it('keeps the three card choices and reads a retired choice from an older phone as Always', () => {
+    expect(['always', 'once', 'deny', 'thread', 'machine', 'later'].map(readAgentGrantDecision))
+      .toEqual(['always', 'once', 'deny', 'always', 'always', undefined]);
   });
 });

@@ -121,7 +121,7 @@ function grantsTurnWorkspaceCapability(row: {
   scope: 'exact' | 'thread' | 'machine';
 }): boolean {
   // A thread row is never workspace-wide. A machine row is, but the SQL
-  // already bound it to this workspace, the owner's turn and the proven machine.
+  // already bound it to this workspace, its requester's turn and the proven machine.
   if (row.kind === 'command') return row.scope !== 'thread';
   if (row.status !== 'approved' || row.auto) return false;
   if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
@@ -132,7 +132,7 @@ function grantsTurnWorkspaceCapability(row: {
 export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
   options: { personDecidedOnly?: boolean; turnScope?: {
     roomId: string; requesterId: string; connection?: HelperConnection;
-    /** Set only when the turn's verified root is the agent owner's own request (`daemonMachineGrantRequester`). */
+    /** Set only when the turn's verified root is the requester's own message (`daemonMachineGrantRequester`). */
     machineRequesterId?: string;
   } } = {}) {
   const rows = await ctx.database.query<{
@@ -164,14 +164,15 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
              AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
-       -- A machine row reaches any room of its workspace, only for the owner's
+       -- A machine row reaches any room of its workspace, only for its requester's
        -- own turn, from a live connection proving the paired ID and key it was approved for.
+       -- The owner decided it (checked for every row below).
        OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
-         AND g.requested_by=$8 AND g.decided_by=$8
+         AND g.requested_by=$8
          AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
-             AND a.owner_id=$8 AND c.verified_machine_key=a.registered_machine_key
+             AND c.verified_machine_key=a.registered_machine_key
              AND a.registered_machine_key=g.machine_key AND c.machine_id=g.machine_id
              AND a.registered_machine_id=g.machine_id)))
        AND (g.expires_at IS NULL OR g.expires_at>now())
