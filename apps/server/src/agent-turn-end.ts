@@ -172,15 +172,13 @@ export const LEGACY_EMPTY_TURN_REASON = 'Agent harness ended without a public an
 /** Use within the caller's transaction. A terminal replay is a no-op. */
 export async function endAgentTurn(db: SqlDatabase, command: Pick<CommandRow, 'id'>,
   outcome: 'complete' | 'failed' | 'cancelled', reason?: string | null, resultMessageId?: string): Promise<boolean> {
-  const ended = await db.query('SELECT * FROM beeline_finish_agent_command($1,$2,$3,$4)',
-    [command.id, outcome, reason ?? null, resultMessageId ?? null]);
-  return ended.rowCount > 0;
+  return (await db.query('SELECT * FROM beeline_finish_agent_command($1,$2,$3,$4)',
+    [command.id, outcome, reason ?? null, resultMessageId ?? null])).rowCount > 0;
 }
 
 /** Stop on a working line whose item was already answered. False when no line was working. */
 export async function stopAnsweredAgentTurn(db: SqlDatabase, command: Pick<CommandRow, 'id'>): Promise<boolean> {
-  const ended = await db.query('SELECT * FROM beeline_stop_answered_agent_turn($1)', [command.id]);
-  return ended.rowCount > 0;
+  return (await db.query('SELECT * FROM beeline_stop_answered_agent_turn($1)', [command.id])).rowCount > 0;
 }
 
 /** Answered items whose run a person stopped; the helper cancels a run it still has. */
@@ -195,11 +193,11 @@ export async function stoppedAnsweredCommandIds(db: SqlDatabase, agentId: string
  * legacy empty-turn reason instead completes the request quietly. */
 export async function failAgentTurn(db: SqlDatabase,
   command: Pick<CommandRow, 'id' | 'room_id' | 'return_room_id' | 'turn_request_id'>, agentId: string, reason: string,
-  invocationOutputId?: string): Promise<boolean> {
+  invocationOutputId?: string): Promise<void> {
   const failed = reason !== LEGACY_EMPTY_TURN_REASON;
-  if (!await endAgentTurn(db, command, failed ? 'failed' : 'complete', reason)) return false;
+  if (!await endAgentTurn(db, command, failed ? 'failed' : 'complete', reason)) return;
   await db.query('SELECT beeline_record_agent_answer($1,$2,CASE WHEN $2 THEN $3::text END)', [command.id, failed, reason]);
-  if (!failed) return true;
+  if (!failed) return;
   const agent = (await db.query<{ name: string }>('SELECT name FROM identities WHERE id=$1', [agentId])).rows[0]!;
   const completed = (await db.query<CommandRow & { failure_reply_to_message_id: string | null }>(`
     SELECT command.*, (
@@ -233,7 +231,6 @@ export async function failAgentTurn(db: SqlDatabase,
       text: systemText(`${agent.name} failed to answer: ${reason}`),
     });
   }
-  return true;
 }
 
 /** The execution record owns working independently of answer delivery. */

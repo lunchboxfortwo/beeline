@@ -76,14 +76,15 @@ it('keeps empty batch requests owed until the schedule is explicitly acknowledge
   expect((await db.query('SELECT id FROM messages WHERE room_id=$1 AND author_id<>$2',[R,H])).rows).toEqual([]);
 });
 
+const LEGACY_EMPTY = 'Agent harness ended without a public answer';
 it.each([
-  // The current helper sends the flag with the legacy reason; the reason closes the turn.
-  ['silent completion', { silentCompletion: true, failureReason: 'Agent harness ended without a public answer' }],
-  // The exact payload an older helper replays from its durable outbox.
-  ['legacy empty-turn reason', { failureReason: 'Agent harness ended without a public answer' }],
-])('settles every request quietly after a successful empty batch (%s)', async (_signal, closing) => {
+  ['current helper', { silentCompletion: true, failureReason: LEGACY_EMPTY }, true],
+  // Exact payloads an older helper replays from its durable outbox.
+  ['older helper, flag only', { silentCompletion: true }, true],
+  ['older helper, legacy reason only', { failureReason: LEGACY_EMPTY }, false],
+])('settles every request quietly after a successful empty batch (%s)', async (_signal, closing, scheduled) => {
   const schedule = await ask(), human = await ask();
-  await db.query("UPDATE agent_commands SET reason='schedule' WHERE id=$1", [schedule.id]);
+  if (scheduled) await db.query("UPDATE agent_commands SET reason='schedule' WHERE id=$1", [schedule.id]);
   const invocation = { id: 'scheduled-batch', requestId: schedule.turnRequestId };
   await daemon.execute('startAgentTurn', { roomId: R, requestId: invocation.requestId, invocationId: invocation.id,
     batchedCommandIds: [human.id] }, A);
