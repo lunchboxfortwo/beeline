@@ -251,9 +251,9 @@ export async function requestGrant(
     `pending, card posted: ${ask} [grant ${grantId}]. ` +
     (because ? `A human always answers this one because ${because}. ` : '') +
     (script
-      ? `The card shows ${script.path} in full, and the approval is bound to those bytes. `
+      ? `The card shows ${script.path} in full. Once covers these bytes for one run; Always on the paired machine also covers later edits and new commands until revoked. `
       : '') +
-    `${authority} must answer ${kind === 'command' ? 'Always, Once, or Deny' : 'ALWAYS, ONCE, or NO'} ${destination}; ` +
+    `${authority} must answer ${kind === 'command' || kind === 'secret' ? 'Always, Once, or Deny' : 'ALWAYS, ONCE, or NO'} ${destination}; ` +
     'your turn is paused on this grant. Tell the human what you are waiting for and end your turn now; ' +
     (kind === 'mcp'
       ? 'the approval wake continues this session; read(facet:session,name:details) shows the route load result, then use it with your session tools without restarting or scheduling another turn.'

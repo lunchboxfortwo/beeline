@@ -10,6 +10,8 @@ import { record, readIdentity, nonempty, uuid, integer, field, readList, hex64 }
  */
 export type ThreadGrantFields = {
   readonly scope?: 'thread' | 'machine';
+  /** The server's verdict that Always on this pending ask covers any command on `machine`. */
+  readonly alwaysCoversMachine?: true;
 };
 
 /** One line of a grant card and one row of the agent profile's grant list. */
@@ -122,6 +124,14 @@ export function readAgentGrantDecision(value: unknown): AgentGrantDecision | und
   return value === 'thread' || value === 'machine' ? 'always' : undefined;
 }
 
+/**
+ * The line beside Always on an ask it extends to the machine. It states the
+ * real reach: code the agent runs there has that machine user's access.
+ */
+export function alwaysMachineLine(grant: { agentName: string; machine: string }): string {
+  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine.trim()} for you, as its user there, until you revoke it.`;
+}
+
 /** The settled line on a card approved for one thread (cards from before the three-button card). */
 export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';
 
@@ -134,6 +144,7 @@ export function machineGrantSettledLabel(machine: string | undefined): string {
 export function readThreadGrantFields(item: Record<string, unknown>): ThreadGrantFields {
   return {
     ...(item.scope === 'thread' || item.scope === 'machine' ? { scope: item.scope } : {}),
+    ...(item.alwaysCoversMachine === true ? { alwaysCoversMachine: true as const } : {}),
   };
 }
 

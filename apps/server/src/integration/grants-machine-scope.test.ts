@@ -111,7 +111,8 @@ describe('monolith integration: Always on a command from the paired machine', ()
     const first = await ask({ target: 'node sweep.js', script: sweep, ttlSeconds: 600 });
     // The card names the proven machine and carries no retired offer.
     const pending = await cardEntry(first.grantId);
-    expect(pending).toMatchObject({ machine: 'otter-box', status: 'pending' });
+    // The card names the proven machine and says Always covers any command there.
+    expect(pending).toMatchObject({ machine: 'otter-box', status: 'pending', alwaysCoversMachine: true });
     expect(pending).not.toHaveProperty('allowOnMachine');
     expect(pending).not.toHaveProperty('thread');
     expect((await decide(first.grantId, 'always')).status).toBe(200);
@@ -320,8 +321,16 @@ describe('monolith integration: Always on a command from the paired machine', ()
     await db().query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'member'),($1,$3,$2,'member')`,
       [WORKSPACE, sibling, ROOM]);
     await wake('agent-order', 'agent_tag', undefined, sibling);
-    expect(await ask({ ...edits[0]!, requestId: 'agent-order' })).toMatchObject({ status: 'pending', auto: false });
+    const asked = await ask({ ...edits[0]!, requestId: 'agent-order' });
+    expect(asked).toMatchObject({ status: 'pending', auto: false });
     expect((await turnGrants(ROOM, 'agent-order')).map(grant => grant.grantId)).not.toContain(first.grantId);
+    // No person asked, so Always approves only this exact command, and that turn can run it.
+    expect(await cardEntry(asked.grantId)).not.toHaveProperty('alwaysCoversMachine');
+    expect((await decide(asked.grantId, 'always')).status).toBe(200);
+    expect(await row(asked.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
+    expect((await turnGrants(ROOM, 'agent-order')).map(grant => grant.grantId)).toContain(asked.grantId);
+    expect(await ask({ ...edits[0]!, requestId: 'agent-order' })).toMatchObject({ grantId: asked.grantId, auto: true });
+    expect(await ask({ ...edits[1]!, requestId: 'agent-order' })).toMatchObject({ status: 'pending', auto: false });
   });
 
   it('binds to the paired machine ID and key: reconnects keep it, a new ID or a new key end it', async () => {
@@ -423,11 +432,18 @@ describe('monolith integration: Always on a command from the paired machine', ()
     await setup();
     const first = await approveMachine();
     for (const target of ['fly deploy --with FLY_TOKEN', 'cat /home/other/.env']) {
-      const ask2 = await ask({ target, requestId: `credential-${target.length}` });
+      const requestId = `credential-${target.length}`;
+      const ask2 = await ask({ target, requestId });
       expect(ask2).toMatchObject({ status: 'pending', auto: false });
       expect(ask2.grantId).not.toBe(first.grantId);
+      expect(await cardEntry(ask2.grantId)).not.toHaveProperty('alwaysCoversMachine');
       expect((await decide(ask2.grantId, 'always')).status).toBe(200);
-      expect(await row(ask2.grantId)).toMatchObject({ status: 'approved', scope: 'exact' });
+      expect(await row(ask2.grantId)).toMatchObject({ status: 'once', scope: 'exact' });
+      // The run spends it; the next identical attempt shows a fresh card.
+      expect((await fixture.daemonOperation('consumeAgentGrant', { grantId: ask2.grantId }, undefined, CONN)).status).toBe(200);
+      const again = await ask({ target, requestId });
+      expect(again).toMatchObject({ status: 'pending', auto: false });
+      expect(again.grantId).not.toBe(ask2.grantId);
     }
     expect(await activeMachineRows()).toEqual([first.grantId]);
   });

@@ -13,7 +13,7 @@ import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { readAgentGrantDecision } from '@beeline/api-contract/agent-grant-views';
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
-import { prepareMachineGrantDecision } from '../daemon/machine-grants.js';
+import { prepareMachineGrantDecision, protectedGrantAsk } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
 import type { PhoneContext } from './context.js';
 import { Input } from './types.js';
@@ -255,14 +255,15 @@ import { effortCatalogAxis } from './read-projection.js';
         )
       ).rows.map((row) => row.room_id);
     if (!cardRoomIds.length) cardRoomIds.push(grant.room_id);
-    const status: AgentGrantStatus =
-      decision === 'always' ? 'approved' : decision === 'once' ? 'once' : 'denied';
+    // A protected ask (secret or credential file) is approved for that ask only.
+    const status: AgentGrantStatus = decision === 'deny' ? 'denied'
+      : decision === 'once' || protectedGrantAsk(grant) ? 'once' : 'approved';
     const decider = await phoneRequireIdentity(ctx, viewerId);
     await ctx.database.transaction(async (database) => {
       // Always on a command from the paired machine covers any command from
       // this agent, for this requester, on that machine, until revoked. A
       // duplicate tap converges onto the active approval (`converged`).
-      const reach = decision === 'always' ? await prepareMachineGrantDecision(database, input.grantId) : undefined;
+      const reach = status === 'approved' ? await prepareMachineGrantDecision(database, input.grantId) : undefined;
       const converged = reach?.converged;
       const scope = reach ? 'machine' : 'exact';
       const updated = await database.query<{ decided_at: Date }>(
@@ -292,7 +293,7 @@ import { effortCatalogAxis } from './read-projection.js';
         authorId: viewerId,
         subject: identitySubject({ id: decider.pubkey, kind: decider.kind, name: decider.name }),
         verb:
-          decision === 'always' ? systemMessage("phone-service.approved") : decision === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
+          status === 'approved' ? systemMessage("phone-service.approved") : status === 'once' ? systemMessage("phone-service.approved-once") : systemMessage("phone-service.declined"),
         // A resume kind: it answers a turn already paused on the ask, and must
         // never start a second one (`RESUME_KINDS`).
         kind: 'grant-decided',

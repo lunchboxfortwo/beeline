@@ -291,6 +291,25 @@ describe('command card choices', () => {
         expect(onDecision).toHaveBeenCalledWith('grant-1', 'always');
     });
 
+    it('says what Always covers when the server extends it to the machine, and only to the decider', () => {
+        const covers = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, machine: 'otter-box', alwaysCoversMachine: true }] } };
+        const line = (tree: any) => tree.root.findAll((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-machine-line');
+        expect(line(render({ message: covers }))[0].props.children)
+            .toBe('Always lets @alan run any command or script on otter-box for you, as its user there, until you revoke it.');
+        expect(line(render({ message: covers, viewerPubkey: 'f'.repeat(64) }))).toHaveLength(0);
+        expect(line(render({ message: legacyMessage }))).toHaveLength(0);
+    });
+
+    it('labels a secret card Always, Once and Deny', () => {
+        const secret = { ...(message as any), grantRequest: { ...(message as any).grantRequest,
+            grants: [{ ...grant, kind: 'secret', target: 'FLY_TOKEN', script: undefined }] } };
+        const tree = render({ message: secret });
+        expect(['always', 'once', 'deny'].map((id) => button(tree, `grant-grant-1-${id}`)
+            .findAll((node: any) => node.type === 'Text' && typeof node.props.children === 'string')[0]?.props.children))
+            .toEqual(['Always', 'Once', 'Deny']);
+    });
+
     it.each([
         ['thread', 'Allowed for this thread'],
         ['machine', 'Allowed on otter-box'],

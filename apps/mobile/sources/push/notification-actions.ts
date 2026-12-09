@@ -60,7 +60,7 @@ export function notificationActionCategories(
   });
   const deny: CategoryAction = {
     identifier: GRANT_PUSH_ACTIONS.deny,
-    buttonTitle: 'No',
+    buttonTitle: 'Deny',
     options: options(true),
   };
   const once: CategoryAction = {

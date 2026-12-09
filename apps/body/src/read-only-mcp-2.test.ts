@@ -38,7 +38,7 @@ const scope12 = fixtureScope12(scope8);
     m9_expect(reply).toContain(
       'A human always answers this one because it runs a script whose contents nobody has read',
     );
-    m9_expect(reply).toContain('the approval is bound to those bytes');
+    m9_expect(reply).toContain('Once covers these bytes for one run; Always on the paired machine also covers later edits');
   });
 
 

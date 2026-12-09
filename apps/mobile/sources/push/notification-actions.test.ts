@@ -3,8 +3,17 @@ import {
   createHandledActionStore,
   formatNotificationReplyText,
   handleNotificationAction,
+  notificationActionCategories,
   readNotificationAction,
 } from './notification-actions';
+
+it.each([
+  ['ios', ['Always', 'Once', 'Deny']],
+  ['android', ['Deny', 'Once', 'Always']],
+] as const)('labels the %s grant actions Always, Once and Deny', (platform, titles) => {
+  const grant = notificationActionCategories(platform).find((category) => category.identifier === 'beeline-grant')!;
+  expect(grant.actions.map((action) => action.buttonTitle)).toEqual(titles);
+});
 
 it('answers a raw Android task response with dataString once and waits for its outcome', async () => {
   const payload = {

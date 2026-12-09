@@ -1,17 +1,20 @@
 # Three-button command approval
 
-One pending command grant card, viewed by its owner (who can decide), asked
-from the open thread `appimage-smoke` on the proven machine `otter-box`
-(`allowOnMachine: true`). The fixture is the one in
-`GrantRequestCard.test.tsx` with those three fields added. Details is opened
-in every capture so the folded choices are visible.
+One pending command grant card, viewed by its owner (who can decide). The
+fixture is the one in `GrantRequestCard.test.tsx` with a machine added. For
+Before, the grant also carries `machine: 'otter-box', thread:
+'appimage-smoke', allowOnMachine: true` (asked from an open thread on a proven
+machine). For After, it carries `machine: 'otter-box', alwaysCoversMachine:
+true`. Details is opened in every capture so the folded choices are visible.
 
 - Before (`0524dc4a5`): the primary button is "Allow on otter-box", with its
   line "@alan can run any command or script on otter-box for you, as its user
   there, until you revoke it." under the title. "This thread" and "Always"
   sit inside Details; Once and Deny sit beside the primary button.
-- After (this branch): the card shows only Always (primary), Once and Deny,
-  and has no machine or thread line.
+- After (this branch): under the title, the card shows the line "Always lets
+  @alan run any command or script on otter-box for you, as its user there,
+  until you revoke it." (`alwaysMachineLine`). The only buttons are Always
+  (primary), Once and Deny, and there is no thread choice.
 
 The PNGs come from a compiled component harness. The real `GrantRequestCard`
 renders with its real children (`AgentApprovalCard`, `TranscriptCard`,

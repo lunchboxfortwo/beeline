@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, X } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
+import { alwaysMachineLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
@@ -109,10 +110,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             />
           );
         }
-        // Three choices: Always, Once, Deny. Always on a command covers new and
-        // edited scripts on the paired machine until revoked (the server decides).
+        // Three choices: Always, Once, Deny. When the server says Always on this ask
+        // covers any command on the machine (`alwaysCoversMachine`), the card says so.
+        const machineLine = canDecide && grant.kind === 'command' && grant.alwaysCoversMachine && grant.machine?.trim()
+          ? alwaysMachineLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine }) : undefined;
         const always: TranscriptCardAction = {
-          label: grant.kind === 'command' ? 'Always' : 'Approve',
+          label: grant.kind === 'command' || grant.kind === 'secret' ? 'Always' : 'Approve',
           primary: true,
           disabled: actionId !== null,
           loading: busy,
@@ -155,7 +158,12 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             title={
               <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
-            lead={risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : undefined}
+            lead={risk || machineLine ? (
+              <>
+                {risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : null}
+                {machineLine ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-machine-line`}>{machineLine}</T> : null}
+              </>
+            ) : undefined}
             stamp={ledgerStamp(message.timestamp)}
             // The person who decides needs no "for you"; anyone else sees whose ask it is.
             subline={canDecide && request.owner.pubkey === viewerPubkey ? undefined : approvalAudience(request.owner, viewerPubkey)}

@@ -14,6 +14,16 @@ export function broadGrantMayCover(rule: Pick<CommandGrantRule, 'argv' | 'secret
 }
 
 /**
+ * A secret, or a command that names a secret or credential file: Always and
+ * Once both cover that one ask, so the next identical attempt shows a card.
+ */
+export function protectedGrantAsk(grant: { kind: string; target: string }): boolean {
+  if (grant.kind === 'secret') return true;
+  if (grant.kind !== 'command') return false;
+  try { return !broadGrantMayCover(parseCommandGrantTarget(grant.target)); } catch { return false; }
+}
+
+/**
  * Whether an Always decision becomes a machine approval, checked inside the
  * decision transaction. It does when the ask is a command that names no
  * secret or credential file, from a person, over a connection that proved

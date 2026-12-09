@@ -106,6 +106,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
     // A machine approval binds to the paired machine this helper connection proved.
     const machine = kind === 'command' ? await connectionMachine(ctx.database, agentId, ctx.helperConnection) : undefined;
     const { broad, machineName, turnScope } = await commandAskScope(ctx, agentId, input.roomId, requesterRow.id, machine, rule);
+    const machineEligible = Boolean(machine && broad && turnScope.machineRequesterId);
     // Re-requesting a standing command permission must not create another card.
     // Use the live authorization query so expiry, revocation and owner changes
     // retain precisely the same authority as execution.
@@ -226,8 +227,11 @@ export { daemonListAgentGrants } from './grant-lists.js';
           intent.purpose,
           input.touches?.trim() ?? null,
           input.capabilities?.trim() ?? null,
-          machine?.machine_id ?? null,
-          machine?.machine_key ?? null,
+          // Only an ask an Always may extend to the machine records it: the requester's
+          // own turn on the proven machine, naming no secret or credential file. The
+          // turn lookup requires the same proof before a machine approval is used.
+          machineEligible ? machine!.machine_id : null,
+          machineEligible ? machine!.machine_key : null,
           machineName ?? null,
         ],
       );
@@ -243,6 +247,8 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
         // The machine the asking connection named, else the one the agent last reported.
         ...(machineName ?? context.machine_name ? { machine: (machineName ?? context.machine_name)! } : {}),
+        // Always on this ask covers any command on that machine; the card says so.
+        ...(machineEligible && machineName ? { alwaysCoversMachine: true as const } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
