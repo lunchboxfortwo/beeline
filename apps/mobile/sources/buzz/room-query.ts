@@ -9,7 +9,6 @@ import {
   type RoomRepositoryResult,
   type RoomView,
   type RoomViewAgentTurn,
-  type RoomViewIdentity,
   type RoomViewMessage,
 } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
@@ -19,6 +18,7 @@ import { nextSurfaceStamp } from './surface-clock';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
 import { holdsPlaceholderAgent } from './identity-records';
+import { currentAuthors } from './room-authors';
 
 /**
  * A Room's messages live in one TanStack infinite query per (identity scope,
@@ -116,18 +116,6 @@ export function findRoomMessage(data: RoomPages | undefined, id: string): RoomVi
     if (found) return found;
   }
   return undefined;
-}
-
-/** Rows kept from an earlier read take each author's identity from the fresh
- * read, so a rename (or a name the cache lacked) shows on them too. */
-function currentAuthors(fresh: RoomView): (row: RoomViewMessage) => RoomViewMessage {
-  const identities = new Map<string, RoomViewIdentity>();
-  for (const member of fresh.members) identities.set(member.identity.pubkey, member.identity);
-  for (const row of fresh.messages) identities.set(row.author.pubkey, row.author);
-  return (row) => {
-    const identity = identities.get(row.author.pubkey);
-    return identity && !equal(identity, row.author) ? { ...row, author: identity } : row;
-  };
 }
 
 /** A fresh Room read replaces the newest page. Rows that slid out of it stay,
