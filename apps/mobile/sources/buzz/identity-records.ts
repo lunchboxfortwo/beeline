@@ -245,3 +245,29 @@ export function selectIdentities(address: SurfaceCacheAddress, value: unknown, s
   if (/^\/room\/[^/]+$/.test(endpoint)) return selection.roomView(value as RoomView);
   return value;
 }
+
+/**
+ * Builds from 7 Dec 2026 saved every agent as a bare "Agent" with no handle,
+ * avatar or face. A saved copy holding that exact shape is treated as absent,
+ * so the screen waits for a read with real names. It is not deleted: on web a
+ * deleted Room page tells other tabs the Room was lost.
+ */
+export function holdsPlaceholderAgent(raw: string): boolean {
+  if (!raw.includes('"Agent"')) return false;
+  try {
+    return placeholderAgent(JSON.parse(raw) as unknown);
+  } catch {
+    return false;
+  }
+}
+
+function placeholderAgent(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(placeholderAgent);
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  if (record.kind === 'agent' && (typeof record.pubkey === 'string' || typeof record.id === 'string') &&
+      record.name === 'Agent' && !('handle' in record) && !('avatar' in record) && !('face' in record)) return true;
+  if (typeof record.agentId === 'string' && record.agentName === 'Agent' &&
+      !('agentHandle' in record) && !('agentAvatar' in record)) return true;
+  return Object.values(record).some(placeholderAgent);
+}

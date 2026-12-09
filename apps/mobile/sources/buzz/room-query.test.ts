@@ -180,6 +180,20 @@ describe('Room query updates', () => {
     expect(appendOlderPage(replaced, page, before)).toBe(replaced);
   });
 
+  it('shows a live rename on held rows: a newer cached edit and an older history page', () => {
+    const minerva = { pubkey: AGENT, kind: 'agent' as const, name: 'Minerva', handle: 'minerva', avatar: '/minerva.webp' };
+    const juno = { ...minerva, name: 'Juno', handle: 'juno', avatar: '/juno.webp' };
+    const by = (author: typeof minerva) => (row: RoomViewMessage) => ({ ...row, author });
+    const data: RoomPages = {
+      pages: [{ kind: 'tail', view: { ...emptyRoom(), messages: [{ ...message('edited', 10, 'edited'), version: 2 }].map(by(minerva)) }, stamp: 1 },
+        { kind: 'older', messages: [message('old', 5)].map(by(minerva)), stamp: 1 }],
+      pageParams: [null, { createdAt: 10, id: 'edited' }],
+    };
+    const live = replaceRoomTail(data, { ...emptyRoom(), messages: [{ ...message('edited', 10, 'first'), version: 1 }].map(by(juno)) }, 2);
+    expect(tailView(live)?.messages).toEqual([{ ...message('edited', 10, 'edited'), version: 2, author: juno }]);
+    expect(olderRows(live)).toEqual([{ ...message('old', 5), author: juno }]);
+  });
+
   it('keeps rows that slid out of a fresh tail instead of skipping them', () => {
     const rows = Array.from({ length: 4 }, (_, index) => message(`row-${index}`, index + 1));
     const data = loaded({ ...emptyRoom(), messages: rows.slice(0, 3) });

@@ -18,6 +18,7 @@ import { isRoomPurged, purgeCutoff, roomStoreKey } from './room-fence';
 import { nextSurfaceStamp } from './surface-clock';
 import { displacedTailRows, type RoomHistoryCursor } from './room-history-pagination';
 import { stripRetiredAgentNotices } from './retired-agent-notices';
+import { holdsPlaceholderAgent } from './identity-records';
 
 /**
  * A Room's messages live in one TanStack infinite query per (identity scope,
@@ -143,7 +144,7 @@ export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, st
   const current = currentAuthors(view);
   const messages = [...(displaced ?? []).map(current), ...view.messages.map((row) => {
     const held = previous.messages.find((candidate) => candidate.id === row.id);
-    return held && !newer(held, row) ? held : row;
+    return held && !newer(held, row) ? current(held) : row;
   }), ...later.map(current)].sort(compareRoomRows);
   // A turn the socket delivered at a newer revision outlives an older read.
   const heldTurns = new Map(previous.latestAgentTurns.map((turn) => [turn.agentPubkey, turn]));
@@ -154,7 +155,12 @@ export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, st
   const tail: RoomTailPage = { kind: 'tail', view: { ...view, messages, latestAgentTurns }, stamp };
   // No shared row means unread rows lie between this tail and older pages.
   if (displaced === null) return { pages: [tail], pageParams: [null] };
-  return { pages: [tail, ...data.pages.slice(1)], pageParams: data.pageParams };
+  const older = data.pages.slice(1).map((page) => {
+    if (page.kind !== 'older') return page;
+    const messages = page.messages.map(current);
+    return messages.every((row, index) => row === page.messages[index]) ? page : { ...page, messages };
+  });
+  return { pages: [tail, ...older], pageParams: data.pageParams };
 }
 
 export function nextRoomCursor(page: RoomPage, cursor: RoomHistoryCursor | null): RoomHistoryCursor | undefined {
@@ -437,7 +443,7 @@ function loadPersistedRoom(scope: string, roomId: string): PersistedRoom | undef
   const queryHash = hashKey(roomQueryKey(scope, roomId));
   const storageKey = `${PERSIST_PREFIX}-${queryHash}`;
   const raw = storage.getString(storageKey);
-  if (!raw) return undefined;
+  if (!raw || holdsPlaceholderAgent(raw)) return undefined;
   try {
     const value = readPersistedValue(raw);
     const updatedAt = value.state.dataUpdatedAt;
@@ -496,7 +502,7 @@ export function restorePersistedRoom(scope: string, roomId: string): void {
 
 /** Copy a Room page an earlier build saved in the surface cache, unless a newer one is saved. */
 export function adoptLegacyRoom(scope: string, roomId: string, raw: string | undefined): void {
-  if (!raw || storage.getString(persistedKey(scope, roomId))) return;
+  if (!raw || storage.getString(persistedKey(scope, roomId)) || holdsPlaceholderAgent(raw)) return;
   try {
     const view = readRoomView(stripRetiredAgentNotices(JSON.parse(raw) as unknown));
     if (view?.room.id === roomId)

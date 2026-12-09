@@ -11,7 +11,7 @@ import { clearStoredRoomCornerSummaries, configureRoomVisitStorage } from './roo
 import {
   adoptLegacyRoom, clearRoomQueries, configureRoomAccessEnded, configureRoomQueryStorage, storedRoomRemoved,
 } from './room-query';
-import { identityScope } from './identity-records';
+import { holdsPlaceholderAgent, identityScope } from './identity-records';
 import { CONTRACT_VERSION, parseStoredSurface, SurfaceRegistry, SurfaceResponseCache, type SurfaceCacheAddress } from './surface-registry';
 import { deferRoomWrite } from './room-transition-work';
 import { roomSurfaceRecords } from './room-store';
@@ -37,59 +37,34 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-/**
- * Builds from 7 Dec 2026 saved every agent as a bare "Agent" with no handle,
- * avatar or face. Version 2 deletes each saved response and Room page that
- * still holds one, so it is read again with real names.
- */
-const PROFILE_CACHE_VERSION_KEY = 'agent-profile-cache-version';
-const PROFILE_CACHE_VERSION = '2';
-const profileCacheUpgrade = responses.getString(PROFILE_CACHE_VERSION_KEY) !== PROFILE_CACHE_VERSION;
-
-/** The exact shape the 7 Dec builds saved in place of an agent's profile. */
-function hasPlaceholderAgent(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasPlaceholderAgent);
-  if (!value || typeof value !== 'object') return false;
-  const record = value as Record<string, unknown>;
-  if (record.kind === 'agent' && (typeof record.pubkey === 'string' || typeof record.id === 'string') &&
-      record.name === 'Agent' && !('handle' in record) && !('avatar' in record) && !('face' in record)) return true;
-  if (typeof record.agentId === 'string' && record.agentName === 'Agent' &&
-      !('agentHandle' in record) && !('agentAvatar' in record)) return true;
-  return Object.values(record).some(hasPlaceholderAgent);
-}
-
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
-  if (decoded === null && !(profileCacheUpgrade && key.startsWith('room-'))) continue;
+  if (decoded === null) continue;
   try {
-    if (decoded !== null) {
-      const address = JSON.parse(decoded) as unknown;
-      if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
-      if (address[3] === '/workspace/:id/needs-you') {
-        responses.delete(key);
-        continue;
-      }
-      const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
-      if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
-        adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
-        responses.delete(key);
-        continue;
-      }
+    const address = JSON.parse(decoded) as unknown;
+    if (!Array.isArray(address) || address[0] !== CONTRACT_VERSION) continue;
+    if (address[3] === '/workspace/:id/needs-you') {
+      responses.delete(key);
+      continue;
     }
-    if (profileCacheUpgrade) {
-      const raw = responses.getString(key);
-      if (raw && hasPlaceholderAgent(JSON.parse(raw))) responses.delete(key);
+    const roomId = typeof address[3] === 'string' ? /^\/room\/([^/]+)$/.exec(address[3])?.[1] : undefined;
+    if (roomId && typeof address[1] === 'string' && typeof address[2] === 'string') {
+      adoptLegacyRoom(identityScope(address[1], address[2]), roomId, responses.getString(key));
+      responses.delete(key);
     }
   } catch {
     // Restore already evicts invalid responses under a known address.
   }
 }
 
-if (profileCacheUpgrade) responses.set(PROFILE_CACHE_VERSION_KEY, PROFILE_CACHE_VERSION);
+function savedResponse(key: string): string | null {
+  const raw = responses.getString(storageKey(key));
+  return raw === undefined || holdsPlaceholderAgent(raw) ? null : raw;
+}
 
 const durableSurfaceCache = new SurfaceResponseCache(
   {
-    get: async (key) => responses.getString(storageKey(key)) ?? null,
+    get: async (key) => savedResponse(key),
     set: async (key, value) => {
       responses.set(storageKey(key), value);
     },
@@ -129,7 +104,7 @@ export function restoreStoredSurface<T>(
   guard: (value: unknown) => value is T,
 ): T | null {
   return mobileSurfaceCache.restoreStored(address, guard,
-    (key) => parseStoredSurface(responses.getString(storageKey(key)) ?? null));
+    (key) => parseStoredSurface(savedResponse(key)));
 }
 
 // Another tab's write or removal of one response reaches this tab's copy of
