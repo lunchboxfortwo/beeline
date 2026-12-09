@@ -248,24 +248,26 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
 
       if (process.platform === 'linux') {
         const quietPath = join(home, 'quiet_render.py');
-        await writeFile(quietPath, ffmpegRenderScript
-          .replace('"debug"', '"quiet"')
-          .replace('print("RENDER_COMPLETE")', 'time.sleep(1)\nprint("QUIET_RENDER_COMPLETE")'));
-        const quietStart = turns.length;
-        calls.push({ name: 'run_command', args: {
-          CommandLine: `python3 ${JSON.stringify(quietPath)}`,
-          WaitMsBeforeAsync: 500,
-          toolSummary: 'Render with FFmpeg logging silenced',
-        } });
-        const quietTurn = await client.sessionPrompt(sessionId, 'Run the quiet background render.');
-        expect(quietTurn.stopReason).toBe('end_turn');
-        expect(JSON.stringify(modelToolResults(turns.slice(quietStart)))).toMatch(
-          /task id: [\w-]+\/task-\d+/i,
-        );
-        expect(quietTurn.updates.map(({ update }) => update)).toContainEqual(expect.objectContaining({
-          name: 'run_command',
-          rawOutput: expect.objectContaining({ exit_code: 0, output: expect.stringContaining('QUIET_RENDER_COMPLETE') }),
-        }));
+        for (const options of ['"quiet"', '"quiet", "-stats", "-nostats"']) {
+          await writeFile(quietPath, ffmpegRenderScript
+            .replace('"debug"', options)
+            .replace('print("RENDER_COMPLETE")', 'time.sleep(1)\nprint("QUIET_RENDER_COMPLETE")'));
+          const quietStart = turns.length;
+          calls.push({ name: 'run_command', args: {
+            CommandLine: `python3 ${JSON.stringify(quietPath)}`,
+            WaitMsBeforeAsync: 500,
+            toolSummary: 'Render with FFmpeg logging silenced',
+          } });
+          const quietTurn = await client.sessionPrompt(sessionId, 'Run the quiet background render.');
+          expect(quietTurn.stopReason).toBe('end_turn');
+          expect(JSON.stringify(modelToolResults(turns.slice(quietStart))), options).toMatch(
+            /task id: [\w-]+\/task-\d+/i,
+          );
+          expect(quietTurn.updates.map(({ update }) => update), options).toContainEqual(expect.objectContaining({
+            name: 'run_command',
+            rawOutput: expect.objectContaining({ exit_code: 0, output: expect.stringContaining('QUIET_RENDER_COMPLETE') }),
+          }));
+        }
 
         const renderPath = join(home, 'blocked_render.py');
         const correctedPath = join(home, 'corrected_render.py');

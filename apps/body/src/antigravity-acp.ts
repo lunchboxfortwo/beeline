@@ -16,12 +16,20 @@ const ffmpegPipeHook = {
   type: 'command',
   timeout: 5,
   command: ['python3', '-I', '-S', '-c', shellWord(String.raw`
-import ast, json, os, shlex, stat, sys
+import ast, json, os, re, shlex, stat, sys
 
 def call_path(node):
     if isinstance(node, ast.Attribute):
         return call_path(node.value) + (node.attr,)
     return (node.id,) if isinstance(node, ast.Name) else ()
+
+def progress_may_write_stderr(target):
+    if not isinstance(target, str):
+        return True
+    if target.startswith("pipe:"):
+        return re.fullmatch(r"\s*\+?0*2", target[5:]) is not None
+    path = target[5:] if target.startswith("file:") else target
+    return os.path.normpath(path) in ("/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "/proc/thread-self/fd/2")
 
 def delayed_stderr(tree):
     assignments = {}
@@ -50,8 +58,10 @@ def delayed_stderr(tree):
         if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in options):
             continue
         levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
-        stderr_progress = any(flag == "-progress" and target in ("pipe:2", "/dev/stderr") for flag, target in options)
-        if levels and levels[-1] in ("quiet", "-8") and "-stats" not in arguments and not stderr_progress:
+        stats = [flag for flag in arguments if flag in ("-stats", "-nostats")]
+        stats_enabled = bool(stats) and stats[-1] == "-stats"
+        stderr_progress = any(flag == "-progress" and progress_may_write_stderr(target) for flag, target in options)
+        if levels and levels[-1] in ("quiet", "-8") and not stats_enabled and not stderr_progress:
             continue
         pipes = {kw.arg for kw in value.keywords if call_path(kw.value) == ("subprocess", "PIPE")}
         if not {"stdin", "stderr"}.issubset(pipes):
