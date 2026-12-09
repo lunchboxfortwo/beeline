@@ -3,11 +3,10 @@ import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { RoomViewClient } from '@/sync/transport/room-view-client';
 import { USAGE_REFRESH_CLIENT_TIMEOUT_MS } from './usage-cell';
 import { useMembersRouteState } from '@/app/(app)/beeline/useMembersRouteState';
-import { useMembersReads } from '@/app/(app)/beeline/useMembersReads';
 import { useMembersSoul } from '@/app/(app)/beeline/useMembersSoul';
 import { useMembersConfiguration } from '@/app/(app)/beeline/useMembersConfiguration';
 import { useMembersPresentation } from '@/app/(app)/beeline/useMembersPresentation';
-import { agentSoulCopy, first } from '@/app/(app)/beeline/members';
+import { agentSoulCopy } from '@/app/(app)/beeline/members';
 import { useAgentProfileMessage } from '@/app/(app)/beeline/useMembersMembership';
 import type { AgentVoiceApi } from './AgentVoice';
 
@@ -17,27 +16,21 @@ import type { AgentVoiceApi } from './AgentVoice';
  * refresh, soul edit, model/effort/fast, access, yolo and removal).
  */
 export function useAgentProfile(agentId: string, workspaceId: string | undefined, close: () => void, roomId?: string) {
-    const [
-        identity, relayUrl, recordScope, resolvedWorkspaceId, focused, setIdentity, setRelayUrl,
-        focusedRef, setWorkspaceError, agentRequestGenerationRef, retryGeneration,
-        setSelectedAgent, setEditingAgentSoul, setOpenModelAxis, setModelAppliesNote, setYoloError,
-        setAccessError, setLocalAgentId, setError, profileRetryGeneration, setWorking,
-        selectedAgent, ownsSelectedAgent, editingAgentSoul,
-        allowProfileNavigationRef, handleDraft, soulDraft, agentHandleDraft, agentSoulDraft, navigation,
-        pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, modelAppliesTimerRef,
-        setModelAxisError, waitingForEffortCatalogRef, canRemoveSelectedAgent, error, workspaceError,
-        working, , , setAgentHandleDraft, setAgentSoulDraft,
-        params, openModelAxis, modelSearchQuery, setModelSearchQuery, modelAppliesNote, modelAxisError,
-        selectedAgentOwnerByline, accessError, yoloError,
-    ] = useMembersRouteState([workspaceId, agentId]);
+    const {
+        identity, relayUrl, recordScope, workspaceId: resolvedWorkspaceId, roomId: routeRoomId,
+        selectedAgent, ownsSelectedAgent, canRemoveSelectedAgent, selectedAgentOwnerByline,
+        error, workspaceError, working, setError, setWorking,
+        editingAgentSoul, setEditingAgentSoul, handleDraft, soulDraft,
+        agentHandleDraft, setAgentHandleDraft, agentSoulDraft, setAgentSoulDraft,
+        navigation, allowProfileNavigationRef,
+        openModelAxis, setOpenModelAxis, modelSearchQuery, setModelSearchQuery,
+        modelAppliesNote, setModelAppliesNote, modelAxisError, setModelAxisError,
+        modelAppliesTimerRef, waitingForEffortCatalogRef,
+        accessError, setAccessError, yoloError, setYoloError,
+        pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, setSelectedAgent,
+        writeClient, closeAgentSettings,
+    } = useMembersRouteState(workspaceId, agentId);
     const [handleError, setHandleError] = useState<string | null>(null);
-    const [writeClient, closeAgentSettings] = useMembersReads([
-        identity, relayUrl, resolvedWorkspaceId, focused, agentId,
-        setIdentity, setRelayUrl, focusedRef, setWorkspaceError,
-        agentRequestGenerationRef, retryGeneration, setSelectedAgent, setEditingAgentSoul,
-        setOpenModelAxis, setModelAppliesNote, setYoloError, setAccessError, setLocalAgentId, setError,
-        profileRetryGeneration,
-    ]);
     const messagePerson = useAgentProfileMessage(identity, resolvedWorkspaceId, setError);
     const [closeAgentProfile, messageSelectedAgent, , beginAgentSoulEdit, saveAgentSoul] = useMembersSoul([
         identity, resolvedWorkspaceId, selectedAgent, ownsSelectedAgent, editingAgentSoul,
@@ -55,7 +48,7 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
     const [modelAxes, displayedError, busy] = useMembersPresentation([
         selectedAgent, error, workspaceError, working,
     ]);
-    const voiceRoomId = roomId ?? first(params.roomId);
+    const voiceRoomId = roomId ?? routeRoomId;
     const voiceApi: AgentVoiceApi | undefined = identity && relayUrl && resolvedWorkspaceId ? {
         contextKey: `${resolvedWorkspaceId}:${voiceRoomId ?? ''}:${identity.publicKey}`,
         read: () => new RoomViewClient({ baseUrl: relayUrl, identity }).agentVoices(resolvedWorkspaceId, agentId, voiceRoomId),
