@@ -13,7 +13,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export LOG_COLLECT_SQUIRE_SOCKET="$scratch/mcp.sock"
+mkdir -p "$scratch/host/.trusty-squire" "$scratch/session"
+export LOG_COLLECT_SQUIRE_SOCKET="$scratch/host/.trusty-squire/mcp.sock"
 export LOG_COLLECT_PAUSE_SECONDS=0.1
 export LOG_COLLECT_BACKFILL_PAUSE_SECONDS=0.1
 export LOG_COLLECT_STARTUP_GRACE_SECONDS=0.2
@@ -54,6 +55,7 @@ expect_error "$scratch/down" 'Trusty Squire broker is unavailable'
 python3 - "$scratch" "$old" "$fresh" <<'PY' &
 import calendar
 import json
+import os
 import socketserver
 from pathlib import Path
 import sys
@@ -161,7 +163,7 @@ class Broker(socketserver.StreamRequestHandler):
         else:
             self.reply(request, {"structuredContent": response})
 
-with socketserver.UnixStreamServer(str(root / "mcp.sock"), Broker) as server:
+with socketserver.UnixStreamServer(os.environ["LOG_COLLECT_SQUIRE_SOCKET"], Broker) as server:
     server.serve_forever()
 PY
 broker_pid=$!
@@ -173,6 +175,25 @@ for ((try = 0; try < 30; try++)); do
 done
 test -S "$LOG_COLLECT_SQUIRE_SOCKET"
 printf 'started\n' >"$scratch/machine-state"
+
+# RS-1: the collector follows the host account's socket with a private HOME.
+printf '403\n' >"$scratch/mode"
+status=0
+timeout 3 env -u LOG_COLLECT_SQUIRE_SOCKET HOME="$scratch/session" python3 - \
+  "$(dirname "$collector")/collect.py" "$scratch" "$app" 2>"$scratch/stderr" <<'PY' || status=$?
+from pathlib import Path
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+collector, scratch, app = sys.argv[1:]
+sys.argv = [collector, app, str(Path(scratch) / "review-session")]
+with patch("pwd.getpwuid", return_value=SimpleNamespace(pw_dir=str(Path(scratch) / "host"))):
+    runpy.run_path(collector, run_name="__main__")
+PY
+test "$status" -eq 77
+expect_error "$scratch/review-session" 'rejected authorization (HTTP 403)'
 
 for kind in 401 403 refused; do
   printf '%s\n' "$kind" >"$scratch/mode"

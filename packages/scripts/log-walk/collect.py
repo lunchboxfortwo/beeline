@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import socket
 import sqlite3
@@ -560,7 +561,10 @@ def main():
         parser.error("invalid Fly app name")
     directory = args.raw_dir / args.app
     directory.mkdir(parents=True, exist_ok=True)
-    path = Path(os.getenv("LOG_COLLECT_SQUIRE_SOCKET", Path.home() / ".trusty-squire/mcp.sock"))
+    socket_override = os.environ.get("LOG_COLLECT_SQUIRE_SOCKET")
+    # The broker runs as the host user even when a review gives the collector a private HOME.
+    path = (Path(socket_override) if socket_override is not None else
+            Path(pwd.getpwuid(os.getuid()).pw_dir) / ".trusty-squire/mcp.sock")
     try:
         with closing(sqlite3.connect(directory / ".events.sqlite3")) as db:
             with raw_lock(directory):
