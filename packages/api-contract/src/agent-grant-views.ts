@@ -78,8 +78,9 @@ export type AgentGrantListResult = {
     readonly expiresAt?: number;
     /**
      * 'thread': listed only to a turn in its own open thread, same requester and machine.
-     * 'machine': listed only to the owner's own turn in this workspace, over a
-     * live connection that proves the paired machine ID and key it was approved for.
+     * 'machine': listed only to its requester's own turn, in any workspace (reported
+     * as the turn's workspace), over a live connection that proves the paired
+     * machine ID and key it was approved for.
      */
     readonly scope?: 'thread' | 'machine';
     /** The script bytes this approval was bound to, for the runner's re-check. */
