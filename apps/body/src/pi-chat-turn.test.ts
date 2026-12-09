@@ -149,7 +149,8 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
   const privateDetail = 'private provider detail from Cursor';
   const status = scenario === 'thread tag' ? 504 : 429;
   const providerFailure = !recovered && !['empty output', 'harness exit'].includes(scenario);
-  const failure = scenario === 'empty output' ? 'Agent harness ended without a public answer'
+  const quiet = scenario === 'empty output';
+  const failure = quiet ? ''
     : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)'
     : cursor ? `Stopped: my model provider returned an error (${status}).`
     : `Stopped: HTTP ${status} · ${message}`;
@@ -339,10 +340,15 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
     expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
     const transcript = (await phone.readRoom(roomId, human))!.messages;
     const notices = transcript.filter(row =>
-      recovered || providerFailure ? row.author.pubkey === agentId : row.text.includes(failure));
-    expect(notices.map(row => row.text)).toEqual([recovered ? answer : providerFailure ? failure : `@grunt failed · ${failure}`]);
+      recovered || providerFailure ? row.author.pubkey === agentId : quiet ? row.author.pubkey === agentId || /failed/.test(row.text) : row.text.includes(failure));
+    expect(notices.map(row => row.text)).toEqual(quiet ? [] : [recovered ? answer : providerFailure ? failure : `@grunt failed · ${failure}`]);
     if (cursor) expect(transcript.map(row => row.text).join('\n')).not.toContain(privateDetail);
-    if (commanded) {
+    if (commanded && quiet) {
+      expect((await db.query('SELECT report_outcome FROM agent_commands WHERE id=ANY($1::text[])',
+        [commands.map(item => item.id)])).rows).toEqual(commands.map(() => ({ report_outcome: 'complete' })));
+      expect((await db.query('SELECT failure_reason FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
+        .toEqual([{ failure_reason: null }]);
+    } else if (commanded) {
       await vi.waitFor(() => expect(commanderQueue?.filter(item => item.reason === 'reply')).toMatchObject([
         { parentCommandId: command.id, source: { body: expect.stringContaining(failure) } },
       ]));
@@ -357,7 +363,20 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
     }
     expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
     expect((await db.query('SELECT status FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
-      .toEqual([{ status: recovered ? 'complete' : 'failed' }]);
+      .toEqual([{ status: recovered || quiet ? 'complete' : 'failed' }]);
+    if (quiet) {
+      // A reconnecting helper finds nothing owed: the quiet close is not redelivered.
+      workerSocket!.terminate();
+      api!.closeLive();
+      abort.abort();
+      await running;
+      abort = new AbortController();
+      const reconnected = startWorker();
+      await vi.waitFor(() => expect(reconnected.mock.calls.map(call => call[0])).toContain('getDaemonBootstrap'), { timeout: 5_000 });
+      await db.backgroundWork.drain();
+      expect(prompts).toBe(1);
+      expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
+    }
   } finally {
     abort.abort();
     await running;
