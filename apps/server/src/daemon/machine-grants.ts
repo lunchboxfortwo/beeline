@@ -30,8 +30,8 @@ export function protectedGrantAsk(grant: { kind: string; target: string }): bool
  * the agent's paired machine ID and key. Otherwise it returns undefined and
  * Always stays an approval of that exact command.
  *
- * A machine approval is the one active approval for its agent, requester,
- * machine and workspace. Locks the agent row first, as pairing does, so a
+ * A machine approval is the one active approval for its agent, requester and
+ * machine, in every workspace. Locks the agent row first, as pairing does, so a
  * re-pair either lands first and leaves this an exact approval, or revokes
  * this row after it.
  */
@@ -72,14 +72,14 @@ export async function prepareMachineGrantDecision(database: SqlDatabase, grantId
   // converges onto it and is recorded as superseded.
   await database.query(
     `UPDATE agent_grants SET status='revoked',decided_at=now()
-     WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3 AND workspace_id=$4
-       AND scope='machine' AND status='approved' AND id::text<>$5 AND machine_key IS DISTINCT FROM $6`,
-    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, grantId, grant.machine_key],
+     WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3
+       AND scope='machine' AND status='approved' AND id::text<>$4 AND machine_key IS DISTINCT FROM $5`,
+    [grant.agent_id, grant.requested_by, grant.machine_id, grantId, grant.machine_key],
   );
   const converged = (await database.query<{ id: string }>(
-    `SELECT id::text FROM agent_grants WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3 AND workspace_id=$4
-       AND scope='machine' AND status='approved' AND superseded_at IS NULL AND id::text<>$5 LIMIT 1`,
-    [grant.agent_id, grant.requested_by, grant.machine_id, grant.workspace_id, grantId],
+    `SELECT id::text FROM agent_grants WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3
+       AND scope='machine' AND status='approved' AND superseded_at IS NULL AND id::text<>$4 LIMIT 1`,
+    [grant.agent_id, grant.requested_by, grant.machine_id, grantId],
   )).rows[0]?.id;
   return { converged };
 }

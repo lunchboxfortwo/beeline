@@ -248,7 +248,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
         // The machine the asking connection named, else the one the agent last reported.
         ...(machineName ?? context.machine_name ? { machine: (machineName ?? context.machine_name)! } : {}),
         // Always on this ask covers any command on that machine; the card says so.
-        ...(machineEligible && machineName ? { alwaysCoversMachine: true as const } : {}),
+        ...(machineEligible ? { alwaysCoversMachine: true as const } : {}),
         status,
         requestedBy: requester,
         roomId: input.roomId,
@@ -374,7 +374,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
         : {}),
       ...(escalations.length ? { escalations } : {}),
       // The agent's reply reads this to say what Always covers (`requestGrant` in the body).
-      ...(!auto && machineEligible && machineName ? { alwaysCoversMachine: true as const } : {}),
+      ...(!auto && machineEligible ? { alwaysCoversMachine: true as const } : {}),
     };
   }
 

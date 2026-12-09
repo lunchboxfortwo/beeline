@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { readGrantRequest } from '@beeline/api-contract/agent-grant-views';
 import { GrantCommandRunner } from '../../../body/src/grant-runner.js';
 import { createAgentCommand, type CommandRow } from '../agent-command.js';
 import { createAgentSubscription } from '../agent-subscriptions.js';
@@ -359,8 +360,57 @@ describe('monolith integration: Always on a command from the paired machine', ()
       [JSON.stringify([{ grantId: first.grantId }])])).rows[0]!;
     await db().query(`UPDATE messages SET card=$2::jsonb WHERE id=$1`, [card.id, JSON.stringify({ ...card.card,
       grants: card.card.grants.map(({ alwaysCoversMachine: _drop, ...entry }) => ({ ...entry, allowOnMachine: true })) })]);
+    // The phone's reader turns that verdict into the current disclosure, so the card says what Always covers.
+    const room = await (await fixture.request(`/v1/phone/rooms/${ROOM}`)).json() as { messages: Array<{ grantRequest?: unknown }> };
+    expect(room.messages.flatMap(message => readGrantRequest(message.grantRequest)?.grants ?? [])
+      .find(grant => grant.grantId === first.grantId)).toMatchObject({ alwaysCoversMachine: true });
     expect((await decide(first.grantId, 'machine')).status).toBe(200);
     expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+  });
+
+  it('covers the same requester in another workspace on the same machine', async () => {
+    await setup();
+    const first = await approveMachine();
+    const otherWorkspace = randomUUID(), otherRoom = randomUUID();
+    await db().query(`INSERT INTO workspaces(id,name) VALUES($1,'Other')`, [otherWorkspace]);
+    await db().query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Elsewhere')`, [otherRoom, otherWorkspace]);
+    await db().query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      VALUES($1,NULL,$2,'owner'),($1,NULL,$3,'member'),($1,$4,$2,'owner'),($1,$4,$3,'member')`, [otherWorkspace, HUMAN, AGENT, otherRoom]);
+    const source = sha('other-workspace-ask');
+    await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the report')`, [source, otherRoom, HUMAN]);
+    expect(await ask({ ...edits[1]!, roomId: otherRoom, requestId: source }))
+      .toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    expect((await turnGrants(otherRoom, source)).map(grant => grant.grantId)).toContain(first.grantId);
+  });
+
+  it('reaches the machine when the proven machine reported no display name', async () => {
+    await setup();
+    await db().query(`UPDATE agents SET machine_name=NULL WHERE agent_id=$1`, [AGENT]);
+    await db().query(`UPDATE agent_connections SET machine_name=NULL WHERE agent_id=$1`, [AGENT]);
+    const first = await ask({ target: 'node sweep.js', script: sweep });
+    const entry = await cardEntry(first.grantId);
+    expect(entry).toMatchObject({ alwaysCoversMachine: true });
+    expect(entry).not.toHaveProperty('machine');
+    expect((await decide(first.grantId, 'always')).status).toBe(200);
+    expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
+    // A later, different script on the same proven machine runs with no new card.
+    const cwd = await mkdtemp(join(tmpdir(), 'unnamed-machine-'));
+    try {
+      const runner = new GrantCommandRunner({
+        agentId: AGENT,
+        env: { PATH: process.env.PATH, HOME: cwd },
+        api: { execute: async (operation: string, input: unknown) =>
+          (await fixture.daemonOperation(operation, input, undefined, CONN)).json() } as never,
+      });
+      runner.register(ROOM, { workspaceId: WORKSPACE, cwd, turn: () => ({ requestId: 'chat-turn' }), writePolicy: () => CHAT_POLICY } as never);
+      expect(await ask({ ...edits[1]! })).toMatchObject({ grantId: first.grantId, auto: true });
+      await writeFile(join(cwd, edits[1]!.script.path), edits[1]!.script.contents);
+      const ran = await runner.run({ roomId: ROOM, argv: edits[1]!.argv });
+      expect([ran.exitCode, ran.output.trim()]).toEqual([0, 'report']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+    expect(await cards()).toBe(1);
   });
 
   it('stops reusing a person\'s standing approval of a secret or credential file saved before this change', async () => {

@@ -67,7 +67,8 @@ describe('monolith integration: existing "This thread" command approvals', () =>
     `SELECT count(*)::int count FROM messages WHERE card_type='grant-request'`)).rows[0]!.count;
   /** Records the ask as a "This thread" approval, as the retired choice did. */
   const approveAsThread = (grantId: string) => fixture.database.query(
-    `UPDATE agent_grants SET status='approved',scope='thread',decided_by=$2,decided_at=now() WHERE id::text=$1`, [grantId, HUMAN]);
+    `UPDATE agent_grants SET status='approved',scope='thread',decided_by=$2,decided_at=now(),
+      machine_id=COALESCE(machine_id,'machine-a') WHERE id::text=$1`, [grantId, HUMAN]);
   const grantStatus = async (grantId: string) => (await fixture.database.query<{ status: string; scope: string }>(
     `SELECT status,scope FROM agent_grants WHERE id::text=$1`, [grantId])).rows[0]!;
 
@@ -211,6 +212,17 @@ describe('monolith integration: existing "This thread" command approvals', () =>
     await approveAsThread(second.grantId);
     await archiveCorner(fixture.database, THREAD);
     expect(await grantStatus(second.grantId)).toEqual({ status: 'revoked', scope: 'thread' });
+  });
+
+  it('an existing thread row asked for a credential file still covers ordinary commands, refuses protected ones, and ends on close', async () => {
+    await setup();
+    const protectedAsk = await ask({ target: 'cat /home/other/.env', requestId: 'protected-turn' });
+    await approveAsThread(protectedAsk.grantId);
+    expect((await turnGrants(THREAD, 'thread-turn')).map(grant => grant.grantId)).toContain(protectedAsk.grantId);
+    expect(await ask(askFor(retries[0]!))).toMatchObject({ grantId: protectedAsk.grantId, auto: true });
+    expect(await ask({ target: 'cat /home/other/.env', requestId: 'thread-turn' })).toMatchObject({ status: 'pending', auto: false });
+    await archiveCorner(fixture.database, THREAD);
+    expect(await grantStatus(protectedAsk.grantId)).toEqual({ status: 'revoked', scope: 'thread' });
   });
 
   it('keeps thread approvals out of the general grant history, even in their own thread', async () => {

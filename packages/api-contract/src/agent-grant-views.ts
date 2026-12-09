@@ -128,9 +128,9 @@ export function readAgentGrantDecision(value: unknown): AgentGrantDecision | und
  * The line beside Always on an ask it extends to the machine. It states the
  * real reach: code the agent runs there has that machine user's access.
  */
-export function alwaysMachineLine(grant: { agentName: string; machine: string; requesterName?: string }): string {
+export function alwaysMachineLine(grant: { agentName: string; machine?: string; requesterName?: string }): string {
   const forWhom = grant.requesterName ? `@${grant.requesterName.replace(/^@/, '')}` : 'you';
-  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine.trim()} for ${forWhom}, as its user there, until you revoke it.`;
+  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine?.trim() || 'this machine'} for ${forWhom}, as its user there, until you revoke it.`;
 }
 
 /** The settled line on a card approved for one thread (cards from before the three-button card). */
@@ -145,7 +145,8 @@ export function machineGrantSettledLabel(machine: string | undefined): string {
 export function readThreadGrantFields(item: Record<string, unknown>): ThreadGrantFields {
   return {
     ...(item.scope === 'thread' || item.scope === 'machine' ? { scope: item.scope } : {}),
-    ...(item.alwaysCoversMachine === true ? { alwaysCoversMachine: true as const } : {}),
+    // A card from before the three-button card carries the old server's verdict as allowOnMachine.
+    ...(item.alwaysCoversMachine === true || item.allowOnMachine === true ? { alwaysCoversMachine: true as const } : {}),
   };
 }
 

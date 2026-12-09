@@ -24,16 +24,15 @@ export function matchCommandGrant(
 
 /**
  * A broad approval: any argv and any script. A machine row (Always on the
- * paired machine) covers every room of its workspace; an older "This thread"
- * row covers its own thread. The server lists either only for a turn it
- * covers (same requester, that person's own request for a machine row, and a
- * live connection on the approved machine); the runner re-checks the room or
- * workspace. Neither names a secret, and a credential file still needs its
+ * paired machine) covers every chat and thread in every workspace; an older
+ * "This thread" row covers its own thread. The server lists either only for a
+ * turn it covers (same requester, that person's own request for a machine row,
+ * and a live connection on the approved machine); the runner re-checks a
+ * thread row's room. Neither names a secret, and a credential file still needs its
  * own approval. A run that asks for named secrets never rides a machine row.
  */
 export function matchBroadCommandGrant(
   grants: readonly LiveGrant[],
-  workspaceId: string,
   roomId: string,
   argv: readonly string[],
   stdin?: string,
@@ -44,7 +43,6 @@ export function matchBroadCommandGrant(
     (candidate) =>
       candidate.kind === 'command' &&
       candidate.status === 'approved' &&
-      candidate.workspaceId === workspaceId &&
       ((candidate.scope === 'machine' && !withSecrets) || (candidate.scope === 'thread' && candidate.roomId === roomId)),
   );
   return grant ? { grant, rule: { argv, ...(stdin !== undefined ? { stdin } : {}), secrets: [] } } : undefined;

@@ -112,7 +112,7 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
         }
         // Three choices: Always, Once, Deny. When the server says Always on this ask
         // covers any command on the machine (`alwaysCoversMachine`), the card says so.
-        const machineLine = canDecide && grant.kind === 'command' && grant.alwaysCoversMachine && grant.machine?.trim()
+        const machineLine = canDecide && grant.kind === 'command' && grant.alwaysCoversMachine
           ? alwaysMachineLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine,
               // Another person's ask: the approval covers that person, not the decider.
               ...(request.requester && request.requester.pubkey !== viewerPubkey
