@@ -116,7 +116,8 @@ it('retries a failed scheduled turn and removes the same wake after a silent suc
 
     const retry = { id: randomUUID(), requestId };
     await daemon.execute('startAgentTurn', { ...authority, invocationId: retry.id }, AGENT);
-    const closing = { ...authority, invocation: retry, harnessEnded: true, silentCompletion: true, text: '' };
+    const closing = { ...authority, invocation: retry, harnessEnded: true, silentCompletion: true,
+      failureReason: 'Agent harness ended without a public answer', text: '' };
     for (const receipt of [closing, closing]) {
       await expect(daemon.execute('postRoomMessage', receipt, AGENT))
         .resolves.toMatchObject({ completed: true, published: false });

@@ -77,7 +77,8 @@ it('keeps empty batch requests owed until the schedule is explicitly acknowledge
 });
 
 it.each([
-  ['silent completion', { silentCompletion: true }],
+  // The current helper sends the flag with the legacy reason; the reason closes the turn.
+  ['silent completion', { silentCompletion: true, failureReason: 'Agent harness ended without a public answer' }],
   // The exact payload an older helper replays from its durable outbox.
   ['legacy empty-turn reason', { failureReason: 'Agent harness ended without a public answer' }],
 ])('settles every request quietly after a successful empty batch (%s)', async (_signal, closing) => {
