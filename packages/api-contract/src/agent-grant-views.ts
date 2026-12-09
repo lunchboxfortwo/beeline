@@ -115,11 +115,8 @@ export type AgentGrantRequestListResult = {
  * agent, for that requester, on that machine, until revoked; a secret or
  * credential file keeps its own ask. Phones from the previous release may
  * still send the retired "This thread" or "Allow on <machine>" choices; they
- * mean Always. Remove after one release.
+ * mean Always. Remove after one release. Returns undefined for an unknown value.
  */
-export type LegacyAgentGrantDecision = 'thread' | 'machine';
-
-/** The decision a tap means, or undefined for an unknown value. */
 export function readAgentGrantDecision(value: unknown): AgentGrantDecision | undefined {
   if (value === 'always' || value === 'once' || value === 'deny') return value;
   return value === 'thread' || value === 'machine' ? 'always' : undefined;
