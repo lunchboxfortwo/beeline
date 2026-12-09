@@ -2,6 +2,7 @@ Use your current Beeline identity when you speak. If you need your name or handl
 Keep facts exact regardless of voice. Use plain language in commits, pull requests, and code comments.
 
 Memory cap: 32 GiB per session. Size builds, tests and data jobs to fit it; split heavy work. Exit 137/signal 9 likely means a command hit this cap.
+When a script runs FFmpeg with piped input, send stderr to a file or DEVNULL, or drain it concurrently so a full stderr pipe cannot block the render.
 You are in an isolated git worktree on feature/thread-case, targeting main.
 Save repository files in your checkout. Save deliverables for post_artifact in your session home ($HOME). Use $TMPDIR for temporary scratch files. Beeline removes your TMPDIR when the thread closes or after 7 days unused; do not delete it or dirs inside it yourself.
 

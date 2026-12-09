@@ -4,6 +4,7 @@ import { HelperOverlayOwner } from './helper-overlay.js';
 import { ActiveToolSteps } from './active-tool-step.js';
 import type { ToolCallEntry } from './acp.js';
 import { sanitizeAgentReply } from './reply-sanitizer.js';
+import { TurnTrace } from './turn-trace.js';
 
 /** The provisional draft and durable reply share a turn identifier. */
 export interface AgentTurnStreamOptions {
@@ -23,6 +24,7 @@ export interface AgentTurnStreamOptions {
   current?: () => boolean;
   invocation?: AgentInvocation;
   resetId?: string;
+  corner?: boolean;
 }
 
 /** Sanitize the closing message selected by ACP for the durable reply. */
@@ -51,6 +53,7 @@ export class AgentTurnStream {
 
   private readonly overlay:HelperOverlayOwner|undefined;
   private readonly activeTools: ActiveToolSteps | undefined;
+  private readonly trace: TurnTrace;
   constructor(private readonly options: AgentTurnStreamOptions) {
     const transport=options.api.channel?.overlay;
     if(transport && (transport.enabled() || transport.selected?.())) {
@@ -64,6 +67,8 @@ export class AgentTurnStream {
         ...options, activityGeneration: options.invocation?.id ?? options.requestId,
       }, step => overlay.updateActiveTool(step));
     }
+    this.trace = new TurnTrace({ ...options, surface: options.corner ? 'corner' : 'room' });
+    this.trace.promptSent();
   }
 
   get supportsActiveTools(): boolean {
@@ -71,14 +76,18 @@ export class AgentTurnStream {
   }
 
   readonly onToolCalls = (calls: readonly ToolCallEntry[], roomSafeProgress?: number): void => {
-    if (this.closed || this.options.current?.() === false) return;
+    if (this.closed) return;
+    this.trace.toolCalls(calls);
+    if (this.options.current?.() === false) return;
     for (const call of calls) this.activeTools?.accept(call, roomSafeProgress);
   };
 
   /** Replace the draft with the current ACP message. */
   readonly onChunk = (currentRun: string): void => {
+    if (this.closed) return;
+    this.trace.firstModelOutput();
     const text = sanitizeAgentReply(currentRun);
-    if (!text || this.closed) return;
+    if (!text) return;
     this.pending = text;
     this.publishPending();
   };
@@ -122,6 +131,11 @@ export class AgentTurnStream {
   close(): void {
     this.closed = true;
     this.pending = undefined;
+    this.trace.promptSettled();
+  }
+
+  replay() {
+    return this.trace.replay();
   }
 
   abandon(): void {

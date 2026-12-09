@@ -219,25 +219,23 @@ describe('turn phase trace', () => {
     turn.promptSent();
     advance(100);
     turn.firstModelOutput();
-    // Two calls run at once for 500ms; a sum would say 1000ms.
-    turn.toolCalls([{ id: 'a' }, { id: 'b' }]);
-    advance(500);
-    turn.toolCalls([
-      { id: 'a', status: 'completed' },
-      { id: 'b', status: 'completed' },
-    ]);
+    // ACP sends one change at a time. The second session reused the first tool ID.
+    turn.toolCalls([{ id: 'a' }]);
+    turn.toolCalls([{ id: 'a', sessionId: 'subagent' }]);
     advance(200);
-    turn.toolCalls([
-      { id: 'a', status: 'completed' },
-      { id: 'b', status: 'completed' },
-      { id: 'c', status: 'in_progress' },
-    ]);
+    turn.toolCalls([{ id: 'a', status: 'in_progress', resultReceived: true }]);
+    advance(300);
+    turn.toolCalls([{ id: 'a', sessionId: 'subagent', status: 'completed' }]);
+    advance(200);
+    turn.toolCalls([{ id: 'c', status: 'in_progress' }]);
     advance(300);
     turn.promptSettled();
+    advance(100);
     const record = await turn.finish('complete');
     expect(record.attempts[0]!.phases['tool-work']).toBe(800);
     expect(record.attempts[0]!.phases['model-stream']).toBe(1_000);
     expect(record.attempts[0]!.toolCalls).toBe(3);
+    expect(record.attempts[0]!.tools?.map((tool) => tool.durationMs)).toEqual([200, 500, 300]);
   });
 
   it('still yields a timeline when the turn fails mid-phase', async () => {

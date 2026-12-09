@@ -28,7 +28,7 @@ import { PlaceStorage } from './place-storage.js';
 import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
 import { distillTurnFailureReason, redactToolDetail, turnClosing } from './turn-failure-reason.js';
-import { TurnTrace, turnTraceDirectory } from './turn-trace.js';
+import { turnTraceDirectory } from './turn-trace.js';
 import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
@@ -635,14 +635,6 @@ export class AgentRunner {
     void this.connectionUsage
       .flush(this.options.daemonApi, item.turnRequestId)
       .catch((error) => console.warn('[body] usage diagnostics failed:', error));
-    const trace = new TurnTrace({
-      surface: item.parentRoomId ? 'corner' : 'room',
-      agentId: this.agent.publicKey,
-      roomId: item.roomId,
-      requestId: item.turnRequestId,
-    });
-    trace.toolCalls([...answer.toolCalls]);
-    const replay = trace.replay();
     void this.options.daemonApi
       .execute('postAgentTurnReceipt', {
         agentId: this.agent.publicKey,
@@ -652,7 +644,7 @@ export class AgentRunner {
         invocation,
         toolCalls: answer.toolCalls.length,
         ...mergeHarnessTurnMetrics(undefined, answer.tokenUsage),
-        ...(replay ? { trace: replay } : {}),
+        ...(answer.trace ? { trace: answer.trace } : {}),
       })
       .catch((error) => console.warn('[body] turn diagnostics not written:', error));
   }

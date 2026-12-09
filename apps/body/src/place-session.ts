@@ -111,6 +111,7 @@ export interface Answer {
   readonly steps: NonNullable<DaemonOperationMap['postRoomMessage']['input']['steps']>;
   readonly stopReason: string;
   readonly toolCalls: readonly ToolCallEntry[];
+  readonly trace?: DaemonOperationMap['postAgentTurnReceipt']['input']['trace'];
   /** Tokens the harness reported for this turn, when it said. */
   readonly tokenUsage?: PromptResult['tokenUsage'];
   /** Remove the live draft; called once the answer is posted. */
@@ -804,19 +805,18 @@ export class PlaceSession {
     this.notes = [];
     const { api, agent, parentRoomId, placeId, resetId } = this.options;
     const turn = {
+      api,
       agentId: agent.publicKey,
       roomId: item.roomId,
       requestId: item.turnRequestId,
       current: () => !signal.aborted,
       invocation,
-    };
-    const stream = this.stream = new AgentTurnStream({
-      ...turn,
-      api,
       commandId: item.id,
       label: `place ${item.roomId}`,
       resetId,
-    });
+      corner: Boolean(parentRoomId),
+    };
+    const stream = this.stream = new AgentTurnStream(turn);
     const liveSteps = parentRoomId || stream.supportsActiveTools
       ? new LiveTurnSteps(api, turn)
       : undefined;
@@ -831,10 +831,10 @@ export class PlaceSession {
         images.length ? [{ type: 'text', text: prompt }, ...images] : prompt,
         stream.onChunk,
         undefined,
-        liveSteps && ((calls, progress) => {
+        (calls, progress) => {
           stream.onToolCalls(calls, progress);
-          liveSteps.onToolCalls(calls);
-        }),
+          liveSteps?.onToolCalls(calls);
+        },
       );
       this.resources.refresh();
       this.running.prompt();
@@ -864,7 +864,7 @@ export class PlaceSession {
       console.warn('[body] optional answer history omitted:', error);
     }
     return {
-      text, steps, stopReason: result.stopReason, toolCalls: result.toolCalls,
+      text, steps, stopReason: result.stopReason, toolCalls: result.toolCalls, trace: stream.replay(),
       ...(result.providerError ? { providerError: result.providerError } : {}),
       ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
       cleanup: () => stream.retract(),

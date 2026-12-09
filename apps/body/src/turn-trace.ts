@@ -1,6 +1,9 @@
 import { maskCredentialResult } from './mask-credential-result.js';
 import { redactReplayError, replayToolName, sanitizeTurnReplay, type ReplayToolCall, type TurnReplay } from '@beeline/api-contract/daemon';
 import type { ToolCallEntry } from './acp.js';
+import { toolCallKey } from './live-turn-steps.js';
+import { extractExecutionOutcome } from './room-turn-steps.js';
+import { asRecord } from './room-turn-steps-files.js';
 import { isFailedToolCall, toolCallText } from './tool-call-failure.js';
 /**
  * Where a turn's time goes.
@@ -132,13 +135,6 @@ export interface TurnTraceSink {
   write(record: TurnTraceRecord): Promise<void>;
 }
 
-/** A tool call is outstanding until the harness gives it a terminal status. */
-function toolCallOutstanding(call: { status?: string }): boolean {
-  return !/^(?:completed|complete|failed|error|succeeded|success|passed|done|rejected|denied|cancelled|canceled)$/i.test(
-    call.status ?? '',
-  );
-}
-
 interface MutableAttempt {
   attempt: number;
   activation: 'cold' | 'warm';
@@ -147,10 +143,11 @@ interface MutableAttempt {
   phases: Map<TurnPhase, number>;
   toolCallIds: Set<string>;
   tools: Map<string, { started: number; ended?: number; call: ReplayToolCall }>;
+  outstandingToolIds: Set<string>;
   promptSentAt?: number;
   firstOutputAt?: number;
   toolWorkOpenedAt?: number;
-  settled?: boolean;
+  promptSettledAt?: number;
   institutionalMemory?: 'served' | 'empty' | 'timed-out';
   institutionalMemoryEmbeddingMs?: number;
   institutionalMemoryEmbeddingOutcome?: 'served' | 'timed-out' | 'disabled' | 'error';
@@ -200,6 +197,7 @@ export class TurnTrace {
       phases: new Map(),
       toolCallIds: new Set(),
       tools: new Map(),
+      outstandingToolIds: new Set(),
     };
   }
 
@@ -292,7 +290,7 @@ export class TurnTrace {
   }
 
   /**
-   * The harness's tool-call snapshot for this attempt. `tool-work` is the
+   * Tool changes from the harness during this attempt. `tool-work` is the
    * union of the intervals with at least one call outstanding — never a sum of
    * per-call times, which would double-count parallel calls. A harness that
    * never marks a call terminal therefore reads as "tools outstanding to the
@@ -300,51 +298,53 @@ export class TurnTrace {
    */
   toolCalls(calls: readonly ToolCallEntry[]): void {
     const attempt = this.current;
+    const now = this.now();
     calls.forEach((call, index) => {
       call = maskCredentialResult(call);
-      const id = call.id ?? `#${index}`;
+      const id = toolCallKey(call, index);
       const title = replayToolName(call.title);
-      const input = call.rawInput && typeof call.rawInput === 'object'
-        ? call.rawInput as Record<string, unknown> : {};
-      const concrete = replayToolName(call.name ?? input.tool ?? input.name);
+      const input = asRecord(call.rawInput);
+      const concrete = replayToolName(call.name ?? input?.tool ?? input?.name);
       const name = concrete !== 'unknown' ? concrete : title === 'unknown' ? replayToolName(call.kind) : title;
       let tool = attempt.tools.get(id);
       if (!tool && attempt.tools.size < 2000) {
-        tool = { started: this.now(), call: { name, outcome: 'unfinished', durationMs: 0 } };
+        tool = { started: now, call: { name, outcome: 'unfinished', durationMs: 0 } };
         attempt.tools.set(id, tool);
       }
+      const status = call.status ?? '';
+      const reportedResult = call.resultReceived ||
+        /^(?:completed?|succeeded|success|passed|done|cancelled|canceled)$/i.test(status);
+      const failed = isFailedToolCall(call) || (reportedResult && extractExecutionOutcome(call).isError);
+      const finished = reportedResult || failed;
+      if (finished) attempt.outstandingToolIds.delete(id);
+      else if (tool?.ended === undefined) attempt.outstandingToolIds.add(id);
       if (tool) {
         if (name !== 'unknown') tool.call.name = name;
         const output = call.rawOutput ?? call.content;
         if (output !== undefined) {
           try {
-            const meta = output && typeof output === 'object' && '_meta' in output
-              ? output._meta as { originalOutputBytes?: unknown } : undefined;
-            const original = meta?.originalOutputBytes;
+            const original = asRecord(asRecord(output)?._meta)?.originalOutputBytes;
             tool.call.outputBytes = typeof original === 'number' && Number.isSafeInteger(original) && original >= 0
               ? original : Buffer.byteLength(typeof output === 'string' ? output : JSON.stringify(output));
           }
           catch { /* A malformed diagnostic must not interrupt a turn. */ }
         }
-        const failed = isFailedToolCall(call);
-        const error = failed ? toolCallText(call.content) || toolCallText(call.rawOutput) : '';
-        if (!toolCallOutstanding(call) || isFailedToolCall(call)) {
-          tool.ended ??= this.now();
-          tool.call.outcome = /^(?:denied|rejected)$/i.test(call.status ?? '') ||
-            (isFailedToolCall(call) && /refus|denied|forbidden|not allowed|permission|rejected/i.test(error))
-            ? 'refused' : isFailedToolCall(call) ? 'error' : /cancel/i.test(call.status ?? '') ? 'unfinished' : 'ok';
-          if (isFailedToolCall(call) && error) tool.call.error = redactReplayError(error);
+        if (finished) {
+          const error = failed ? toolCallText(call.content) || toolCallText(call.rawOutput) : '';
+          tool.ended ??= now;
+          tool.call.outcome = /^(?:denied|rejected)$/i.test(status) ||
+            (failed && /refus|denied|forbidden|not allowed|permission|rejected/i.test(error))
+            ? 'refused' : failed ? 'error' : /cancel/i.test(status) ? 'unfinished' : 'ok';
+          if (error) tool.call.error = redactReplayError(error);
         }
-        tool.call.durationMs = round((tool.ended ?? this.now()) - tool.started);
       }
       attempt.toolCallIds.add(id);
       this.toolCallIds.add(`${attempt.attempt}:${id}`);
     });
-    const outstanding = calls.some((call) => toolCallOutstanding(call));
-    if (outstanding && attempt.toolWorkOpenedAt === undefined) {
-      attempt.toolWorkOpenedAt = this.now();
-    } else if (!outstanding && attempt.toolWorkOpenedAt !== undefined) {
-      this.add('tool-work', this.now() - attempt.toolWorkOpenedAt);
+    if (attempt.outstandingToolIds.size) {
+      attempt.toolWorkOpenedAt ??= now;
+    } else if (attempt.toolWorkOpenedAt !== undefined) {
+      this.add('tool-work', now - attempt.toolWorkOpenedAt);
       attempt.toolWorkOpenedAt = undefined;
     }
   }
@@ -352,9 +352,8 @@ export class TurnTrace {
   /** The prompt resolved (or gave up). Closes this attempt's model and tool windows. */
   promptSettled(): void {
     const attempt = this.current;
-    if (attempt.settled) return;
-    attempt.settled = true;
-    const settledAt = this.now();
+    if (attempt.promptSettledAt !== undefined) return;
+    const settledAt = attempt.promptSettledAt = this.now();
     if (attempt.toolWorkOpenedAt !== undefined) {
       this.add('tool-work', settledAt - attempt.toolWorkOpenedAt);
       attempt.toolWorkOpenedAt = undefined;
@@ -432,7 +431,7 @@ export class TurnTrace {
         ),
         toolCalls: attempt.toolCallIds.size,
         tools: [...attempt.tools.values()].map(tool => ({ ...tool.call,
-          durationMs: round((tool.ended ?? this.now()) - tool.started) })),
+          durationMs: round((tool.ended ?? attempt.promptSettledAt ?? this.now()) - tool.started) })),
       })),
       ...(this.promptSections ? { promptSections: this.promptSections } : {}),
       ...(this.promptSectionChanges ? { promptSectionChanges: this.promptSectionChanges } : {}),
