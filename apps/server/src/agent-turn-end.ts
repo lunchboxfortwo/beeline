@@ -165,10 +165,6 @@ export async function interruptAgentTurns(db: SqlDatabase, agentId: string, befo
 export const RETIRED_STOP_CONTROLS = `SELECT beeline_finish_agent_command(id,'cancelled',reason,NULL)
   FROM agent_commands WHERE state='pending' AND action='stop'`;
 
-/** The reason older helpers send for a turn that ended without text or error.
- * It closes the turn quietly; it is never shown. */
-export const LEGACY_EMPTY_TURN_REASON = 'Agent harness ended without a public answer';
-
 /** Use within the caller's transaction. A terminal replay is a no-op. */
 export async function endAgentTurn(db: SqlDatabase, command: Pick<CommandRow, 'id'>,
   outcome: 'complete' | 'failed' | 'cancelled', reason?: string | null, resultMessageId?: string): Promise<boolean> {
@@ -189,12 +185,13 @@ export async function stoppedAnsweredCommandIds(db: SqlDatabase, agentId: string
     [agentId])).rows.map(row => row.id);
 }
 
-/** End the request and publish the failure reason in its return place. The
- * legacy empty-turn reason instead completes the request quietly. */
+/** End the request and publish the failure reason in its return place. Helpers
+ * send the exact old empty-turn reason for a turn that ended without text or
+ * error; that reason completes the request quietly and is never shown. */
 export async function failAgentTurn(db: SqlDatabase,
   command: Pick<CommandRow, 'id' | 'room_id' | 'return_room_id' | 'turn_request_id'>, agentId: string, reason: string,
   invocationOutputId?: string): Promise<void> {
-  const failed = reason !== LEGACY_EMPTY_TURN_REASON;
+  const failed = reason !== 'Agent harness ended without a public answer';
   if (!await endAgentTurn(db, command, failed ? 'failed' : 'complete', reason)) return;
   await db.query('SELECT beeline_record_agent_answer($1,$2,CASE WHEN $2 THEN $3::text END)', [command.id, failed, reason]);
   if (!failed) return;

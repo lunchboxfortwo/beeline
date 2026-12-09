@@ -874,8 +874,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
             completedNow = true;
             return { ...receipt, ...(prior ? { id: prior.id, messageId: prior.id, published: true, stored: true, visible: true, delivered: true } : {}), completed: true };
           }
-          const silentClose = harnessEnded && invocationId && input.silentCompletion;
-          if (!silentClose && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
+          const silentSchedule = item.reason === 'schedule' && harnessEnded && input.silentCompletion && invocationId;
+          if (!silentSchedule && !item.public_reply_id && !payload?.automatic && !isBackgroundCommand(item.reason) && !isInformationalReply(item.reason,payload?.messageAsk)) {
             const reason = !providerNotice && typeof failureReason === 'string' ? pgText(failureReason).trim().slice(0, 2_000) : '';
             if (harnessEnded && invocationId && reason && !item.room_archived && replyNeeded(item.reason, payload?.messageAsk)) {
               await failAgentTurn(db, item, agentId, reason, messageId);
