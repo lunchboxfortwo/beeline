@@ -46,7 +46,12 @@ def delayed_stderr(tree):
         if not isinstance(exe, ast.Constant) or not isinstance(exe.value, str) or os.path.basename(exe.value) != "ffmpeg":
             continue
         arguments = [arg.value if isinstance(arg, ast.Constant) else None for arg in command.elts[1:]]
-        if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in zip(arguments, arguments[1:])):
+        options = list(zip(arguments, arguments[1:]))
+        if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in options):
+            continue
+        levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
+        stderr_progress = any(flag == "-progress" and target in ("pipe:2", "/dev/stderr") for flag, target in options)
+        if levels and levels[-1] in ("quiet", "-8") and "-stats" not in arguments and not stderr_progress:
             continue
         pipes = {kw.arg for kw in value.keywords if call_path(kw.value) == ("subprocess", "PIPE")}
         if not {"stdin", "stderr"}.issubset(pipes):

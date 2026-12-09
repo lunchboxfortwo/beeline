@@ -76,15 +76,22 @@ it('keeps empty batch requests owed until the schedule is explicitly acknowledge
   expect((await db.query('SELECT id FROM messages WHERE room_id=$1 AND author_id<>$2',[R,H])).rows).toEqual([]);
 });
 
-it('settles only the schedule after a successful empty scheduled batch', async () => {
+const LEGACY_EMPTY = 'Agent harness ended without a public answer';
+it.each([
+  // An older helper's flag closes only the scheduled item; the person's tag stays queued.
+  ['flag only', { silentCompletion: true }, true, 1],
+  // The current helper, and an older one replaying its outbox, also send the old reason.
+  ['flag and old reason', { silentCompletion: true, failureReason: LEGACY_EMPTY }, true, 0],
+  ['old reason only', { failureReason: LEGACY_EMPTY }, false, 0],
+])('settles an empty batch quietly (%s)', async (_payload, closing, scheduled, left) => {
   const schedule = await ask(), human = await ask();
-  await db.query("UPDATE agent_commands SET reason='schedule' WHERE id=$1", [schedule.id]);
+  if (scheduled) await db.query("UPDATE agent_commands SET reason='schedule' WHERE id=$1", [schedule.id]);
   const invocation = { id: 'scheduled-batch', requestId: schedule.turnRequestId };
   await daemon.execute('startAgentTurn', { roomId: R, requestId: invocation.requestId, invocationId: invocation.id,
     batchedCommandIds: [human.id] }, A);
   await daemon.execute('postRoomMessage', { roomId: R, requestId: schedule.id, invocation, text: '',
-    harnessEnded: true, silentCompletion: true, queuedRequestIds: [human.id] }, A);
-  expect((await readAgentCommands(db, A, R)).commands.map(item => item.id)).toEqual([human.id]);
+    harnessEnded: true, ...closing, queuedRequestIds: [human.id] }, A);
+  expect((await readAgentCommands(db, A, R)).commands.map(item => item.id)).toEqual([human.id].slice(0, left));
   expect((await db.query('SELECT id FROM messages WHERE room_id=$1 AND author_id<>$2', [R, H])).rows).toEqual([]);
 });
 

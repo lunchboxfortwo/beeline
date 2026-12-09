@@ -26,7 +26,7 @@ import type { DaemonContext } from './context.js';
 import { Input, Output, id, seconds } from './values.js';
 import { daemonWriteResult } from './corner-messages.js';
 import { daemonPostRoomMessage } from './messages.js';
-import { daemonAccess } from './access.js';
+import { agentRoomMembershipJoins, daemonAccess } from './access.js';
 import { daemonLinkSpendApproval, daemonSquireApprovalDecision } from './approvals.js';
 import { daemonGrantRequester } from './grants.js';
 import { daemonAgentWorkbench, daemonOfferContext } from './workbench.js';
@@ -196,7 +196,22 @@ export async function getRoomGitHubTokenOperation<Name extends keyof DaemonOpera
             WHERE addressed.id=$1 AND addressed.archived_at IS NULL
               AND corner.parent_id IS NOT NULL AND corner.archived_at IS NULL
             LIMIT 1`, [roomId, authenticatedAgentId]);
-          if (!fact.rowCount) throw new CommandRefusalError('Call claim_thread before pushing or opening a PR for this thread.', 409);
+          if (!fact.rowCount) {
+            const holder = (await ctx.database.query<{ handle: string | null }>(`SELECT
+              NULLIF(btrim(ltrim(beeline_workspace_handle(fact.implementer_agent_id,corner.workspace_id),'@')),'') handle
+              FROM rooms corner
+              JOIN corner_facts fact ON fact.corner_id=corner.id
+              ${agentRoomMembershipJoins('corner', 'fact.implementer_agent_id')}
+              WHERE corner.id=$1 AND corner.parent_id IS NOT NULL AND corner.archived_at IS NULL
+                AND fact.implementer_agent_id IS NOT NULL AND fact.implementer_agent_id<>$2
+              LIMIT 1`, [roomId, authenticatedAgentId])).rows[0]?.handle;
+            throw new CommandRefusalError(
+              holder
+                ? `@${holder} is this thread's implementer; call claim_thread to take it over before pushing or opening a PR.`
+                : 'Call claim_thread before pushing or opening a PR for this thread.',
+              409,
+            );
+          }
           roomId = fact.rows[0]!.parent_id;
         }
         try {

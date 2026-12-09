@@ -128,7 +128,7 @@ it('Reproduction idle-1: a lost completion waits for explicit operator reconcili
   expect(graphqlRequests()).toHaveLength(before);
   expect((await rootFixture.db.query(`SELECT lifecycle->>'checks' checks FROM corner_facts WHERE corner_id=$1`,[AUTHOR])).rows[0]?.checks).toBe('pending');
   await rootFixture.operations.prChecksStatus({cornerId:AUTHOR});
-  expect(graphqlRequests()).toHaveLength(before+1);
+  expect(graphqlRequests()).toHaveLength(before+2);
   expect((await rootFixture.db.query(`SELECT lifecycle->>'checks' checks FROM corner_facts WHERE corner_id=$1`,[AUTHOR])).rows[0]?.checks).toBe('passing');
   expect((await rootFixture.daemon.execute('getAgentCommands',{roomId:AUTHOR},REVIEWER)).commands).toHaveLength(1);
 });

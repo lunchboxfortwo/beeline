@@ -66,6 +66,22 @@ beforeEach(async () => {
     readCommitCheckRollup: vi.fn(async () => ({
       state: 'passed', total: 1, failing: [], checks: [{ name: 'typecheck', status: 'passed' }],
     })),
+    queueGraphql: vi.fn(async () => ({
+      repository: {
+        gh: null,
+        root: null,
+        docs: null,
+        pullRequest: {
+          headRefOid: moved ? '2'.repeat(40) : HEAD,
+          baseRefName: 'main',
+          reviewDecision: null,
+          baseRef: { refUpdateRule: null, branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
+          reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          latestOpinionatedReviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+        },
+      },
+    })),
     issuesRequest: vi.fn(async (_token: string, _repo: string, _method: string, path: string) => {
     if (!path.includes('/commits?')) return { head: { sha: moved ? '2'.repeat(40) : HEAD }, commits: authors.length };
     const page = Number(new URL(`https://test/${path}`).searchParams.get('page') ?? 1);

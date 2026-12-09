@@ -163,22 +163,15 @@ export function authorizeHostMcpOperation(
       throw new HostMcpAuthError(`operation ${operation} is bound to thread ${capability.placeId}`, 403);
   }
 
-  // Resolve and bind active turn authority (requestId + commandId) on the host.
+  // Attribute the call to the turn it names when that turn is still known here;
+  // a stale or missing turn falls back to the current one and is never refused.
   const requestedRequestId = typeof input.requestId === 'string' && input.requestId ? input.requestId : undefined;
-  const resolvedCommand = context.resolveCommand?.(requestedRequestId);
-  if (requestedRequestId) {
-    const matchesActive = resolvedCommand
-      ? resolvedCommand.roomId === capability.placeId && resolvedCommand.turnRequestId === requestedRequestId
-      : requestedRequestId === capability.requestId;
-    if (!matchesActive) throw new HostMcpAuthError('capability request mismatch', 403);
-  }
-  if (commandId !== undefined) {
-    if (resolvedCommand && resolvedCommand.id !== commandId)
-      throw new HostMcpAuthError('capability command mismatch', 403);
-  }
-
+  const named = requestedRequestId ? context.resolveCommand?.(requestedRequestId) : undefined;
+  const resolvedCommand = named?.roomId === capability.placeId ? named : context.resolveCommand?.();
   const boundRequestId = resolvedCommand?.turnRequestId ?? capability.requestId;
-  const boundCommandId = commandId ?? (policy.usesCommand ? resolvedCommand?.id : undefined);
+  const boundCommandId = resolvedCommand && (commandId !== undefined || policy.usesCommand)
+    ? resolvedCommand.id
+    : commandId;
   const payload: Record<string, unknown> = { ...input };
 
   // Strip caller-supplied invocation / resetId so only the host stamps them.

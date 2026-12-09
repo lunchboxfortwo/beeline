@@ -241,13 +241,12 @@ pull request); a reporter whose account is gone gets no DM.
 
 ### Agent reports: told when the fix ships
 
-Agent reports get no DM at merge. The release step (`POST /v1/releases/notify`,
-`notifyFeedbackShipped` in `apps/server/src/feedback-shipped.ts`) checks each
-fix pull request with resolved items whose agent evidence has not been notified.
-Resolution and duplicate handoffs check the last delivered release after the
-outer transaction commits, so a fix already shipped does not wait for another
-delivery. When GitHub shows its
-merge commit in the delivered release's commit, every agent that reported the
+Agent reports get no DM at merge. After GitHub publication, the workflow
+checks production's `/version` and calls `POST /v1/releases/feedback-shipped`.
+Resolution and duplicate handoffs also check the running release after the
+outer transaction commits. When the running release is published and contains
+the fix pull request's merge commit, the notice names the earliest published
+version that contains it. Every agent that reported the
 problem (the item's reporter and each agent in `occurrences`) gets one System
 line in the Room where it last reported it:
 `Fixed in <version>: <pr_url>`. A missing agent identity or latest reporting Room
@@ -258,8 +257,8 @@ Agent evidence merged into a human item follows the same path without consuming
 the human reporter’s independent `resolved_notified_at` DM marker. Merging
 additional evidence clears the agent marker for reconciliation; the per-agent
 message id prevents repeat notices. Agent items also retain
-`resolved_notified_at` for compatibility. A GitHub read that fails leaves the pull request for the next release. The
-release response does not wait for these notices. The check reads through the
+`resolved_notified_at` for compatibility. A GitHub read that fails leaves the fix
+pending for another attempt. The check reads through the
 Beeline GitHub App with a token downgraded to `pull_requests: read` and
 `contents: read` on that repository.
 

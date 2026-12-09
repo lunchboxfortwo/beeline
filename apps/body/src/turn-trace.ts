@@ -3,6 +3,7 @@ import { redactReplayError, replayToolName, sanitizeTurnReplay, type ReplayToolC
 import type { ToolCallEntry } from './acp.js';
 import { toolCallKey } from './live-turn-steps.js';
 import { extractExecutionOutcome } from './room-turn-steps.js';
+import { asRecord } from './room-turn-steps-files.js';
 import { isFailedToolCall, toolCallText } from './tool-call-failure.js';
 /**
  * Where a turn's time goes.
@@ -134,13 +135,6 @@ export interface TurnTraceSink {
   write(record: TurnTraceRecord): Promise<void>;
 }
 
-/** A tool call is outstanding until the harness gives it a terminal status. */
-function toolCallOutstanding(call: { status?: string }): boolean {
-  return !/^(?:completed|complete|failed|error|succeeded|success|passed|done|rejected|denied|cancelled|canceled)$/i.test(
-    call.status ?? '',
-  );
-}
-
 interface MutableAttempt {
   attempt: number;
   activation: 'cold' | 'warm';
@@ -187,8 +181,6 @@ export class TurnTrace {
   private promptWindow?: { promptBytes: number; modelContextTokens: number };
   private searchMemoryCalls?: number;
   private searchMemoryMisses?: number;
-  /** Every distinct tool call id this turn has seen, across retries. */
-  private readonly toolCallIds = new Set<string>();
 
   constructor(private readonly options: TurnTraceOptions) {
     this.now = options.now ?? (() => performance.now());
@@ -309,16 +301,17 @@ export class TurnTrace {
       call = maskCredentialResult(call);
       const id = toolCallKey(call, index);
       const title = replayToolName(call.title);
-      const input = call.rawInput && typeof call.rawInput === 'object'
-        ? call.rawInput as Record<string, unknown> : {};
-      const concrete = replayToolName(call.name ?? input.tool ?? input.name);
+      const input = asRecord(call.rawInput);
+      const concrete = replayToolName(call.name ?? input?.tool ?? input?.name);
       const name = concrete !== 'unknown' ? concrete : title === 'unknown' ? replayToolName(call.kind) : title;
       let tool = attempt.tools.get(id);
       if (!tool && attempt.tools.size < 2000) {
         tool = { started: now, call: { name, outcome: 'unfinished', durationMs: 0 } };
         attempt.tools.set(id, tool);
       }
-      const reportedResult = call.resultReceived || !toolCallOutstanding(call);
+      const status = call.status ?? '';
+      const reportedResult = call.resultReceived ||
+        /^(?:completed?|succeeded|success|passed|done|cancelled|canceled)$/i.test(status);
       const failed = isFailedToolCall(call) || (reportedResult && extractExecutionOutcome(call).isError);
       const finished = reportedResult || failed;
       if (finished) attempt.outstandingToolIds.delete(id);
@@ -328,30 +321,26 @@ export class TurnTrace {
         const output = call.rawOutput ?? call.content;
         if (output !== undefined) {
           try {
-            const meta = output && typeof output === 'object' && '_meta' in output
-              ? output._meta as { originalOutputBytes?: unknown } : undefined;
-            const original = meta?.originalOutputBytes;
+            const original = asRecord(asRecord(output)?._meta)?.originalOutputBytes;
             tool.call.outputBytes = typeof original === 'number' && Number.isSafeInteger(original) && original >= 0
               ? original : Buffer.byteLength(typeof output === 'string' ? output : JSON.stringify(output));
           }
           catch { /* A malformed diagnostic must not interrupt a turn. */ }
         }
-        const error = failed ? toolCallText(call.content) || toolCallText(call.rawOutput) : '';
         if (finished) {
+          const error = failed ? toolCallText(call.content) || toolCallText(call.rawOutput) : '';
           tool.ended ??= now;
-          tool.call.outcome = /^(?:denied|rejected)$/i.test(call.status ?? '') ||
+          tool.call.outcome = /^(?:denied|rejected)$/i.test(status) ||
             (failed && /refus|denied|forbidden|not allowed|permission|rejected/i.test(error))
-            ? 'refused' : failed ? 'error' : /cancel/i.test(call.status ?? '') ? 'unfinished' : 'ok';
-          if (failed && error) tool.call.error = redactReplayError(error);
+            ? 'refused' : failed ? 'error' : /cancel/i.test(status) ? 'unfinished' : 'ok';
+          if (error) tool.call.error = redactReplayError(error);
         }
       }
       attempt.toolCallIds.add(id);
-      this.toolCallIds.add(`${attempt.attempt}:${id}`);
     });
-    const outstanding = attempt.outstandingToolIds.size > 0;
-    if (outstanding && attempt.toolWorkOpenedAt === undefined) {
-      attempt.toolWorkOpenedAt = now;
-    } else if (!outstanding && attempt.toolWorkOpenedAt !== undefined) {
+    if (attempt.outstandingToolIds.size) {
+      attempt.toolWorkOpenedAt ??= now;
+    } else if (attempt.toolWorkOpenedAt !== undefined) {
       this.add('tool-work', now - attempt.toolWorkOpenedAt);
       attempt.toolWorkOpenedAt = undefined;
     }
@@ -386,16 +375,6 @@ export class TurnTrace {
     if (input.provider) next.provider = input.provider;
     if (input.reason) next.retryReason = input.reason;
     this.attempts.push(next);
-  }
-
-  /**
-   * How much work this turn did, as the harness's own stream counted it. A
-   * retry re-reports the same call with the same id on its new attempt, so the
-   * set is keyed by attempt as well — the second attempt's own re-issue of a
-   * call IS work, while a repeated snapshot inside one attempt is not.
-   */
-  get toolCallsTotal(): number {
-    return this.toolCallIds.size;
   }
 
   /** The content-free wire projection, included with the existing receipt. */

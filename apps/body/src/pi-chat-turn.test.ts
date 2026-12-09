@@ -110,7 +110,7 @@ it('a Pi person tag omits unrelated thread work and gets its session rules once'
 });
 
 // BEELINE_TEST_BUILT=1 runs the same fixture against the compiled helper and server.
-it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect'])('settles a failed invocation with %s', async (scenario) => {
+it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty output', 'harness exit', 'helper disconnect', 'retry and prompt echo tag'])('settles an invocation with %s', async (scenario) => {
   const built = process.env.BEELINE_TEST_BUILT === '1';
   const [
     { readAgentCommands }, { ConnectionPresence }, { DaemonService }, { LiveHub }, { PhoneService },
@@ -138,20 +138,25 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
   const db = await migratedDatabase();
   const workspaceId = randomUUID(), parentId = randomUUID(), human = 'a'.repeat(64);
   const commander = 'c'.repeat(64), commanded = !scenario.endsWith('tag');
-  const roomId = scenario === 'person tag' ? parentId : randomUUID();
+  const recovered = scenario === 'retry and prompt echo tag';
+  const roomId = scenario === 'person tag' || recovered ? parentId : randomUUID();
   const livePi = scenario === 'thread tag' && process.env.BEELINE_TEST_PI_ACP;
   const cursor = scenario === 'Cursor tag';
   const cursorLaunch = cursor ? (await (built ? import('../dist/agent-command.js') : import('./agent-command.js'))).cursorAcpBridgeLaunch() : undefined;
   const secretKeyHex = '01'.repeat(32);
   const { publicKey: agentId, name } = identityFromKey(secretKeyHex, 'Grunt');
-  const message = 'No tool-capable adapter is available for a request with function tools; finish setup or retry after quota resets Routes skipped: all tool-capable routes exhausted.';
+  const message = 'Grunt router: all model routes are cooling down.';
   const privateDetail = 'private provider detail from Cursor';
-  const status = scenario === 'thread tag' ? 402 : 429;
-  const providerFailure = !['empty output', 'harness exit'].includes(scenario);
-  const failure = scenario === 'empty output' ? 'Agent harness ended without a public answer'
-    : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)' : `Stopped: my model provider returned an error (${status}).`;
-  const providerBody = status === 402 ? { type: 'pool_exhausted' } : { type: 'server_error', code: 'quota', message };
+  const status = scenario === 'thread tag' ? 504 : 429;
+  const providerFailure = !recovered && !['empty output', 'harness exit'].includes(scenario);
+  const quiet = scenario === 'empty output';
+  const failure = quiet ? ''
+    : scenario === 'harness exit' ? 'ACP agent exited (signal SIGKILL)'
+    : cursor ? `Stopped: my model provider returned an error (${status}).`
+    : `Stopped: HTTP ${status} · ${message}`;
+  const providerBody = { error: { type: 'server_error', code: 'routes_cooling_down', message } };
   const errorMessage = `${status}: ${JSON.stringify(providerBody)}`;
+  const answer = 'I can take a look at that.';
   const sessionId = randomUUID();
   const interrupted = Promise.withResolvers<void>();
   let prompts = 0;
@@ -180,7 +185,10 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
           baseUrl: `http://127.0.0.1:${(modelServer!.address() as AddressInfo).port}`,
           api: 'openai-completions', apiKey: 'local-stub', models: [{ id: 'test-model', name: 'Test model' }],
         } } }));
-        await writeFile(join(piDir, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'test-model' }));
+        await writeFile(join(piDir, 'settings.json'), JSON.stringify({
+          defaultProvider: 'fixture', defaultModel: 'test-model',
+          retry: { enabled: false, provider: { maxRetries: 0 } },
+        }));
       }
       if (method === 'session/prompt') prompts++;
       return sendRequest.call(this, method, params);
@@ -195,9 +203,18 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
     if (scenario === 'harness exit') throw new Error(failure);
     const directory = join(this.agentEnv.PI_CODING_AGENT_DIR!, 'sessions', 'fixture');
     await mkdir(directory, { recursive: true });
+    const { prompt } = params as { prompt: Array<{ text: string }> };
+    if (recovered) {
+      for (const text of ['Retrying (attempt 1/2, waiting 2s)...', 'I', 'Retry finished, resuming.\n', prompt[0]!.text, answer]) {
+        this.emit('session/update', { sessionId, update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
+        } });
+      }
+    }
     const recorded = [
-      { role: 'user', content: (params as { prompt: unknown }).prompt },
-      ...Array.from({ length: 4 }, () => ({ role: 'assistant', content: [], stopReason: 'error', errorMessage })),
+      { role: 'user', content: prompt },
+      { role: 'assistant', content: [], stopReason: 'error', errorMessage },
+      ...(recovered ? [{ role: 'assistant', content: [{ type: 'text', text: `${prompt[0]!.text}\n${answer}` }], stopReason: 'stop' }] : []),
     ];
     await writeFile(join(directory, `fixture_${sessionId}.jsonl`), recorded.map((entry) =>
       JSON.stringify({ type: 'message', message: { ...entry, timestamp: Date.now() } })).join('\n') + '\n');
@@ -323,10 +340,15 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
     expect(await api!.execute('postRoomMessage', closing as never)).toMatchObject({ completed: true });
     const transcript = (await phone.readRoom(roomId, human))!.messages;
     const notices = transcript.filter(row =>
-      providerFailure ? row.author.pubkey === agentId : row.text.includes(failure));
-    expect(notices.map(row => row.text)).toEqual([providerFailure ? failure : `@grunt failed · ${failure}`]);
+      recovered || providerFailure ? row.author.pubkey === agentId : quiet ? row.author.pubkey === agentId || /failed/.test(row.text) : row.text.includes(failure));
+    expect(notices.map(row => row.text)).toEqual(quiet ? [] : [recovered ? answer : providerFailure ? failure : `@grunt failed · ${failure}`]);
     if (cursor) expect(transcript.map(row => row.text).join('\n')).not.toContain(privateDetail);
-    if (commanded) {
+    if (commanded && quiet) {
+      expect((await db.query('SELECT report_outcome FROM agent_commands WHERE id=ANY($1::text[])',
+        [commands.map(item => item.id)])).rows).toEqual(commands.map(() => ({ report_outcome: 'complete' })));
+      expect((await db.query('SELECT failure_reason FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
+        .toEqual([{ failure_reason: null }]);
+    } else if (commanded) {
       await vi.waitFor(() => expect(commanderQueue?.filter(item => item.reason === 'reply')).toMatchObject([
         { parentCommandId: command.id, source: { body: expect.stringContaining(failure) } },
       ]));
@@ -341,7 +363,20 @@ it.each(['person tag', 'thread tag', 'Cursor tag', 'commanded batch', 'empty out
     }
     expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
     expect((await db.query('SELECT status FROM agent_turns WHERE request_id=$1', [command.turnRequestId])).rows)
-      .toEqual([{ status: 'failed' }]);
+      .toEqual([{ status: recovered || quiet ? 'complete' : 'failed' }]);
+    if (quiet) {
+      // A reconnecting helper finds nothing owed: the quiet close is not redelivered.
+      workerSocket!.terminate();
+      api!.closeLive();
+      abort.abort();
+      await running;
+      abort = new AbortController();
+      const reconnected = startWorker();
+      await vi.waitFor(() => expect(reconnected.mock.calls.map(call => call[0])).toContain('getDaemonBootstrap'), { timeout: 5_000 });
+      await db.backgroundWork.drain();
+      expect(prompts).toBe(1);
+      expect((await readAgentCommands(db, agentId, roomId)).commands).toEqual([]);
+    }
   } finally {
     abort.abort();
     await running;

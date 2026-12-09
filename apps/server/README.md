@@ -152,7 +152,7 @@ nothing and the repository-activity feed was silently dead.
 2. Submit the form. It POSTs a prebuilt manifest to GitHub's
    `github.com/settings/apps/new` with everything preconfigured: the webhook
    URL, the events the product
-   consumes (`star`, `issues`, `pull_request`, `push`, `check_run`, `check_suite`, `status`), and exactly the permission set
+   consumes (`star`, `issues`, `pull_request`, `pull_request_review`, `push`, `check_run`, `check_suite`, `status`), and exactly the permission set
    the code paths need (`apps/server/src/auth/github-manifest.ts` documents each one).
    GitHub generates the webhook secret during creation.
 3. GitHub redirects back to the same page with a one-time code; the service

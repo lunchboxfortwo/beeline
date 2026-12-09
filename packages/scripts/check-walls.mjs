@@ -38,6 +38,12 @@ export const MERGE_CONDITIONS = [
     conflictPending: { condition: "input.mergeability === 'dirty' && input.checks === 'pending'", reason: 'the pull request has merge conflicts' } },
   { condition: '!input.reviewerExists || input.approved', reason: 'no yes on this head', inverted: true },
   { condition: 'input.held', reason: 'a hold stands', template: true },
+  // Owner-approved (lunchboxfortwo, 8 Dec 2026, codeowner-merge-gate thread, message 934eafd4):
+  // mirror GitHub's live code-owner review gate 1-to-1 without creating a Beeline merge hold;
+  // fail closed when the review state cannot be read.
+  { condition: "input.codeOwnerReview?.status === 'required' || input.codeOwnerReview?.status === 'unknown'",
+    reason: 'code-owner review required on GitHub', template: true,
+    altBranch: { condition: "input.codeOwnerReview.status === 'unknown'", reason: 'GitHub code-owner review state is unknown' } },
   { condition: 'input.repositoryMatches === false', reason: 'the merge target no longer matches the linked GitHub repository' },
 ];
 export const THREAD_STATES = ['building', 'checking', 'merged', 'closed', 'working', 'review', 'waiting', 'idle', 'archived'];
@@ -77,7 +83,7 @@ export function judgeMergeContract(root) {
         const returned = node.body?.statements.find(ts.isReturnStatement)?.expression;
         const expectedReturn = "{ mergeAllowed: reasons.length === 0, ...(reasons.length ? { blockedReason: reasons.join('; ') } : {}) }";
         if (node.body?.statements.length !== 2 || !returned || normalize(returned.getText(tree)) !== normalize(expectedReturn))
-          errors.push(`${file}: cornerMergeability may refuse only through its six owner-approved conditions`);
+          errors.push(`${file}: cornerMergeability may refuse only through its seven owner-approved conditions`);
         const declaration = node.body?.statements.find(statement => ts.isVariableStatement(statement)
           && statement.declarationList.declarations.some(value => value.name.getText(tree) === 'reasons'));
         const expression = declaration?.declarationList.declarations.find(value => value.name.getText(tree) === 'reasons')?.initializer;
@@ -85,7 +91,7 @@ export function judgeMergeContract(root) {
           && expression.expression.name.text === 'filter' && expression.arguments.length === 1
           && expression.arguments[0].getText(tree) === 'Boolean' ? expression.expression.expression : undefined;
         if (!array || !ts.isArrayLiteralExpression(array) || array.elements.length !== MERGE_CONDITIONS.length) {
-          errors.push(`${file}: cornerMergeability must contain exactly the six owner-approved merge conditions`);
+          errors.push(`${file}: cornerMergeability must contain exactly the seven owner-approved merge conditions`);
         } else array.elements.forEach((element, index) => {
           const rule = MERGE_CONDITIONS[index];
           if (!ts.isConditionalExpression(element) || normalize(element.condition.getText(tree)) !== normalize(rule.condition)) {
@@ -95,9 +101,10 @@ export function judgeMergeContract(root) {
           const reason = rule.inverted ? element.whenFalse : element.whenTrue;
           const empty = rule.inverted ? element.whenTrue : element.whenFalse;
           const validTemplate = node => ts.isTemplateExpression(node) && node.head.text === rule.reason;
-          const validReason = rule.conflictPending && ts.isConditionalExpression(reason)
-            ? normalize(reason.condition.getText(tree)) === normalize(rule.conflictPending.condition)
-              && ts.isStringLiteral(reason.whenTrue) && reason.whenTrue.text === rule.conflictPending.reason
+          const nested = rule.conflictPending ?? rule.altBranch;
+          const validReason = nested && ts.isConditionalExpression(reason)
+            ? normalize(reason.condition.getText(tree)) === normalize(nested.condition)
+              && ts.isStringLiteral(reason.whenTrue) && reason.whenTrue.text === nested.reason
               && validTemplate(reason.whenFalse)
             : rule.template
               ? validTemplate(reason)

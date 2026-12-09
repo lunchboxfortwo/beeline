@@ -4,6 +4,10 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export function shouldEmitWorkspaceCheckAnnotations(name, env = process.env) {
+  return name === 'typecheck' && (env.GITHUB_ACTIONS === 'true' || env.CI_EMIT_ANNOTATIONS === 'true');
+}
+
 export const workspaceChecks = {
   typecheck: 'RUN_TYPECHECK',
   'dead-code': 'RUN_DEAD_CODE',
@@ -56,10 +60,16 @@ async function main() {
     return new Promise(resolveResult => {
       const minutes = { typecheck: 30, 'dead-code': 15,
         'native-fingerprint': 15, 'mobile-export-reachability': 30 };
+      const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+      const emitAnnotations = shouldEmitWorkspaceCheckAnnotations(name);
       const child = spawn('timeout', [`${minutes[name]}m`, 'bash', '--noprofile', '--norc', '-e', '-o', 'pipefail',
         fileURLToPath(new URL('./ci-workspace-tasks.sh', import.meta.url)), name], {
-        cwd: fileURLToPath(new URL('../../', import.meta.url)),
-        env: { ...process.env, CI_TEST_WORKERS: '1' },
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          CI_TEST_WORKERS: '1',
+          CI_EMIT_WORKSPACE_ANNOTATIONS: emitAnnotations ? 'true' : 'false',
+        },
         detached: true,
         stdio: ['ignore', 'inherit', 'inherit'],
       });

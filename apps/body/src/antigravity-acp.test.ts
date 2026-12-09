@@ -268,6 +268,15 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
         reason: expect.stringContaining('piped stderr'),
       });
       expect(runHook("python3 'render frames.py'", true)).toBeUndefined();
+      for (const [options, allowed] of [
+        ['"-v", "-8"', true],
+        ['"-loglevel", "quiet", "-v", "debug"', false],
+        ['"-loglevel", "quiet", "-stats"', false],
+        ['"-loglevel", "quiet", "-progress", "pipe:2"', false],
+      ] as const) {
+        await writeFile(join(home, 'logging.py'), ffmpegRenderScript.replace('"-loglevel", "debug"', options));
+        expect(runHook('python3 logging.py')?.decision).toBe(allowed ? undefined : 'deny');
+      }
       await writeFile(join(home, 'safe.py'), ffmpegRenderScript.replace(
         'stderr=subprocess.PIPE', 'stderr=subprocess.DEVNULL',
       ));

@@ -920,6 +920,16 @@
           }
         }
       },
+      "agent_profile_mention_progress": {
+        "module": "Agent profile migration",
+        "reason": "Resumes historical mention rewrites after an interruption without reapplying handle substitutions.",
+        "columns": {
+          "singleton": "Keeps concurrent migration processes on the same durable checkpoint.",
+          "plan": "Freezes the source and destination handles across batches and retries.",
+          "target": "Identifies the table still being rewritten or records completion.",
+          "cursor": "Identifies the last committed primary key even after that row changes or is deleted."
+        }
+      },
       "agent_schedule_occurrences": {
         "module": "Background work and timers",
         "reason": "existing before the registry; weekly audit reviews",
@@ -3792,6 +3802,11 @@
       }
     },
     "jsonb": {
+      "plan": {
+        "workspaces": "Preserves the original handle substitutions for each pending Workspace.",
+        "agents": "Preserves the substitutions for agent instructions shared across Workspaces.",
+        "oldHandles": "Preserves the original spellings for removal of unused handle counters."
+      },
       "filter": {
         "prNumber": "Identifies the pull request the subscriber is waiting for.",
         "branch": "Identifies the branch the subscriber is waiting for.",
@@ -3999,6 +4014,7 @@
         "toState": "existing before the registry; weekly audit reviews",
         "outcome": "existing before the registry; weekly audit reviews",
         "contents": "existing before the registry; weekly audit reviews",
+        "receipt": "A workflow handoff preserves the submitted summary and references alongside the recorded exit for that visit, which later run state cannot reconstruct.",
         "headSha": "existing before the registry; weekly audit reviews",
         "seq": "existing before the registry; weekly audit reviews",
         "sourceRoomId": "existing before the registry; weekly audit reviews",

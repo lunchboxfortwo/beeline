@@ -1,4 +1,6 @@
-import type { AuthRouteContext } from './server-context.js';
+import type { FastifyRequest } from 'fastify';
+import type { AuthRouteContext, AuthTenant } from './server-context.js';
+
 export function registerServerGithubInstallationRoutes(context: AuthRouteContext): void {
   const {
     app,
@@ -21,6 +23,37 @@ export function registerServerGithubInstallationRoutes(context: AuthRouteContext
     sha256,
     verifyNip98Header,
   } = context;
+
+  async function claimSignedRequest(
+    request: FastifyRequest,
+    tenant: AuthTenant,
+    method: 'GET' | 'POST',
+    pubkey: string,
+  ): Promise<Date> {
+    const auth = verifyNip98Header(
+      request.headers.authorization,
+      publicUrl(tenant, request),
+      method,
+      now(),
+    );
+    if (!auth.ok || auth.pubkey !== pubkey) {
+      throw new ProtocolError(
+        401,
+        'unauthorized',
+        auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
+      );
+    }
+    const authNow = now();
+    const claimed = await options.store.claimNip98Event(
+      auth.eventId,
+      new Date(authNow.getTime() + 120_000),
+      authNow,
+    );
+    if (!claimed)
+      throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
+    return authNow;
+  }
+
   app.post('/auth/github/install/start', async (request, reply) => {
     if (!options.github)
       throw new ProtocolError(503, 'github_unavailable', 'GitHub App is not configured');
@@ -50,27 +83,7 @@ export function registerServerGithubInstallationRoutes(context: AuthRouteContext
     ) {
       throw new ProtocolError(400, 'invalid_redirect', 'installation redirect is not allowed');
     }
-    const auth = verifyNip98Header(
-      request.headers.authorization,
-      publicUrl(tenant, request),
-      'POST',
-      now(),
-    );
-    if (!auth.ok || auth.pubkey !== pubkey) {
-      throw new ProtocolError(
-        401,
-        'unauthorized',
-        auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-      );
-    }
-    const authNow = now();
-    const claimed = await options.store.claimNip98Event(
-      auth.eventId,
-      new Date(authNow.getTime() + 2 * 60_000),
-      authNow,
-    );
-    if (!claimed)
-      throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
+    const authNow = await claimSignedRequest(request, tenant, 'POST', pubkey);
     if (!(await options.store.githubSubjectForPubkey(tenant.community, pubkey))) {
       throw new ProtocolError(
         409,
@@ -131,29 +144,7 @@ export function registerServerGithubInstallationRoutes(context: AuthRouteContext
     const pubkey = request.params.pubkey;
     if (!/^[0-9a-f]{64}$/.test(pubkey))
       throw new ProtocolError(400, 'invalid_pubkey', 'invalid public key');
-    const auth = verifyNip98Header(
-      request.headers.authorization,
-      publicUrl(tenant, request),
-      'GET',
-      now(),
-    );
-    if (!auth.ok || auth.pubkey !== pubkey) {
-      throw new ProtocolError(
-        401,
-        'unauthorized',
-        auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-      );
-    }
-    const authNow = now();
-    if (
-      !(await options.store.claimNip98Event(
-        auth.eventId,
-        new Date(authNow.getTime() + 2 * 60_000),
-        authNow,
-      ))
-    ) {
-      throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
-    }
+    await claimSignedRequest(request, tenant, 'GET', pubkey);
     let installations = await options.store.githubInstallationsForPubkey(tenant.community, pubkey);
     const query = request.query as Record<string, unknown>;
     // Discovery is not owned by the install callback alone: an installation
@@ -218,25 +209,7 @@ export function registerServerGithubInstallationRoutes(context: AuthRouteContext
       throw new ProtocolError(503, 'github_unavailable', 'GitHub App is not configured');
     const tenant = tenantFor(request);
     const pubkey = request.params.pubkey;
-    const url = publicUrl(tenant, request);
-    const auth = verifyNip98Header(request.headers.authorization, url, 'POST', now());
-    if (!auth.ok || auth.pubkey !== pubkey) {
-      throw new ProtocolError(
-        401,
-        'unauthorized',
-        auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-      );
-    }
-    const authNow = now();
-    if (
-      !(await options.store.claimNip98Event(
-        auth.eventId,
-        new Date(authNow.getTime() + 120_000),
-        authNow,
-      ))
-    ) {
-      throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
-    }
+    const authNow = await claimSignedRequest(request, tenant, 'POST', pubkey);
     if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) {
       throw new ProtocolError(400, 'invalid_request', 'expected repository creation request');
     }
@@ -304,29 +277,7 @@ export function registerServerGithubInstallationRoutes(context: AuthRouteContext
         throw new ProtocolError(503, 'github_unavailable', 'GitHub App is not configured');
       const tenant = tenantFor(request);
       const pubkey = request.params.pubkey;
-      const auth = verifyNip98Header(
-        request.headers.authorization,
-        publicUrl(tenant, request),
-        'GET',
-        now(),
-      );
-      if (!auth.ok || auth.pubkey !== pubkey) {
-        throw new ProtocolError(
-          401,
-          'unauthorized',
-          auth.ok ? 'NIP-98 signer mismatch' : auth.reason,
-        );
-      }
-      const authNow = now();
-      if (
-        !(await options.store.claimNip98Event(
-          auth.eventId,
-          new Date(authNow.getTime() + 120_000),
-          authNow,
-        ))
-      ) {
-        throw new ProtocolError(401, 'replayed_auth', 'NIP-98 authentication was already used');
-      }
+      await claimSignedRequest(request, tenant, 'GET', pubkey);
       const query = request.query as Record<string, unknown>;
       const fullName = requiredQueryString(query.full_name, 'full_name');
       if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) {

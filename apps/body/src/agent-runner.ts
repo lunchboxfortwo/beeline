@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { encodeArtifactTitleHeader, isBackgroundCommand, type AgentCommand, type AgentInvocation, type AgentPlaceReset } from '@beeline/api-contract/daemon';
+import { isBackgroundCommand, type AgentCommand, type AgentInvocation, type AgentPlaceReset } from '@beeline/api-contract/daemon';
 import { dirname, resolve } from 'node:path';
 import { HostPlaces, resolveSessionIdleMs } from './agent-process.js';
-import { answer, ask } from './wait.js';
+import { answer } from './wait.js';
 import { AnswerStore, type StoredAnswer } from './answer-store.js';
-import { startHostedBrowserShare } from './browser-share-host.js';
+import { startHostedBrowserShare, uploadHostArtifact } from './browser-share-host.js';
 import type { ChromiumPage } from './browser-share.js';
 import type { BodyConfig } from './config.js';
 import { captureConnectionUsage, ConnectorUsageRecorder } from './connector-runner.js';
@@ -27,13 +27,11 @@ import { PlaceSession, type Answer } from './place-session.js';
 import { PlaceStorage } from './place-storage.js';
 import type { PublicAgentIdentity, AgentRuntimeRecord } from './runtime.js';
 import { publishStorageFacts } from './storage-owners.js';
-import { distillTurnFailureReason, redactToolDetail } from './turn-failure-reason.js';
-import { turnTraceDirectory } from './turn-trace.js';
+import { distillTurnFailureReason, redactToolDetail, turnClosing } from './turn-failure-reason.js';
 import { workspaceAssetRoot } from './workspace-assets.js';
 import { prepareWorkspace } from './workspace-checkout.js';
 
 const SESSION_IDLE_MS = resolveSessionIdleMs();
-const EMPTY_ANSWER_REASON = 'Agent harness ended without a public answer';
 
 const STOPPED = new DaemonApiError('turn stopped', 409, false, 'command turn cancelled');
 
@@ -144,8 +142,6 @@ export class AgentRunner {
         if (!place) throw new Error('This place has no live session');
         const { session } = place;
         if (!capability) throw new HostMcpAuthError('capability required', 401);
-        if (session.currentInvocation && session.currentInvocation.id !== capability.invocationId)
-          throw new HostMcpAuthError('capability invocation expired', 401);
         const resolveCommand = (requestId?: string) =>
           typeof session.command === 'function'
             ? session.command(requestId)
@@ -174,35 +170,8 @@ export class AgentRunner {
             throw error;
           }
         }
-        if (input.action === 'uploadArtifact') {
-          if (typeof input.bytesBase64 !== 'string' || typeof input.mime !== 'string' || typeof input.title !== 'string')
-            throw new Error('artifact upload requires bytesBase64, mime, and title');
-          const active = resolveCommand();
-          if (typeof input.commandId === 'string' && active && active.id !== input.commandId)
-            throw new HostMcpAuthError('capability command mismatch', 403);
-          const connection = options.daemonApi.connection();
-          const bytes = Buffer.from(input.bytesBase64, 'base64');
-          const response = await ask(
-            { url: new URL('/v1/daemon/artifacts', `${connection.baseUrl}/`) },
-            {
-              method: 'POST',
-              headers: {
-                authorization: `Bearer ${connection.daemonToken}`,
-                ...(typeof input.commandId === 'string' ? { 'x-beeline-command-id': input.commandId } : {}),
-                'content-type': input.mime,
-                'x-artifact-title': encodeArtifactTitleHeader(input.title),
-                'x-beeline-helper-version': connection.helperVersion || 'v0.0.0',
-              },
-              body: bytes,
-            },
-          );
-          if (!response.ok) {
-            const parsed = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-            const code = typeof parsed?.error === 'string' ? parsed.error : 'request_failed';
-            throw new Error(`artifact upload failed (${response.status}: ${code})`);
-          }
-          return await response.json();
-        }
+        if (input.action === 'uploadArtifact')
+          return uploadHostArtifact(options.daemonApi, input as Record<string, unknown>, resolveCommand()?.id);
         if (input.action === 'startBrowserShare') {
           const { roomId } = authorizeHostBrowserShare(input as Record<string, unknown>, capability);
           const socketPath = this.baseConfig.browserShareHostSocket;
@@ -218,7 +187,9 @@ export class AgentRunner {
           return { ok: true };
         }
         if (input.action === 'command') {
-          const item = session.command(typeof input.requestId === 'string' ? input.requestId : undefined);
+          // A stale request id falls back to the command being answered now.
+          const requested = typeof input.requestId === 'string' && input.requestId ? input.requestId : undefined;
+          const item = (requested && session.command(requested)) || session.command();
           return item ? {
             roomId: item.roomId, requestId: item.turnRequestId, taskId: item.rootCommandId, itemId: item.id,
             promptSectionIds: session.promptSectionIds,
@@ -235,7 +206,9 @@ export class AgentRunner {
       },
       (placeId, resetId) => {
         const place = this.places.get(placeId);
-        return place !== undefined && place.resetId === resetId;
+        // The key acts only while the harness it was handed to is alive; teardown ends it at once.
+        return place !== undefined && place.resetId === resetId &&
+          place.session.alive && place.keyClient === place.session.client;
       },
       { requireCapability: true },
     );
@@ -286,7 +259,6 @@ export class AgentRunner {
       agentPrivateRoot: resolve(workspaceRoot, 'agent-private'),
       agentMemoryRoot: resolve(runtimeDir, 'memory'),
       openRouterRoutingCacheDir: openRouterRoutingCacheDir(runtimeDir),
-      turnTraceDir: turnTraceDirectory(runtimeDir),
       agentHomeRoot: resolve(workspaceRoot, 'agent-home'),
     };
   }
@@ -477,6 +449,7 @@ export class AgentRunner {
     const invocation = { id: randomUUID(), requestId: item.turnRequestId };
     try {
       await place.session.start(item);
+      const harness = place.session.client;
       retirement.throwIfAborted();
       place.turnStarted = item;
       await this.options.daemonApi.execute('startAgentTurn', {
@@ -488,7 +461,8 @@ export class AgentRunner {
       });
       retirement.throwIfAborted();
       started = true;
-      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted;
+      const current = () => !this.archived.has(placeId) && !retirement.aborted && !stop.aborted &&
+        place.session.alive && place.session.client === harness;
       if (place.keyClient !== (place.keyClient = place.session.client)) this.grantRunnerServer.revokeCapability(placeId);
       if (await this.grantRunnerEndpoint())
         await this.grantRunnerServer.publishTurn(place, this.agent.publicKey, item, invocation.id, current);
@@ -501,11 +475,7 @@ export class AgentRunner {
       const pendingBatch = batch.filter((next) =>
         this.latest.some((listed) => listed.id === next.id),
       );
-      const { providerError } = answer;
-      const failureReason = !providerError && !answer.text && answer.stopReason !== 'cancelled'
-        ? EMPTY_ANSWER_REASON : undefined;
-      const silentCompletion = !providerError && !answer.text && answer.stopReason === 'end_turn' &&
-        pendingBatch.some((next) => next.reason === 'schedule');
+      const { failureReason, silentCompletion } = turnClosing(answer);
       if (pendingBatch.length || this.completed.has(item.id))
         await this.store({
           itemId: (pendingBatch[0] ?? item).id,
@@ -517,7 +487,7 @@ export class AgentRunner {
           queuedRequestIds: pendingBatch.slice(1).map((next) => next.id),
           text: answer.text,
           harnessEnded: true,
-          ...(providerError ? { providerError: providerError.status ?? true } : {}),
+          ...(answer.providerError ? { providerError: answer.providerError.status ?? true } : {}),
           ...(failureReason ? { failureReason } : {}),
           ...(silentCompletion ? { silentCompletion: true } : {}),
           ...steps,
@@ -614,7 +584,6 @@ export class AgentRunner {
         }
       }
     } finally {
-      this.grantRunnerServer.unbindCapability(placeId, invocation.id);
       place.running = undefined;
       place.turnStarted = undefined;
       HostPlaces.leave(placeId);
@@ -745,14 +714,14 @@ export class AgentRunner {
                 answer.harnessEnded &&
                 (this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_ID ||
                   this.baseConfig.agentEnv?.BEELINE_FREE_AGENT_MODEL_TOKEN);
-              if (hosted)
+              if (hosted && answer.failureReason)
                 for (const item of pending.filter((next) => next.reason !== 'schedule'))
                   await api.execute('startAgentTurn', {
                     roomId: item.roomId,
                     requestId: item.turnRequestId,
                     resetId: answer.resetId ?? null,
                     available: false,
-                    failureReason: answer.failureReason ?? EMPTY_ANSWER_REASON,
+                    failureReason: answer.failureReason,
                   });
               // Pending schedules and personal requests can run on the next delivery.
               await this.answers.remove(answer);

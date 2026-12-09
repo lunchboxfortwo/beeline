@@ -35,6 +35,12 @@ type ModelRequest = {
   tools?: { functionDeclarations?: { name: string }[] }[];
 };
 
+const mcpTools = [
+  ['beeline-agent', 'wake'],
+  ['codegraph', 'lookup'],
+  ['squire', 'read'],
+] as const;
+
 function modelText(requests: readonly ModelRequest[]): string {
   return requests
     .flatMap(({ contents }) => contents.flatMap(({ parts }) => parts.map(({ text }) => text)))
@@ -114,7 +120,7 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
     let temporaryAlias: string | undefined;
     const deadline = setTimeout(() => {
       if (client) void stopAgentProcess(client).catch(() => undefined);
-    }, 15_000);
+    }, 25_000);
     try {
       await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve));
       const address = model.address();
@@ -147,14 +153,10 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       });
       const { sessionId } = await client.sessionNew({
         cwd: home,
-        mcpServers: [
-          ['beeline-agent', 'wake'],
-          ['codegraph', 'lookup'],
-          ['squire', 'read'],
-        ].map(([name, tool]) => ({
-          name: name!,
+        mcpServers: mcpTools.map(([name, tool]) => ({
+          name,
           command: process.execPath,
-          args: ['-e', mcpFixture, tool!],
+          args: ['-e', mcpFixture, tool],
         })),
       });
       const { turnPrefix } = assembleSessionPrompt({
@@ -195,14 +197,13 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       const exposedTools = turns[0]?.tools?.flatMap(
         ({ functionDeclarations }) => functionDeclarations?.map(({ name }) => name) ?? [],
       );
+      const lazyMcp = exposedTools?.includes('call_mcp_tool');
       expect(exposedTools).toEqual(
         expect.arrayContaining([
           'read_file',
           'run_command',
           'write_file',
-          'mcp_beeline-agent_wake',
-          'mcp_codegraph_lookup',
-          'mcp_squire_read',
+          ...(lazyMcp ? ['call_mcp_tool'] : mcpTools.map(([server, tool]) => `mcp_${server}_${tool}`)),
         ]),
       );
 
@@ -210,9 +211,9 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       await writeFile(filePath, 'ACP_FILE_OK');
       calls.push(
         { name: 'schedule', args: { DurationSeconds: 60, Prompt: 'Local timer test' } },
-        { name: 'mcp_beeline-agent_wake', args: { toolSummary: 'Set a Beeline wake' } },
-        { name: 'mcp_codegraph_lookup', args: { toolSummary: 'Check CodeGraph' } },
-        { name: 'mcp_squire_read', args: { toolSummary: 'Read with Squire' } },
+        ...mcpTools.map(([server, tool]) => lazyMcp
+          ? { name: 'call_mcp_tool', args: { ServerName: server, ToolName: tool, Arguments: {} } }
+          : { name: `mcp_${server}_${tool}`, args: { toolSummary: `Call ${tool}` } }),
         { name: 'read_file', args: { Path: filePath } },
         {
           name: 'run_command',
@@ -246,6 +247,26 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       );
 
       if (process.platform === 'linux') {
+        const quietPath = join(home, 'quiet_render.py');
+        await writeFile(quietPath, ffmpegRenderScript
+          .replace('"debug"', '"quiet"')
+          .replace('print("RENDER_COMPLETE")', 'time.sleep(1)\nprint("QUIET_RENDER_COMPLETE")'));
+        const quietStart = turns.length;
+        calls.push({ name: 'run_command', args: {
+          CommandLine: `python3 ${JSON.stringify(quietPath)}`,
+          WaitMsBeforeAsync: 500,
+          toolSummary: 'Render with FFmpeg logging silenced',
+        } });
+        const quietTurn = await client.sessionPrompt(sessionId, 'Run the quiet background render.');
+        expect(quietTurn.stopReason).toBe('end_turn');
+        expect(JSON.stringify(modelToolResults(turns.slice(quietStart)))).toMatch(
+          /task id: [\w-]+\/task-\d+/i,
+        );
+        expect(quietTurn.updates.map(({ update }) => update)).toContainEqual(expect.objectContaining({
+          name: 'run_command',
+          rawOutput: expect.objectContaining({ exit_code: 0, output: expect.stringContaining('QUIET_RENDER_COMPLETE') }),
+        }));
+
         const renderPath = join(home, 'blocked_render.py');
         const correctedPath = join(home, 'corrected_render.py');
         await writeFile(renderPath, ffmpegRenderScript);
@@ -391,5 +412,5 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
       await rm(home, { recursive: true, force: true });
     }
   },
-  20_000,
+  30_000,
 );

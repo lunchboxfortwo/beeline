@@ -250,7 +250,8 @@ describe('PR-scoped check gate', () => {
       reviewer: null,
       reviewerExists: false,
     });
-    expect(graphqlRequests()).toHaveLength(1);
+    // One GraphQL read for CommitCheckRollup and one for PullRequestCodeOwnerReview.
+    expect(graphqlRequests()).toHaveLength(2);
     expect(
       (
         await rootFixture.db.query<{ name: string }>(
@@ -267,7 +268,7 @@ describe('PR-scoped check gate', () => {
     rootFixture.head = '2'.repeat(40);
     rootFixture.rollupState = 'PENDING';
     expect(await gate()).toMatchObject({ checks: 'pending', headSha: rootFixture.head });
-    expect(graphqlRequests()).toHaveLength(2);
+    expect(graphqlRequests()).toHaveLength(4);
   });
 
 
