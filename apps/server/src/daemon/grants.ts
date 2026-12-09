@@ -373,6 +373,7 @@ export { daemonListAgentGrants } from './grant-lists.js';
           }
         : {}),
       ...(escalations.length ? { escalations } : {}),
+      // The agent's reply reads this to say what Always covers (`requestGrant` in the body).
       ...(!auto && machineEligible && machineName ? { alwaysCoversMachine: true as const } : {}),
     };
   }
