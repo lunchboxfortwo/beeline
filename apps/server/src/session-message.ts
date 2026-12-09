@@ -129,7 +129,7 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
   const wake = replyableWake(parent);
   const root = parent?.root_source_message_id;
   const id = quoteMsgId ?? wake?.id ?? (parent?.reason === 'schedule' && root !== parent.source_message_id ? root : undefined);
-  if (id == null) return { agent: null, place: roomId, quote: null };
+  if (id == null) return { place: roomId };
   // The turn's own message, or a delivered order, is answered where its sender sent it from.
   const command = id === wake?.id ? parent : (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [id])).rows[0];
   const from = command && (await recordedMessageRoute(db, command)).from;
@@ -196,7 +196,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       if (!target.agent) {
         // With no one to address, the reply posts in its chat like closing text.
         const saved = await queueMessage(db, { kind: 'post', roomId: target.place, authorId: agent, text: modelText(input.text),
-          agentIds: [], id, replyTo: target.quote ?? undefined }) as QueuedPostReceipt;
+          agentIds: [], id, replyTo: target.quote }) as QueuedPostReceipt;
         const { chat } = (await db.query("SELECT COALESCE('#'||NULLIF(name,''),left(id::text,8)) chat FROM rooms WHERE id=$1", [target.place])).rows[0]!;
         return saved.stored ? { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` } : { receipt: saved.receipt };
       }
