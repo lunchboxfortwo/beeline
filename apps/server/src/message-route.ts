@@ -13,6 +13,11 @@ export function queuedReplyTargetSql(command: string, explicit: string) {
     THEN (${visibleWakeLineageSql(command, 'source.id')}) ELSE ${quote} END`;
 }
 
+/** Quote rule for postMessage ($2 chat, $3 author, $13/$14 origin message and chat): an agent may quote any message in a chat it belongs to. */
+export const replyParentSql = `(parent.room_id=$2 OR parent.id=$13 AND parent.room_id=$14
+  OR EXISTS(SELECT 1 FROM room_access quoter JOIN identities agent ON agent.id=quoter.identity_id AND agent.kind='agent'
+    WHERE quoter.room_id=parent.room_id AND quoter.identity_id=$3 AND quoter.removed_at IS NULL))`;
+
 /** Undefined for ordinary wakes, null for hidden wakes with no visible ancestor. */
 export async function visibleSourceForHiddenWake(db: SqlDatabase, item: CommandRow) {
   const projection = `jsonb_build_object('id',source.id,'address',jsonb_build_object('agent',source.author_id,'place',source.room_id))`;

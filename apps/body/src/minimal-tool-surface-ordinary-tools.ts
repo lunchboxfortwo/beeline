@@ -10,7 +10,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
   ...WORK_BOARD_ACTION_TOOLS,
   {
     name: 'message',
-    description: 'reply answers this turn (quoteMsgId selects another delivered request). blocked tells the thread implementer during review and your commander otherwise (or the routine creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads); add optional ask on blocked when a person must choose from 2–4 short options. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
+    description: 'reply goes to the author of quoteMsgId, any message you can read, at the place they sent it from, quoting it; without quoteMsgId it answers the message that woke this turn, or on a schedule the message the schedule answers; with neither it posts here unquoted. blocked tells the thread implementer during review and your commander otherwise (or the routine creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads); add optional ask on blocked when a person must choose from 2–4 short options. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
     inputSchema: { type: 'object', required: ['type', 'text'], additionalProperties: false, properties: {
       type: { enum: ['blocked', 'reply', 'normal'] }, text: MESSAGE_TEXT_FIELD,
       address: NATIVE_MESSAGE_ADDRESS_FIELD, quoteMsgId: MESSAGE_ID_FIELD,

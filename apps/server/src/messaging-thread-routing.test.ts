@@ -88,11 +88,11 @@ it('keeps one open block and rings the human commander once for concurrent block
     .toHaveLength(1);
 });
 
-it('a reply quotes its waking message and refuses another message before publishing', async () => {
+it('a reply quotes its waking message and refuses an unknown message before publishing', async () => {
   const task = await sendMessage(db,{route:{from:{agent:A,place:CHAT},to:{agent:B,place:THREAD}},text:'Review the change.'});
   await daemon.execute('startAgentTurn',{roomId:THREAD,requestId:task.id,invocationId:crypto.randomUUID()},B);
   const input = {roomId:THREAD,requestId:task.id,type:'reply' as const,text:'I found a missing field.'};
-  await expect(daemon.execute('message',{...input,quoteMsgId:'another'},B)).rejects.toThrow('woke this turn');
+  await expect(daemon.execute('message',{...input,quoteMsgId:'another'},B)).rejects.toThrow('No message another exists');
   const reply = await daemon.execute('message',{...input,quoteMsgId:task.id},B);
   expect((await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1',[reply.id])).rows)
     .toEqual([{room_id:CHAT,reply_to_message_id:task.id}]);
@@ -129,14 +129,15 @@ it('exposes only typed messaging to helpers', async () => {
   expect((await db.query('SELECT id FROM messages WHERE author_id=$1',[B])).rows).toEqual([]);
 });
 
-it('finishes a peer request silently after its typed reply and rejects the completed wake', async () => {
+it('finishes a peer request silently after its typed reply; a later quote reaches the sender where it sent the order from', async () => {
   const task = await sendMessage(db,{route:{from:{agent:A,place:CHAT},to:{agent:B,place:THREAD}},text:'Review this.'});
   await daemon.execute('startAgentTurn',{roomId:THREAD,requestId:task.id,invocationId:crypto.randomUUID()},B);
   const reply = {roomId:THREAD,requestId:task.id,type:'reply' as const,quoteMsgId:task.id,text:'Reviewed.'};
   await daemon.execute('message',reply,B);
   await answerQueuedMessage(db,B,{roomId:THREAD,requestId:task.id,text:''});
   expect((await db.query('SELECT state FROM agent_commands WHERE id=$1',[task.id])).rows).toEqual([{state:'complete'}]);
-  await expect(daemon.execute('message',reply,B)).rejects.toThrow('woke this turn');
+  await expect(daemon.execute('message',reply,B)).resolves.toMatchObject({destination:{agent:A,place:CHAT}});
+  expect((await db.query('SELECT state FROM agent_commands WHERE id=$1',[task.id])).rows).toEqual([{state:'complete'}]);
 });
 
 it('returns an explicit reply to the later sibling sender', async () => {
