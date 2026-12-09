@@ -24,6 +24,21 @@ export function protectedGrantAsk(grant: { kind: string; target: string }): bool
 }
 
 /**
+ * SQL: whether machine row `grant` came from an Always that reaches every
+ * workspace. Its card in the asking room says so (`alwaysCoversMachine`, set
+ * on the ask and stamped again when Always is decided). An "Allow on <machine>"
+ * approval saved before Always reached every workspace lacks it and stays in
+ * its own workspace until a new Always replaces it.
+ */
+export function machineGrantEveryWorkspaceSql(grant: string): string {
+  return `EXISTS (SELECT 1 FROM messages reach_card
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(reach_card.card->'grants')='array'
+      THEN reach_card.card->'grants' ELSE '[]'::jsonb END) reach_entry
+    WHERE reach_card.room_id=${grant}.room_id AND reach_card.card_type='grant-request'
+      AND reach_entry->>'grantId'=${grant}.id::text AND reach_entry->'alwaysCoversMachine'='true'::jsonb)`;
+}
+
+/**
  * Whether an Always decision becomes a machine approval, checked inside the
  * decision transaction. It does when the ask is a command that names no
  * secret or credential file, from a person, over a connection that proved
@@ -67,13 +82,16 @@ export async function prepareMachineGrantDecision(database: SqlDatabase, grantId
   );
   if (!verdict.rowCount) return undefined;
   // One approval, one revoke: an earlier approval for the same tuple bound to
-  // a replaced key ends here. One on the current key stays the active row, so
-  // its ID (and any Revoke already showing it) stays valid; this request
-  // converges onto it and is recorded as superseded.
+  // a replaced key ends here, and so does an older approval that stayed in its
+  // workspace, since this Always reaches every workspace. One on the current
+  // key that already reaches every workspace stays the active row, so its ID
+  // (and any Revoke already showing it) stays valid; this request converges
+  // onto it and is recorded as superseded.
   await database.query(
-    `UPDATE agent_grants SET status='revoked',decided_at=now()
-     WHERE agent_id=$1 AND requested_by=$2 AND machine_id=$3
-       AND scope='machine' AND status='approved' AND id::text<>$4 AND machine_key IS DISTINCT FROM $5`,
+    `UPDATE agent_grants g SET status='revoked',decided_at=now()
+     WHERE g.agent_id=$1 AND g.requested_by=$2 AND g.machine_id=$3
+       AND g.scope='machine' AND g.status='approved' AND g.id::text<>$4
+       AND (g.machine_key IS DISTINCT FROM $5 OR NOT ${machineGrantEveryWorkspaceSql('g')})`,
     [grant.agent_id, grant.requested_by, grant.machine_id, grantId, grant.machine_key],
   );
   const converged = (await database.query<{ id: string }>(

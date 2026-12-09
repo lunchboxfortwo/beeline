@@ -407,25 +407,78 @@ describe('monolith integration: Always on a command from the paired machine', ()
     expect(await cards()).toBe(1);
   });
 
+  /** A machine approval saved by "Allow on <machine>" before Always reached every workspace, with its settled card. */
+  const legacyMachineApproval = async (workspaceId: string, roomId: string) => {
+    const id = randomUUID();
+    await db().query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,decided_by,decided_at,
+        scope,machine_id,machine_key,machine_name)
+      VALUES($1,$2,$3,'command','node other.js','older',$4,$5,'approved',$4,now(),'machine','machine-a','key:machine-a','otter-box')`,
+      [id, AGENT, workspaceId, HUMAN, roomId]);
+    await db().query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card) VALUES($1,$2,$3,'',
+        'grant-request',$4::jsonb)`, [sha(`legacy-card-${id}`), roomId, AGENT,
+      JSON.stringify({ grants: [{ grantId: id, kind: 'command', target: 'node other.js', status: 'approved', allowOnMachine: true }] })]);
+    return id;
+  };
+  const machineProfile = async (workspaceId: string) => ((await (await fixture.operation('readAgentProfile', { workspaceId, agentId: AGENT })).json()) as {
+    agent: { grants: Array<{ grantId: string; scope?: string; status: string }> } }).agent.grants
+    .filter(grant => grant.scope === 'machine' && grant.status === 'approved').map(grant => grant.grantId);
+
+  it('keeps a saved "Allow on <machine>" approval in its own workspace until a new Always', async () => {
+    await setup();
+    const older = await legacyMachineApproval(WORKSPACE, ROOM);
+    const other = await otherWorkspace();
+    // Its own workspace: an edited script still runs with no card.
+    expect(await ask({ ...edits[0]!, requestId: 'chat-turn' })).toMatchObject({ grantId: older, status: 'approved', auto: true });
+    // A second workspace: a card, and that workspace's profile does not list it.
+    const elsewhere = await ask({ ...edits[0]!, roomId: other.room, requestId: other.source });
+    expect(elsewhere).toMatchObject({ status: 'pending', auto: false });
+    expect((await turnGrants(other.room, other.source)).map(grant => grant.grantId)).not.toContain(older);
+    expect(await machineProfile(other.workspace)).toEqual([]);
+    // Always there replaces it with one approval that reaches both workspaces.
+    expect((await decide(elsewhere.grantId, 'always')).status).toBe(200);
+    expect(await activeMachineRows()).toEqual([elsewhere.grantId]);
+    expect(await ask({ ...edits[1]!, requestId: 'chat-turn' })).toMatchObject({ grantId: elsewhere.grantId, auto: true });
+    expect(await machineProfile(WORKSPACE)).toEqual([elsewhere.grantId]);
+  });
+
   it('one Revoke, from any workspace\'s profile, ends every machine row for that agent, requester and machine', async () => {
     await setup();
     const first = await approveMachine();
     const other = await otherWorkspace();
     // An approval saved in workspace B under the old one-workspace rule, for the same tuple.
-    const older = randomUUID();
-    await db().query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,decided_by,decided_at,
-        scope,machine_id,machine_key,machine_name)
-      VALUES($1,$2,$3,'command','node other.js','older',$4,$5,'approved',$4,now(),'machine','machine-a','key:machine-a','otter-box')`,
-      [older, AGENT, other.workspace, HUMAN, other.room]);
-    const profile = async (workspaceId: string) => ((await (await fixture.operation('readAgentProfile', { workspaceId, agentId: AGENT })).json()) as {
-      agent: { grants: Array<{ grantId: string; scope?: string; status: string }> } }).agent.grants
-      .filter(grant => grant.scope === 'machine' && grant.status === 'approved').map(grant => grant.grantId).sort();
-    // Workspace B's profile shows workspace A's approval too, so its Revoke is reachable there.
-    expect(await profile(other.workspace)).toEqual([first.grantId, older].sort());
+    const older = await legacyMachineApproval(other.workspace, other.room);
+    // Workspace B's profile shows one control for both, and it is the approval that reaches every workspace.
+    expect(await machineProfile(other.workspace)).toEqual([first.grantId]);
+    expect(await machineProfile(WORKSPACE)).toEqual([first.grantId]);
     expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
     expect(await activeMachineRows()).toEqual([]);
-    expect(await profile(other.workspace)).toEqual([]);
+    expect((await row(older)).status).toBe('revoked');
+    expect(await machineProfile(other.workspace)).toEqual([]);
     expect(await ask({ ...edits[0]!, roomId: other.room, requestId: other.source })).toMatchObject({ status: 'pending', auto: false });
+  });
+
+  it('shows each workspace its own saved approval of a machine, and one Revoke ends them all', async () => {
+    await setup();
+    const other = await otherWorkspace();
+    const here = await legacyMachineApproval(WORKSPACE, ROOM);
+    const there = await legacyMachineApproval(other.workspace, other.room);
+    expect(await machineProfile(WORKSPACE)).toEqual([here]);
+    expect(await machineProfile(other.workspace)).toEqual([there]);
+    expect((await fixture.operation('revokeAgentGrant', { grantId: here })).status).toBe(200);
+    expect(await activeMachineRows()).toEqual([]);
+    expect(await machineProfile(other.workspace)).toEqual([]);
+  });
+
+  it('a Revoke from a stale profile leaves a newer approval in place', async () => {
+    await setup();
+    const first = await approveMachine();
+    expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
+    const again = await ask({ ...edits[0]!, requestId: 'after-revoke' });
+    expect((await decide(again.grantId, 'always')).status).toBe(200);
+    // The stale profile still shows the first approval's Revoke.
+    expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).not.toBe(200);
+    expect(await activeMachineRows()).toEqual([again.grantId]);
+    expect(await ask({ ...edits[1]!, requestId: 'covered' })).toMatchObject({ grantId: again.grantId, auto: true });
   });
 
   it('reaches the machine when the proven machine reported no display name', async () => {

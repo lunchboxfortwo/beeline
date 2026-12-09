@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
-import { protectedGrantAsk } from './machine-grants.js';
+import { machineGrantEveryWorkspaceSql, protectedGrantAsk } from './machine-grants.js';
 import { seconds } from './values.js';
 import type { SqlDatabase } from '../database.js';
 
@@ -172,6 +172,9 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
        -- key it was approved for. The owner decided it (checked for every row below).
        OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
          AND g.requested_by=$8
+         -- An "Allow on <machine>" approval saved before Always reached every
+         -- workspace keeps the reach it was given: its own workspace.
+         AND (g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid) OR ${machineGrantEveryWorkspaceSql('g')})
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
              AND c.verified_machine_key=a.registered_machine_key

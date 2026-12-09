@@ -26,7 +26,7 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
         allowProfileNavigationRef, handleDraft, soulDraft, agentHandleDraft, agentSoulDraft, navigation,
         pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, modelAppliesTimerRef,
         setModelAxisError, waitingForEffortCatalogRef, canRemoveSelectedAgent, error, workspaceError,
-        working, , , setAgentHandleDraft, setAgentSoulDraft,
+        working, , setProfileRetryGeneration, setAgentHandleDraft, setAgentSoulDraft,
         params, openModelAxis, modelSearchQuery, setModelSearchQuery, modelAppliesNote, modelAxisError,
         selectedAgentOwnerByline, accessError, yoloError,
     ] = useMembersRouteState([workspaceId, agentId]);
@@ -84,10 +84,15 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
         },
         voiceApi,
         /** Revoke one approval from the profile's approvals list; a command rule stops matching at once. */
+        /** One Revoke can end several rows (a machine approval in every workspace), so the profile then re-reads the server's list. */
         revokeGrant: async (grantId: string) => {
-            await monolithPhoneOperation('revokeAgentGrant', { grantId });
-            if (selectedAgent) setSelectedAgent({ ...selectedAgent, grants: selectedAgent.grants?.map((grant) =>
-                grant.grantId === grantId ? { ...grant, status: 'revoked' as const } : grant) });
+            try {
+                await monolithPhoneOperation('revokeAgentGrant', { grantId });
+                if (selectedAgent) setSelectedAgent({ ...selectedAgent, grants: selectedAgent.grants?.map((grant) =>
+                    grant.grantId === grantId ? { ...grant, status: 'revoked' as const } : grant) });
+            } finally {
+                setProfileRetryGeneration((generation) => generation + 1);
+            }
         },
     };
 }

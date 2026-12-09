@@ -1,6 +1,7 @@
 import { memberPresenceSql } from '../member-presence.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
 import { cornerOwnerSql } from '../corner-worker.js';
+import { machineGrantEveryWorkspaceSql } from '../daemon/machine-grants.js';
 import { mcpClientName } from '../rooms-mcp-logos.js';
 import { agentUsageColumns, projectAgentUsage, type AgentUsageRow } from '../agent-usage.js';
 import { isAgentSignInHarness } from '@beeline/api-contract/phone';
@@ -99,8 +100,18 @@ import { reviveDates, roomSchedule } from './read-projection.js';
           JOIN identities requester ON requester.id=g.requested_by
           LEFT JOIN identities decider ON decider.id=g.decided_by
           WHERE g.agent_id=$1 AND g.status<>'pending' AND (g.scope<>'machine' OR g.superseded_at IS NULL)
-            -- A live machine approval reaches every workspace, so its Revoke shows in each.
-            AND (g.workspace_id=$2 OR (g.scope='machine' AND g.status='approved'))
+            -- A live machine approval from Always reaches every workspace, so its Revoke shows in each.
+            AND (g.workspace_id=$2 OR (g.scope='machine' AND g.status='approved' AND ${machineGrantEveryWorkspaceSql('g')}))
+            -- One Revoke ends every live machine approval for the same requester and
+            -- machine, so the profile shows one control for them: one that reaches every
+            -- workspace if there is one, else the newest shown here.
+            AND NOT (g.scope='machine' AND g.status='approved' AND EXISTS (SELECT 1 FROM agent_grants preferred
+              WHERE preferred.agent_id=g.agent_id AND preferred.requested_by=g.requested_by AND preferred.machine_id=g.machine_id
+                AND preferred.scope='machine' AND preferred.status='approved' AND preferred.superseded_at IS NULL
+                AND preferred.id<>g.id
+                AND (preferred.workspace_id=$2 OR ${machineGrantEveryWorkspaceSql('preferred')})
+                AND (${machineGrantEveryWorkspaceSql('preferred')}::int,preferred.created_at,preferred.id::text)
+                  >(${machineGrantEveryWorkspaceSql('g')}::int,g.created_at,g.id::text)))
             AND (g.kind IN ('repository','shared_asset') OR a.owner_id=$3)
           -- Live machine approvals stay in the bounded list so their Revoke is always reachable.
           ORDER BY (g.scope='machine' AND g.status='approved') DESC,g.created_at DESC,g.id LIMIT $6

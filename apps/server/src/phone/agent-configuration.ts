@@ -278,6 +278,9 @@ import { effortCatalogAxis } from './read-projection.js';
       for (const roomId of new Set(cardRoomIds))
         await settleGrantCard(database, {
           roomId, grantId: input.grantId, status, decidedBy: decider, decidedAt,
+          // The mark that this approval reaches every workspace (`machineGrantEveryWorkspaceSql`),
+          // also on a card from before Always did.
+          ...(scope === 'machine' ? { alwaysCoversMachine: true as const } : {}),
         });
       // The text this composes is exactly `formatGrantDecisionLine`'s shape
       // (`<decider> approved command npm test`): the daemon recognises the
@@ -323,13 +326,23 @@ import { effortCatalogAxis } from './read-projection.js';
     // The profile shows who revoked it and when, in the same two columns. A
     // machine approval reaches every workspace, so its revoke also ends any other
     // active machine row for the same agent, requester and machine.
-    const revoked = await ctx.database.query<{ id: string }>(
-      `UPDATE agent_grants g SET status='revoked',decided_by=$2,decided_at=now() FROM agent_grants target
-       WHERE target.id::text=$1 AND g.status IN ('approved','once') AND (g.id=target.id OR (target.scope='machine'
-         AND g.scope='machine' AND g.agent_id=target.agent_id AND g.requested_by=target.requested_by
-         AND g.machine_id=target.machine_id)) RETURNING g.id::text`,
-      [input.grantId, viewerId],
-    );
-    if (!revoked.rows.some(row => row.id === input.grantId)) throw new Error('grant revoke conflict: grant is not active');
+    // A Revoke from a stale profile must not end a newer approval: the tapped
+    // row is checked under the agent lock an Always decision takes
+    // (`prepareMachineGrantDecision`), and nothing changes unless it is still active.
+    await ctx.database.transaction(async (database) => {
+      await database.query(`SELECT 1 FROM agents WHERE agent_id=$1 FOR UPDATE`, [grant.agent_id]);
+      const target = (await database.query<{ active: boolean }>(
+        `SELECT status IN ('approved','once') AND (scope<>'machine' OR superseded_at IS NULL) active FROM agent_grants WHERE id::text=$1 FOR UPDATE`,
+        [input.grantId],
+      )).rows[0];
+      if (!target?.active) throw new Error('grant revoke conflict: grant is not active');
+      await database.query(
+        `UPDATE agent_grants g SET status='revoked',decided_by=$2,decided_at=now() FROM agent_grants target
+         WHERE target.id::text=$1 AND g.status IN ('approved','once') AND (g.id=target.id OR (target.scope='machine'
+           AND g.scope='machine' AND g.agent_id=target.agent_id AND g.requested_by=target.requested_by
+           AND g.machine_id=target.machine_id))`,
+        [input.grantId, viewerId],
+      );
+    });
     return { grantId: input.grantId, status: 'revoked' as const, roomId: grant.room_id };
   }
