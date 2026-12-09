@@ -245,36 +245,3 @@ export function selectIdentities(address: SurfaceCacheAddress, value: unknown, s
   if (/^\/room\/[^/]+$/.test(endpoint)) return selection.roomView(value as RoomView);
   return value;
 }
-
-/** Keep local history navigable while the live read supplies agent profiles. */
-export function withoutStoredAgentProfiles<T>(value: T): T {
-  if (Array.isArray(value)) {
-    const items = value.map(withoutStoredAgentProfiles);
-    return items.every((item, index) => item === value[index]) ? value : items as T;
-  }
-  if (!value || typeof value !== 'object') return value;
-  const record = value as Record<string, unknown>;
-  const fields = Object.fromEntries(Object.entries(record)
-    .map(([key, item]) => [key, withoutStoredAgentProfiles(item)]));
-  if (fields.kind === 'agent' && (typeof fields.pubkey === 'string' || typeof fields.id === 'string')) {
-    fields.name = 'Agent';
-    delete fields.handle;
-    delete fields.avatar;
-    delete fields.face;
-  }
-  if (fields.soul && typeof fields.soul === 'object' && (fields.kind === 'agent' || fields.agent)) {
-    const soul = fields.soul as Record<string, unknown>;
-    if (soul.name !== 'Agent' || 'avatar' in soul) {
-      const { avatar: _avatar, ...rest } = soul;
-      fields.soul = { ...rest, name: 'Agent' };
-    }
-    delete fields.avatarGenerationId;
-  }
-  if (typeof fields.agentId === 'string') {
-    if (typeof fields.agentName === 'string') fields.agentName = 'Agent';
-    delete fields.agentHandle;
-    delete fields.agentAvatar;
-  }
-  return Object.keys(fields).length === Object.keys(record).length &&
-    Object.entries(fields).every(([key, item]) => item === record[key]) ? value : fields as T;
-}

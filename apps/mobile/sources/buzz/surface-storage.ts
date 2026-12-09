@@ -1,4 +1,3 @@
-import { withoutStoredAgentProfiles } from './identity-records';
 import { MMKV } from 'react-native-mmkv';
 import { webStringStorage } from '@/sync/browser-string-storage';
 import { selectIdentities } from './identity-records';
@@ -38,8 +37,26 @@ function decodedStorageKey(key: string): string | null {
   }
 }
 
-const avatarCacheVersion = 'agent-profile-cache-version';
-const profileCacheUpgrade = responses.getString(avatarCacheVersion) !== '1';
+/**
+ * Builds from 7 Dec 2026 saved every agent as a bare "Agent" with no handle,
+ * avatar or face. Version 2 deletes each saved response and Room page that
+ * still holds one, so it is read again with real names.
+ */
+const PROFILE_CACHE_VERSION_KEY = 'agent-profile-cache-version';
+const PROFILE_CACHE_VERSION = '2';
+const profileCacheUpgrade = responses.getString(PROFILE_CACHE_VERSION_KEY) !== PROFILE_CACHE_VERSION;
+
+/** The exact shape the 7 Dec builds saved in place of an agent's profile. */
+function hasPlaceholderAgent(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasPlaceholderAgent);
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  if (record.kind === 'agent' && (typeof record.pubkey === 'string' || typeof record.id === 'string') &&
+      record.name === 'Agent' && !('handle' in record) && !('avatar' in record) && !('face' in record)) return true;
+  if (typeof record.agentId === 'string' && record.agentName === 'Agent' &&
+      !('agentHandle' in record) && !('agentAvatar' in record)) return true;
+  return Object.values(record).some(hasPlaceholderAgent);
+}
 
 for (const key of responses.getAllKeys()) {
   const decoded = decodedStorageKey(key);
@@ -61,22 +78,14 @@ for (const key of responses.getAllKeys()) {
     }
     if (profileCacheUpgrade) {
       const raw = responses.getString(key);
-      if (!raw) continue;
-      const stored: unknown = JSON.parse(raw);
-      const scrubbed = withoutStoredAgentProfiles(stored);
-      if (scrubbed !== stored) responses.set(key, JSON.stringify(scrubbed));
+      if (raw && hasPlaceholderAgent(JSON.parse(raw))) responses.delete(key);
     }
   } catch {
     // Restore already evicts invalid responses under a known address.
   }
 }
 
-if (profileCacheUpgrade) {
-  void import('expo-image').then(async ({ Image }) => {
-    await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-    responses.set(avatarCacheVersion, '1');
-  }).catch(() => undefined);
-}
+if (profileCacheUpgrade) responses.set(PROFILE_CACHE_VERSION_KEY, PROFILE_CACHE_VERSION);
 
 const durableSurfaceCache = new SurfaceResponseCache(
   {

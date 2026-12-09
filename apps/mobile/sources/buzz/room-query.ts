@@ -1,4 +1,3 @@
-import { withoutStoredAgentProfiles } from './identity-records';
 import { QueryClient, hashKey, replaceEqualDeep, type InfiniteData, type QueryKey } from '@tanstack/react-query';
 import { experimental_createQueryPersister } from '@tanstack/query-persist-client-core';
 import equal from 'fast-deep-equal';
@@ -10,6 +9,7 @@ import {
   type RoomRepositoryResult,
   type RoomView,
   type RoomViewAgentTurn,
+  type RoomViewIdentity,
   type RoomViewMessage,
 } from '@beeline/api-contract/phone';
 import { clientResetGeneration, subscribeClientReset } from '@/sync/client-reset';
@@ -117,6 +117,18 @@ export function findRoomMessage(data: RoomPages | undefined, id: string): RoomVi
   return undefined;
 }
 
+/** Rows kept from an earlier read take each author's identity from the fresh
+ * read, so a rename (or a name the cache lacked) shows on them too. */
+function currentAuthors(fresh: RoomView): (row: RoomViewMessage) => RoomViewMessage {
+  const identities = new Map<string, RoomViewIdentity>();
+  for (const member of fresh.members) identities.set(member.identity.pubkey, member.identity);
+  for (const row of fresh.messages) identities.set(row.author.pubkey, row.author);
+  return (row) => {
+    const identity = identities.get(row.author.pubkey);
+    return identity && !equal(identity, row.author) ? { ...row, author: identity } : row;
+  };
+}
+
 /** A fresh Room read replaces the newest page. Rows that slid out of it stay,
  * and rows that arrived after the read started are kept. */
 export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, stamp: number): RoomPages {
@@ -128,10 +140,11 @@ export function replaceRoomTail(data: RoomPages | undefined, fresh: RoomView, st
   const newest = view.messages.at(-1);
   const later = previous.messages.filter((row) =>
     !freshById.has(row.id) && (!newest || compareRoomRows(row, newest) > 0));
-  const messages = [...(displaced ?? []), ...view.messages.map((row) => {
+  const current = currentAuthors(view);
+  const messages = [...(displaced ?? []).map(current), ...view.messages.map((row) => {
     const held = previous.messages.find((candidate) => candidate.id === row.id);
     return held && !newer(held, row) ? held : row;
-  }), ...later].sort(compareRoomRows);
+  }), ...later.map(current)].sort(compareRoomRows);
   // A turn the socket delivered at a newer revision outlives an older read.
   const heldTurns = new Map(previous.latestAgentTurns.map((turn) => [turn.agentPubkey, turn]));
   const latestAgentTurns = view.latestAgentTurns.map((turn) => {
@@ -380,7 +393,7 @@ function persistedRoom(scope: string, roomId: string, view: RoomView, dataUpdate
   const queryKey = roomQueryKey(scope, roomId);
   return {
     queryKey, queryHash: hashKey(queryKey), buster: PERSIST_BUSTER,
-    state: { data: { pages: [{ kind: 'tail', view: withoutStoredAgentProfiles(persistableRoomView(view)), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
+    state: { data: { pages: [{ kind: 'tail', view: persistableRoomView(view), stamp: 0 }], pageParams: [null] }, dataUpdatedAt, errorUpdatedAt: 0 },
   };
 }
 

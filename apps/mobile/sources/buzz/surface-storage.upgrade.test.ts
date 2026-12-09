@@ -96,26 +96,44 @@ describe('STATE-UPGRADE gate — server-indexed surface storage', () => {
       .toEqual(['saved before the upgrade']);
   });
 
-  it('removes old agent profiles from a saved surface while preserving people and conversation', async () => {
+  it('drops saved surfaces and Rooms holding a bare "Agent" placeholder once, keeping real agent profiles', async () => {
     const responseStore = mmkv.stores.get('buzz-surface-responses')!;
-    const address = surfaceAddress('https://usebeeline.app', 'viewer', '/workspace/:id/chats');
-    const key = `surface.${encodeURIComponent(surfaceCacheKey(address))}`;
+    const key = (endpoint: string) =>
+      `surface.${encodeURIComponent(surfaceCacheKey(surfaceAddress('https://usebeeline.app', 'viewer', endpoint)))}`;
     const human = { pubkey: 'person', kind: 'human', name: 'Ada', handle: 'ada' };
-    responseStore.delete('agent-profile-cache-version');
-    responseStore.set(key, JSON.stringify({
-      author: { pubkey: 'agent', kind: 'agent', name: 'Minerva', handle: 'minerva', avatar: '/old.webp' },
-      viewer: human,
-      text: 'Work in progress.',
-    }));
+    const placeholder = { pubkey: 'agent', kind: 'agent', name: 'Agent' };
+    const scrubbedChats = key('/workspace/:id/chats');
+    const scrubbedAgents = key('/workspace/:id');
+    const realChats = key('/workspace/:id/bookmarks');
+    const scrubbedRoom = 'room-["room","scope","scrubbed"]';
+    const realRoom = 'room-["room","scope","real"]';
+    const real = JSON.stringify({ author: { pubkey: 'system', kind: 'agent', name: 'Agent', handle: 'agent' }, viewer: human });
+    responseStore.set('agent-profile-cache-version', '1');
+    responseStore.set(scrubbedChats, JSON.stringify({ chats: [{ latestMessage: { author: placeholder } }], viewer: human }));
+    responseStore.set(scrubbedAgents, JSON.stringify({ items: [{ agentId: 'agent', agentName: 'Agent' }] }));
+    responseStore.set(realChats, real);
+    responseStore.set(scrubbedRoom, JSON.stringify({ state: { data: { pages: [{ view: { messages: [{ author: placeholder }] } }] } } }));
+    responseStore.set(realRoom, real);
 
     vi.resetModules();
     await import('./surface-storage');
 
-    expect(JSON.parse(responseStore.get(key)!)).toEqual({
-      author: { pubkey: 'agent', kind: 'agent', name: 'Agent' },
-      viewer: human,
-      text: 'Work in progress.',
-    });
+    expect(responseStore.has(scrubbedChats)).toBe(false);
+    expect(responseStore.has(scrubbedAgents)).toBe(false);
+    expect(responseStore.has(scrubbedRoom)).toBe(false);
+    expect(responseStore.get(realChats)).toBe(real);
+    expect(responseStore.get(realRoom)).toBe(real);
+    expect(responseStore.get('agent-profile-cache-version')).toBe('2');
+
+    // Saved again with the real name; a later start keeps it.
+    const minerva = JSON.stringify({ author: { pubkey: 'agent', kind: 'agent', name: 'Minerva', handle: 'minerva' } });
+    await mobileSurfaceCache.write(surfaceAddress('https://usebeeline.app', 'viewer', '/saved-profile'),
+      JSON.parse(minerva), (value): value is unknown => true);
+    responseStore.set(scrubbedRoom, JSON.stringify({ author: placeholder }));
+    vi.resetModules();
+    await import('./surface-storage');
+    expect(responseStore.get(key('/saved-profile'))).toBe(minerva);
+    expect(responseStore.has(scrubbedRoom)).toBe(true);
   });
 
   it('boots beside the release-v3 WorkspaceSnapshot without reading or rewriting it', async () => {
