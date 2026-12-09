@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -250,8 +251,11 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
         const quietPath = join(home, 'quiet_render.py');
         await writeFile(join(home, 'progress-target.txt'), '');
         await symlink('progress-target.txt', join(home, 'progress.txt'));
+        const ffmpegMajor = execFileSync('ffmpeg', ['-version'], { encoding: 'utf8' })
+          .match(/^ffmpeg version n?(\d+)/)?.[1];
         for (const options of [
           '"quiet"',
+          Number(ffmpegMajor) >= 7 ? '"quiet", "-autorotate"' : '"quiet", "-autorotate", "1"',
           '"quiet", "-stats", "-nostats"',
           '"quiet", "-progress", "progress" + ".txt"',
         ]) {

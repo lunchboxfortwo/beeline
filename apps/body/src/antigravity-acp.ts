@@ -48,7 +48,8 @@ FFMPEG_OPTION_ARITY = {
     "-autorotate": None, "-autoscale": None, "-noautorotate": 0, "-noautoscale": 0,
 }
 
-def render_options(arguments):
+def render_options(arguments, versioned_arity):
+    arguments = iter(arguments)
     for argument in arguments:
         if argument is None:
             yield None, None
@@ -59,7 +60,15 @@ def render_options(arguments):
         else:
             flag = argument.split(":", 1)[0]
             arity = FFMPEG_OPTION_ARITY.get(flag, 1)
+            if arity is None:
+                arity = versioned_arity
             yield flag, next(arguments, None) if arity == 1 else None
+
+def render_readings(arguments):
+    switches = list(render_options(arguments, 0))
+    yield switches
+    if any(FFMPEG_OPTION_ARITY.get(flag, 1) is None for flag, _ in switches):
+        yield list(render_options(arguments, 1))
 
 STDERR_PATHS = ("/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "/proc/thread-self/fd/2")
 
@@ -125,6 +134,18 @@ FFMPEG_FILE_DESTINATIONS = {
     "-print_graphs_file": False,
 }
 
+def render_may_fill_stderr(options, cwd, report, unknown_keywords):
+    if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in options):
+        return False
+    levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
+    stats = [flag for flag, _ in options if flag in ("-stats", "-nostats")]
+    if not levels or levels[-1] not in ("quiet", "-8") or stats[-1:] == ["-stats"]:
+        return True
+    return (unknown_keywords or any(flag is None for flag, _ in options)
+            or any(destination_may_write_stderr(target, cwd, FFMPEG_FILE_DESTINATIONS[flag])
+                   for flag, target in options if flag in FFMPEG_FILE_DESTINATIONS)
+            or report_may_write_stderr(report, cwd))
+
 def delayed_stderr(tree, cwd):
     assignments = {}
     inherited_report = os.environ.get("FFREPORT", "")
@@ -154,28 +175,6 @@ def delayed_stderr(tree, cwd):
         exe = command.elts[0]
         if not isinstance(exe, ast.Constant) or not isinstance(exe.value, str) or os.path.basename(exe.value) != "ffmpeg":
             continue
-        options = list(render_options(literal_string(arg) for arg in command.elts[1:]))
-        if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in options):
-            continue
-        levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
-        stats = [flag for flag, _ in options if flag in ("-stats", "-nostats")]
-        stats_enabled = bool(stats) and stats[-1] == "-stats"
-        if levels and levels[-1] in ("quiet", "-8") and not stats_enabled:
-            keywords = {kw.arg: kw.value for kw in value.keywords}
-            child_cwd = cwd
-            if "cwd" in keywords and not (isinstance(keywords["cwd"], ast.Constant) and keywords["cwd"].value is None):
-                relative_cwd = literal_string(keywords["cwd"])
-                child_cwd = os.path.join(cwd, relative_cwd) if relative_cwd is not None else None
-            unresolved = None in keywords or any(
-                flag is None or FFMPEG_OPTION_ARITY.get(flag, 1) is None for flag, _ in options
-            )
-            stderr_output = any(destination_may_write_stderr(target, child_cwd, FFMPEG_FILE_DESTINATIONS[flag])
-                                for flag, target in options if flag in FFMPEG_FILE_DESTINATIONS)
-            env = keywords.get("env")
-            if isinstance(env, ast.Name):
-                env = assignments.get(env.id, env)
-            if not (unresolved or stderr_output or report_may_write_stderr(report_setting(env, inherited_report), child_cwd)):
-                continue
         pipes = {kw.arg for kw in value.keywords if call_path(kw.value) == ("subprocess", "PIPE")}
         if not {"stdin", "stderr"}.issubset(pipes):
             continue
@@ -183,10 +182,24 @@ def delayed_stderr(tree, cwd):
         reads = [line for line, path in calls if path == (name, "stderr", "read")]
         closes = [line for line, path in calls if path == (name, "stdin", "close")]
         stderr_uses = sum(call_path(expr) == (name, "stderr") for expr in attrs)
-        if (writes and any(line in loop_calls for line in writes)
-            and len(closes) == len(reads) == stderr_uses == 1
-            and closes[0] in module_lines and reads[0] in module_lines
-            and node.lineno < min(writes) and max(writes) < closes[0] < reads[0]):
+        if not (writes and any(line in loop_calls for line in writes)
+                and len(closes) == len(reads) == stderr_uses == 1
+                and closes[0] in module_lines and reads[0] in module_lines
+                and node.lineno < min(writes) and max(writes) < closes[0] < reads[0]):
+            continue
+        keywords = {kw.arg: kw.value for kw in value.keywords}
+        child_cwd = cwd
+        cwd_arg = keywords.get("cwd")
+        if cwd_arg is not None and not (isinstance(cwd_arg, ast.Constant) and cwd_arg.value is None):
+            relative_cwd = literal_string(cwd_arg)
+            child_cwd = os.path.join(cwd, relative_cwd) if relative_cwd is not None else None
+        env = keywords.get("env")
+        if isinstance(env, ast.Name):
+            env = assignments.get(env.id, env)
+        report = report_setting(env, inherited_report)
+        arguments = [literal_string(arg) for arg in command.elts[1:]]
+        if any(render_may_fill_stderr(options, child_cwd, report, None in keywords)
+               for options in render_readings(arguments)):
             return True
     return False
 

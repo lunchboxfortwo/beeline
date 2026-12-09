@@ -276,6 +276,9 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
       await symlink('/dev/stderr', join(home, 'report.log'));
       for (const [options, allowed] of [
         ['"-v", "-8"', true],
+        ['"-loglevel", "quiet", "-autorotate", "1"', true],
+        ['"-loglevel", "quiet", "-autorotate", "-stats"', false],
+        ['"-loglevel", "quiet", "-autorotate", "-progress", "pipe:2"', false],
         ['"-loglevel", "quiet", "-v", "debug"', false],
         ['"-loglevel", "quiet", "-stats"', false],
         ['"-loglevel", "quiet", "-stats", "-nostats"', true],
@@ -301,6 +304,7 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
       }
       const quietScript = ffmpegRenderScript.replace('"debug"', '"quiet"');
       for (const [options, allowed] of [
+        ['"-autoscale", "1"', true],
         ['"-stats", "-passlogfile", "-no" + "stats"', false],
         ['"-metadata:s:v", "-stats"', true],
         ['"-stats", "-passlogfile:v:0", "-nostats"', false],
