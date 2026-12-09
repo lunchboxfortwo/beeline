@@ -364,7 +364,6 @@ export class PlaceSession {
     this.notes = [
       'Trusty Squire uses app_tool(app:"registry-mcp:squire").',
     ];
-    this.windowDelivered = false;
     const sandbox = Boolean(this.options.config.bwrapPath);
     if (!sandbox)
       this.notes.push(
@@ -648,7 +647,6 @@ export class PlaceSession {
     const mode = editing ? 'edit' : 'readonly';
     const opened = await openAcpConversation({
       client,
-      agentCommand: harnessLabel,
       resumeSessionId: this.warm.resumeSessionId(fingerprint),
       cwd: folder,
       mcpServers: sessionServers,
@@ -665,7 +663,7 @@ export class PlaceSession {
     });
     this.retirement.throwIfAborted();
     this.warm.rememberSession(opened.sessionId, fingerprint);
-    this.sessionId = opened.sessionId;
+    ({ sessionId: this.sessionId, resumed: this.windowDelivered } = opened);
     // The owner asked that a commanded model switch simply take effect
     // (22 Nov 2026): the first prompt after a model change follows the
     // harness's answer to the setter.
@@ -878,6 +876,7 @@ export class PlaceSession {
    * starts a fresh session. */
   cancel(): void {
     this.options.cancelGrantedCommands?.();
+    this.warm.forgetSession();
     if (this.client && this.sessionId) this.client.sessionCancel(this.sessionId);
     if (this.current) this.squireRelay.cancel(this.current.turnRequestId);
     void this.stop().catch((error) =>

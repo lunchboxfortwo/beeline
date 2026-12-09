@@ -248,6 +248,70 @@ it('gives a fresh session the recent window once, then only what it has not seen
   await f.session.dispose();
 });
 
+it.each([
+  { harness: 'pi-acp', event: 'helper restart', capability: true },
+  { harness: 'opencode', event: 'long idle', capability: true, elapsedMinutes: 81 },
+  { harness: 'codex-acp', event: 'capability loss', capability: false },
+  { harness: 'claude-agent-acp', event: 'load refusal', capability: true, loadFails: true },
+  { harness: 'pi-acp', event: 'Stop', capability: true, stopped: true },
+])('reopens $harness after $event', async ({
+  harness, capability, loadFails, elapsedMinutes, stopped,
+}) => {
+  const f = await fixture();
+  f.config.agentBinary = harness;
+  f.client.canLoadSession.mockReturnValue(true);
+  let restarted: typeof f.session | undefined;
+  try {
+    await f.session.start(f.item);
+    await f.session.deliver(f.item);
+    if (stopped) f.session.cancel();
+    await f.session.dispose();
+
+    if (elapsedMinutes) {
+      const state = join(f.config.agentHomeRoot!, 'warm-transcript.json');
+      const record = JSON.parse(await readFile(state, 'utf8'));
+      record.usedAt -= elapsedMinutes * 60_000;
+      await writeFile(state, JSON.stringify(record));
+    }
+    f.client.canLoadSession.mockReturnValue(capability);
+    if (loadFails) f.client.sessionLoad.mockRejectedValueOnce(new Error('expired session'));
+    const next = {
+      ...f.item,
+      id: 'next',
+      turnRequestId: 'next',
+      source: {
+        ...f.item.source,
+        id: 'follow-up',
+        body: 'Here is my follow-up',
+        conversationWindow: 'The full recent chat window',
+        conversationContext: 'A new message since the first turn',
+      },
+    };
+    restarted = f.createSession();
+    await restarted.start(next);
+    await restarted.deliver(next);
+
+    const loadable = capability && !stopped;
+    const resumed = loadable && !loadFails;
+    expect(f.client.sessionLoad).toHaveBeenCalledTimes(loadable ? 1 : 0);
+    if (loadable) expect(f.client.sessionLoad).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'live', mode: 'readonly' }),
+    );
+    expect(f.client.sessionNew).toHaveBeenCalledTimes(resumed ? 1 : 2);
+    const followUp = vi.mocked(restarted.client!.sessionPrompt).mock.lastCall?.[1];
+    expect(followUp).toContain('Here is my follow-up');
+    if (resumed) {
+      expect(followUp).toContain('A new message since the first turn');
+      expect(followUp).not.toContain('The full recent chat window');
+    } else {
+      expect(followUp).toContain('The full recent chat window');
+    }
+  } finally {
+    await restarted?.dispose();
+    await f.session.dispose();
+  }
+});
+
 it('applies a changed effort and Fast Mode when the selected model already runs', async () => {
   const f = await fixture();
   f.config.agentKind = 'claude';

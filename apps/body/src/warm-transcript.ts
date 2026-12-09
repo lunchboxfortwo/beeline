@@ -1,6 +1,5 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_SESSION_IDLE_MS } from './agent-process.js';
 
 /**
  * A warm ACP session still holds every transcript row an earlier turn in that
@@ -10,9 +9,8 @@ import { DEFAULT_SESSION_IDLE_MS } from './agent-process.js';
  * place that decides what a prompt may leave out.
  *
  *  - the memory belongs to ONE harness session id. Native load preserves it
- *    across helper restarts; a fresh session (including an expired idle lease
- *    or C92 provider re-pin) replays the whole window. Prompts are therefore
- *    built per ATTEMPT, never once per turn.
+ *    across idle stops and helper restarts; a fresh session replays the whole
+ *    window. Prompts are built per attempt.
  *  - in a warm session only rows it has not seen are sent, and never the
  *    agent's own rows: that session wrote them.
  *  - only the transcript window is ever elided. The session rules, the corner
@@ -38,9 +36,8 @@ export class WarmTranscript {
   private sessionId: string | undefined;
   private readonly delivered = new Set<string>();
   private fingerprint?: string;
-  private usedAt = 0;
 
-  /** Only native-resumable harnesses supply a private, per-surface path. */
+  /** The private path belongs to one place. */
   constructor(private readonly options: { path?: string; now?: () => number } = {}) {
     if (!options.path) return;
     try {
@@ -50,7 +47,6 @@ export class WarmTranscript {
           !Array.isArray(record.delivered) || record.delivered.some((id: unknown) => typeof id !== 'string')) return;
       this.sessionId = record.sessionId;
       this.fingerprint = record.fingerprint;
-      this.usedAt = record.usedAt;
       for (const id of record.delivered) this.delivered.add(id);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -58,11 +54,9 @@ export class WarmTranscript {
     }
   }
 
-  /** Resume only the matching conversation while the existing idle lease remains valid. */
+  /** The idle timeout stops the process. Its matching conversation can still be loaded. */
   resumeSessionId(fingerprint: string): string | undefined {
-    const age = this.now() - this.usedAt;
-    return this.fingerprint === fingerprint && age >= 0 && age < DEFAULT_SESSION_IDLE_MS
-      ? this.sessionId : undefined;
+    return this.fingerprint === fingerprint ? this.sessionId : undefined;
   }
 
   rememberSession(sessionId: string, fingerprint: string): void {
@@ -83,14 +77,13 @@ export class WarmTranscript {
   private now(): number { return (this.options.now ?? Date.now)(); }
 
   private persist(): void {
-    this.usedAt = this.now();
     if (!this.options.path) return;
     const directory = dirname(this.options.path);
     const temporary = `${this.options.path}.${process.pid}.tmp`;
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeFileSync(temporary, JSON.stringify({ version: 1, sessionId: this.sessionId,
-        fingerprint: this.fingerprint, usedAt: this.usedAt, delivered: [...this.delivered] }), { mode: 0o600 });
+        fingerprint: this.fingerprint, usedAt: this.now(), delivered: [...this.delivered] }), { mode: 0o600 });
       const file = openSync(temporary, 'r');
       try { fsyncSync(file); } finally { closeSync(file); }
       renameSync(temporary, this.options.path);
