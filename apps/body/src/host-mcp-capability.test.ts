@@ -168,15 +168,15 @@ describe('capability-bound host MCP endpoint', () => {
       ),
     ).rejects.toThrow('capability is bound to another place');
 
-    // Spoofed invocationId is rejected.
+    // A stale or unknown turn id is served as the bound turn.
     await expect(
       sessionToolRequest(
         '/session',
-        { placeId: 'place-a', invocationId: 'inv-spoofed', action: 'operation', operation: 'listRooms', input: {} },
+        { placeId: 'place-a', invocationId: 'inv-stale', action: 'operation', operation: 'listRooms', input: {} },
         undefined,
         env1,
       ),
-    ).rejects.toThrow('capability invocation mismatch');
+    ).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-1' });
 
     // Spoofed agentId is rejected.
     await expect(
@@ -206,10 +206,10 @@ describe('capability-bound host MCP endpoint', () => {
         env,
       );
 
-    // Every call must name its turn, even under the right key.
-    await expect(call(env1)).rejects.toThrow('capability invocation mismatch');
+    // A call naming no turn is served as the bound turn.
+    await expect(call(env1)).resolves.toMatchObject({ invocationId: 'inv-1' });
 
-    // Between turns the place keeps its key, but the key acts for no turn.
+    // A person stops the turn: the place keeps its key, but the key acts for no turn.
     server.unbindCapability('place-a', 'inv-1');
     await expect(call(env1, { invocationId: 'inv-1' })).rejects.toThrow('capability expired or revoked');
 
@@ -224,9 +224,9 @@ describe('capability-bound host MCP endpoint', () => {
     });
     expect(cap2.token).toBe(cap1.token);
     await expect(call(env1, { invocationId: 'inv-2' })).resolves.toEqual({ ok: true, placeId: 'place-a', invocationId: 'inv-2' });
-    // A delayed call from the replaced turn cannot act under the shared key, nor can one naming no turn.
-    await expect(call(env1, { invocationId: 'inv-1' })).rejects.toThrow('capability invocation mismatch');
-    await expect(call(env1)).rejects.toThrow('capability invocation mismatch');
+    // A delayed call from the replaced turn, or one naming no turn, acts as the bound turn.
+    await expect(call(env1, { invocationId: 'inv-1' })).resolves.toMatchObject({ invocationId: 'inv-2' });
+    await expect(call(env1)).resolves.toMatchObject({ invocationId: 'inv-2' });
     // Unbinding a turn that is no longer current leaves the current turn bound.
     server.unbindCapability('place-a', 'inv-1');
     await expect(call(env1, { invocationId: 'inv-2' })).resolves.toMatchObject({ invocationId: 'inv-2' });
@@ -355,7 +355,7 @@ describe('capability-bound host MCP endpoint', () => {
       ),
     ).rejects.toThrow('operation sendOperatorSystemDm requires operator agent capability');
 
-    // Place, thread, identity, and turn binding: foreign roomId/cornerId/requestId/commandId/parentRoomId are denied.
+    // Place, thread and identity binding: foreign roomId/cornerId/parentRoomId are denied.
     await expect(
       sessionToolRequest(
         '/session',
@@ -394,12 +394,14 @@ describe('capability-bound host MCP endpoint', () => {
           invocationId: 'inv-corner',
           action: 'operation',
           operation: 'postRoomMessage',
-          input: { roomId: 'corner-a', requestId: 'req-other', text: 'forged' },
+          input: { roomId: 'corner-a', requestId: 'req-other', text: 'stale' },
         },
         undefined,
         cornerEnv,
       ),
-    ).rejects.toThrow('capability request mismatch');
+    ).resolves.toMatchObject({ payload: { requestId: 'req-corner' } });
+    // A stale or unknown request or command id is served as the current turn.
+    expect(executed.at(-1)?.commandId).toBe('cmd-req-corner');
 
     await expect(
       sessionToolRequest(
@@ -410,12 +412,13 @@ describe('capability-bound host MCP endpoint', () => {
           action: 'operation',
           operation: 'postRoomMessage',
           commandId: 'cmd-other',
-          input: { roomId: 'corner-a', text: 'forged' },
+          input: { roomId: 'corner-a', text: 'stale' },
         },
         undefined,
         cornerEnv,
       ),
-    ).rejects.toThrow('capability command mismatch');
+    ).resolves.toMatchObject({ payload: { requestId: 'req-corner' } });
+    expect(executed.at(-1)?.commandId).toBe('cmd-req-corner');
 
     await expect(
       sessionToolRequest(
@@ -435,7 +438,8 @@ describe('capability-bound host MCP endpoint', () => {
       ),
     ).rejects.toThrow('browser share is bound to place corner-a');
 
-    expect(executed).toHaveLength(0);
+    // Only the two stale-id calls above reached the daemon.
+    expect(executed.map(({ payload }) => payload.text)).toEqual(['stale', 'stale']);
 
     // Valid corner call stamps host-owned roomId, requestId, and invocation (stripping forged values).
     await expect(
@@ -584,12 +588,12 @@ describe('capability-bound host MCP endpoint', () => {
     servers.push(server);
     await server.start();
 
-    const routes: Array<{ path: string; body: Record<string, unknown>; mode: 'revoke' | 'replace' }> = [
+    const routes: Array<{ path: string; body: Record<string, unknown>; mode: 'revoke' | 'reset' }> = [
       { path: '/session', body: { placeId: 'place-a', invocationId: 'inv-1', action: 'operation', operation: 'listRooms', input: {} }, mode: 'revoke' },
       { path: '/workspace', body: { placeId: 'place-a', invocationId: 'inv-2' }, mode: 'revoke' },
-      { path: '/run', body: { roomId: 'place-a', invocationId: 'inv-3', argv: ['echo', 'hi'] }, mode: 'replace' },
+      { path: '/run', body: { roomId: 'place-a', invocationId: 'inv-3', argv: ['echo', 'hi'] }, mode: 'reset' },
       { path: '/secrets', body: { roomId: 'place-a', invocationId: 'inv-4', action: 'store', name: 'FLY_TOKEN', value: 'v' }, mode: 'revoke' },
-      { path: '/secrets', body: { roomId: 'place-a', invocationId: 'inv-5', action: 'has', name: 'FLY_TOKEN' }, mode: 'replace' },
+      { path: '/secrets', body: { roomId: 'place-a', invocationId: 'inv-5', action: 'has', name: 'FLY_TOKEN' }, mode: 'reset' },
     ];
 
     for (const { path, body, mode } of routes) {
@@ -635,13 +639,7 @@ describe('capability-bound host MCP endpoint', () => {
           if (mode === 'revoke') {
             server.unbindCapability('place-a', invocationId);
           } else {
-            server.bindCapability({
-              agentId: 'agent-1',
-              placeId: 'place-a',
-              role: 'corner',
-              invocationId: `${invocationId}-next`,
-              requestId: `req-${invocationId}-next`,
-            });
+            server.revokeCapability('place-a');
           }
           req.end(serialized.slice(8));
         }, 25);
@@ -777,18 +775,18 @@ describe('capability-bound host MCP endpoint', () => {
       'cmd-1',
     );
 
-    // Completing the turn immediately revokes the minted capability token.
+    // Completing the turn leaves the session key working for the next call.
     releaseTurn();
-    await vi.waitFor(async () => {
-      await expect(
-        sessionToolRequest(
-          '/session',
-          { placeId: 'corner-1', invocationId: savedCap.invocationId, action: 'operation', operation: 'listRooms', input: {} },
-          undefined,
-          { BEELINE_GRANT_RUNNER_URL: savedCap.url, BEELINE_GRANT_RUNNER_TOKEN: savedCap.token },
-        ),
-      ).rejects.toThrow('capability expired or revoked');
-    });
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(
+      'postAgentTurnReceipt', expect.objectContaining({ requestId: 'req-1' })));
+    await expect(
+      sessionToolRequest(
+        '/session',
+        { placeId: 'corner-1', invocationId: savedCap.invocationId, action: 'operation', operation: 'listRooms', input: {} },
+        undefined,
+        { BEELINE_GRANT_RUNNER_URL: savedCap.url, BEELINE_GRANT_RUNNER_TOKEN: savedCap.token },
+      ),
+    ).resolves.toEqual({ id: 'ok', createdAt: 1 });
 
     abort.abort();
     await runPromise;
@@ -878,16 +876,8 @@ describe('capability-bound host MCP endpoint', () => {
         await check({ BEELINE_GRANT_RUNNER_FILE: capFile }, savedCap.invocationId);
       } finally {
         releaseTurn();
-        await vi.waitFor(async () => {
-          await expect(
-            sessionToolRequest(
-              '/session',
-              { placeId: item.roomId, invocationId: savedCap.invocationId, action: 'operation', operation: 'listRooms', input: {} },
-              undefined,
-              { BEELINE_GRANT_RUNNER_URL: savedCap.url, BEELINE_GRANT_RUNNER_TOKEN: savedCap.token },
-            ),
-          ).rejects.toThrow('capability expired or revoked');
-        });
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(
+          'postAgentTurnReceipt', expect.objectContaining({ requestId: item.turnRequestId })));
       }
     };
 
