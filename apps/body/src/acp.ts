@@ -751,7 +751,7 @@ export interface OpenAcpConversationOptions {
 export type OpenAcpConversationResult = {
   sessionId: string;
   raw: unknown;
-  kind: 'resumed' | 'created';
+  resumed: boolean;
 };
 
 /**
@@ -770,14 +770,14 @@ export async function openAcpConversation(
         ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
         ...(options.mode ? { mode: options.mode } : {}),
       });
-      return { ...resumed, kind: 'resumed' };
+      return { ...resumed, resumed: true };
     } catch (error) {
       options.onResumeFailure?.(error);
     }
   }
 
   const created = await options.create();
-  return { ...created, kind: 'created' };
+  return { ...created, resumed: false };
 }
 
 /** claude-agent-acp forwards SDK rate_limit_event.rate_limit_info here. */
