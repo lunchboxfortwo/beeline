@@ -5,7 +5,7 @@ import type { MediaMetadata, MediaLink } from './media-metadata.js';
 import type { RepositoryOnboardingAction } from './repository-onboarding.js';
 import { PHONE_ROUTE_READ_OPERATIONS, type PhoneRouteOperationMap } from './phone-route-operations.js';
 import type { RoomSubscriptionListResult } from './subscriptions.js';
-import type { AgentGrantDecision, AgentGrantStatus, LegacyAgentGrantDecision } from './agent-grants.js';
+import type { AgentGrantDecision, AgentGrantStatus } from './agent-grants.js';
 import type { ChoiceStatus, ChoiceOptionInput } from './room-choices.js';
 import type { AgentAccessPolicy } from './agent-access.js';
 import type { PushLevel } from './push-level.js';
@@ -648,8 +648,7 @@ export type DecideWritePermissionInput = RoomInput & {
 };
 export type DecideAgentGrantInput = {
   readonly grantId: string;
-  /** Phones from the previous release may still send a retired choice; it means Always. */
-  readonly decision: AgentGrantDecision | LegacyAgentGrantDecision;
+  readonly decision: AgentGrantDecision | 'thread' | 'machine'; // older phones; read as Always (`readAgentGrantDecision`)
 };
 export type RevokeAgentGrantInput = { readonly grantId: string };
 export type AgentGrantDecisionResult = {

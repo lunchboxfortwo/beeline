@@ -35,25 +35,8 @@ export function isRequestableAgentGrantKind(
 export const AGENT_GRANT_STATUSES = ['pending', 'approved', 'once', 'denied', 'revoked'] as const;
 export type AgentGrantStatus = (typeof AGENT_GRANT_STATUSES)[number];
 
-/**
- * The owner's three taps on the card. Always on a command from the paired
- * machine covers any command from that agent, for that requester, on that
- * machine, until revoked; a secret or credential file keeps its own ask.
- */
+/** The owner's taps on the card: Always, Once, Deny (older taps: `readAgentGrantDecision`). */
 export type AgentGrantDecision = 'always' | 'once' | 'deny';
-
-/**
- * Retired card choices ("This thread", "Allow on <machine>") that phones from
- * the previous release may still send. The server reads them as Always.
- * Remove after one release.
- */
-export type LegacyAgentGrantDecision = 'thread' | 'machine';
-
-/** The decision a tap means, or undefined for an unknown value. */
-export function readAgentGrantDecision(value: unknown): AgentGrantDecision | undefined {
-  if (value === 'always' || value === 'once' || value === 'deny') return value;
-  return value === 'thread' || value === 'machine' ? 'always' : undefined;
-}
 
 export const AGENT_GRANT_TARGET_MAX_LENGTH = 512;
 export const AGENT_GRANT_REASON_MAX_LENGTH = 1_000;

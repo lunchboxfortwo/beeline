@@ -1,4 +1,4 @@
-import { isAgentGrantKind, isAgentGrantStatus, isCommandGrantScript, type AgentGrantKind, type AgentGrantStatus, type CommandGrantScript } from './agent-grants.js';
+import { isAgentGrantKind, isAgentGrantStatus, isCommandGrantScript, type AgentGrantDecision, type AgentGrantKind, type AgentGrantStatus, type CommandGrantScript } from './agent-grants.js';
 import type { RoomViewIdentity } from './phone-types.js';
 import { record, readIdentity, nonempty, uuid, integer, field, readList, hex64 } from './phone-guards.js';
 
@@ -109,6 +109,21 @@ export type AgentGrantRequestView = {
 export type AgentGrantRequestListResult = {
   readonly grants: readonly AgentGrantRequestView[];
 };
+
+/**
+ * Always on a command from the paired machine covers any command from that
+ * agent, for that requester, on that machine, until revoked; a secret or
+ * credential file keeps its own ask. Phones from the previous release may
+ * still send the retired "This thread" or "Allow on <machine>" choices; they
+ * mean Always. Remove after one release.
+ */
+export type LegacyAgentGrantDecision = 'thread' | 'machine';
+
+/** The decision a tap means, or undefined for an unknown value. */
+export function readAgentGrantDecision(value: unknown): AgentGrantDecision | undefined {
+  if (value === 'always' || value === 'once' || value === 'deny') return value;
+  return value === 'thread' || value === 'machine' ? 'always' : undefined;
+}
 
 /** The settled line on a card approved for one thread (cards from before the three-button card). */
 export const THREAD_GRANT_SETTLED_LABEL = 'Allowed for this thread';

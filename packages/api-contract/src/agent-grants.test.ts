@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readAgentGrantDecision } from './agent-grant-views.js';
 import {
-  readAgentGrantDecision,
   grantPresentation,
   hostGrantSshArgv,
   parseHostGrantTarget,

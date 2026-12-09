@@ -9,7 +9,8 @@ import type { AgentDetailView } from '@beeline/api-contract/phone';
 import { agentHandleRefusal, agentNameFromHandle, normalizeAgentHandleInput } from '@beeline/api-contract/phone';
 import { CommandRefusalError } from '../command-refusal.js';
 import { type SqlDatabase } from '../database.js';
-import { readAgentGrantDecision, type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
+import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
+import { readAgentGrantDecision } from '@beeline/api-contract/agent-grant-views';
 import { notifyAgentConfigRoom } from '../postgres-live.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { prepareMachineGrantDecision } from '../daemon/machine-grants.js';
@@ -261,9 +262,9 @@ import { effortCatalogAxis } from './read-projection.js';
       // Always on a command from the paired machine covers any command from
       // this agent, for this requester, on that machine, until revoked. A
       // duplicate tap converges onto the active approval (`converged`).
-      const machine = decision === 'always' ? await prepareMachineGrantDecision(database, input.grantId) : undefined;
-      const converged = machine?.converged;
-      const scope = machine ? 'machine' : 'exact';
+      const reach = decision === 'always' ? await prepareMachineGrantDecision(database, input.grantId) : undefined;
+      const converged = reach?.converged;
+      const scope = reach ? 'machine' : 'exact';
       const updated = await database.query<{ decided_at: Date }>(
         `UPDATE agent_grants SET status=$2,decided_by=$3,decided_at=now(),scope=$4,
            expires_at=CASE WHEN $4='machine' THEN NULL ELSE expires_at END,
