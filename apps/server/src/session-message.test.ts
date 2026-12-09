@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { createAgentCommand, queueMessage, readAgentCommands, type CommandRow } from './agent-command.js';
+import { sendMessage } from './agent-messaging.js';
 import { closeAgentAsk } from './agent-open-asks.js';
 import { AgentScheduleLoop } from './agent-schedules.js';
 import { becomeThreadImplementer } from './corner-lifecycle.js';
@@ -470,7 +471,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
     // Only an unknown message or a chat the agent is not in is refused.
     await expect(reply('f'.repeat(64))).rejects.toThrow('No message ffffffff exists');
     await db.query('UPDATE messages SET room_id=$2 WHERE id=$1', [asked.id, OTHER_WS_CHAT]);
-    await expect(reply(asked.id)).rejects.toThrow('is in a chat you are not a member of');
+    await expect(reply(asked.id)).rejects.toThrow('a chat you are not a member of');
     await db.query('UPDATE messages SET room_id=$2 WHERE id=$1', [asked.id, CHAT]);
 
     // A deleted message is answered in its chat without a quote.
@@ -492,6 +493,47 @@ describe('session-message blocked commander fallback and structured ask', () => 
     const sent = await daemon.execute('message',
       { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', quoteMsgId: asked.id, text: 'Reviewer approved' }, RUBY);
     expect(sent.destination).toEqual({ agent: PEER_AGENT, place: CHAT });
+  });
+
+  it('Reproduction reply-review-2: a reply refuses a chat the agent cannot access, keeps cross-chat quotes, and answers an author who left', async () => {
+    const { wake } = await startChain();
+    const reply = (quoteMsgId: string | undefined, text = 'Noted') => daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', text, ...(quoteMsgId && { quoteMsgId }) }, RUBY);
+    const stored = async (id?: string) => (await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [id])).rows[0];
+    const order = async (place: string, from: { agent: string; place: string }) => {
+      const sent = await sendMessage(db, { route: { from: { agent: PEER_AGENT, place }, to: { agent: RUBY, place } }, text: 'Ship it' });
+      expect((await db.query(`UPDATE agent_commands SET message=jsonb_set(message,'{route,from}',$2::jsonb),
+        private_payload=jsonb_set(private_payload,'{route,from}',$2::jsonb) WHERE id=$1`, [sent.id, JSON.stringify(from)])).rowCount).toBe(1);
+      await db.query('UPDATE messages SET author_id=$2 WHERE id=$1', [sent.id, from.agent]);
+      return sent.id!;
+    };
+
+    // An order Ruby can read, sent from a chat Ruby is not in, is refused and nothing is posted there.
+    const foreign = await order(CHAT, { agent: PEER_AGENT, place: OTHER_WS_CHAT });
+    expect(await stored(foreign)).toEqual({ room_id: CHAT, reply_to_message_id: null });
+    await expect(reply(foreign)).rejects.toThrow('a chat you are not a member of');
+    expect((await db.query('SELECT 1 FROM messages WHERE room_id=$1', [OTHER_WS_CHAT])).rowCount).toBe(0);
+
+    // A person's order delivered into another chat is answered where they sent it, keeping the quote.
+    await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`, [WS, PRIVATE_CHAT, PEER_AGENT]);
+    const delivered = await order(PRIVATE_CHAT, { agent: OWNER, place: CHAT });
+    const back = await reply(delivered);
+    expect(back.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(back.receipt).toContain('Replied to');
+    expect(await stored(back.messageId)).toEqual({ room_id: CHAT, reply_to_message_id: delivered });
+
+    // An author who left the chat is answered there unaddressed, still quoted.
+    const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: 'Any news?' });
+    await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [CHAT, PEER]);
+    const left = await reply(asked.id);
+    expect(left.receipt).toBe('Posted in #beeline');
+    expect(await stored(left.messageId)).toEqual({ room_id: CHAT, reply_to_message_id: asked.id });
+
+    // An empty reply is refused before it reaches or wakes anyone.
+    const peerOrder = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER_AGENT, text: 'Status?' });
+    const before = (await db.query('SELECT id FROM agent_commands')).rowCount;
+    await expect(reply(peerOrder.id, '  ')).rejects.toThrow('an empty reply is not sent');
+    expect((await db.query('SELECT id FROM agent_commands')).rowCount).toBe(before);
   });
 
   async function scheduledTurn(maxRuns?: number) {
@@ -517,8 +559,13 @@ describe('session-message blocked commander fallback and structured ask', () => 
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
       .toBeNull();
 
-    // Quoting the scheduler's own message replies to the person message.
-    const sent = await reply(wake.sourceMessageId ?? wake.message!.id);
+    // Quoting the scheduler's own message answers that message's author, quoting it, not the saved request.
+    const card = await reply(wake.source.id);
+    expect(card.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(card.messageId!)).toBe(wake.source.id);
+
+    // Without a quote the reply answers the person message.
+    const sent = await reply();
     expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
     expect(await quoted(sent.messageId!)).toBe(deleted ? null : asked.id);
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
@@ -529,7 +576,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
       harnessEnded: true, invocation: { id: wake.id, requestId: wake.turnRequestId } }, RUBY);
     expect((await db.query(`SELECT id FROM messages WHERE room_id=$1 AND author_id=$2 AND deleted_at IS NULL
       AND presentation='message' ORDER BY created_at`, [CHAT, RUBY])).rows)
-      .toEqual([{ id: aside.messageId }, { id: sent.messageId }]);
+      .toEqual([{ id: aside.messageId }, { id: card.messageId }, { id: sent.messageId }]);
   });
 
   it('a scheduled reply answers the person message in that message\'s chat', async () => {
@@ -565,6 +612,11 @@ describe('session-message blocked commander fallback and structured ask', () => 
       [wake.id, SYSTEM_IDENTITY_ID]);
     const notice = await reply();
     expect(await here(notice)).toEqual({ room_id: CHAT, reply_to_message_id: null });
+    // A reply that stores no public text does not report a post.
+    const hidden = await daemon.execute('message',
+      { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: '<think>draft</think>' }, RUBY);
+    expect(hidden.messageId).toBeUndefined();
+    expect(hidden.receipt).not.toContain('Posted in');
     // With no message to answer, the closing text still answers the turn.
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
       .toBeNull();

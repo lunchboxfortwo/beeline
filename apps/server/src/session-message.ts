@@ -114,35 +114,37 @@ async function resolveHumanCommander(
  * A reply goes to the quoted message's author where they sent it from (a
  * delivered order's recorded route, else the message's chat), quoting it. A
  * deleted message (now a tombstone line) is answered without a quote. Without
- * a quote it answers the message that woke the turn; for a schedule, the
+ * quoteMsgId it answers the message that woke the turn; for a schedule, the
  * message its wake recorded, so editing or deleting the schedule cannot move
- * it. With none, or no one to address, it posts unaddressed. Only a reply to
- * the turn's own request answers the turn.
+ * it. With none, it posts here unquoted. The agent must be a member of the
+ * quoted message's chat and of the destination. A system line, the agent's
+ * own message, or an author no longer in the destination is answered
+ * unaddressed there. Only a reply to the turn's own request answers the turn.
  */
-async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow) {
+async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<Record<string, any>> {
   const wake = replyableWake(parent);
   const root = parent?.root_source_message_id;
-  const ownId = wake?.id ?? (parent?.reason === 'schedule' && root !== parent.source_message_id ? root : undefined);
-  const own = quoteMsgId === undefined || quoteMsgId === ownId || quoteMsgId === parent?.source_message_id;
-  const id = own ? ownId : quoteMsgId;
-  const answers = parent?.state === 'pending' && (own || quoteMsgId === root);
+  const id = quoteMsgId ?? wake?.id ?? (parent?.reason === 'schedule' && root !== parent.source_message_id ? root : undefined);
   if (id == null) return { agent: null, place: roomId, quote: null };
-  const row = (await db.query(
-    `SELECT room_id::text place,deleted_at IS NULL live,
-       CASE WHEN (system_event IS NULL OR deleted_by IS NOT NULL) AND author_id<>$2 THEN author_id END author,
-       EXISTS (SELECT 1 FROM room_access access JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL
-         WHERE access.room_id=target.room_id AND access.identity_id=$2 AND access.removed_at IS NULL) member,
-       (SELECT to_jsonb(command) FROM agent_commands command WHERE command.id=target.id) delivered
-     FROM messages target WHERE id=$1`, [id, agent])).rows[0];
   // The turn's own message, or a delivered order, is answered where its sender sent it from.
-  const command = own && wake ? parent : row?.delivered;
+  const command = id === wake?.id ? parent : (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [id])).rows[0];
   const from = command && (await recordedMessageRoute(db, command)).from;
-  const quote = row?.live === false ? null : id;
-  if (own && wake) return { ...from, quote, answers };
-  if (!row?.member) throw new CommandRefusalError(row ? `Message ${id.slice(0, 8)} is in a chat you are not a member of; you cannot post there.`
+  const target = (await db.query(`WITH target AS (
+      SELECT message.room_id::text room,message.deleted_at IS NULL live,CASE WHEN message.id IS NULL THEN $3
+        WHEN (message.system_event IS NULL OR message.deleted_by IS NOT NULL)
+          AND message.author_id NOT IN ($2,'${SCHEDULE_SCHEDULER_ID}','${SYSTEM_IDENTITY_ID}') THEN message.author_id END author
+      FROM (SELECT 1) one LEFT JOIN messages message ON message.id=$1 WHERE message.id IS NOT NULL OR $3 IS NOT NULL),
+    destination AS (SELECT *,CASE WHEN author=$3 THEN $4 ELSE room END place FROM target),
+    member AS (SELECT access.room_id::text room,access.identity_id who FROM room_access access
+      JOIN rooms room ON room.id=access.room_id AND room.archived_at IS NULL WHERE access.removed_at IS NULL)
+    SELECT place,CASE WHEN live IS NOT false THEN $1 END quote,
+      CASE WHEN EXISTS(SELECT 1 FROM member WHERE who=author AND member.room=place) THEN author END agent,
+      EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=place)
+        AND (destination.room IS NULL OR EXISTS(SELECT 1 FROM member WHERE who=$2 AND member.room=destination.room)) member
+    FROM destination`, [id, agent, from?.agent, from?.place])).rows[0];
+  if (!target?.member) throw new CommandRefusalError(target ? `Message ${id.slice(0, 8)} is in, or was sent from, a chat you are not a member of; you cannot post there.`
     : `No message ${id.slice(0, 8)} exists; quote a message you can read.`, 400);
-  // A system line or the agent's own message goes unaddressed.
-  return { agent: row.author, place: row.author && from?.agent === row.author ? from.place : row.place, quote, answers };
+  return { ...target, answers: parent?.state === 'pending' && [wake?.id, root, parent.source_message_id].includes(id) };
 }
 
 export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
@@ -183,13 +185,14 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       if (!target.allowed) throw new CommandRefusalError('A thread must address a thread agent session.', 400);
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
+      if (!input.text.trim()) throw new CommandRefusalError('Write the reply text; an empty reply is not sent.', 400);
       const target = await replyTarget(db, agent, input.roomId, input.quoteMsgId, parent);
       if (!target.agent) {
         // With no one to address, the reply posts in its chat like closing text.
         const saved = await queueMessage(db, { kind: 'post', roomId: target.place, authorId: agent, text: modelText(input.text),
           agentIds: [], id, replyTo: target.quote ?? undefined }) as QueuedPostReceipt;
         const { chat } = (await db.query("SELECT COALESCE('#'||NULLIF(name,''),left(id::text,8)) chat FROM rooms WHERE id=$1", [target.place])).rows[0]!;
-        return { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` };
+        return saved.stored ? { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` } : { receipt: saved.receipt };
       }
       // A reply that does not answer this turn is not recorded as the turn's answer.
       quote = target.quote;

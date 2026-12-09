@@ -23,8 +23,8 @@ async function fire(scheduleId: string) {
   const invocation = { id: randomUUID(), requestId: run.turnRequestId };
   await daemon.execute('startAgentTurn', { roomId: THREAD, requestId: run.turnRequestId, invocationId: invocation.id }, B);
   const command = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [run.id])).rows[0]!;
-  return { run, command, reply: (quoteMsgId: string) => daemon.execute('message', {
-    type: 'reply', roomId: THREAD, requestId: run.turnRequestId, invocation, quoteMsgId, text: 'CI is green.',
+  return { run, command, reply: (quoteMsgId?: string) => daemon.execute('message', {
+    type: 'reply', roomId: THREAD, requestId: run.turnRequestId, invocation, text: 'CI is green.', ...(quoteMsgId && { quoteMsgId }),
   }, B) };
 }
 
@@ -61,15 +61,20 @@ it.each(['create', 'update'] as const)('Reproduction standing-ask-reply: success
     const { run, command, reply } = await fire(scheduleId);
     const rendered = itemPrompt(run, { names: new Map([[A, 'Ruby']]) });
     expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in #Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
-    expect(rendered).toContain(`Reply with quoteMsgId "${ask.id}".`);
+    expect(rendered).toContain(`Reply with quoteMsgId "${ask.id}" or no quoteMsgId`);
     // Another message is answered to its author without answering the run.
     expect((await reply(unrelated.id)).destination?.agent).toBe(A);
     // A person's root request in another chat is answered there.
     if (parent) expect((await reply(parent.root_source_message_id!)).destination).toEqual({ agent: H, place: CHAT });
-    // Quoting the scheduler's message replies to the saved request.
-    const saved = await reply(occurrence ? ask.id : run.source.id);
-    expect((await db.query(`SELECT room_id,reply_to_message_id,card_type,card->'recipient'->>'id' recipient
-      FROM messages WHERE id=$1`, [saved.id])).rows).toEqual([
+    const stored = async (id?: string) => (await db.query(`SELECT room_id,reply_to_message_id,card_type,card->'recipient'->>'id' recipient
+      FROM messages WHERE id=$1`, [id])).rows;
+    // Quoting the scheduler's own message answers that message in its chat, not the saved request.
+    const card = await reply(run.source.id);
+    expect(card.receipt).toBe('Posted in #Widget');
+    expect(await stored(card.id)).toEqual([{ room_id: THREAD, reply_to_message_id: run.source.id, card_type: null, recipient: null }]);
+    // With no quote, or with the saved request's ID, the reply answers the saved request.
+    const saved = await reply(occurrence ? ask.id : undefined);
+    expect(await stored(saved.id)).toEqual([
       { room_id: CHAT, reply_to_message_id: ask.id, card_type: 'agent-command', recipient: A },
     ]);
     expect(run.from?.place).toBe(THREAD);
@@ -96,9 +101,12 @@ it('an unbound schedule posts its reply in its own chat, or to the author of a q
   }, B);
   const { run, command, reply } = await fire(scheduleId);
   expect(run.source.id).toBe(command.source_message_id);
-  const here = await reply(run.source.id);
+  const stored = async (id?: string) =>
+    (await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [id])).rows;
+  const here = await reply();
   expect(here.receipt).toBe('Posted in #Widget');
-  expect((await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [here.id])).rows)
-    .toEqual([{ room_id: THREAD, reply_to_message_id: null }]);
+  expect(await stored(here.id)).toEqual([{ room_id: THREAD, reply_to_message_id: null }]);
+  // An explicit quote of the scheduler's message is kept.
+  expect(await stored((await reply(run.source.id)).id)).toEqual([{ room_id: THREAD, reply_to_message_id: run.source.id }]);
   expect((await reply(ask.id)).destination?.agent).toBe(A);
 });

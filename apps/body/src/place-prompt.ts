@@ -212,7 +212,7 @@ function itemPromptContext(item: AgentCommand, options: {
   const background = [
     ...(source.institutionalContext ? [source.institutionalContext] : []),
     ...(item.reason === 'schedule' && item.sourceMessageId !== source.id
-      ? [`Reply with quoteMsgId "${item.sourceMessageId}".`] : []),
+      ? [`Reply with quoteMsgId "${item.sourceMessageId}" or no quoteMsgId; quoting the schedule's own message answers its author instead.`] : []),
     ...(context ? [context] : []),
     ...(options.asks ? [options.asks] : []),
     ...(personTag && !options.batched
