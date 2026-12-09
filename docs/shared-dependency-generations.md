@@ -35,11 +35,13 @@ Remaining fleet work: the shared main comparison checkout; cache/target consolid
 
 ## Exact-head reviews
 
-`npm run review:exact-head -- <sha> -- <package>:<test>` reuses a matching installed generation after comparing the target lockfile bytes and the generation's runtime key. It creates package aliases to the sealed source directories and recreates workspace links against the detached review tree. Package payloads remain shared and protected; workspace builds stay in the review tree.
+`npm run review:exact-head -- <sha> -- <package>:<test>` reuses a matching installed generation after comparing the target lockfile, install inputs and runtime with the generation's key. It creates package aliases to the sealed source directories and recreates workspace links against the detached review tree. Package payloads remain shared and protected; workspace builds stay in the review tree. Test and typecheck selectors can use a full package name, workspace path or unambiguous short name.
 
 If the lockfile differs, the generation is stale, or required packages are missing, the helper installs into its fresh private worktree with `npm ci --prefix <path>`. The npm guard allows this only when the explicit target has no root dependencies and does not overlap any sealed dependency path. Existing managed trees remain protected. Installation failure stops preparation with a diagnostic explaining that neither reuse nor private installation succeeded.
 
-Reproduction `REVIEW-DEPS-1`: `node --import tsx packages/scripts/prove-review-dependencies.mjs` exercises the real review helper and npm guard with detached fixture commits, a local npm tarball, workspace builds and tests that load the dependency. The matching lockfile skips installation; a changed lockfile installs privately. This is a stand-in for the production reviewer namespace.
+Use `npm run review:exact-head -- <sha> --prompt-audit` to run the prompt audit in the detached worktree once installation and the export build succeed. Outputs go to the audit's temporary directory.
+
+Reproduction `RS-1`: `node --test packages/scripts/review-exact-head.test.mjs` exercises dependency resolution from a matching generation, workspace selection and audit ordering.
 
 ## Room checkout proof
 
