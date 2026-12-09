@@ -1,4 +1,5 @@
-import { closeBlock } from './implementer-blocks.js';
+import { lockBlockToClose } from './implementer-blocks.js';
+import { refreshCornerAttention } from './corner-attention.js';
 import { createHash } from 'node:crypto';
 import { shortenAsk } from '@beeline/api-contract/phone';
 import { CommandRefusalError } from './command-refusal.js';
@@ -103,37 +104,18 @@ export async function closeAgentAsk(
     );
   const messageId = input.messageId;
   return db.transaction(async (tx) => {
-    const blockClosed = await closeBlock(tx, agentId, messageId, input.reason as string);
-    const question = await tx.query<{ ask_closed_reason: string }>(
-      `UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,$2)
-       WHERE id=$1 AND (author_id=$3 OR $4) RETURNING ask_closed_reason`,
-      [messageId, input.reason, agentId, blockClosed],
-    );
-    if (!question.rowCount)
-      throw new CommandRefusalError('close_ask: that id is not one of your asks', 404);
-    const reason = question.rows[0]!.ask_closed_reason as AgentAskCloseReason;
-    if (!blockClosed) {
-      await tx.query(
-        `SELECT id FROM room_choices WHERE message_id=$1 AND mode='question' AND status='open' ORDER BY id FOR UPDATE`,
-        [messageId],
-      );
-    }
-    const closed = await tx.query(
-      `UPDATE needs_you_marks SET cleared_at=now(),cleared_reason=$2
-       WHERE message_id=$1 AND cleared_at IS NULL`,
-      [messageId, reason],
-    );
-    if (!blockClosed) {
-      const closedChoice = await tx.query(
-        `UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open' RETURNING message_id`,
-        [messageId],
-      );
-      if (closedChoice.rowCount) {
-        await tx.query(`UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=$1`, [messageId]);
-      }
-    }
-    const closedCount = closed.rowCount ?? 0;
-    const kind = blockClosed ? 'block' : 'ask';
+    const corner = await lockBlockToClose(tx, agentId, messageId);
+    const question = (await tx.query<{ ask_closed_reason: string | null }>(
+      `SELECT ask_closed_reason FROM messages WHERE id=$1 AND (author_id=$2 OR $3)
+       FOR UPDATE`, [messageId, agentId, Boolean(corner)],
+    )).rows[0];
+    if (!question) throw new CommandRefusalError('close_ask: that id is not one of your asks', 404);
+    const reason = (question.ask_closed_reason ?? input.reason) as AgentAskCloseReason;
+    const closedCount = (await tx.query<{ closed: number }>(
+      'SELECT settle_message_asks(ARRAY[$1],$2,$3,$3) closed', [messageId, corner ? agentId : null, reason],
+    )).rows[0]!.closed;
+    if (corner) await refreshCornerAttention(tx, corner);
+    const kind = corner ? 'block' : 'ask';
     const clearedNote = closedCount
       ? `cleared ${closedCount} ${closedCount === 1 ? 'mark' : 'marks'}`
       : 'already cleared';

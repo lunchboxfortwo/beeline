@@ -96,6 +96,7 @@ export let githubRollupState: 'pending' | 'passed' | 'failed';
 export let githubHead: string;
 
 export let githubApp: {
+  publicInstallUrl: string;
   branchDeletionSafety: ReturnType<typeof vi.fn>;
   openPullRequestsForBranch: ReturnType<typeof vi.fn>;
   deleteBranch: ReturnType<typeof vi.fn>;
@@ -145,6 +146,7 @@ beforeAll(async () => {
   githubRollupState = 'pending';
   githubHead = '';
   githubApp = {
+    publicInstallUrl: 'https://github.com/apps/beeline-test/installations/new',
     branchDeletionSafety: vi.fn(async () => ({ defaultBranch: 'main', aheadBy: 0, protected: false, openBasePullRequest: false })),
     openPullRequestsForBranch: vi.fn(async () => []),
     deleteBranch: vi.fn(async () => undefined),

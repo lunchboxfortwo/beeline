@@ -1,7 +1,7 @@
 import { replyDuringTurn } from './test-fixtures/queued-turn.test-support.js';
 import { expectThreadRouting } from './reply-routing-invariants.test-support.js';
 import { commanderReportAddress,reportToCommander } from './commander.js';
-import { closeBlock } from './implementer-blocks.js';
+import { closeAgentAsk } from './agent-open-asks.js';
 import { advanceCorner } from './corner-lifecycle.js';
 import { readWorkThread } from './work-board.js';
 import { cornerWaitingReportSql } from './corner-waiting-report.js';
@@ -94,7 +94,7 @@ it.each((['Room', 'DM'] as const).flatMap(surface => (['blocked', 'needs_decisio
   expect(handback).toMatchObject({ private: true, source: { authorId: WORKER } });
   expect((await commands(opened.cornerId,RUBY)).filter(command => command.reason === 'message')).toEqual([]);
 
-  await closeBlock(rootFixture.db,WORKER,handback.id,'The commander answered');
+  await closeAgentAsk(rootFixture.db, WORKER, { messageId: handback.id, reason: 'answered' });
   const messageId = randomBytes(32).toString('hex');
   await rootFixture.phone.execute('sendRoomMessage', { roomId: opened.cornerId, messageId, text: '@worker inspect the blocker' }, HUMAN);
   const inspection = (await commands(opened.cornerId, WORKER)).find(command => command.sourceMessageId === messageId)!;
