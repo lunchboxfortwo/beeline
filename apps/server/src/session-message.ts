@@ -126,7 +126,7 @@ async function resolveHumanCommander(
  * the turn stays pending: an order's answer never becomes an unaddressed post.
  * Only a reply to the turn's own request answers the turn.
  */
-async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<Record<string, any>> {
+async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quoteMsgId: string | undefined, parent?: CommandRow): Promise<any> {
   const wake = replyableWake(parent);
   const root = parent?.root_source_message_id;
   const id = quoteMsgId ?? wake?.id ?? (parent?.reason === 'schedule' && root !== parent.source_message_id ? root : undefined);
