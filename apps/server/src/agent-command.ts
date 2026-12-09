@@ -6,7 +6,7 @@ import { parseAgentAccessPolicy,senderMayAddressAgent } from '@beeline/api-contr
 import { attachQueuedContext } from './agent-command-context.js';
 import { initializeThreadImplementer } from './corner-lifecycle.js';
 import { sendMessage } from './agent-messaging.js';
-import { deliveredMessageRoute, queuedReplyTargetSql, recordedMessageRoute, replyableWake } from './message-route.js';
+import { deliveredMessageRoute, replyParentSql, queuedReplyTargetSql, recordedMessageRoute, replyableWake } from './message-route.js';
 import { ensureSystemIdentity } from './system-line.js';
 import type { AgentCommand,AgentCommandAction,RoomInboxResult,MessageRoute,MessageAsk } from '@beeline/api-contract/daemon';
 import { boundReplyExcerpt,isInformationalReply,isBackgroundCommand,replyNeeded,wall } from '@beeline/api-contract/daemon';
@@ -527,7 +527,7 @@ async function postMessage(db: SqlDatabase, input: QueuedPost, chat: Chat, clear
      `INSERT INTO messages(id,room_id,author_id,text,attachments,source_client,presentation,request_id,card,reply_to_message_id,root_message_id,legacy_event,card_type,agent_model)
      SELECT $1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,parent.id,COALESCE(parent.root_message_id,parent.id),$11::jsonb,$12,
        (SELECT selected_model FROM agents WHERE agent_id=$3)
-     FROM (SELECT 1) source LEFT JOIN messages parent ON parent.id=$10 AND (parent.room_id=$2 OR parent.id=$13 AND parent.room_id=$14) AND parent.deleted_at IS NULL
+     FROM (SELECT 1) source LEFT JOIN messages parent ON parent.id=$10 AND ${replyParentSql} AND parent.deleted_at IS NULL
      ON CONFLICT(id) DO NOTHING RETURNING id,created_at,reply_to_message_id`,
     [id, chat.id, input.authorId, input.text, attachments, input.sourceClient ? json(input.sourceClient) : author?.client_id ? json({id:author.client_id,name:author.client_name}) : null,
       input.presentation ?? 'message', input.requestId ?? null, input.card ? json(input.card) : null, input.replyTo ?? null, input.tags ? json(input.tags) : null,input.cardType ?? null,

@@ -12,7 +12,6 @@ import { queueDatabaseWork } from '../database-work-queue.js';
 import type { AfterCommit } from '../institutional-memory-embeddings.js';
 import { precomputeInstitutionalQueryEmbedding } from '../institutional-memory-shadow.js';
 import { LiveHub,type LiveEvent } from '../live.js';
-import { replyableWake } from '../message-route.js';
 import { cleanVoiceReply } from '../voice-reply.js';
 import { daemonAccess,daemonReviewSourceAccess } from './access.js';
 import type { DaemonContext } from './context.js';
@@ -328,9 +327,7 @@ export async function daemonExecute<Name extends keyof DaemonOperationMap>(ctx: 
         reply ? { quote: request.quoteMsgId } : undefined)
         ?? (!reply && request.requestId
           ? await authorizeCommandOutput(db,request.roomId,agentId,request.requestId) : undefined);
-      const blocker = request.type === 'blocked' && request.address === undefined && request.quoteMsgId === undefined;
-      if (!blocker && (!reply || request.address !== undefined || !replyableWake(parent)))
-        assertCanSendNewMessage(reply ? await currentInvocationCommand(db,agentId,request.roomId) : parent);
+      if (request.type === 'normal') assertCanSendNewMessage(parent);
       return sendSessionMessage(db,agentId,request,parent,messageId);
     }) as Promise<Output<Name>>;
   }

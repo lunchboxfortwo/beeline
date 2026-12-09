@@ -143,7 +143,7 @@ it('routes only the review blocker to the implementer when the commander has a p
   const input={roomId:THREAD,text:'FAIL: add the missing test.'};
   const refusal='Put review findings in your turn text.';
   await expect(daemon.execute('message',{...input,type:'normal',address:`${B}@${THREAD}`},C)).rejects.toThrow(refusal);
-  await expect(daemon.execute('message',{...input,type:'reply',quoteMsgId:'unrelated'},C)).rejects.toThrow(refusal);
+  await expect(daemon.execute('message',{...input,type:'reply',quoteMsgId:'unrelated'},C)).rejects.toThrow('No message unrelate exists');
   await expect(new RoomsMcpAgentTools(db,daemon).call(C,'message',{
     commandId:review!.id,to:{agent:B,place:THREAD},text:input.text,
   })).rejects.toThrow(refusal);
