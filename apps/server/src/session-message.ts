@@ -233,7 +233,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         return sendMessage(db, { type: 'blocked', route: { from, to: { agent: implementer.id, place: input.roomId } },
           text: input.text, parent, id });
       }
-      // Lock corner_facts before rooms to match queueMessage, closeBlock and room-choice settlement.
+      // Lock corner_facts before rooms to match queueMessage, ask closure and room-choice settlement.
       await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [input.roomId]);
       const room = (await db.query<{ id: string; parent_id: string | null; created_by: string; workspace_id: string }>(
         'SELECT id,parent_id,created_by,workspace_id FROM rooms WHERE id=$1 FOR UPDATE', [input.roomId])).rows[0];

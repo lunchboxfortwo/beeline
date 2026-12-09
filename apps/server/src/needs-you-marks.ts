@@ -116,7 +116,7 @@ BEGIN
     RETURN NEW;
   END IF;
   IF (NEW.presentation='message' OR NEW.card_type='agent-command') AND NEW.system_event IS NULL AND NEW.deleted_at IS NULL THEN
-    -- Serialize with answerRoomChoice/skipRoomChoice/closeBlock/closeAgentAsk:
+    -- Serialize with answerRoomChoice, skipRoomChoice and closeAgentAsk:
     -- lock the asking message row first, then room_choices, then needs_you_marks.
     IF NEW.reply_to_message_id IS NOT NULL THEN
       PERFORM 1 FROM messages m

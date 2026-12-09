@@ -461,7 +461,7 @@ type ChoiceRow = {
 async function lockChoice(database: SqlDatabase, choiceId: string): Promise<ChoiceRow | undefined> {
   // Lock corner_facts -> messages -> room_choices -> needs_you_marks to match
   // queueMessage (sendRoomReply), maintain_needs_you_marks, refresh_needs_you_mark,
-  // closeBlock, supersedeOpenBlocks and closeAgentAsk.
+  // supersedeOpenBlocks and closeAgentAsk.
   await database.query(
     `SELECT fact.corner_id FROM corner_facts fact
      JOIN room_choices c ON c.id::text=$1
