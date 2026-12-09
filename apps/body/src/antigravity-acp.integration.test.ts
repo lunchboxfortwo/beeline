@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -248,6 +248,8 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
 
       if (process.platform === 'linux') {
         const quietPath = join(home, 'quiet_render.py');
+        await writeFile(join(home, 'progress-target.txt'), '');
+        await symlink('progress-target.txt', join(home, 'progress.txt'));
         for (const options of [
           '"quiet"',
           '"quiet", "-stats", "-nostats"',
@@ -272,9 +274,28 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
             rawOutput: expect.objectContaining({ exit_code: 0, output: expect.stringContaining('QUIET_RENDER_COMPLETE') }),
           }));
         }
-        expect(await readFile(join(home, 'progress.txt'), 'utf8')).toContain('progress=end');
+        expect(await readFile(join(home, 'progress-target.txt'), 'utf8')).toContain('progress=end');
 
         const renderPath = join(home, 'blocked_render.py');
+        await symlink('/dev/stderr', join(home, 'stderr.txt'));
+        for (const args of [
+          '"-progress", "stderr" + ".txt"',
+          '"-stats", "-passlogfile", "-no" + "stats"',
+        ]) {
+          await writeFile(renderPath, ffmpegRenderScript
+            .replace('"debug"', '"quiet", "-stats_period", "0.000001"')
+            .replace('"-i", "-",', `"-i", "-", ${args},`));
+          const start = turns.length;
+          calls.push({ name: 'run_command', args: {
+            CommandLine: `python3 ${JSON.stringify(renderPath)}`,
+            WaitMsBeforeAsync: 500,
+            toolSummary: 'Render with FFmpeg',
+          } });
+          const blockedTurn = await client.sessionPrompt(sessionId, 'Run the background render.');
+          expect(blockedTurn.stopReason).toBe('end_turn');
+          expect(JSON.stringify(modelToolResults(turns.slice(start))), args).toContain('before draining its piped stderr');
+        }
+
         const correctedPath = join(home, 'corrected_render.py');
         await writeFile(renderPath, ffmpegRenderScript);
         await writeFile(correctedPath, ffmpegRenderScript

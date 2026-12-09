@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -268,6 +268,12 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
         reason: expect.stringContaining('piped stderr'),
       });
       expect(runHook("python3 'render frames.py'", true)).toBeUndefined();
+      await mkdir(join(home, 'renders'));
+      await writeFile(join(home, 'renders', 'regular.txt'), '');
+      await symlink('regular.txt', join(home, 'renders', 'progress-link.txt'));
+      await symlink('/dev/stderr', join(home, 'renders', 'progress.txt'));
+      await symlink('renders', join(home, 'linked-renders'));
+      await symlink('/dev/stderr', join(home, 'report.log'));
       for (const [options, allowed] of [
         ['"-v", "-8"', true],
         ['"-loglevel", "quiet", "-v", "debug"', false],
@@ -282,10 +288,36 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
         ['"-loglevel", "quiet", "-progress", "file:/proc/self/fd/2"', false],
         ['"-loglevel", "quiet", "-progress", "/dev/" + "fd/2"', false],
         ['"-loglevel", "quiet", "-progress", "progress" + ".txt"', true],
+        ['"-loglevel", "quiet", "-progress", "linked-renders/progress" + ".txt"', false],
+        ['"-loglevel", "quiet", "-progress", "linked-renders/progress-link" + ".txt"', true],
+        ['"-loglevel", "quiet", "-progress", "file:linked-renders/progress.txt"', false],
+        ['"-loglevel", "quiet", "-progress", output_path', false],
+        ['"-loglevel", "quiet", "-vstats_file", "renders/progress.txt"', false],
+        ['"-loglevel", "quiet", "-vstats_file", "renders/progress-link.txt"', true],
+        ['"-loglevel", "quiet", "-report", "-stats"', false],
       ] as const) {
         await writeFile(join(home, 'logging.py'), ffmpegRenderScript.replace('"-loglevel", "debug"', options));
         expect.soft(runHook('python3 logging.py')?.decision, options).toBe(allowed ? undefined : 'deny');
       }
+      const quietScript = ffmpegRenderScript.replace('"debug"', '"quiet"');
+      for (const [options, allowed] of [
+        ['"-stats", "-passlogfile", "-no" + "stats"', false],
+        ['"-metadata:s:v", "-stats"', true],
+        ['"-stats", "-passlogfile:v:0", "-nostats"', false],
+        ['"-nostats", "-vstats_file", "-sta" + "ts"', true],
+      ] as const) {
+        await writeFile(join(home, 'logging.py'), quietScript.replace('"-i", "-",', `"-i", "-", ${options},`));
+        expect.soft(runHook('python3 logging.py')?.decision, options).toBe(allowed ? undefined : 'deny');
+      }
+      await writeFile(join(home, 'logging.py'), quietScript
+        .replace('"quiet"', '"quiet", "-progress", "progress" + ".txt"')
+        .replace('stdin=subprocess.PIPE', 'cwd="renders", stdin=subprocess.PIPE'));
+      expect.soft(runHook('python3 logging.py')?.decision).toBe('deny');
+
+      await writeFile(join(home, 'logging.py'), quietScript
+        .replace('"quiet"', '"quiet", "-report"')
+        .replace('stdin=subprocess.PIPE', 'env={"FFREPORT": "level=48:file=report" + ".log"}, stdin=subprocess.PIPE'));
+      expect.soft(runHook('python3 logging.py')?.decision).toBe('deny');
       await writeFile(join(home, 'safe.py'), ffmpegRenderScript.replace(
         'stderr=subprocess.PIPE', 'stderr=subprocess.DEVNULL',
       ));

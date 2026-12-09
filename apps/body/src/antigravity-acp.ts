@@ -32,34 +32,117 @@ def literal_string(node):
             return left + right
     return None
 
+# FFmpeg's split_commandline consumes one operand for HAS_ARG and AVOptions,
+# even when the operand starts with a dash. Boolean switches take none.
+FFMPEG_OPTION_ARITY = {
+    **{prefix + name: 0 for prefix in ("-", "-no") for name in (
+        "accurate_seek", "an", "auto_conversion_filters", "benchmark", "benchmark_all",
+        "bitexact", "copyinkf", "copyts", "copy_unknown", "debug_ts", "display_hflip",
+        "display_vflip", "dn", "dump", "find_stream_info", "fix_sub_duration",
+        "fix_sub_duration_heartbeat", "force_fps", "hex", "hide_banner", "ignore_unknown",
+        "n", "print_graphs", "psnr", "re", "recast_media", "shortest", "sn",
+        "start_at_zero", "stats", "stdin", "vn", "xerror", "y",
+    )},
+    "-qphist": 0, "-report": 0, "-vstats": 0,
+    # The positive forms take a value in FFmpeg 6 and are switches in 7+.
+    "-autorotate": None, "-autoscale": None, "-noautorotate": 0, "-noautoscale": 0,
+}
+
 def render_options(arguments):
-    for flag in arguments:
-        if flag in ("-i", "-loglevel", "-v", "-progress"):
-            yield flag, next(arguments, None)
-        elif flag in ("-stats", "-nostats"):
-            yield flag, None
+    for argument in arguments:
+        if argument is None:
+            yield None, None
+        elif argument == "--":
+            yield "", next(arguments, None)
+        elif argument == "-" or not argument.startswith("-"):
+            yield "", argument
+        else:
+            flag = argument.split(":", 1)[0]
+            arity = FFMPEG_OPTION_ARITY.get(flag, 1)
+            yield flag, next(arguments, None) if arity == 1 else None
 
-def progress_may_write_stderr(target):
-    if not isinstance(target, str):
+STDERR_PATHS = ("/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "/proc/thread-self/fd/2")
+
+def destination_may_write_stderr(target, cwd, avio=False):
+    if target is None:
         return True
-    if target.startswith("pipe:"):
+    if avio and target.startswith("pipe:"):
         return re.fullmatch(r"\s*\+?0*2", target[5:]) is not None
-    path = target[5:] if target.startswith("file:") else target
-    if path.startswith("/"):
-        path = "/" + path.lstrip("/")
-    return os.path.normpath(path) in ("/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "/proc/thread-self/fd/2")
+    path = target[5:] if avio and target.startswith("file:") else target
+    if not os.path.isabs(path):
+        if cwd is None:
+            return True
+        path = os.path.join(cwd, path)
+    resolved = os.path.realpath(path)
+    # Resolving the descriptor aliases also identifies the current stderr tty.
+    return any(resolved == os.path.realpath(stderr) for stderr in STDERR_PATHS)
 
-def delayed_stderr(tree):
+def report_setting(env, inherited, default=""):
+    if env is None or (isinstance(env, ast.Constant) and env.value is None) or call_path(env) == ("os", "environ"):
+        return inherited
+    if not isinstance(env, ast.Dict):
+        return None
+    report = default
+    for key, value in zip(env.keys, env.values):
+        if key is None:
+            report = report_setting(value, inherited, report)
+        else:
+            name = literal_string(key)
+            if name == "FFREPORT":
+                report = literal_string(value)
+            elif name is None:
+                report = None
+    return report
+
+def report_may_write_stderr(report, cwd):
+    if report is None:
+        return True
+    tokens = shlex.shlex(report, posix=True)
+    tokens.whitespace, tokens.quotes, tokens.commenters = ":", "'", ""
+    tokens.whitespace_split = True
+    target = None
+    try:
+        for token in tokens:
+            key, equals, value = token.partition("=")
+            if not equals or not re.fullmatch(r"[a-zA-Z0-9_.-]+", key.strip()):
+                break
+            if key.strip() == "file":
+                target = value
+    except ValueError:
+        return True
+    if target is None:
+        return False  # FFmpeg uses its default timestamped report filename.
+    pieces = re.split(r"(%.)", target)
+    if "%t" in pieces[1::2]:
+        return True
+    path = "".join({"%%": "%", "%p": "ffmpeg"}.get(piece, "") if index % 2 else piece
+                   for index, piece in enumerate(pieces))
+    return any(destination_may_write_stderr(candidate, cwd) for candidate in (path, path.strip()))
+
+FFMPEG_FILE_DESTINATIONS = {
+    "": True, "-progress": True, "-vstats_file": False, "-sdp_file": False,
+    "-stats_enc_pre": False, "-stats_enc_post": False, "-stats_mux_pre": False,
+    "-print_graphs_file": False,
+}
+
+def delayed_stderr(tree, cwd):
     assignments = {}
+    inherited_report = os.environ.get("FFREPORT", "")
     attrs = [expr for expr in ast.walk(tree) if isinstance(expr, ast.Attribute)]
     calls = [(expr.lineno, call_path(expr.func)) for expr in ast.walk(tree) if isinstance(expr, ast.Call)]
     loop_calls = {expr.lineno for loop in ast.walk(tree) if isinstance(loop, (ast.For, ast.While))
                   for expr in ast.walk(loop) if isinstance(expr, ast.Call)}
     module_lines = {stmt.lineno for stmt in tree.body}
     for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
-        name, value = node.targets[0].id, node.value
+        target, value = node.targets[0], node.value
+        if (isinstance(target, ast.Subscript) and call_path(target.value) == ("os", "environ")
+            and literal_string(target.slice) == "FFREPORT"):
+            inherited_report = literal_string(value)
+        if not isinstance(target, ast.Name):
+            continue
+        name = target.id
         assignments[name] = value
         if not isinstance(value, ast.Call) or call_path(value.func) != ("subprocess", "Popen") or not value.args:
             continue
@@ -77,9 +160,22 @@ def delayed_stderr(tree):
         levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
         stats = [flag for flag, _ in options if flag in ("-stats", "-nostats")]
         stats_enabled = bool(stats) and stats[-1] == "-stats"
-        stderr_progress = any(flag == "-progress" and progress_may_write_stderr(target) for flag, target in options)
-        if levels and levels[-1] in ("quiet", "-8") and not stats_enabled and not stderr_progress:
-            continue
+        if levels and levels[-1] in ("quiet", "-8") and not stats_enabled:
+            keywords = {kw.arg: kw.value for kw in value.keywords}
+            child_cwd = cwd
+            if "cwd" in keywords and not (isinstance(keywords["cwd"], ast.Constant) and keywords["cwd"].value is None):
+                relative_cwd = literal_string(keywords["cwd"])
+                child_cwd = os.path.join(cwd, relative_cwd) if relative_cwd is not None else None
+            unresolved = None in keywords or any(
+                flag is None or FFMPEG_OPTION_ARITY.get(flag, 1) is None for flag, _ in options
+            )
+            stderr_output = any(destination_may_write_stderr(target, child_cwd, FFMPEG_FILE_DESTINATIONS[flag])
+                                for flag, target in options if flag in FFMPEG_FILE_DESTINATIONS)
+            env = keywords.get("env")
+            if isinstance(env, ast.Name):
+                env = assignments.get(env.id, env)
+            if not (unresolved or stderr_output or report_may_write_stderr(report_setting(env, inherited_report), child_cwd)):
+                continue
         pipes = {kw.arg for kw in value.keywords if call_path(kw.value) == ("subprocess", "PIPE")}
         if not {"stdin", "stderr"}.issubset(pipes):
             continue
@@ -102,7 +198,7 @@ try:
         path = os.path.join(context["cwd"], args[1])
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
             info = os.fstat(source.fileno())
-            if stat.S_ISREG(info.st_mode) and info.st_size <= 262144 and delayed_stderr(ast.parse(source.read(262144))):
+            if stat.S_ISREG(info.st_mode) and info.st_size <= 262144 and delayed_stderr(ast.parse(source.read(262144)), context["cwd"]):
                 print(json.dumps({"decision": "deny", "reason": "This Python script writes frames to FFmpeg before draining its piped stderr. Redirect stderr to a temporary file or drain it concurrently, then retry the render."}))
 except (OSError, KeyError, TypeError, ValueError, SyntaxError, RecursionError):
     pass
