@@ -234,7 +234,7 @@ export async function acpClientSessionLoad(
         env: server.env ?? [],
       })),
   };
-  const meta = sessionToolScopeMeta(ctx.agentLabel);
+  const meta = sessionToolScopeMeta(ctx.agentLabel, ctx.agentEnv.CLAUDE_CODE_TERMINAL_MCP_TOOLS);
   if (meta) params._meta = meta;
   ctx.promptDeliveries.delete(opts.sessionId);
   const result = await ctx.request('session/load', params);

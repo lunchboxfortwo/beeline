@@ -33,7 +33,7 @@ Paths and commands below are relative to the repository root. Read these invaria
 - **Pi rules live in its system slot.** `installPiSystemPrompt` (`pi-session-instructions.ts`) writes the session rules to `PI_CODING_AGENT_DIR/SYSTEM.md` before `session/new`, replacing Pi's default system prompt. Turn messages carry no rule prefix, including after compaction. Coverage: `pi-session-instructions.test.ts`, `pi-chat-turn.test.ts`.
 - **A helper update never waits for agents.** See the [CLI bundle runbook](cli-bundle-channel.md#recovery-and-the-first-update-from-an-old-release) for update completion and failure behavior (`managed-update.startup.test.ts`).
 - **ACP scopes bind to the helper's lifetime without ordering after its readiness.** `AcpResourceScope` (`apps/body/src/acp-resource-scope.ts`) keeps `BindsTo` without `After` (`acp-resource-scope.startup.test.ts`).
-- **Native conversation memory survives helper restarts.** A place session loads its harness conversation from private `agent-home/warm-transcript.json` when the model, persona, command and folder match; otherwise it starts cold.
+- **Native conversation memory survives idle stops and helper restarts.** A place session reads the previous conversation ID from private `agent-home/warm-transcript.json`. When the session fingerprint matches and the live ACP process advertises `loadSession`, the helper loads that conversation and sends only the queued context delta. A fresh session receives the bounded conversation window if native load is unavailable or fails.
 
 ### Tagged control commands
 

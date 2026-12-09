@@ -648,7 +648,6 @@ export class PlaceSession {
     const mode = editing ? 'edit' : 'readonly';
     const opened = await openAcpConversation({
       client,
-      agentCommand: harnessLabel,
       resumeSessionId: this.warm.resumeSessionId(fingerprint),
       cwd: folder,
       mcpServers: sessionServers,
@@ -666,6 +665,7 @@ export class PlaceSession {
     this.retirement.throwIfAborted();
     this.warm.rememberSession(opened.sessionId, fingerprint);
     this.sessionId = opened.sessionId;
+    this.windowDelivered = opened.kind === 'resumed';
     // The owner asked that a commanded model switch simply take effect
     // (22 Nov 2026): the first prompt after a model change follows the
     // harness's answer to the setter.
@@ -878,6 +878,7 @@ export class PlaceSession {
    * starts a fresh session. */
   cancel(): void {
     this.options.cancelGrantedCommands?.();
+    this.warm.forgetSession();
     if (this.client && this.sessionId) this.client.sessionCancel(this.sessionId);
     if (this.current) this.squireRelay.cancel(this.current.turnRequestId);
     void this.stop().catch((error) =>
