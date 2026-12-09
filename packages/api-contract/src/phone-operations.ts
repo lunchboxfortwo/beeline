@@ -648,7 +648,7 @@ export type DecideWritePermissionInput = RoomInput & {
 };
 export type DecideAgentGrantInput = {
   readonly grantId: string;
-  readonly decision: AgentGrantDecision;
+  readonly decision: AgentGrantDecision | 'thread' | 'machine'; // older phones; read as Always (`readAgentGrantDecision`)
 };
 export type RevokeAgentGrantInput = { readonly grantId: string };
 export type AgentGrantDecisionResult = {

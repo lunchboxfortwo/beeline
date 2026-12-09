@@ -29,7 +29,7 @@ export async function savedScheduleCommand(
 
 /**
  * Records on a queued schedule or subscription wake the saved command it was
- * verified against, so "Allow on <machine>" can trust the wake after its
+ * verified against, so a machine approval can trust the wake after its
  * definition is edited or deleted (a final one-shot run deletes it).
  */
 export async function recordSavedWakeCommand(db: SqlDatabase, wake: Pick<CommandRow, 'id'> | undefined,

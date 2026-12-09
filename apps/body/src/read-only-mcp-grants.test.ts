@@ -240,6 +240,14 @@ mergedDescribe9('agent-grant-tools.test.ts', () => {
       },
     );
 
+    m9_it('tells the agent a secret card answers Always, Once, or Deny', async () => {
+      const reply = await m9_requestGrant(
+        { action: 'Use FLY_TOKEN', kind: 'secret', target: 'FLY_TOKEN', purpose: 'deploy the preview', reason: 'deploy the preview' },
+        scope8.deps({ grantId: 'g-s', status: 'pending', auto: false, approval: { destination: 'room', authority: 'resource-owner' } }),
+      );
+      m9_expect(reply).toContain('The resource owner must answer Always, Once, or Deny on the card in this chat');
+    });
+
     m9_it(
       'asks for a host MCP route by name and reports it pending, never a yolo approval',
       async () => {

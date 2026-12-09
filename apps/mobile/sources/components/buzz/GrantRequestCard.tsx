@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, X } from 'lucide-react-native';
 import { Copy, Glyph, HEIGHT, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { RequestMedia } from '@/ui/screens/transcript/cards/RequestMedia';
 import { AGENT_GRANT_VERBS, grantPresentation } from '@beeline/api-contract/agent-grants';
-import { machineGrantChoiceLabel, machineGrantChoiceLine, namesThreadAndMachine, threadGrantChoiceLine } from '@beeline/api-contract/agent-grant-views';
+import { alwaysMachineLine } from '@beeline/api-contract/agent-grant-views';
 import type { AgentPresentation, ChatDisplayMessage } from '@/buzz/room-view-presentation';
 import { ledgerStamp } from '@/buzz/relative-time';
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
@@ -13,7 +13,7 @@ import { AgentApprovalCard, approvalAudience } from './AgentApprovalCard';
 import { approvalDecisionTone, grantOutcomeLine } from './approval-decision-copy';
 import { TranscriptCard, type TranscriptCardAction } from './TranscriptCard';
 
-export type GrantDecision = 'always' | 'once' | 'deny' | 'thread' | 'machine';
+export type GrantDecision = 'always' | 'once' | 'deny';
 
 export interface GrantRequestCardProps {
   message: ChatDisplayMessage;
@@ -110,53 +110,26 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             />
           );
         }
-        // The owner's own command ask, from a proven machine, offers "Allow on <machine>"
-        // (the server's `allowOnMachine` verdict). A command asked from an open thread offers
-        // "This thread". The broadest offer is primary; the rest move into Details.
-        // Without the machine's name the card cannot say where, so both are withheld.
-        const machine = canDecide && grant.kind === 'command' && grant.allowOnMachine && grant.machine?.trim()
-          ? grant.machine.trim() : undefined;
-        const thread = canDecide && grant.kind === 'command' && namesThreadAndMachine(grant.thread, grant.machine)
-          ? grant.thread : undefined;
-        const agentName = request.agent.handle ?? request.agent.name;
-        const choiceLine = machine
-          ? machineGrantChoiceLine({ agentName, machine })
-          : thread ? threadGrantChoiceLine({ agentName, machine: grant.machine!, thread }) : undefined;
-        const broad = Boolean(machine || thread);
+        // Three choices: Always, Once, Deny. When the server says Always on this ask
+        // covers any command on the machine (`alwaysCoversMachine`), the card says so.
+        const machineLine = canDecide && grant.kind === 'command' && grant.alwaysCoversMachine
+          ? alwaysMachineLine({ agentName: request.agent.handle ?? request.agent.name, machine: grant.machine,
+              // Another person's ask: the approval covers that person, not the decider.
+              ...(request.requester && request.requester.pubkey !== viewerPubkey
+                ? { requesterName: request.requester.handle ?? request.requester.name } : {}) })
+          : undefined;
         const always: TranscriptCardAction = {
-          label: grant.kind === 'command' ? 'Always' : 'Approve',
-          primary: !broad,
-          secondary: broad,
+          label: grant.kind === 'command' || grant.kind === 'secret' ? 'Always' : 'Approve',
+          primary: true,
           disabled: actionId !== null,
-          loading: busy && !broad,
+          loading: busy,
           onPress: () => onDecision(grant.grantId, 'always'),
           testID: `grant-${grant.grantId}-always`,
-          inDetails: broad,
         };
-        const threadAction = (primary: boolean): TranscriptCardAction => ({
-          label: 'This thread',
-          primary,
-          secondary: !primary,
-          disabled: actionId !== null,
-          loading: busy && primary,
-          onPress: () => onDecision(grant.grantId, 'thread'),
-          testID: `grant-${grant.grantId}-thread`,
-          inDetails: !primary,
-        });
-        const broadActions: TranscriptCardAction[] = machine
-          ? [{
-              label: machineGrantChoiceLabel(machine),
-              primary: true,
-              disabled: actionId !== null,
-              loading: busy,
-              onPress: () => onDecision(grant.grantId, 'machine'),
-              testID: `grant-${grant.grantId}-machine`,
-            }, ...(thread ? [threadAction(false)] : [])]
-          : thread ? [threadAction(true)] : [];
         const actions: TranscriptCardAction[] =
           canDecide
             ? [
-                ...(broad ? [...broadActions, always] : [always]),
+                always,
                 ...(!sharedAssetRequest ? [{
                   label: 'Once',
                   secondary: true,
@@ -189,10 +162,10 @@ export const GrantRequestCard = React.memo(function GrantRequestCard({
             title={
               <T v="heading" testID={`grant-${grant.grantId}-ask`}>{title}</T>
             }
-            lead={risk || choiceLine ? (
+            lead={risk || machineLine ? (
               <>
                 {risk ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-risk`}>{risk}</T> : null}
-                {choiceLine ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-${machine ? 'machine' : 'thread'}-line`}>{choiceLine}</T> : null}
+                {machineLine ? <T v="meta" color="secondary" testID={`grant-${grant.grantId}-machine-line`}>{machineLine}</T> : null}
               </>
             ) : undefined}
             stamp={ledgerStamp(message.timestamp)}

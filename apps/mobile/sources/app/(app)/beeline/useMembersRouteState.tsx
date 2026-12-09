@@ -363,6 +363,6 @@ export function useMembersRouteState(
     modelAppliesTimerRef, waitingForEffortCatalogRef,
     accessError, setAccessError, yoloError, setYoloError,
     pendingConfigWriteRef, applyAgentReceipt, finishConfigWrite, setSelectedAgent,
-    writeClient, closeAgentSettings,
+    writeClient, closeAgentSettings, readAgent,
   };
 }

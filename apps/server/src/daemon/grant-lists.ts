@@ -1,6 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { parseHostGrantTarget, isCommandGrantScript, type AgentGrantKind, type CommandGrantScript } from '@beeline/api-contract/agent-grants';
 import type { DaemonContext } from './context.js';
+import { machineGrantEveryWorkspaceSql, protectedGrantAsk } from './machine-grants.js';
 import { seconds } from './values.js';
 import type { SqlDatabase } from '../database.js';
 
@@ -121,7 +122,7 @@ function grantsTurnWorkspaceCapability(row: {
   scope: 'exact' | 'thread' | 'machine';
 }): boolean {
   // A thread row is never workspace-wide. A machine row is, but the SQL
-  // already bound it to this workspace, the owner's turn and the proven machine.
+  // already bound it to this workspace, its requester's turn and the proven machine.
   if (row.kind === 'command') return row.scope !== 'thread';
   if (row.status !== 'approved' || row.auto) return false;
   if (row.kind === 'host') return parseHostGrantTarget(row.target.trim()) !== undefined;
@@ -132,7 +133,7 @@ function grantsTurnWorkspaceCapability(row: {
 export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string, roomId?: string,
   options: { personDecidedOnly?: boolean; turnScope?: {
     roomId: string; requesterId: string; connection?: HelperConnection;
-    /** Set only when the turn's verified root is the agent owner's own request (`daemonMachineGrantRequester`). */
+    /** Set only when the turn's verified root is the requester's own message (`daemonMachineGrantRequester`). */
     machineRequesterId?: string;
   } } = {}) {
   const rows = await ctx.database.query<{
@@ -149,9 +150,11 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
     script: CommandGrantScript | null;
     capabilities: string | null;
     scope: 'exact' | 'thread' | 'machine';
+    turn_workspace_id: string | null;
   }>(
     `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
-            requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope
+            requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope,
+            (SELECT workspace_id FROM rooms WHERE id=$4::uuid) turn_workspace_id
      FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
      WHERE g.agent_id=$1 AND g.status IN ('approved','once')
        -- A thread row reaches only its own open thread, for its requester, from a
@@ -164,14 +167,17 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
              AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
-       -- A machine row reaches any room of its workspace, only for the owner's
-       -- own turn, from a live connection proving the paired ID and key it was approved for.
+       -- A machine row reaches every chat and thread in every workspace, only for
+       -- its requester's own turn, from a live connection proving the paired ID and
+       -- key it was approved for. The owner decided it (checked for every row below).
        OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
-         AND g.requested_by=$8 AND g.decided_by=$8
-         AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
+         AND g.requested_by=$8
+         -- An "Allow on <machine>" approval saved before Always reached every
+         -- workspace keeps the reach it was given: its own workspace.
+         AND (g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid) OR ${machineGrantEveryWorkspaceSql('g')})
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
-             AND a.owner_id=$8 AND c.verified_machine_key=a.registered_machine_key
+             AND c.verified_machine_key=a.registered_machine_key
              AND a.registered_machine_key=g.machine_key AND c.machine_id=g.machine_id
              AND a.registered_machine_id=g.machine_id)))
        AND (g.expires_at IS NULL OR g.expires_at>now())
@@ -190,7 +196,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
          SELECT 1 FROM workspace_apps app WHERE app.id=g.app_id
            AND app.state='active' AND g.decided_by=app.owner_identity_id
        )))
-       AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
+       AND ($2::uuid IS NULL OR g.scope='machine' OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
        AND NOT ($3::boolean AND g.auto)
      ORDER BY g.created_at DESC,g.id`,
     [agentId, roomId ?? null, options.personDecidedOnly === true,
@@ -207,9 +213,15 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
       )
     : rows.rows;
   return {
-    grants: matched.filter(row => row.kind !== 'host' || parseHostGrantTarget(row.target)).map((row) => ({
+    // A person's standing exact approval of a secret or credential-file ask,
+    // saved before Always covered that ask only, is never reused
+    // (`protectedGrantAsk`). A thread row keeps covering ordinary commands.
+    grants: matched.filter(row => (row.kind !== 'host' || parseHostGrantTarget(row.target)) &&
+      (row.auto || row.status !== 'approved' || row.scope !== 'exact' || !protectedGrantAsk(row))).map((row) => ({
       grantId: row.id,
-      workspaceId: row.workspace_id,
+      // A machine row is reported in the turn's workspace, so every runner,
+      // including one from before cross-workspace reach, accepts it there.
+      workspaceId: row.scope === 'machine' && row.turn_workspace_id ? row.turn_workspace_id : row.workspace_id,
       roomId: row.room_id,
       kind: row.kind,
       target: row.target,

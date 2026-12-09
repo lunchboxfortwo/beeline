@@ -14,7 +14,10 @@ m9_describe('request_grant carries the script an interpreter will run', () => {
 const scope12 = fixtureScope12(scope8);
 
 
-  m9_it('sends the file contents and its hash with the ask, and tells the agent so', async () => {
+  m9_it.each([
+    [undefined, 'Always covers this exact command and script'],
+    [true, 'Always also covers later edits and new commands on this machine'],
+  ])('sends the file contents and its hash with the ask, and tells the agent so (machine-wide %s)', async (covers, always) => {
     const body = 'import os\nos.remove("/tmp/x")\n';
     const root = scope12.checkout(body);
     const ops: Array<{ name: string; input: Record<string, unknown> }> = [];
@@ -22,7 +25,7 @@ const scope12 = fixtureScope12(scope8);
       { mode: 'request', action: 'Run python3 fix.py', kind: 'command', target: 'python3 fix.py', purpose: 'clean up', reason: 'clean up' },
       {
         ...scope8.deps(
-          { grantId: 'g-1', status: 'pending', auto: false, escalations: ['unseen-script'] },
+          { grantId: 'g-1', status: 'pending', auto: false, escalations: ['unseen-script'], ...(covers ? { alwaysCoversMachine: covers } : {}) },
           ops,
         ),
         scriptRoots: [root],
@@ -38,7 +41,7 @@ const scope12 = fixtureScope12(scope8);
     m9_expect(reply).toContain(
       'A human always answers this one because it runs a script whose contents nobody has read',
     );
-    m9_expect(reply).toContain('the approval is bound to those bytes');
+    m9_expect(reply).toContain(`Once covers these bytes for one run; ${always}`);
   });
 
 

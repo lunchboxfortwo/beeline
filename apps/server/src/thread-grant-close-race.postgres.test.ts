@@ -13,7 +13,7 @@ const owner = 'c'.repeat(64), agent = 'd'.repeat(64);
 const workspace = '55555555-5555-4555-8555-555555555501';
 const room = '66666666-6666-4666-8666-666666666601';
 
-describe.skipIf(!url)('"This thread" decision racing the thread close', () => {
+describe.skipIf(!url)('existing "This thread" approvals and the thread close', () => {
   const databaseName = `thread_grant_race_${randomUUID().replaceAll('-', '')}`;
   const admin = new Pool({ connectionString: url, max: 1 });
   const isolatedUrl = new URL(url ?? 'postgresql://localhost/postgres');
@@ -46,42 +46,25 @@ describe.skipIf(!url)('"This thread" decision racing the thread close', () => {
     await createCornerFacts(database, thread);
     await database.query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,machine_id)
       VALUES($1,$2,$3,'command','python3 smoke.py','smoke test',$4,$5,'pending','machine')`, [grant, agent, workspace, owner, thread]);
-    // The card offered the choice, naming the machine, as the request path writes it.
+    // A card from before the three-button card, which offered "This thread".
     await database.query(`INSERT INTO messages(id,room_id,author_id,text,card_type,card) VALUES($1,$2,$3,'card','grant-request',$4::jsonb)`,
       [randomUUID().replaceAll('-', '').padEnd(64, '0'), thread, agent,
         JSON.stringify({ grants: [{ grantId: grant, kind: 'command', status: 'pending', thread: 'smoke', machine: 'squire' }] })]);
     return { thread, grant };
   }
 
-  it('refuses the decision when the close holds the lifecycle lock first and commits while the decision waits', async () => {
-    const { thread, grant } = await pendingThreadAsk();
-    const closer = await pool.connect();
-    try {
-      await closer.query('BEGIN');
-      await closer.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE', [thread]);
-      const decision = phone().execute('decideAgentGrant', { grantId: grant, decision: 'thread' }, owner);
-      // Let the decision reach the lock and wait on it.
-      for (let i = 0; i < 50; i++) {
-        const waiting = await database.query<{ count: number }>(
-          `SELECT count(*)::int count FROM pg_stat_activity WHERE datname=$1 AND wait_event_type='Lock'`, [databaseName]);
-        if (waiting.rows[0]!.count > 0) break;
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
-      await closer.query('UPDATE rooms SET archived_at=now() WHERE id=$1', [thread]);
-      await closer.query('COMMIT');
-      await expect(decision).rejects.toThrow('this thread is closed');
-    } finally {
-      closer.release();
-    }
+  it('reads an older phone\'s "This thread" tap as Always, so no new thread row is made', async () => {
+    const { grant } = await pendingThreadAsk();
+    await phone().execute('decideAgentGrant', { grantId: grant, decision: 'thread' }, owner);
+    // No paired machine here, so Always approves this exact command.
     expect((await database.query('SELECT status,scope FROM agent_grants WHERE id=$1', [grant])).rows)
-      .toEqual([{ status: 'pending', scope: 'exact' }]);
+      .toEqual([{ status: 'approved', scope: 'exact' }]);
   });
 
-  it('revokes an approval recorded just before the close', async () => {
+  it('revokes an existing thread approval when its thread closes', async () => {
     const { thread, grant } = await pendingThreadAsk();
-    await phone().execute('decideAgentGrant', { grantId: grant, decision: 'thread' }, owner);
-    expect((await database.query('SELECT status,scope FROM agent_grants WHERE id=$1', [grant])).rows)
-      .toEqual([{ status: 'approved', scope: 'thread' }]);
+    await database.query(`UPDATE agent_grants SET status='approved',scope='thread',decided_by=$2,decided_at=now() WHERE id=$1`,
+      [grant, owner]);
     await archiveCorner(database, thread);
     expect((await database.query('SELECT status FROM agent_grants WHERE id=$1', [grant])).rows)
       .toEqual([{ status: 'revoked' }]);
