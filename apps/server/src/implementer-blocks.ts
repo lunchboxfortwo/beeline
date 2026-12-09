@@ -6,7 +6,7 @@ import { CommandRefusalError } from './command-refusal.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 
 /** Blocks use the existing message and ask closure, independently of Tasks marks. */
-export const IMPLEMENTER_BLOCKS_SCHEMA = `
+export const implementerBlocksSchema = () => `
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS block_corner_id uuid REFERENCES rooms(id) ON DELETE CASCADE;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS block_parent_id text;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS block_reasked_at timestamptz;

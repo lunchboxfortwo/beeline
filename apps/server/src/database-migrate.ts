@@ -2,7 +2,7 @@ import { AGENT_TURN_END_SCHEMA, RETIRED_STOP_CONTROLS } from './agent-turn-end.j
 import { HELPER_READ_SCHEMA } from './schema/helper-read-windows.js';
 import { DELETED_ROOM_STORAGE_SCHEMA } from './deleted-room-storage.js';
 import { SCHEDULE_SCHEDULER_ID, SCHEDULE_SCHEDULER_NAME, SCHEDULE_SCHEDULER_HANDLE } from '@beeline/api-contract/scheduled-prompts';
-import { IMPLEMENTER_BLOCKS_SCHEMA } from './implementer-blocks.js';
+import { implementerBlocksSchema } from './implementer-blocks.js';
 import { needsYouMarksSchema } from './needs-you-marks.js';
 import { backfillThreadImplementers } from './corner-lifecycle.js';
 import { WORK_BOARD_SCHEMA } from './work-board-schema.js';
@@ -435,7 +435,7 @@ CREATE INDEX CONCURRENTLY objects_message_bump_pending_idx
   await ddlScript('review repair parent index',
     `CREATE INDEX CONCURRENTLY agent_commands_review_repair_parent_v2_idx ON agent_commands(parent_command_id)
      WHERE reason IN ('order','message','reply') AND parent_command_id IS NOT NULL`);
-  await ddlScript('implementer block columns', 'ALTER TABLE messages ADD COLUMN IF NOT EXISTS ask_closed_reason text;'+IMPLEMENTER_BLOCKS_SCHEMA);
+  await ddlScript('implementer block columns', 'ALTER TABLE messages ADD COLUMN IF NOT EXISTS ask_closed_reason text;'+implementerBlocksSchema());
   await ddlScript('corner explicit wait function', cornerWaitingFunctionSql());
   // The idle function is built from the corner idle query. Import it after this
   // module has finished loading the command schema.

@@ -1,6 +1,6 @@
 import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
-import { IMPLEMENTER_BLOCKS_SCHEMA } from './implementer-blocks.js';
+import { implementerBlocksSchema } from './implementer-blocks.js';
 import { agentReportSql, askingMessageSql, needsYouAnsweredSql, personTagMessageSql, questionForSql, questionRecipientSql, settledMarkReasonSql, supersedesSql, viewerMemberSql } from './needs-you.js';
 import { humanReportCornerSql } from './corner-waiting-report.js';
 import { tagsKnownIdentitySql } from './message-mentions.js';
@@ -26,7 +26,7 @@ function requestedSql(message = 'm'): string {
 export function needsYouMarksSchema(): string {
   return `
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS ask_closed_reason text;
-${IMPLEMENTER_BLOCKS_SCHEMA}
+${implementerBlocksSchema()}
 CREATE OR REPLACE FUNCTION reply_block_root(reply_id text) RETURNS text LANGUAGE sql STABLE AS $root$
   WITH RECURSIVE chain AS (
     SELECT id,reply_to_message_id,block_corner_id,block_parent_id FROM messages WHERE id=reply_id
