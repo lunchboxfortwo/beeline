@@ -25,23 +25,10 @@ export async function mentionReplyKey(db: SqlDatabase, member: string, room: str
   return (await db.query(`SELECT 1 FROM rooms_mcp_mentions WHERE member_id=$1 AND room_id=$2 AND message_id=$3`,
     [member, room, message])).rowCount ? `mention:${member}:${message}` : undefined;
 }
-export function mentionReplyId(key: string): string {
-  return createHash('sha256').update(`rooms-mcp-message:${key}`).digest('hex');
-}
-/** One answer per tag and text: an identical retry dedupes, a different reply posts. */
-export function mentionAnswerKey(key: string, text: string): string {
-  return `${key}:${createHash('sha256').update(text).digest('hex')}`;
-}
-
-const serverMentionInputs = new WeakSet<object>();
-
-/** Normalize transport metadata before the ordinary phone reply writer runs. */
-export async function prepareMentionReplyInput(db: SqlDatabase, member: string,
-  input: { roomId: string; parentMessageId: string; text: string; messageId?: string }): Promise<void> {
-  const key = await mentionReplyKey(db, member, input.roomId, input.parentMessageId);
-  if (!key) return;
-  input.messageId = mentionReplyId(mentionAnswerKey(key, input.text));
-  serverMentionInputs.add(input);
+/** One answer per tag and text, selected only when the Room read finds the obligation. */
+export function owedMentionReplyId(member: string, parent: string, text: string): string {
+  const digest = createHash('sha256').update(text).digest('hex');
+  return createHash('sha256').update(`rooms-mcp-message:mention:${member}:${parent}:${digest}`).digest('hex');
 }
 
 /** Catch-up pages read the outstanding obligation.

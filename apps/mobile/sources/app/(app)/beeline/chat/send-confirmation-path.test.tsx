@@ -22,7 +22,15 @@ import { sendChatMessage, type SendChatMessageInput } from './chat-send';
 import { useSendConfirmationState } from './send-confirmation';
 import { selectComposerAckPresentation } from '@/buzz/room-indicators';
 
-it.each([[false, false, false], [false, true, false], [true, false, false], [true, true, false], [true, false, true], [true, true, true]])('ONE-SHAPE / SEND-CONFIRM-1 shows one optimistic row and restores the draft on failure (attachment=%s, reply=%s, ready=%s)', async (withAttachment, reply, ready) => {
+it.each([
+  [false, 'none', false],
+  [false, 'resolved', false],
+  [false, 'unresolved', false],
+  [true, 'none', false],
+  [true, 'resolved', false],
+  [true, 'none', true],
+  [true, 'resolved', true],
+] as const)('ONE-SHAPE / SEND-CONFIRM-1 shows one optimistic row and restores the draft on failure (attachment=%s, reply=%s, ready=%s)', async (withAttachment, reply, ready) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let accept!: (result: object) => void;
   const receipt = new Promise<object>(resolve => { accept = resolve; });
@@ -48,13 +56,18 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
   const added: string[] = [];
   let inputRef!: React.RefObject<string>;
   let send!: () => ReturnType<typeof sendChatMessage>;
-  const draft = { value: 'Hello agent', set: (value: string) => { draft.value = value; },
+  const agentPubkey = 'a'.repeat(64);
+  const text = reply === 'unresolved' ? '@captain Hello agent' : 'Hello agent';
+  const draft = { value: text, set: (value: string) => { draft.value = value; },
     captureMessage: () => () => { draft.value = ''; return true; } };
   const no = () => undefined;
   const sendingWrites = vi.fn();
   const reference = { channelId: 'room', eventId: 'parent', rootId: 'parent' };
-  const replyTarget = reply ? { messageId: 'parent', authorName: 'Captain', isAgent: false,
-    preview: 'Original message', reference } : null;
+  const replyTarget = reply === 'none' ? null : {
+    messageId: 'parent', authorName: 'Captain', preview: 'Original message',
+    ...(reply === 'resolved' ? { isAgent: false, reference }
+      : { isAgent: true, authorHandle: 'captain', authorPubkey: agentPubkey }),
+  };
   function Harness() {
     const confirmation = useSendConfirmationState();
     const [sending, setSending] = useState(false);
@@ -143,9 +156,17 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const uploading = withAttachment && !ready;
     await act(async () => {
       pending = send();
+      if (!withAttachment) expect(outbox.enqueueAndSend).toHaveBeenCalledOnce();
+      if (reply === 'unresolved') {
+        expect(compose).toHaveBeenCalledExactlyOnceWith(
+          { sessionId: 'room', text, attachments: [] },
+          { mentionAgent: agentPubkey },
+        );
+        expect(outbox.enqueueAndSend.mock.calls[0]?.[1]).not.toHaveProperty('reply');
+      }
       if (!withAttachment || uploading) expect(inputRef.current).toBe('');
     });
-    expect(tree.root.findByType('p').props.children).toBe('Hello agent');
+    expect(tree.root.findByType('p').props.children).toBe(text);
     expect(inputRef.current).toBe('');
     expect(sendingWrites).toHaveBeenCalledWith(true);
     expect(tree.root.findByType('span').props.children).toBe('sending…');
@@ -165,7 +186,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     expect(tree.root.findAllByType('p')).toHaveLength(1);
     expect(tree.root.findByType('p').props['data-message'].id).toBe('signed-message');
     expect(added.filter(id => id.startsWith('pending:'))).toHaveLength(uploading ? 1 : 0);
-    expect(outbox.enqueueAndSend.mock.calls[0]?.[1]).toMatchObject(reply ? { reply: reference } : {});
+    if (reply === 'resolved') expect(outbox.enqueueAndSend.mock.calls[0]?.[1]).toMatchObject({ reply: reference });
     await act(async () => { accept({ externalAgentHandles: ['atlas'] }); await pending; });
     expect(tree.root.findByType('span').props.children).toBe('Sent to @atlas');
     expect(tree.root.findByType('output').props['data-sending']).toBe(false);

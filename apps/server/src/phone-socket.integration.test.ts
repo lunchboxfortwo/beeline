@@ -15,6 +15,7 @@ import { createBeelineServer } from './server.js';
 import { PgliteDatabase } from './test-support.js';
 import { OperationOutcomes } from './operation-outcomes.js';
 import { commandArgumentDigest } from './router-command-ledger.js';
+import { owedMentionReplyId } from './owed-mentions.js';
 
 // Reproduction SOCKET-OPS-1: real HTTP and WebSocket boundaries against an isolated database.
 // This is a protocol feature, not a defect report; no production phone can issue it yet.
@@ -527,6 +528,54 @@ describe('SOCKET-OPS-1 phone request/reply', () => {
     const room = await http(`/v1/phone/rooms/${ROOM}`);
     const view = (await room.json()) as { messages: { id: string; text: string }[] };
     expect(view.messages.filter((message) => message.text === 'Retry me')).toHaveLength(2);
+
+    await db.query(`INSERT INTO rooms_mcp_mentions(member_id,room_id,message_id) VALUES($1,$2,$3)`,
+      [VIEWER, ROOM, MESSAGE]);
+    const answer = { roomId: ROOM, parentMessageId: MESSAGE, text: 'Answer the owed mention' };
+    const answerId = owedMentionReplyId(VIEWER, MESSAGE, answer.text);
+    for (const clientId of ['8'.repeat(64), '9'.repeat(64)]) {
+      expect(await request(socket, 'sendRoomReply', { ...answer, messageId: clientId })).toMatchObject({
+        ok: true, result: { messageId: answerId },
+      });
+    }
+    expect((await db.query(`SELECT id FROM messages WHERE text=$1`, [answer.text])).rows).toEqual([{ id: answerId }]);
+  });
+
+  it('QR-1 commits a tagged quote and queues its turn while the old reply lookup is blocked', async () => {
+    const agent = 'f'.repeat(64);
+    await db.query(`INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Ruby','ruby')`, [agent]);
+    await db.query(`INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)`, [agent, VIEWER]);
+    await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      VALUES($1,NULL,$3,'member'),($1,$2,$3,'member')`, [WORKSPACE, ROOM, agent]);
+    await db.query(`UPDATE messages SET author_id=$2 WHERE id=$1`, [MESSAGE, agent]);
+
+    const socket = await open();
+    const lookupStarted = deferred(), releaseLookup = deferred();
+    const query = db.query.bind(db);
+    vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      if (sql.trimStart().startsWith('SELECT 1 FROM rooms_mcp_mentions')) {
+        lookupStarted.resolve();
+        await releaseLookup.promise;
+      }
+      return query(sql, values);
+    });
+    const id = 'd'.repeat(64);
+    const reply = request(socket, 'sendRoomReply', {
+      roomId: ROOM, parentMessageId: MESSAGE, messageId: id, text: '@ruby Continue here', mentions: [agent],
+    });
+    try {
+      expect(await Promise.race([reply, lookupStarted.promise.then(() => 'reply lookup blocked')])).toMatchObject({
+        ok: true,
+        result: { messageId: id, pendingAgentCommands: [expect.objectContaining({ agentPubkey: agent })] },
+      });
+      expect((await query(`SELECT reply_to_message_id FROM messages WHERE id=$1`, [id])).rows)
+        .toEqual([{ reply_to_message_id: MESSAGE }]);
+      expect((await query(`SELECT agent_id FROM agent_commands WHERE source_message_id=$1 AND state='pending'`, [id])).rows)
+        .toEqual([{ agent_id: agent }]);
+    } finally {
+      releaseLookup.resolve();
+      await reply;
+    }
   });
 
   it.each([
