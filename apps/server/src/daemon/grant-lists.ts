@@ -150,9 +150,11 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
     script: CommandGrantScript | null;
     capabilities: string | null;
     scope: 'exact' | 'thread' | 'machine';
+    turn_workspace_id: string | null;
   }>(
     `SELECT g.id,g.workspace_id,g.room_id,g.kind,g.target,g.status,g.auto,g.requested_by,
-            requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope
+            requester.name requester_name,g.expires_at,g.script,g.capabilities,g.scope,
+            (SELECT workspace_id FROM rooms WHERE id=$4::uuid) turn_workspace_id
      FROM agent_grants g LEFT JOIN identities requester ON requester.id=g.requested_by
      WHERE g.agent_id=$1 AND g.status IN ('approved','once')
        -- A thread row reaches only its own open thread, for its requester, from a
@@ -165,12 +167,11 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
              AND a.registered_machine_id=g.machine_id)
          AND EXISTS (SELECT 1 FROM rooms thread WHERE thread.id=g.room_id
            AND thread.parent_id IS NOT NULL AND thread.archived_at IS NULL))
-       -- A machine row reaches any room of its workspace, only for its requester's
-       -- own turn, from a live connection proving the paired ID and key it was approved for.
-       -- The owner decided it (checked for every row below).
+       -- A machine row reaches every chat and thread in every workspace, only for
+       -- its requester's own turn, from a live connection proving the paired ID and
+       -- key it was approved for. The owner decided it (checked for every row below).
        OR (g.scope='machine' AND g.kind='command' AND g.status='approved' AND g.expires_at IS NULL AND g.superseded_at IS NULL
          AND g.requested_by=$8
-         AND g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$4::uuid)
          AND EXISTS (SELECT 1 FROM agent_connections c JOIN agents a ON a.agent_id=c.agent_id
            WHERE c.agent_id=g.agent_id AND c.connection_id=$6 AND c.epoch=$7 AND c.released_at IS NULL
              AND c.verified_machine_key=a.registered_machine_key
@@ -192,7 +193,7 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
          SELECT 1 FROM workspace_apps app WHERE app.id=g.app_id
            AND app.state='active' AND g.decided_by=app.owner_identity_id
        )))
-       AND ($2::uuid IS NULL OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
+       AND ($2::uuid IS NULL OR g.scope='machine' OR g.workspace_id=(SELECT workspace_id FROM rooms WHERE id=$2))
        AND NOT ($3::boolean AND g.auto)
      ORDER BY g.created_at DESC,g.id`,
     [agentId, roomId ?? null, options.personDecidedOnly === true,
@@ -215,7 +216,9 @@ export async function daemonListAgentGrants(ctx: DaemonContext, agentId: string,
     grants: matched.filter(row => (row.kind !== 'host' || parseHostGrantTarget(row.target)) &&
       (row.auto || row.status !== 'approved' || row.scope !== 'exact' || !protectedGrantAsk(row))).map((row) => ({
       grantId: row.id,
-      workspaceId: row.workspace_id,
+      // A machine row is reported in the turn's workspace, so every runner,
+      // including one from before cross-workspace reach, accepts it there.
+      workspaceId: row.scope === 'machine' && row.turn_workspace_id ? row.turn_workspace_id : row.workspace_id,
       roomId: row.room_id,
       kind: row.kind,
       target: row.target,

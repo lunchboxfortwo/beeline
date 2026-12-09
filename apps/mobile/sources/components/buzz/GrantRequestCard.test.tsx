@@ -296,18 +296,18 @@ describe('command card choices', () => {
             grants: [{ ...grant, machine: 'otter-box', alwaysCoversMachine: true }] } };
         const line = (tree: any) => tree.root.findAll((node: any) => node.type === 'Text' && node.props.testID === 'grant-grant-1-machine-line');
         expect(line(render({ message: covers }))[0].props.children)
-            .toBe('Always lets @alan run any command or script on otter-box for you, as its user there, until you revoke it.');
+            .toBe('Always lets @alan run any command or script on otter-box for you, in every workspace, as its user there, until you revoke it.');
         expect(line(render({ message: covers, viewerPubkey: 'f'.repeat(64) }))).toHaveLength(0);
         expect(line(render({ message: legacyMessage }))).toHaveLength(0);
         // A proven machine with no display name.
         const unnamed = { ...covers, grantRequest: { ...covers.grantRequest, grants: [{ ...grant, alwaysCoversMachine: true }] } };
         expect(line(render({ message: unnamed }))[0].props.children)
-            .toBe('Always lets @alan run any command or script on this machine for you, as its user there, until you revoke it.');
+            .toBe('Always lets @alan run any command or script on this machine for you, in every workspace, as its user there, until you revoke it.');
         // Another person's ask: the line names that person, not the decider.
         const forMember = { ...covers, grantRequest: { ...covers.grantRequest,
             requester: { pubkey: 'b'.repeat(64), kind: 'human', name: 'Bea', handle: 'bea' } } };
         expect(line(render({ message: forMember }))[0].props.children)
-            .toBe('Always lets @alan run any command or script on otter-box for @bea, as its user there, until you revoke it.');
+            .toBe('Always lets @alan run any command or script on otter-box for @bea, in every workspace, as its user there, until you revoke it.');
     });
 
     it('labels a secret card Always, Once and Deny', () => {

@@ -98,7 +98,9 @@ import { reviveDates, roomSchedule } from './read-projection.js';
           FROM agent_grants g
           JOIN identities requester ON requester.id=g.requested_by
           LEFT JOIN identities decider ON decider.id=g.decided_by
-          WHERE g.agent_id=$1 AND g.workspace_id=$2 AND g.status<>'pending' AND (g.scope<>'machine' OR g.superseded_at IS NULL)
+          WHERE g.agent_id=$1 AND g.status<>'pending' AND (g.scope<>'machine' OR g.superseded_at IS NULL)
+            -- A live machine approval reaches every workspace, so its Revoke shows in each.
+            AND (g.workspace_id=$2 OR (g.scope='machine' AND g.status='approved'))
             AND (g.kind IN ('repository','shared_asset') OR a.owner_id=$3)
           -- Live machine approvals stay in the bounded list so their Revoke is always reachable.
           ORDER BY (g.scope='machine' AND g.status='approved') DESC,g.created_at DESC,g.id LIMIT $6

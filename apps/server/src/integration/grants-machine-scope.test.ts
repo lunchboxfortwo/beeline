@@ -368,18 +368,64 @@ describe('monolith integration: Always on a command from the paired machine', ()
     expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
   });
 
-  it('stays in its own workspace: the same requester in another workspace gets a card', async () => {
+  const otherWorkspace = async () => {
+    const workspace = randomUUID(), room = randomUUID();
+    await db().query(`INSERT INTO workspaces(id,name) VALUES($1,'Other')`, [workspace]);
+    await db().query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Elsewhere')`, [room, workspace]);
+    await db().query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
+      VALUES($1,NULL,$2,'owner'),($1,NULL,$3,'member'),($1,$4,$2,'owner'),($1,$4,$3,'member')`, [workspace, HUMAN, AGENT, room]);
+    const source = sha(`ask-in-${room}`);
+    await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the sweep')`, [source, room, HUMAN]);
+    return { workspace, room, source };
+  };
+
+  it('an Always approved in one workspace covers the same requester in another workspace on the same machine', async () => {
     await setup();
     const first = await approveMachine();
-    const otherWorkspace = randomUUID(), otherRoom = randomUUID();
-    await db().query(`INSERT INTO workspaces(id,name) VALUES($1,'Other')`, [otherWorkspace]);
-    await db().query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Elsewhere')`, [otherRoom, otherWorkspace]);
-    await db().query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role)
-      VALUES($1,NULL,$2,'owner'),($1,NULL,$3,'member'),($1,$4,$2,'owner'),($1,$4,$3,'member')`, [otherWorkspace, HUMAN, AGENT, otherRoom]);
-    const source = sha('other-workspace-ask');
-    await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the report')`, [source, otherRoom, HUMAN]);
-    expect(await ask({ ...edits[1]!, roomId: otherRoom, requestId: source })).toMatchObject({ status: 'pending', auto: false });
-    expect((await turnGrants(otherRoom, source)).map(grant => grant.grantId)).not.toContain(first.grantId);
+    const other = await otherWorkspace();
+    // The same exact command, then an edited script, from the same requester in workspace B: no new card.
+    expect(await ask({ target: 'node sweep.js', script: sweep, roomId: other.room, requestId: other.source }))
+      .toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    expect(await ask({ ...edits[0]!, roomId: other.room, requestId: other.source }))
+      .toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
+    // The runner, which checks the grant's workspace against the chat's, runs it there.
+    const cwd = await mkdtemp(join(tmpdir(), 'other-workspace-'));
+    try {
+      const runner = new GrantCommandRunner({
+        agentId: AGENT,
+        env: { PATH: process.env.PATH, HOME: cwd },
+        api: { execute: async (operation: string, input: unknown) =>
+          (await fixture.daemonOperation(operation, input, undefined, CONN)).json() } as never,
+      });
+      runner.register(other.room, { workspaceId: other.workspace, cwd, turn: () => ({ requestId: other.source }), writePolicy: () => CHAT_POLICY } as never);
+      await writeFile(join(cwd, 'sweep.js'), sweep.contents);
+      const ran = await runner.run({ roomId: other.room, argv: ['node', 'sweep.js'] });
+      expect([ran.exitCode, ran.output.trim()]).toEqual([0, 'sweep v1']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+    expect(await cards()).toBe(1);
+  });
+
+  it('one Revoke, from any workspace\'s profile, ends every machine row for that agent, requester and machine', async () => {
+    await setup();
+    const first = await approveMachine();
+    const other = await otherWorkspace();
+    // An approval saved in workspace B under the old one-workspace rule, for the same tuple.
+    const older = randomUUID();
+    await db().query(`INSERT INTO agent_grants(id,agent_id,workspace_id,kind,target,reason,requested_by,room_id,status,decided_by,decided_at,
+        scope,machine_id,machine_key,machine_name)
+      VALUES($1,$2,$3,'command','node other.js','older',$4,$5,'approved',$4,now(),'machine','machine-a','key:machine-a','otter-box')`,
+      [older, AGENT, other.workspace, HUMAN, other.room]);
+    const profile = async (workspaceId: string) => ((await (await fixture.operation('readAgentProfile', { workspaceId, agentId: AGENT })).json()) as {
+      agent: { grants: Array<{ grantId: string; scope?: string; status: string }> } }).agent.grants
+      .filter(grant => grant.scope === 'machine' && grant.status === 'approved').map(grant => grant.grantId).sort();
+    // Workspace B's profile shows workspace A's approval too, so its Revoke is reachable there.
+    expect(await profile(other.workspace)).toEqual([first.grantId, older].sort());
+    expect((await fixture.operation('revokeAgentGrant', { grantId: first.grantId })).status).toBe(200);
+    expect(await activeMachineRows()).toEqual([]);
+    expect(await profile(other.workspace)).toEqual([]);
+    expect(await ask({ ...edits[0]!, roomId: other.room, requestId: other.source })).toMatchObject({ status: 'pending', auto: false });
   });
 
   it('reaches the machine when the proven machine reported no display name', async () => {

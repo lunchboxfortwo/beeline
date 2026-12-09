@@ -130,7 +130,7 @@ export function readAgentGrantDecision(value: unknown): AgentGrantDecision | und
  */
 export function alwaysMachineLine(grant: { agentName: string; machine?: string; requesterName?: string }): string {
   const forWhom = grant.requesterName ? `@${grant.requesterName.replace(/^@/, '')}` : 'you';
-  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine?.trim() || 'this machine'} for ${forWhom}, as its user there, until you revoke it.`;
+  return `Always lets @${grant.agentName.replace(/^@/, '')} run any command or script on ${grant.machine?.trim() || 'this machine'} for ${forWhom}, in every workspace, as its user there, until you revoke it.`;
 }
 
 /** The settled line on a card approved for one thread (cards from before the three-button card). */

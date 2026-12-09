@@ -12,8 +12,8 @@ true`. Details is opened in every capture so the folded choices are visible.
   there, until you revoke it." under the title. "This thread" and "Always"
   sit inside Details; Once and Deny sit beside the primary button.
 - After (this branch): under the title, the card shows the line "Always lets
-  @alan run any command or script on otter-box for you, as its user there,
-  until you revoke it." (`alwaysMachineLine`). The only buttons are Always
+  @alan run any command or script on otter-box for you, in every workspace,
+  as its user there, until you revoke it." (`alwaysMachineLine`). The only buttons are Always
   (primary), Once and Deny, and there is no thread choice.
 
 The PNGs come from a compiled component harness. The real `GrantRequestCard`

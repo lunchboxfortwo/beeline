@@ -320,12 +320,16 @@ import { effortCatalogAxis } from './read-projection.js';
   /** Revoke is one tap on the profile; a command rule stops matching at once. */
   export async function phoneRevokeAgentGrant(ctx: PhoneContext, input: Input<'revokeAgentGrant'>, viewerId: string) {
     const grant = await phoneRequireGrantAuthority(ctx, input.grantId, viewerId);
-    // The profile shows who revoked it and when, in the same two columns.
-    const revoked = await ctx.database.query(
-      `UPDATE agent_grants SET status='revoked',decided_by=$2,decided_at=now()
-       WHERE id::text=$1 AND status IN ('approved','once')`,
+    // The profile shows who revoked it and when, in the same two columns. A
+    // machine approval reaches every workspace, so its revoke also ends any other
+    // active machine row for the same agent, requester and machine.
+    const revoked = await ctx.database.query<{ id: string }>(
+      `UPDATE agent_grants g SET status='revoked',decided_by=$2,decided_at=now() FROM agent_grants target
+       WHERE target.id::text=$1 AND g.status IN ('approved','once') AND (g.id=target.id OR (target.scope='machine'
+         AND g.scope='machine' AND g.agent_id=target.agent_id AND g.requested_by=target.requested_by
+         AND g.machine_id=target.machine_id)) RETURNING g.id::text`,
       [input.grantId, viewerId],
     );
-    if (!revoked.rowCount) throw new Error('grant revoke conflict: grant is not active');
+    if (!revoked.rows.some(row => row.id === input.grantId)) throw new Error('grant revoke conflict: grant is not active');
     return { grantId: input.grantId, status: 'revoked' as const, roomId: grant.room_id };
   }
