@@ -23,6 +23,7 @@ const PRIVATE_CHAT = '44444444-4444-4444-8444-444444444444';
 const PEER_AGENT = 'f'.repeat(64);
 const OTHER_WS = '55555555-5555-4555-8555-555555555555';
 const OTHER_WS_CHAT = '66666666-6666-4666-8666-666666666666';
+const AGENTS_CHAT = '77777777-7777-4777-8777-777777777777';
 
 describe('session-message blocked commander fallback and structured ask', () => {
   let db: PgliteDatabase;
@@ -522,11 +523,16 @@ describe('session-message blocked commander fallback and structured ask', () => 
     expect(back.receipt).toContain('Replied to');
     expect(await stored(back.messageId)).toEqual({ room_id: CHAT, reply_to_message_id: delivered });
 
-    // The one membership exception: an agent's order delivered to Ruby goes back to the sender's place, which Ruby never joined.
-    await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`, [OTHER_WS, OTHER_WS_CHAT, PEER_AGENT]);
-    const returned = await reply(await order(CHAT, { agent: PEER_AGENT, place: OTHER_WS_CHAT }));
-    expect(returned.destination).toEqual({ agent: PEER_AGENT, place: OTHER_WS_CHAT });
-    expect((await stored(returned.messageId)).room_id).toBe(OTHER_WS_CHAT);
+    // The one membership exception: an agent's order delivered to Ruby goes back to the sender's place in the same
+    // workspace, which Ruby never joined. Another workspace is refused.
+    await db.query("INSERT INTO rooms(id,workspace_id,parent_id,name,created_by) VALUES($1,$2,NULL,'agents',$3)", [AGENTS_CHAT, WS, OWNER]);
+    for (const [ws, room] of [[WS, AGENTS_CHAT], [OTHER_WS, OTHER_WS_CHAT]])
+      await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`, [ws, room, PEER_AGENT]);
+    const returned = await reply(await order(CHAT, { agent: PEER_AGENT, place: AGENTS_CHAT }));
+    expect(returned.destination).toEqual({ agent: PEER_AGENT, place: AGENTS_CHAT });
+    expect((await stored(returned.messageId)).room_id).toBe(AGENTS_CHAT);
+    await expect(reply(await order(CHAT, { agent: PEER_AGENT, place: OTHER_WS_CHAT }))).rejects.toThrow('a chat you are not a member of');
+    expect((await db.query('SELECT 1 FROM messages WHERE room_id=$1', [OTHER_WS_CHAT])).rowCount).toBe(0);
 
     // An order's sender who left stays addressed, so the reply is refused and nothing is posted, in the same chat or across chats.
     const posted = async () => (await db.query('SELECT 1 FROM messages WHERE author_id=$1', [RUBY])).rowCount;
@@ -535,7 +541,8 @@ describe('session-message blocked commander fallback and structured ask', () => 
     await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [CHAT, REVIEWER]);
     await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [PRIVATE_CHAT, OWNER]);
     const postedBefore = await posted();
-    for (const departed of [sameChat, crossChat]) await expect(reply(departed)).rejects.toThrow();
+    await expect(reply(sameChat)).rejects.toThrow();
+    await expect(reply(crossChat)).rejects.toThrow();
     expect(await posted()).toBe(postedBefore);
 
     // An author who left the chat is answered there unaddressed, still quoted.
@@ -550,6 +557,16 @@ describe('session-message blocked commander fallback and structured ask', () => 
     const before = (await db.query('SELECT id FROM agent_commands')).rowCount;
     await expect(reply(peerOrder.id, '  ')).rejects.toThrow('an empty reply is not sent');
     expect((await db.query('SELECT id FROM agent_commands')).rowCount).toBe(before);
+  });
+
+  it('Reproduction reply-review-3: a public mention whose author left is answered unaddressed, still quoted', async () => {
+    const mention = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: PEER, text: '@ruby status?' });
+    const wake = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE agent_id=$1 AND source_message_id=$2', [RUBY, mention.id])).rows[0]!;
+    await startTurn(RUBY, wake);
+    await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [CHAT, PEER]);
+    const sent = await daemon.execute('message', { roomId: CHAT, requestId: wake.turn_request_id, type: 'reply', text: 'On it' }, RUBY);
+    expect(sent.receipt).toBe('Posted in #beeline');
+    expect(await quoted(sent.messageId!)).toBe(mention.id);
   });
 
   async function scheduledTurn(maxRuns?: number) {
