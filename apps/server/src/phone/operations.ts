@@ -5,7 +5,6 @@ import { requestPersonalGitHubCatalog } from '../github-account-catalog.js';
 import { addWorkNote, attachToWorkItem } from '../work-item-detail.js';
 import { readWorkBoard, updateWorkItem } from '../work-board.js';
 import { phoneIdentity as identity } from '../phone-identity.js';
-import { prepareMentionReplyInput } from '../owed-mentions.js';
 import { setMcpMemberWebhook, McpToolError } from '../rooms-mcp-members.js';
 import { disconnectMcp } from '../rooms-mcp-connections.js';
 import { CommandRefusalError, ExpectedRefusalError } from '../command-refusal.js';
@@ -137,7 +136,6 @@ import { phoneReadConnectionDetail, phoneRevokeConnectionGrants } from './connec
         return sent as Output<Name>;
       }
       case 'sendRoomReply': {
-        await prepareMentionReplyInput(ctx.database, viewerId, input as Input<'sendRoomReply'>);
         const sent = await phoneSendReply(ctx, input as Input<'sendRoomReply'>, viewerId, sourceClient, familyId);
         phoneBeginAgentSignIn(ctx, input as Input<'sendRoomReply'>, sent.messageId);
         await phoneObserveSentMessage(ctx, (input as Input<'sendRoomReply'>).roomId, viewerId, deferPostCommitObservation);

@@ -143,6 +143,7 @@ it.each([[false, false, false], [false, true, false], [true, false, false], [tru
     const uploading = withAttachment && !ready;
     await act(async () => {
       pending = send();
+      if (!withAttachment) expect(outbox.enqueueAndSend).toHaveBeenCalledOnce();
       if (!withAttachment || uploading) expect(inputRef.current).toBe('');
     });
     expect(tree.root.findByType('p').props.children).toBe('Hello agent');

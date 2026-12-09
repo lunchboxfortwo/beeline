@@ -27,6 +27,7 @@ import { cornerReviewerSql } from './corner-reviewer.js';
 import { cornerImplementerSql } from './corner-worker.js';
 import type { SqlDatabase } from './database.js';
 import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,typedMentionHandles } from './message-mentions.js';
+import { owedMentionReplyId } from './owed-mentions.js';
 import { mcpCommandWakeSql } from './rooms-mcp-events.js';
 import { recordMcpMemberWebhook,queuedMentionKind,recordQueuedMention,noteOfflineConnectors } from './rooms-mcp-members.js';
 import { cleanVoiceReply } from './voice-reply.js';
@@ -350,6 +351,7 @@ export type QueuedPost = {
   /** A member posts under its own name: a person's words or its agent's model text. */
   kind: 'post'; roomId: string; authorId: string; text: MemberText; id?: string;
   replyTo?: string; attachments?: readonly Attachment[]; requestId?: string; commandRoomId?: string;
+  matchOwedMention?: true;
   sourceClient?: { id: string; name: string }; tags?: unknown; presentation?: 'message' | 'card'; cardType?: string;
   parent?: CommandRow; card?: unknown; replyCard?: (text: string, id: string) => Promise<unknown>; agentIds?: readonly string[];
   /** Only the answer exit supplies a recorded audience outside the execution chat. */
@@ -373,7 +375,7 @@ export type QueuedOrder = {
 type Member = { id: string; kind: 'human' | 'agent'; handle: string | null; name: string;
   callback: string | null; client_id: string | null; client_name: string | null; mcp: boolean; starter: string | null; owner_id: string | null; access_policy: unknown };
 type Chat = { id: string; parent_id: string | null; archived: boolean; backlog: boolean; direct_participants: string[] | null;
-  workflow_owner_id:string|null;
+  workflow_owner_id:string|null; owes_mention_reply: boolean;
   worker: string | null; source_member: boolean; source_archived: boolean; source_parent_id: string | null;
   opening_root: { author_id: string; room_id: string } | null; members: Member[]; opening: CommandRow | null;
   brief_revision: number | null;
@@ -397,6 +399,8 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
   raw={...raw,roomId:raw.roomId.toLowerCase()};
   const input = 'text' in raw ? { ...raw, text: pgText<typeof raw.text>(raw.text) } as typeof raw : raw.privatePayload
     ? { ...raw, privatePayload: { ...raw.privatePayload, text: pgText(raw.privatePayload.text) } } : raw;
+  const mentionReply = 'kind' in raw && raw.kind === 'post' && raw.matchOwedMention && raw.replyTo
+    ? { author: raw.authorId, parent: raw.replyTo, text: raw.text } : undefined;
   const db = new CornerAccessDatabase(database);
   return db.transaction(async db => {
     const post = 'kind' in input && input.kind === 'post', order = 'kind' in input && input.kind === 'order', delivery = 'kind' in input && input.kind === 'delivery';
@@ -426,6 +430,8 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
          WHERE room.id::text=$1 FOR SHARE OF room,member
        ) SELECT room.id,room.parent_id,room.archived_at IS NOT NULL archived,COALESCE(fact.machine->>'backlog','false')='true' backlog,
          room.direct_participants,
+         CASE WHEN $6::text IS NOT NULL THEN EXISTS(SELECT 1 FROM rooms_mcp_mentions mention
+           WHERE mention.room_id=room.id AND mention.member_id=$7 AND mention.message_id=$6) ELSE false END owes_mention_reply,
          ($4::text IS NULL OR $5='${SYSTEM_IDENTITY_ID}' OR EXISTS(SELECT 1 FROM rooms source JOIN memberships source_member
            ON source_member.room_id=COALESCE(source.parent_id,source.id)
            AND source_member.identity_id=$5 AND source_member.removed_at IS NULL
@@ -454,7 +460,8 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
        LEFT JOIN LATERAL (${cornerOpeningSql('room.id')}) initial ON true WHERE room.id::text=$1`,
       [input.roomId, command?.sourceMessageId ?? null,
         parent?.source_message_id ?? parent?.root_source_message_id ?? command?.reportSource?.root_source_message_id ?? command?.scheduledHumanCommandMessageId ?? null,
-        delivery ? input.sourceRoomId : origin?.place ?? null, delivery ? input.authorId : origin?.agent ?? null],
+        delivery ? input.sourceRoomId : origin?.place ?? null, delivery ? input.authorId : origin?.agent ?? null,
+        mentionReply?.parent ?? null, mentionReply?.author ?? null],
     )).rows[0];
     const audience = chat?.members ?? [];
     const actor = delivery ? input.recipientId ?? input.authorId : post ? input.audienceId ?? input.authorId : order ? input.authorId
@@ -495,7 +502,11 @@ export async function queueMessage(database: SqlDatabase, raw: QueuedPost | Queu
       return { messageId: saved.stored ? saved.id : undefined, createdAt: saved.stored ? saved.createdAt : undefined,
         queued: false, published: saved.stored, receipt: saved.receipt, woken:saved.woken, notWoken:saved.notWoken };
     }
-    if (post) return postMessage(db, input, chat, (input.presentation ?? 'message') === 'message', lockedRestartAgentId);
+    if (post) {
+      const message = mentionReply && chat.owes_mention_reply
+        ? { ...input, id: owedMentionReplyId(mentionReply.author, mentionReply.parent, mentionReply.text) } : input;
+      return postMessage(db, message, chat, (input.presentation ?? 'message') === 'message', lockedRestartAgentId);
+    }
     if (order) {
       if (candidates.length !== 1) return { id:parent?.id ?? hash(`order-feedback:${chat.id}:${input.authorId}`), createdAt:Math.floor(Date.now()/1000),
         feedback:`name which agent this order is for: ${audience.filter(member=>member.kind==='agent').map(member=>`@${member.handle ?? member.id}`).sort().join(', ')}` };
