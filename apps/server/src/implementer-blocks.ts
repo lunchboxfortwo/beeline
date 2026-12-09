@@ -3,6 +3,7 @@ import { modelText } from './message-origin.js';
 import { refreshCornerAttention } from './corner-attention.js';
 import type { SqlDatabase } from './database.js';
 import { CommandRefusalError } from './command-refusal.js';
+import { cornerReviewerSql } from './corner-reviewer.js';
 
 /** Blocks use the existing message and ask closure, independently of Tasks marks. */
 export const IMPLEMENTER_BLOCKS_SCHEMA = `
@@ -12,6 +13,67 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS block_reasked_at timestamptz;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS ask_closed_by text;
 CREATE INDEX IF NOT EXISTS messages_open_blocks_idx ON messages(block_corner_id,created_at)
   WHERE block_corner_id IS NOT NULL AND ask_closed_reason IS NULL;
+
+-- All ask closures lock messages, choices and Tasks marks in that order.
+CREATE OR REPLACE FUNCTION settle_message_asks(ask_ids text[], actor_id text, reason text, mark_reason text)
+RETURNS integer LANGUAGE plpgsql AS $settle$
+DECLARE cleared integer;
+BEGIN
+  PERFORM id FROM messages WHERE id=ANY(ask_ids) ORDER BY id FOR UPDATE;
+  PERFORM id FROM room_choices WHERE message_id=ANY(ask_ids) AND mode='question' AND status='open'
+    ORDER BY message_id,id FOR UPDATE;
+  UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,reason),ask_closed_by=COALESCE(ask_closed_by,actor_id)
+    WHERE id=ANY(ask_ids) AND (ask_closed_reason IS NULL OR (actor_id IS NOT NULL AND ask_closed_by IS NULL));
+  UPDATE needs_you_marks SET cleared_at=now(),cleared_reason=mark_reason
+    WHERE message_id=ANY(ask_ids) AND cleared_at IS NULL;
+  GET DIAGNOSTICS cleared = ROW_COUNT;
+  WITH closed AS (
+    UPDATE room_choices SET status='closed' WHERE message_id=ANY(ask_ids) AND mode='question' AND status='open'
+    RETURNING message_id
+  ) UPDATE messages SET card=card || '{"status":"closed"}'::jsonb FROM closed WHERE id=closed.message_id;
+  RETURN cleared;
+END $settle$;
+
+CREATE OR REPLACE FUNCTION answer_implementer_blocks(
+  thread_id uuid, acted_at timestamptz, agent_id text, committer_email text DEFAULT NULL
+) RETURNS void LANGUAGE plpgsql AS $progress$
+DECLARE block_ids text[];
+DECLARE implementer text;
+BEGIN
+  SELECT implementer_agent_id INTO implementer FROM corner_facts WHERE corner_id=thread_id FOR UPDATE;
+  IF implementer IS NULL OR (implementer IS DISTINCT FROM agent_id AND
+    (left(implementer,16)||'@users.noreply.github.com') IS DISTINCT FROM committer_email) THEN RETURN; END IF;
+  SELECT array_agg(id) INTO block_ids FROM (
+    SELECT id FROM messages WHERE block_corner_id=thread_id AND author_id=implementer
+      AND ask_closed_reason IS NULL AND deleted_at IS NULL
+      AND card->>'reportStatus' IN ('blocked','needs-decision')
+      AND COALESCE(block_reasked_at,created_at)<acted_at
+    ORDER BY id FOR UPDATE
+  ) candidates;
+  IF block_ids IS NOT NULL THEN
+    PERFORM settle_message_asks(block_ids,implementer,'answered','answered');
+  END IF;
+END $progress$;
+
+CREATE OR REPLACE FUNCTION backfill_blocks_answered_by_review() RETURNS void LANGUAGE plpgsql AS $backfill$
+BEGIN
+  PERFORM answer_implementer_blocks(corner_id,requested_at,agent_id)
+  FROM (
+    SELECT corner.id corner_id,fact.implementer_agent_id agent_id,max(request.created_at) requested_at
+    FROM messages block JOIN corner_facts fact ON fact.corner_id=block.block_corner_id
+    JOIN rooms corner ON corner.id=fact.corner_id JOIN rooms parent ON parent.id=corner.parent_id
+    JOIN agent_commands request ON request.room_id=corner.id AND request.agent_id=${cornerReviewerSql('corner', 'parent')}
+      AND request.action='input' AND request.reason='message' AND request.review_context->>'headSha' IS NOT NULL
+      AND request.private_payload->>'kind'='message'
+      AND request.private_payload#>>'{route,from,agent}'=fact.implementer_agent_id
+      AND request.private_payload#>>'{route,from,place}'=corner.id::text
+      AND request.private_payload->>'reportStatus' IS NULL
+      AND request.created_at>COALESCE(block.block_reasked_at,block.created_at)
+    WHERE block.author_id=fact.implementer_agent_id AND block.ask_closed_reason IS NULL
+      AND block.deleted_at IS NULL AND corner.archived_at IS NULL
+    GROUP BY corner.id,fact.implementer_agent_id ORDER BY corner.id
+  ) requests;
+END $backfill$;
 `;
 
 export function openBlocksSql(corner: string): string {
@@ -36,35 +98,23 @@ export async function blockReminder(db: SqlDatabase, agent: string, room: string
   ].join('\n');
 }
 
-/** Any person or agent who is a member of the thread's chat may clear its block; ask_closed_by records who did. */
-export async function closeBlock(db:SqlDatabase,actor:string,id:string,reason:string):Promise<boolean> {
+/** Lock the thread and authorize closing its block, including a linked escalation. */
+export async function lockBlockToClose(db:SqlDatabase,actor:string,id:string):Promise<string | undefined> {
   const block=(await db.query<{corner:string;workspace:string;parent:string}>(`
     SELECT room.id corner,room.workspace_id workspace,room.parent_id parent
     FROM messages message LEFT JOIN messages parent_block ON parent_block.id=message.block_parent_id
     JOIN rooms room ON room.id=COALESCE(message.block_corner_id,parent_block.block_corner_id)
     JOIN corner_facts fact ON fact.corner_id=room.id WHERE message.id=$1`,[id])).rows[0];
-  if(!block) return false;
-  // Lock corner_facts -> rooms -> messages -> room_choices to match queueMessage and choice settlement.
+  if(!block) return;
+  // The caller locks the message after these locks, matching queueMessage and choice settlement.
   await db.query('SELECT corner_id FROM corner_facts WHERE corner_id=$1 FOR UPDATE',[block.corner]);
   await db.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE',[block.corner]);
-  const locked=(await db.query('SELECT id FROM messages WHERE id=$1 FOR UPDATE',[id])).rows[0];
-  if(!locked) return false;
   const member=(await db.query(`SELECT 1 FROM identities person
     JOIN memberships member ON member.identity_id=person.id AND member.workspace_id=$2 AND member.room_id IS NULL AND member.removed_at IS NULL
     WHERE person.id=$1 AND EXISTS(SELECT 1 FROM room_access access WHERE access.room_id=$3 AND access.identity_id=$1 AND access.removed_at IS NULL)`,[actor,block.workspace,block.parent])).rows[0];
   if(!member)
     throw new CommandRefusalError('Only a member of this thread can clear this block.',403);
-  await db.query(`UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,$2),ask_closed_by=COALESCE(ask_closed_by,$3) WHERE id=$1`,[id,reason,actor]);
-  // Close the block's own question card before the refresh so the thread state sees both closed.
-  const closedChoice = await db.query(
-    "UPDATE room_choices SET status='closed' WHERE message_id=$1 AND mode='question' AND status='open' RETURNING message_id",
-    [id],
-  );
-  if (closedChoice.rowCount) {
-    await db.query(`UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=$1`, [id]);
-  }
-  await refreshCornerAttention(db,block.corner);
-  return true;
+  return block.corner;
 }
 
 /** Close an agent's prior open blocks in a thread when a new block replaces them. */
@@ -77,33 +127,7 @@ export async function supersedeOpenBlocks(
 ): Promise<string[]> {
   const replaced = [...new Set(openIds.filter((id) => id !== replacementId))].sort();
   if (!replaced.length) return [];
-  const note = `superseded by ${replacementId}`;
-  // Lock messages -> room_choices -> needs_you_marks in deterministic ID order.
-  await db.query('SELECT id FROM messages WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [replaced]);
-  await db.query(
-    `SELECT id FROM room_choices WHERE message_id=ANY($1::text[]) AND mode='question' AND status='open' ORDER BY id FOR UPDATE`,
-    [replaced],
-  );
-  await db.query(
-    `UPDATE messages SET ask_closed_reason=COALESCE(ask_closed_reason,$2),ask_closed_by=COALESCE(ask_closed_by,$3)
-     WHERE id=ANY($1::text[]) AND ask_closed_reason IS NULL`,
-    [replaced, note, agent],
-  );
-  await db.query(
-    `UPDATE needs_you_marks SET cleared_at=now(),cleared_reason='superseded'
-     WHERE message_id=ANY($1::text[]) AND cleared_at IS NULL`,
-    [replaced],
-  );
-  const closedChoices = await db.query<{ message_id: string }>(
-    `UPDATE room_choices SET status='closed' WHERE message_id=ANY($1::text[]) AND mode='question' AND status='open' RETURNING message_id`,
-    [replaced],
-  );
-  if (closedChoices.rowCount) {
-    await db.query(
-      `UPDATE messages SET card=card || '{"status":"closed"}'::jsonb WHERE id=ANY($1::text[])`,
-      [closedChoices.rows.map((row) => row.message_id)],
-    );
-  }
+  await db.query(`SELECT settle_message_asks($1,$2,$3,'superseded')`, [replaced, agent, `superseded by ${replacementId}`]);
   await refreshCornerAttention(db, cornerId);
   return replaced;
 }

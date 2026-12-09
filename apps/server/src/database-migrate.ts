@@ -513,6 +513,8 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
   if (searchDocuments)
     console.log(`backfillMessageSearchDocuments: filled ${searchDocuments} message row(s)`);
   await dataStep('corner owed backfill', () => backfillCornerOwed(database));
+  await dataStep('blocks answered by review requests', () => workflowBackfillOnce(
+    database, 'corner-blocks-answered-by-review-v1', db => db.query('SELECT backfill_blocks_answered_by_review()')));
   await dataStep('rooms MCP preregistered clients', () => seedPreregisteredMcpClients(database));
   const mcpMembers = await dataStep('rooms MCP members', () => backfillMcpMembers(database));
   if (mcpMembers) console.log(`backfillMcpMembers: created ${mcpMembers} member(s)`);
