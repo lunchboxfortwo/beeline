@@ -88,16 +88,16 @@ it('runs edited scripts and new commands in another room under an "Allow on <mac
     .toMatchObject({ exitCode: 0, output: 'new command\n' });
 });
 
-it('never passes a secret or reads a credential file on a machine approval alone, but runs in any workspace', async () => {
+it('never passes a secret, reads a credential file, or crosses workspaces on a machine approval alone', async () => {
   const { runner } = await setup([machineRow()]);
   await expect(runner.run({ roomId: 'room', argv: ['node', '-v'], secrets: ['FLY_TOKEN'] }))
     .rejects.toThrow('no approved command grant matches');
 
   await expect(runner.run({ roomId: 'room', argv: ['cat', '.env'] }))
     .rejects.toThrow('no approved command grant matches');
-  // Always covers every chat and thread on that machine, in any workspace (the server lists it only for its requester's turn).
   const elsewhere = await setup([machineRow('other-workspace')]);
-  expect(await elsewhere.runner.run({ roomId: 'room', argv: ['node', '-v'] })).toMatchObject({ exitCode: 0 });
+  await expect(elsewhere.runner.run({ roomId: 'room', argv: ['node', '-v'] }))
+    .rejects.toThrow('no approved command grant matches');
 });
 
 // The same approved secret: a thread approval still runs the command with it, a machine approval never does.

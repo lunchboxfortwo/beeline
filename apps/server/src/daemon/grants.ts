@@ -245,8 +245,9 @@ export { daemonListAgentGrants } from './grant-lists.js';
         ...intent,
         ...(input.touches ? { touches: input.touches.trim() } : {}),
         ...(input.capabilities ? { capabilities: input.capabilities.trim() } : {}),
-        // The machine the asking connection named, else the one the agent last reported.
-        ...(machineName ?? context.machine_name ? { machine: (machineName ?? context.machine_name)! } : {}),
+        // The machine the asking connection named. A proven machine with no name stays
+        // unnamed (the card says "this machine"); otherwise the name the agent last reported.
+        ...(machine ? (machineName ? { machine: machineName } : {}) : context.machine_name ? { machine: context.machine_name } : {}),
         // Always on this ask covers any command on that machine; the card says so.
         ...(machineEligible ? { alwaysCoversMachine: true as const } : {}),
         status,

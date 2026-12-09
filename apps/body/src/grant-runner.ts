@@ -356,7 +356,7 @@ export class GrantCommandRunner {
     // Otherwise a machine approval (or an older thread one) covers any argv and script bytes.
     const broadMatch = match
       ? undefined
-      : matchBroadCommandGrant(live.grants, roomId, argv, stdin, requestedSecrets.length > 0);
+      : matchBroadCommandGrant(live.grants, room.workspaceId, roomId, argv, stdin, requestedSecrets.length > 0);
     if (broadMatch) {
       match = broadMatch;
       bindingFailure = undefined;

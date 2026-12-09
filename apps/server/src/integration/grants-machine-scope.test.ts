@@ -368,7 +368,7 @@ describe('monolith integration: Always on a command from the paired machine', ()
     expect(await row(first.grantId)).toMatchObject({ status: 'approved', scope: 'machine' });
   });
 
-  it('covers the same requester in another workspace on the same machine', async () => {
+  it('stays in its own workspace: the same requester in another workspace gets a card', async () => {
     await setup();
     const first = await approveMachine();
     const otherWorkspace = randomUUID(), otherRoom = randomUUID();
@@ -378,14 +378,13 @@ describe('monolith integration: Always on a command from the paired machine', ()
       VALUES($1,NULL,$2,'owner'),($1,NULL,$3,'member'),($1,$4,$2,'owner'),($1,$4,$3,'member')`, [otherWorkspace, HUMAN, AGENT, otherRoom]);
     const source = sha('other-workspace-ask');
     await db().query(`INSERT INTO messages(id,room_id,author_id,text) VALUES($1,$2,$3,'@bee run the report')`, [source, otherRoom, HUMAN]);
-    expect(await ask({ ...edits[1]!, roomId: otherRoom, requestId: source }))
-      .toMatchObject({ grantId: first.grantId, status: 'approved', auto: true });
-    expect((await turnGrants(otherRoom, source)).map(grant => grant.grantId)).toContain(first.grantId);
+    expect(await ask({ ...edits[1]!, roomId: otherRoom, requestId: source })).toMatchObject({ status: 'pending', auto: false });
+    expect((await turnGrants(otherRoom, source)).map(grant => grant.grantId)).not.toContain(first.grantId);
   });
 
   it('reaches the machine when the proven machine reported no display name', async () => {
     await setup();
-    await db().query(`UPDATE agents SET machine_name=NULL WHERE agent_id=$1`, [AGENT]);
+    // Another connection's last report named the agent's machine; this proven connection named none.
     await db().query(`UPDATE agent_connections SET machine_name=NULL WHERE agent_id=$1`, [AGENT]);
     const first = await ask({ target: 'node sweep.js', script: sweep });
     const entry = await cardEntry(first.grantId);
