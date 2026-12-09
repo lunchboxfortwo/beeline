@@ -274,11 +274,14 @@ it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).st
         ['"-loglevel", "quiet", "-stats"', false],
         ['"-loglevel", "quiet", "-stats", "-nostats"', true],
         ['"-loglevel", "quiet", "-nostats", "-stats"', false],
+        ['"-loglevel", "quiet", "-stats", "-progress", "-nostats"', false],
         ['"-loglevel", "quiet", "-progress", "pipe:2"', false],
         ['"-loglevel", "quiet", "-progress", "pipe:02"', false],
         ['"-loglevel", "quiet", "-progress", "/dev/fd/2"', false],
+        ['"-loglevel", "quiet", "-progress", "//dev/fd/2"', false],
         ['"-loglevel", "quiet", "-progress", "file:/proc/self/fd/2"', false],
         ['"-loglevel", "quiet", "-progress", "/dev/" + "fd/2"', false],
+        ['"-loglevel", "quiet", "-progress", "progress" + ".txt"', true],
       ] as const) {
         await writeFile(join(home, 'logging.py'), ffmpegRenderScript.replace('"-loglevel", "debug"', options));
         expect.soft(runHook('python3 logging.py')?.decision, options).toBe(allowed ? undefined : 'deny');

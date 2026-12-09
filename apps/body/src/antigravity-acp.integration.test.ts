@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -248,7 +248,11 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
 
       if (process.platform === 'linux') {
         const quietPath = join(home, 'quiet_render.py');
-        for (const options of ['"quiet"', '"quiet", "-stats", "-nostats"']) {
+        for (const options of [
+          '"quiet"',
+          '"quiet", "-stats", "-nostats"',
+          '"quiet", "-progress", "progress" + ".txt"',
+        ]) {
           await writeFile(quietPath, ffmpegRenderScript
             .replace('"debug"', options)
             .replace('print("RENDER_COMPLETE")', 'time.sleep(1)\nprint("QUIET_RENDER_COMPLETE")'));
@@ -268,6 +272,7 @@ it.skipIf(process.env.BEELINE_TEST_AGY !== '1')(
             rawOutput: expect.objectContaining({ exit_code: 0, output: expect.stringContaining('QUIET_RENDER_COMPLETE') }),
           }));
         }
+        expect(await readFile(join(home, 'progress.txt'), 'utf8')).toContain('progress=end');
 
         const renderPath = join(home, 'blocked_render.py');
         const correctedPath = join(home, 'corrected_render.py');

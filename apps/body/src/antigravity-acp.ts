@@ -23,12 +23,30 @@ def call_path(node):
         return call_path(node.value) + (node.attr,)
     return (node.id,) if isinstance(node, ast.Name) else ()
 
+def literal_string(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = literal_string(node.left), literal_string(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+def render_options(arguments):
+    for flag in arguments:
+        if flag in ("-i", "-loglevel", "-v", "-progress"):
+            yield flag, next(arguments, None)
+        elif flag in ("-stats", "-nostats"):
+            yield flag, None
+
 def progress_may_write_stderr(target):
     if not isinstance(target, str):
         return True
     if target.startswith("pipe:"):
         return re.fullmatch(r"\s*\+?0*2", target[5:]) is not None
     path = target[5:] if target.startswith("file:") else target
+    if path.startswith("/"):
+        path = "/" + path.lstrip("/")
     return os.path.normpath(path) in ("/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "/proc/thread-self/fd/2")
 
 def delayed_stderr(tree):
@@ -53,12 +71,11 @@ def delayed_stderr(tree):
         exe = command.elts[0]
         if not isinstance(exe, ast.Constant) or not isinstance(exe.value, str) or os.path.basename(exe.value) != "ffmpeg":
             continue
-        arguments = [arg.value if isinstance(arg, ast.Constant) else None for arg in command.elts[1:]]
-        options = list(zip(arguments, arguments[1:]))
+        options = list(render_options(literal_string(arg) for arg in command.elts[1:]))
         if not any(flag == "-i" and target in ("-", "pipe:0") for flag, target in options):
             continue
         levels = [level for flag, level in options if flag in ("-loglevel", "-v")]
-        stats = [flag for flag in arguments if flag in ("-stats", "-nostats")]
+        stats = [flag for flag, _ in options if flag in ("-stats", "-nostats")]
         stats_enabled = bool(stats) and stats[-1] == "-stats"
         stderr_progress = any(flag == "-progress" and progress_may_write_stderr(target) for flag, target in options)
         if levels and levels[-1] in ("quiet", "-8") and not stats_enabled and not stderr_progress:
