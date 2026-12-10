@@ -22,6 +22,10 @@ on:
         description: Commit SHA of the published Beeline release
         type: string
         required: true
+      delivery_id:
+        description: Apple delivery UUID to resume without uploading the IPA again
+        type: string
+        required: false
       submit_for_review:
         description: Send the processed build to App Review
         type: boolean
@@ -66,10 +70,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: node packages/scripts/ios-store-submit.mjs verify-ipa
-      - name: Upload the verified IPA to TestFlight and wait for processing
+      - name: Prepare the App Store Connect key
         env:
           EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
-          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
           EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
         run: |
           dir="$RUNNER_TEMP/ios-store-submit"
@@ -81,14 +84,29 @@ jobs:
           unset EXPO_ASC_API_KEY_P8
           test -s "$EXPO_ASC_API_KEY_PATH" || { echo 'The App Store Connect key did not decode' >&2; exit 1; }
           echo "EXPO_ASC_API_KEY_PATH=$EXPO_ASC_API_KEY_PATH" >> "$GITHUB_ENV"
-
+      - name: Upload the verified IPA to TestFlight and wait for processing
+        if: inputs.delivery_id == ''
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+        run: |
+          dir="$RUNNER_TEMP/ios-store-submit"
           node packages/scripts/store-shipped.mjs check-ios-upload --evidence "$dir/ios-build.json"
           node packages/scripts/ios-store-build.mjs prepare "$dir/ios-build.json"
           ipa="$(node -p 'require(process.argv[1]).artifacts.path' "$dir/ios-build.json")"
           # Use the runner-local Apple uploader so the private key stays in Actions.
           (cd "$dir" && xcrun altool --upload-app -t ios -f "$ipa" \
-            --apiKey "$EXPO_ASC_KEY_ID" --apiIssuer "$EXPO_ASC_ISSUER_ID" --output-format json) | tee "$dir/ios-upload.json"
-          node packages/scripts/ios-store-build.mjs verify "$dir/ios-build.json" "$dir/ios-upload.json"
+            --apiKey "$EXPO_ASC_KEY_ID" --apiIssuer "$EXPO_ASC_ISSUER_ID" --output-format json) 2>&1 | tee "$dir/ios-upload.log"
+          node packages/scripts/ios-store-build.mjs verify "$dir/ios-build.json" "$dir/ios-upload.log"
+      - name: Resume the accepted delivery and wait for processing
+        if: inputs.delivery_id != ''
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+        run: |
+          dir="$RUNNER_TEMP/ios-store-submit"
+          node packages/scripts/ios-store-build.mjs resume "$dir/ios-build.json" "$DELIVERY_ID"
       - name: Send the processed iOS build to App Review
         if: inputs.submit_for_review
         env:
