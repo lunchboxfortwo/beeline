@@ -449,3 +449,199 @@ it('keeps inline code styling across bold+italic overlap and embedded URLs insid
     expect(openExternalUrl).toHaveBeenCalledWith('https://a.com');
     act(() => tree.unmount());
 });
+
+const R1_WISHLIST_MARKDOWN = [
+    '### Saved Wishlist (read-back)',
+    '> **Trusty Squire wishlist:**',
+    '> 1. JS REPL engine',
+    '> 2. Lighter raw-CDP Patchright keeping anti-bot stealth',
+    '> 3. 3rd-party vaults (e.g. 1Password)',
+    '> 4. Explore building on Browser Use',
+    '',
+    '---',
+    '',
+    '### Other notable Aside features worth considering',
+].join('\n');
+
+function layoutNodesUnderText(json: any, insideText = false): any[] {
+    if (!json || typeof json === 'string') return [];
+    if (Array.isArray(json)) return json.flatMap((child) => layoutNodesUnderText(child, insideText));
+    const isLayout = json.type === 'YStack' || json.type === 'XStack';
+    const found = insideText && isLayout ? [json] : [];
+    const nextInsideText = insideText || json.type === 'Text';
+    return [...found, ...layoutNodesUnderText(json.children ?? [], nextInsideText)];
+}
+
+function findJsonNode(json: any, predicate: (node: any) => boolean): any {
+    if (!json || typeof json === 'string') return undefined;
+    if (Array.isArray(json)) {
+        for (const item of json) {
+            const match = findJsonNode(item, predicate);
+            if (match) return match;
+        }
+        return undefined;
+    }
+    if (predicate(json)) return json;
+    return findJsonNode(json.children ?? [], predicate);
+}
+
+it.each([false, true])('R1: renders quoted heading + ordered list as stacked block siblings without nesting layout under Text (document=%s)', (document) => {
+    let tree: any;
+    act(() => {
+        tree = create(<MonoMarkdown textStyle={{}} document={document} boldCodespans markdown={R1_WISHLIST_MARKDOWN} />);
+    });
+    try {
+        const json = tree.toJSON();
+        expect(layoutNodesUnderText(json)).toEqual([]);
+
+        const quoteJson = findJsonNode(json, (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke');
+        expect(quoteJson).toBeDefined();
+        expect(quoteJson.props).toMatchObject({ width: '100%', minWidth: 0 });
+        expect(quoteJson.children).toHaveLength(2);
+        expect(quoteJson.children[0].type).toBe('Text');
+        expect(collectText(quoteJson.children[0])).toBe('Trusty Squire wishlist:');
+        expect(quoteJson.children[0].props.marginBottom).toBe(document ? '4' : '2');
+        expect(quoteJson.children[1].type).toBe('YStack');
+        expect(quoteJson.children[1].props.marginBottom).toBe(0);
+        expect(collectText(quoteJson.children[1])).toContain('1. JS REPL engine');
+        expect(collectText(quoteJson.children[1])).toContain('4. Explore building on Browser Use');
+        expect(collectText(json)).toContain('Other notable Aside features worth considering');
+    } finally {
+        act(() => tree.unmount());
+    }
+});
+
+it('preserves trailing blank lines and single Text runs in paragraph-only quotes', () => {
+    let trailingTree: any;
+    let blankTree: any;
+    act(() => {
+        trailingTree = create(<MonoMarkdown textStyle={{}} markdown={'> first\n>\n>'} />);
+        blankTree = create(<MonoMarkdown textStyle={{}} markdown={'> \n>'} />);
+    });
+    try {
+        const trailingQuote = findJsonNode(
+            trailingTree.toJSON(),
+            (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke',
+        );
+        expect(trailingQuote.children).toHaveLength(1);
+        expect(trailingQuote.children[0].type).toBe('Text');
+        expect(collectText(trailingQuote.children[0])).toBe('first\n');
+
+        const blankQuote = findJsonNode(
+            blankTree.toJSON(),
+            (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke',
+        );
+        expect(blankQuote.children).toHaveLength(1);
+        expect(blankQuote.children[0].type).toBe('Text');
+    } finally {
+        act(() => {
+            trailingTree.unmount();
+            blankTree.unmount();
+        });
+    }
+});
+
+it('renders a list-only blockquote without an empty leading Text node', () => {
+    let tree: any;
+    act(() => {
+        tree = create(<MonoMarkdown textStyle={{}} markdown={'> 1. one\n> 2. two'} />);
+    });
+    try {
+        const json = tree.toJSON();
+        expect(layoutNodesUnderText(json)).toEqual([]);
+        const quoteJson = findJsonNode(json, (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke');
+        expect(quoteJson).toBeDefined();
+        expect(quoteJson.children).toHaveLength(1);
+        expect(quoteJson.children[0].type).toBe('YStack');
+        expect(quoteJson.children[0].props.marginBottom).toBe(0);
+        expect(collectText(quoteJson)).toBe('1. one2. two');
+    } finally {
+        act(() => tree.unmount());
+    }
+});
+
+it('renders [Paragraph, List, Paragraph] inside a blockquote with quiet styling and trailing paragraph newline joining', () => {
+    const markdown = [
+        '> Intro line',
+        '> 1. one',
+        '> 2. two',
+        '>',
+        '> Trailing line',
+        '> second trailing line',
+    ].join('\n');
+    let tree: any;
+    act(() => {
+        tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />);
+    });
+    try {
+        const json = tree.toJSON();
+        expect(layoutNodesUnderText(json)).toEqual([]);
+        const quoteJson = findJsonNode(json, (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke');
+        expect(quoteJson).toBeDefined();
+        expect(quoteJson.children).toHaveLength(3);
+        expect(quoteJson.children[0].type).toBe('Text');
+        expect(collectText(quoteJson.children[0])).toBe('Intro line');
+        expect(quoteJson.children[0].props.marginBottom).toBe('2');
+        expect(quoteJson.children[1].type).toBe('YStack');
+        expect(quoteJson.children[1].props.marginBottom).toBe('2');
+        expect(quoteJson.children[2].type).toBe('Text');
+        expect(collectText(quoteJson.children[2])).toBe('Trailing line\nsecond trailing line');
+        expect(quoteJson.children[2].props.marginBottom).toBe(0);
+        const trailingStyles = [quoteJson.children[2].props.style].flat(Infinity);
+        expect(trailingStyles.some((s: any) => s?.color === 'secondary')).toBe(true);
+    } finally {
+        act(() => tree.unmount());
+    }
+});
+
+it('renders nested blockquotes, code fences, headings, rules, and tables inside a blockquote as block siblings', () => {
+    const markdown = [
+        '> ### Quoted heading',
+        '> > Inner quote',
+        '> ```ts',
+        '> const x = 1;',
+        '> ```',
+        '> ---',
+        '> | Col | Val |',
+        '> | --- | --- |',
+        '> | a | 1 |',
+    ].join('\n');
+    let tree: any;
+    act(() => {
+        tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />);
+    });
+    try {
+        expect(layoutNodesUnderText(tree.toJSON())).toEqual([]);
+        const quotes = tree.root.findAll((node: any) => node.type === 'YStack' && node.props.borderLeftColor === 'stroke');
+        expect(quotes).toHaveLength(2);
+        expect(tree.root.findAllByType(CodeBlock)).toHaveLength(1);
+        const rendered = collectText(tree.toJSON());
+        expect(rendered).toContain('Quoted heading');
+        expect(rendered).toContain('Inner quote');
+        expect(rendered).toContain('Col');
+        expect(rendered).toContain('a');
+    } finally {
+        act(() => tree.unmount());
+    }
+});
+
+it.each([
+    '- > quoted in bullet',
+    '1. > quoted in ordered item',
+    '- ### heading in bullet',
+])('renders non-List block children inside list item %j in a YStack column without nesting under Text', (markdown) => {
+    let tree: any;
+    act(() => {
+        tree = create(<MonoMarkdown textStyle={{}} markdown={markdown} />);
+    });
+    try {
+        const json = tree.toJSON();
+        expect(layoutNodesUnderText(json)).toEqual([]);
+        const column = findJsonNode(json, (node) => node.type === 'YStack' && node.props?.flex === 1 && node.props?.minWidth === 0);
+        expect(column).toBeDefined();
+        const rendered = collectText(column);
+        expect(rendered).toContain(markdown.includes('heading') ? 'heading in bullet' : 'quoted in');
+    } finally {
+        act(() => tree.unmount());
+    }
+});

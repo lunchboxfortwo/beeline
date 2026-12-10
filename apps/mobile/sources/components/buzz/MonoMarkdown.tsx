@@ -1,13 +1,10 @@
 import { useMarkdownBody } from '@/buzz/markdown-body-cache';
 import React, { useCallback, useMemo } from 'react';
-import { Platform, type StyleProp, type TextStyle } from 'react-native';
-import { XStack, YStack } from 'tamagui';
+import { Platform, type TextStyle } from 'react-native';
+import { YStack } from 'tamagui';
 import Parser from 'react-native-marked/dist/module/lib/Parser';
 import type { MarkedStyles, RendererInterface } from 'react-native-marked';
-import { Glyph, Indent, ProseRun, T, typeStyle, useTextSize, type ProseMark } from '@/ui/grammar';
-import { Check } from 'lucide-react-native';
-import { CodeBlock } from '@/components/buzz/CodeBlock';
-import { fencePreview } from '@/buzz/code-fence';
+import { ProseRun, typeStyle, useTextSize, type ProseMark } from '@/ui/grammar';
 import {
   fenceLanguage,
   glossProse,
@@ -26,34 +23,25 @@ import { findChatLinkTokens } from '@beeline/api-contract/phone';
 import { ChatLinkRun, MessageLinkLabel } from '@/components/buzz/ChatLinks';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { beelineUrlHref } from '@/buzz/beeline-url';
+import {
+  BLOCKS,
+  Code,
+  Heading,
+  INLINE_HOSTS,
+  List,
+  ListItem,
+  Paragraph,
+  Quote,
+  Rule,
+  Table,
+  TaskMark,
+  type Level,
+  type ListProps,
+  type RenderOptions,
+  type Slot,
+} from './mono-markdown-blocks';
 
 export { glossProse };
-
-/**
- * Column flex weights for a pipe table: each column's longest cell, clamped
- * so one huge column cannot squeeze the rest into slivers. Every row uses the
- * same weights, so column boundaries align while each cell wraps.
- */
-export const TABLE_MIN_COLUMN_WEIGHT = 3;
-export const TABLE_MAX_COLUMN_WEIGHT = 48;
-
-export function tableColumnWeights(rows: string[][]): number[] {
-  const columnCount = rows.reduce((count, row) => Math.max(count, row.length), 1);
-  return Array.from({ length: columnCount }, (_, column) => {
-    let longest = 0;
-    for (const row of rows) longest = Math.max(longest, (row[column] ?? '').length);
-    return Math.min(TABLE_MAX_COLUMN_WEIGHT, Math.max(TABLE_MIN_COLUMN_WEIGHT, longest));
-  });
-}
-
-function nodeText(node: React.ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(nodeText).join('');
-  if (React.isValidElement<{ children?: React.ReactNode; label?: string }>(node)) {
-    return node.props.label ?? nodeText(node.props.children);
-  }
-  return '';
-}
 
 /**
  * The parser hands each inline run the styles of the constructs around it.
@@ -72,210 +60,6 @@ const MARKERS: MarkedStyles = {
   h5: context({ mdLevel: 5 }),
   h6: context({ mdLevel: 6 }),
 };
-
-type Level = 1 | 2 | 3 | 4 | 5 | 6;
-
-/** What one message's render needs from its props. */
-type RenderOptions = {
-  base: StyleProp<TextStyle>;
-  document: boolean;
-  boldCodespans: boolean;
-  select: 'none' | 'text';
-  taskLine: number;
-  handles: ReadonlySet<string>;
-  viewerHandle?: string;
-  onLink: (url: string) => void;
-  onMention?: (handle: string) => void;
-  channelIndex?: ChannelReferenceIndex;
-  onChannelReference?: (target: ChannelReferenceTarget, text: string) => void;
-  codeSource?: { roomId: string; messageId: string };
-  onOpenCode?: (messageId: string) => void;
-  fences: readonly ReturnType<typeof fencePreview>[];
-};
-
-/** Where a top-level block sits. Nested blocks keep the defaults. */
-type Slot = { first?: boolean; last?: boolean; lead?: React.ReactNode; options: RenderOptions };
-
-function Paragraph({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
-  return (
-    <ProseRun userSelect={slot.options.select} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} body={slot.options.base}>
-      {slot.lead}
-      {parts}
-    </ProseRun>
-  );
-}
-
-function Heading({ parts, depth, ...slot }: Slot & { parts: React.ReactNode[]; depth: number }) {
-  const { document, select, base } = slot.options;
-  // A heading gets air rather than mass, in ink; a document heading takes its level's type style.
-  const level = document ? (Math.min(6, Math.max(1, depth)) as Level) : undefined;
-  return (
-    <ProseRun
-      userSelect={select}
-      marginTop={document ? (slot.first ? 0 : '4') : '1'}
-      marginBottom={document || !slot.last ? '2' : 0}
-      body={base}
-      marks={['strong']}
-      level={level}
-    >
-      {slot.lead}
-      {parts}
-    </ProseRun>
-  );
-}
-
-/** Paragraphs inside a quote or a loose list item read as one run of prose. */
-function proseParts(parts: React.ReactNode[], separator: string): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  for (const part of parts) {
-    if (React.isValidElement<{ parts: React.ReactNode[] }>(part) && part.type === Paragraph) {
-      if (out.length) out.push(separator);
-      out.push(...part.props.parts);
-    } else {
-      out.push(part);
-    }
-  }
-  return out;
-}
-
-function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
-  const { document, select, base } = slot.options;
-  return (
-    <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      <ProseRun userSelect={select} body={base} marks={['quiet']}>
-        {slot.lead}
-        {proseParts(parts, '\n')}
-      </ProseRun>
-    </YStack>
-  );
-}
-
-function TaskMark(_: { checked: boolean }) {
-  return null;
-}
-
-function ListItem(_: { parts: React.ReactNode[] }) {
-  return null;
-}
-
-type ListProps = { ordered: boolean; start: number; items: React.ReactElement<{ parts: React.ReactNode[] }>[] };
-type FlatItem = { depth: number; number?: number; checked?: boolean; parts: React.ReactNode[] };
-
-/** Nested lists draw as one column of items, each indented by its depth. */
-function flattenList({ ordered, start, items }: ListProps, depth: number, out: FlatItem[]): FlatItem[] {
-  items.forEach((item, index) => {
-    const nested: ListProps[] = [];
-    let checked: boolean | undefined;
-    const parts = proseParts(item.props.parts, '\n').filter((part) => {
-      if (React.isValidElement<ListProps>(part) && part.type === List) {
-        nested.push(part.props);
-        return false;
-      }
-      if (React.isValidElement<{ checked: boolean }>(part) && part.type === TaskMark) {
-        checked = part.props.checked;
-        return false;
-      }
-      return true;
-    });
-    out.push({ depth, ...(ordered ? { number: start + index } : {}), ...(checked !== undefined ? { checked } : {}), parts });
-    for (const list of nested) flattenList(list, depth + 1, out);
-  });
-  return out;
-}
-
-function List({ ordered, start, items, ...slot }: Slot & ListProps) {
-  const flat = useMemo(() => flattenList({ ordered, start, items }, 0, []), [ordered, start, items]);
-  const { document, select, base, taskLine } = slot.options;
-  return (
-    <YStack width="100%" gap={document ? '2' : '1'} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      {flat.map((item, index) => (
-        <Indent key={index} depth={item.depth}>
-          <XStack gap="2" alignItems="flex-start">
-            {item.checked !== undefined ? (
-              // A task item's box, drawn in the stroke token; done holds the check.
-              <YStack height={taskLine} justifyContent="center">
-                <YStack borderWidth={1} borderColor="stroke" borderRadius="sm" testID={item.checked ? 'task-done' : 'task-open'}>
-                  {item.checked ? <Glyph icon={Check} size={14} /> : <YStack width={14} height={14} />}
-                </YStack>
-              </YStack>
-            ) : null}
-            <ProseRun userSelect={select} flex={1} body={base}>
-              {index === 0 ? slot.lead : null}
-              <ProseRun marks={['quiet']}>
-                {item.number !== undefined ? `${item.number}. ` : item.checked !== undefined ? '' : '· '}
-              </ProseRun>
-              {item.parts}
-            </ProseRun>
-          </XStack>
-        </Indent>
-      ))}
-    </YStack>
-  );
-}
-
-function Code({ code, language, index, ...slot }: Slot & { code: string; language: string | null; index: number }) {
-  const { codeSource, onOpenCode, fences } = slot.options;
-  return (
-    <YStack marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      <CodeBlock
-        code={code}
-        language={language}
-        roomId={codeSource?.roomId}
-        messageId={codeSource?.messageId}
-        blockIndex={index}
-        preview={fences[index] ?? fencePreview(code)}
-        onOpen={onOpenCode}
-      />
-    </YStack>
-  );
-}
-
-function Rule(slot: Slot) {
-  return <YStack height={1} backgroundColor="stroke" marginTop="1" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'} />;
-}
-
-/**
- * A pipe table is machine output, so it keeps the fenced block's vocabulary —
- * the 2px left rule, the mono body — as an aligned wrapping grid. No
- * horizontal scroll: a table fits the tile or its cells wrap.
- */
-function Table({ header, rows, ...slot }: Slot & { header: React.ReactNode[][]; rows: React.ReactNode[][][] }) {
-  const grid = [header, ...rows];
-  const weights = useMemo(
-    () => tableColumnWeights([header, ...rows].map((row) => row.map(nodeText))),
-    [header, rows],
-  );
-  return (
-    <YStack maxWidth="100%" paddingLeft="4" paddingVertical="1" borderLeftWidth={2} borderLeftColor="strongStroke" marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      <YStack width="100%" minWidth={0}>
-        {grid.map((row, rowIndex) => (
-          // A hairline between rows in the machine vocabulary; the header lifts to ink.
-          <XStack
-            key={rowIndex}
-            alignItems="flex-start"
-            columnGap="2"
-            paddingVertical="1"
-            borderBottomWidth={rowIndex === grid.length - 1 ? 0 : 1}
-            borderBottomColor="stroke"
-          >
-            {Array.from({ length: weights.length }, (_, column) => (
-              <YStack key={column} minWidth={0} flex={weights[column] ?? 1}>
-                <T v="code" userSelect="text" color={rowIndex === 0 ? 'ink' : 'secondary'}>
-                  {row[column] ?? null}
-                </T>
-              </YStack>
-            ))}
-          </XStack>
-        ))}
-      </YStack>
-    </YStack>
-  );
-}
-
-const BLOCKS = new Set<unknown>([Paragraph, Heading, Quote, List, Code, Rule, Table]);
-
-/** Block kinds whose first line is a `Text` that can host the speaker handle. */
-const INLINE_HOSTS = new Set<unknown>([Paragraph, Heading, List]);
 
 /**
  * react-native-marked's renderer contract, drawn in the transcript's own type:

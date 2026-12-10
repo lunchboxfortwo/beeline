@@ -317,19 +317,21 @@
       "NewMessageMaterialize"
     ],
     "components/buzz/MonoMarkdown.tsx": [
+      "MonoMarkdown",
+      "TranscriptRenderer",
+      "blocks",
+      "nodes"
+    ],
+    "components/buzz/mono-markdown-blocks.tsx": [
       "Code",
       "Heading",
       "List",
       "ListItem",
-      "MonoMarkdown",
       "Paragraph",
       "Quote",
       "Rule",
       "Table",
-      "TaskMark",
-      "TranscriptRenderer",
-      "blocks",
-      "nodes"
+      "TaskMark"
     ],
     "components/buzz/OwnerGrantNeededCard.tsx": [
       "OwnerGrantNeededCard"
