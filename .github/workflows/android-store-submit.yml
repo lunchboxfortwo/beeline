@@ -1,0 +1,101 @@
+name: Submit Android store build
+run-name: "Submit Android ${{ inputs.app_version }} (${{ inputs.version_code }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      expo_build_id:
+        description: Finished Expo Android store build ID
+        type: string
+        required: true
+      app_version:
+        description: Expected Android display version
+        type: string
+        required: true
+      version_code:
+        description: Expected Android version code
+        type: string
+        required: true
+      release_sha:
+        description: Commit SHA of the published Beeline release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  # Play allows one open edit per service account.
+  group: unified-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  submit:
+    if: github.repository == 'lunchboxfortwo/beeline' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE_NAME: app.usebeeline
+      TRACK: production
+      RELEASE_STATUS: completed
+      PUBLISH_LISTING: "false"
+      APP_VERSION: ${{ inputs.app_version }}
+      VERSION_CODE: ${{ inputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the AAB against Expo and the release commit
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_BUILD_ID: ${{ inputs.expo_build_id }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          dir="$RUNNER_TEMP/android-store-submit"
+          mkdir -m 700 "$dir"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --output "$dir/bundletool.jar" \
+            https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
+          printf '%s  %s\n' 378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584 "$dir/bundletool.jar" | sha256sum --check
+          node packages/scripts/android-store-submit.mjs "$dir"
+      - name: Authenticate to Google Play
+        id: play-auth
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node packages/scripts/play-token.mjs
+      - name: Prepare the Play Production build edit
+        id: play-upload
+        env:
+          ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+          PLAY_EXPECTED_VERSION_CODE: ${{ inputs.version_code }}
+          PLAY_DEFER_COMMIT: "1"
+          PLAY_LISTING_BASELINE: ${{ runner.temp }}/android-store-submit/listing.json
+        run: |
+          dir="$RUNNER_TEMP/android-store-submit"
+          AAB_PATH="$dir/beeline.aab" MAPPING_PATH="$dir/mapping.txt" MAPPING_ARCHIVE_DIR="$dir/mappings" \
+            RELEASE_NAME="$APP_VERSION ($VERSION_CODE)" bash packages/scripts/play-publish.sh
+      - name: Check the listing lock and send the build for review
+        if: steps.play-upload.outputs.edit_id != ''
+        env:
+          ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+          PLAY_EDIT_ID: ${{ steps.play-upload.outputs.edit_id }}
+          PLAY_LISTING_BASELINE: ${{ runner.temp }}/android-store-submit/listing.json
+        run: |
+          bash packages/scripts/play-commit-build.sh
+          printf 'Committed Play edit %s for Android %s (%s) on Production and sent it for review.\n' \
+            "$PLAY_EDIT_ID" "$APP_VERSION" "$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report an existing Production release
+        if: steps.play-upload.outputs.already_shipped == 'true'
+        run: |
+          printf 'Android %s (%s) already has a completed Production release.\n' \
+            "$APP_VERSION" "$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the AAB and mapping
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-store-submit"

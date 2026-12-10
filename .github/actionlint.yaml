@@ -10,3 +10,8 @@ self-hosted-runner:
     - beeline-android-rig
     # GitHub-hosted Intel macOS image, newer than actionlint 1.7.7's label list.
     - macos-15-intel
+paths:
+  .github/workflows/{android-store-submit,mobile-ota-rollback,server-rollback,unified-release}.yml:
+    ignore:
+      # GitHub supports this field, but the pinned actionlint version predates it.
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'

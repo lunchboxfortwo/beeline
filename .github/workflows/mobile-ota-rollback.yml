@@ -31,6 +31,7 @@ permissions:
 concurrency:
   group: unified-production-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   rollback:

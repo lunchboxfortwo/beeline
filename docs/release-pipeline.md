@@ -656,9 +656,10 @@ human must still be a workspace owner or admin at dispatch time.
 The dispatch tool refuses while any production release is
 queued, waiting, or in progress, and stops if the GitHub listing fails. Recovery
 operators pass the recovery fields in the tool’s optional `inputs` object. This
-check is advisory against simultaneous callers: workflow concurrency serializes
-those races with `cancel-in-progress: false`. GitHub keeps at most one pending
-run in a concurrency group, so use this tool to avoid stacking dispatches.
+check is advisory against simultaneous callers. The shared Production group
+queues Unified Release, Android store submissions and rollbacks with
+`queue: max` and runs them one at a time. Continue to use the audited tool for
+Unified Release to avoid stacking dispatches.
 Direct GitHub recovery dispatches also require `dispatched_by` and still
 serialize behind the running release. Use the audited tool for agent work.
 The legacy

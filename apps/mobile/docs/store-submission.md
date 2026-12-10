@@ -115,8 +115,33 @@ PLAY_DRY_RUN=1 PACKAGE_NAME=app.usebeeline METADATA_DIR=apps/mobile/fastlane/met
   bash packages/scripts/play-publish-listing.sh
 
 # Request a next Android beta build with store_track=beta through the audited
-# dispatch_release tool. Use the Play Console for Android production submissions.
+# dispatch_release tool.
 ```
+
+## Submit an Android build
+
+Dispatch **Submit Android store build** on `main` only in response to an
+explicit human store command. Supply the finished Expo Android store build ID,
+its display version and version code, and the published release's commit SHA.
+
+```sh
+gh workflow run android-store-submit.yml --ref main \
+  -f expo_build_id='<expo-build-id>' \
+  -f app_version='<display-version>' \
+  -f version_code='<version-code>' \
+  -f release_sha='<release-commit-sha>'
+```
+
+The workflow verifies the Expo record and the downloaded bundle's package and
+versions before opening a Play edit. It sends the build to Production as a
+full rollout after review and reports the committed edit ID in the run summary.
+The track update reports any Production draft it replaces. The listing lock
+checks the edit before commit.
+
+With the same inputs, a rerun reuses an uploaded bundle if its SHA-256 matches.
+A completed Production release for that bundle needs no new commit. If Play
+reports a different bundle for the version code or an existing review prevents
+the commit, the workflow fails with the reason.
 
 ## Recovering an already uploaded build
 

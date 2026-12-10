@@ -67,6 +67,7 @@ concurrency:
   # A local release's publish-only run must not queue behind a hosted release.
   group: ${{ inputs.selection == 'npm-publish' && 'usebeeline-npm-publish' || 'unified-production-release' }}
   cancel-in-progress: false
+  queue: max
 jobs:
   promote:
     if: inputs.channel == 'latest'
