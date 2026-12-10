@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AGENT_KINDS } from './agent-command.js';
 import { agentSkillDir, prepareRoomAgentCredentials, prepareRoomAgentHome } from './agent-home.js';
 import { beelineManagedSkills } from './beeline-skill.js';
@@ -37,6 +37,34 @@ const managedNames = (isReviewer = false) =>
     DRAW_AVATAR_SKILL_NAME,
     ...beelineManagedSkills('test', { isReviewer }).map(({ name }) => name),
   ].sort();
+
+it.each([
+  ['two workspace preparations', prepareRoomAgentHome],
+  ['session startup and workspace preparation', prepareRoomAgentCredentials],
+] as const)('refreshes one home without errors during %s', async (_label, prepare) => {
+  const { home, operatorHome } = await newRoom();
+  const input = { root: home, operatorHome, agentKind: 'pi' as const, failClosed: true };
+  const initial = await prepareRoomAgentHome(input);
+  links.push(initial.TMPDIR!);
+  const warn = vi.spyOn(console, 'warn');
+  try {
+    const results = await Promise.allSettled([prepare(input), prepareRoomAgentHome(input)]);
+    for (const result of results) {
+      if (result.status === 'fulfilled') links.push(result.value.TMPDIR!);
+    }
+    expect(results).toEqual([
+      { status: 'fulfilled', value: expect.objectContaining({ PI_CODING_AGENT_DIR: join(home, 'pi') }) },
+      { status: 'fulfilled', value: expect.objectContaining({ PI_CODING_AGENT_DIR: join(home, 'pi') }) },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    const skills = join(home, 'pi', 'skills');
+    const names = await readdir(skills);
+    expect(names.sort()).toEqual(managedNames());
+    for (const name of names) expect(await readdir(join(skills, name))).toEqual(['SKILL.md']);
+  } finally {
+    warn.mockRestore();
+  }
+});
 
 it.each(AGENT_KINDS)(
   'a new Room home for %s carries the Beeline skills before the harness starts',
