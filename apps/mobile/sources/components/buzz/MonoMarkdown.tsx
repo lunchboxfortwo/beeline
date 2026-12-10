@@ -138,14 +138,91 @@ function proseParts(parts: React.ReactNode[], separator: string): React.ReactNod
   return out;
 }
 
+type BlockGroup =
+  | { kind: 'prose'; parts: React.ReactNode[] }
+  | { kind: 'block'; node: React.ReactElement<Partial<Slot>> };
+
+function isNonParagraphBlock(node: React.ReactNode): node is React.ReactElement<Partial<Slot>> {
+  return React.isValidElement(node) && BLOCKS.has(node.type) && node.type !== Paragraph;
+}
+
+function isEmptyParagraph(node: React.ReactNode): boolean {
+  return (
+    React.isValidElement<{ parts: React.ReactNode[] }>(node) &&
+    node.type === Paragraph &&
+    node.props.parts.length === 0
+  );
+}
+
+/**
+ * Splits a block container's children into ordered prose runs and non-Paragraph
+ * blocks so block elements render as direct siblings instead of inside `Text`.
+ */
+function partitionBlocks(parts: React.ReactNode[]): BlockGroup[] {
+  const groups: BlockGroup[] = [];
+  let proseRun: React.ReactNode[] = [];
+  const flushProse = () => {
+    // Trim blank-line spacer paragraphs at block boundaries while preserving
+    // interior blank quoted lines (e.g. `> first\n>\n> second`).
+    let start = 0;
+    let end = proseRun.length;
+    while (start < end && isEmptyParagraph(proseRun[start])) start += 1;
+    while (end > start && isEmptyParagraph(proseRun[end - 1])) end -= 1;
+    if (start < end) {
+      const merged = proseParts(proseRun.slice(start, end), '\n');
+      if (merged.length) groups.push({ kind: 'prose', parts: merged });
+    }
+    proseRun = [];
+  };
+  for (const part of parts) {
+    if (part === null || part === undefined || part === false) continue;
+    if (isNonParagraphBlock(part)) {
+      flushProse();
+      groups.push({ kind: 'block', node: part });
+    } else {
+      proseRun.push(part);
+    }
+  }
+  flushProse();
+  return groups;
+}
+
 function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
   const { document, select, base } = slot.options;
+  const groups = partitionBlocks(parts);
   return (
-    <YStack borderLeftWidth={2} borderLeftColor="stroke" paddingLeft="4" paddingVertical={document ? '2' : 0} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      <ProseRun userSelect={select} body={base} marks={['quiet']}>
-        {slot.lead}
-        {proseParts(parts, '\n')}
-      </ProseRun>
+    <YStack
+      width="100%"
+      minWidth={0}
+      borderLeftWidth={2}
+      borderLeftColor="stroke"
+      paddingLeft="4"
+      paddingVertical={document ? '2' : 0}
+      marginBottom={slot.last ? 0 : document ? '4' : '2'}
+    >
+      {groups.map((group, index) => {
+        const first = index === 0;
+        const last = index === groups.length - 1;
+        if (group.kind === 'prose') {
+          return (
+            <ProseRun
+              key={`prose-${index}`}
+              userSelect={select}
+              body={base}
+              marks={['quiet']}
+              marginBottom={last ? 0 : document ? '4' : '2'}
+            >
+              {first ? slot.lead : null}
+              {group.parts}
+            </ProseRun>
+          );
+        }
+        return React.cloneElement(group.node, {
+          key: group.node.key ?? `block-${index}`,
+          first,
+          last,
+        });
+      })}
     </YStack>
   );
 }
@@ -159,14 +236,14 @@ function ListItem(_: { parts: React.ReactNode[] }) {
 }
 
 type ListProps = { ordered: boolean; start: number; items: React.ReactElement<{ parts: React.ReactNode[] }>[] };
-type FlatItem = { depth: number; number?: number; checked?: boolean; parts: React.ReactNode[] };
+type FlatItem = { depth: number; number?: number; checked?: boolean; groups: BlockGroup[] };
 
 /** Nested lists draw as one column of items, each indented by its depth. */
 function flattenList({ ordered, start, items }: ListProps, depth: number, out: FlatItem[]): FlatItem[] {
   items.forEach((item, index) => {
     const nested: ListProps[] = [];
     let checked: boolean | undefined;
-    const parts = proseParts(item.props.parts, '\n').filter((part) => {
+    const content = item.props.parts.filter((part) => {
       if (React.isValidElement<ListProps>(part) && part.type === List) {
         nested.push(part.props);
         return false;
@@ -177,7 +254,8 @@ function flattenList({ ordered, start, items }: ListProps, depth: number, out: F
       }
       return true;
     });
-    out.push({ depth, ...(ordered ? { number: start + index } : {}), ...(checked !== undefined ? { checked } : {}), parts });
+    const groups = partitionBlocks(content);
+    out.push({ depth, ...(ordered ? { number: start + index } : {}), ...(checked !== undefined ? { checked } : {}), groups });
     for (const list of nested) flattenList(list, depth + 1, out);
   });
   return out;
@@ -187,28 +265,67 @@ function List({ ordered, start, items, ...slot }: Slot & ListProps) {
   const flat = useMemo(() => flattenList({ ordered, start, items }, 0, []), [ordered, start, items]);
   const { document, select, base, taskLine } = slot.options;
   return (
-    <YStack width="100%" gap={document ? '2' : '1'} marginBottom={slot.last ? 0 : slot.options.document ? '4' : '2'}>
-      {flat.map((item, index) => (
-        <Indent key={index} depth={item.depth}>
-          <XStack gap="2" alignItems="flex-start">
-            {item.checked !== undefined ? (
-              // A task item's box, drawn in the stroke token; done holds the check.
-              <YStack height={taskLine} justifyContent="center">
-                <YStack borderWidth={1} borderColor="stroke" borderRadius="sm" testID={item.checked ? 'task-done' : 'task-open'}>
-                  {item.checked ? <Glyph icon={Check} size={14} /> : <YStack width={14} height={14} />}
+    <YStack width="100%" minWidth={0} gap={document ? '2' : '1'} marginBottom={slot.last ? 0 : document ? '4' : '2'}>
+      {flat.map((item, index) => {
+        const marker = item.number !== undefined ? `${item.number}. ` : item.checked !== undefined ? '' : '· ';
+        const hasBlock = item.groups.some((group) => group.kind === 'block');
+        const lead = index === 0 ? slot.lead : null;
+        return (
+          <Indent key={index} depth={item.depth}>
+            <XStack gap="2" alignItems="flex-start">
+              {item.checked !== undefined ? (
+                // A task item's box, drawn in the stroke token; done holds the check.
+                <YStack height={taskLine} justifyContent="center">
+                  <YStack borderWidth={1} borderColor="stroke" borderRadius="sm" testID={item.checked ? 'task-done' : 'task-open'}>
+                    {item.checked ? <Glyph icon={Check} size={14} /> : <YStack width={14} height={14} />}
+                  </YStack>
                 </YStack>
-              </YStack>
-            ) : null}
-            <ProseRun userSelect={select} flex={1} body={base}>
-              {index === 0 ? slot.lead : null}
-              <ProseRun marks={['quiet']}>
-                {item.number !== undefined ? `${item.number}. ` : item.checked !== undefined ? '' : '· '}
-              </ProseRun>
-              {item.parts}
-            </ProseRun>
-          </XStack>
-        </Indent>
-      ))}
+              ) : null}
+              {hasBlock ? (
+                <>
+                  {item.groups[0]?.kind !== 'prose' && (lead || marker) ? (
+                    <ProseRun userSelect={select} body={base}>
+                      {lead}
+                      {marker ? <ProseRun marks={['quiet']}>{marker.trimEnd()}</ProseRun> : null}
+                    </ProseRun>
+                  ) : null}
+                  <YStack flex={1} minWidth={0}>
+                    {item.groups.map((group, groupIndex) => {
+                      const first = groupIndex === 0;
+                      const last = groupIndex === item.groups.length - 1;
+                      if (group.kind === 'prose') {
+                        return (
+                          <ProseRun
+                            key={`prose-${groupIndex}`}
+                            userSelect={select}
+                            body={base}
+                            marginBottom={last ? 0 : document ? '4' : '2'}
+                          >
+                            {first ? lead : null}
+                            {first ? <ProseRun marks={['quiet']}>{marker}</ProseRun> : null}
+                            {group.parts}
+                          </ProseRun>
+                        );
+                      }
+                      return React.cloneElement(group.node, {
+                        key: group.node.key ?? `block-${groupIndex}`,
+                        first,
+                        last,
+                      });
+                    })}
+                  </YStack>
+                </>
+              ) : (
+                <ProseRun userSelect={select} flex={1} body={base}>
+                  {lead}
+                  <ProseRun marks={['quiet']}>{marker}</ProseRun>
+                  {item.groups[0]?.kind === 'prose' ? item.groups[0].parts : null}
+                </ProseRun>
+              )}
+            </XStack>
+          </Indent>
+        );
+      })}
     </YStack>
   );
 }
