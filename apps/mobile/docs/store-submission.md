@@ -120,9 +120,9 @@ PLAY_DRY_RUN=1 PACKAGE_NAME=app.usebeeline METADATA_DIR=apps/mobile/fastlane/met
 
 ## Submit an Android build
 
-After the owner authorizes the store submission, dispatch **Submit Android
-store build** on `main` with the finished Expo Android store build ID, its
-display version and version code, and the published release's commit SHA.
+Dispatch **Submit Android store build** on `main` only in response to an
+explicit human store command. Supply the finished Expo Android store build ID,
+its display version and version code, and the published release's commit SHA.
 
 ```sh
 gh workflow run android-store-submit.yml --ref main \

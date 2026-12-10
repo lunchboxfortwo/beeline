@@ -1,11 +1,30 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { verifiedExpoAabUrl } from './android-store-submit.mjs';
+
+const workflows = new URL('../../.github/workflows/', import.meta.url);
+const androidWorkflow = 'android-store-submit.yml';
+
+test('Android Production submission has only the manual dispatch trigger', () => {
+  const workflow = parse(readFileSync(new URL(androidWorkflow, workflows), 'utf8'));
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+});
+
+test('Other workflows cannot dispatch the Android Production submission', () => {
+  for (const name of readdirSync(workflows)) {
+    if (name === androidWorkflow || !/\.ya?ml$/.test(name)) continue;
+    const source = readFileSync(new URL(name, workflows), 'utf8');
+    assert.ok(!source.includes(androidWorkflow), `${name} references ${androidWorkflow}`);
+  }
+  const unified = parse(readFileSync(new URL('unified-release.yml', workflows), 'utf8'));
+  assert.ok(!unified.on.workflow_dispatch.inputs.store_track.options.includes('production'));
+});
 
 const identity = {
   buildId: 'c77c41fc-145e-4d3a-a42f-6deb8d2e1811',
