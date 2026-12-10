@@ -46,6 +46,7 @@ import {
   gitStatus,
   listFiles,
   readAgentFile,
+  readFile,
   searchText,
 } from './read-only-mcp-read-tools.js';
 import { READ_ONLY_TOOL_NAMES } from './read-only-policy.js';
@@ -238,26 +239,6 @@ export function readTextFile(path: string, maximumBytes = MAX_READ_BYTES): strin
     throw new Error('binary files are not exposed by the read-only text tools');
   }
   return bytes.toString('utf8');
-}
-
-export function readFile(args: JsonObject): string {
-  const path = existingPath(stringArg(args, 'path') ?? '', 'file');
-  const text = readTextFile(path);
-  const lines = text.split(/\r?\n/);
-  const startLine = integerArg(args, 'start_line', 1, 1, Math.max(1, lines.length));
-  const requestedEnd = integerArg(
-    args,
-    'end_line',
-    Math.min(lines.length, startLine + 999),
-    startLine,
-    Math.max(startLine, lines.length),
-  );
-  const endLine = Math.min(requestedEnd, startLine + 999);
-  const body = lines
-    .slice(startLine - 1, endLine)
-    .map((line, index) => `${startLine + index}: ${line}`)
-    .join('\n');
-  return `${displayPath(path)} (${lines.length} lines)\n${body}${requestedEnd > endLine ? '\n[truncated at 1000 lines]' : ''}`;
 }
 
 export function revisionArg(args: JsonObject, name: string, fallback: string): string {

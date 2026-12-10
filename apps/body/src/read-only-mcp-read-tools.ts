@@ -152,6 +152,11 @@ export async function runGit(args: string[], root = repositoryRoot): Promise<str
   return result.stdout.trimEnd();
 }
 
+export function readFile(args: JsonObject): string {
+  const path = existingPath(stringArg(args, 'path') ?? '', 'file');
+  return formatNumberedRead(readTextFile(path), displayPath(path), args);
+}
+
 export function readAgentFile(args: JsonObject): string {
   const area = stringArg(args, 'area');
   if (area !== 'skills') throw new Error('area must be skills');
@@ -182,21 +187,22 @@ export function readAgentFile(args: JsonObject): string {
   if (linkStats.isSymbolicLink() || !details.isFile() || details.nlink !== 1) {
     throw new Error('approved agent reads require an ordinary file');
   }
-  const text = readTextFile(resolved);
+  return formatNumberedRead(readTextFile(resolved), `${area}/${normalized}`, args);
+}
+
+function formatNumberedRead(text: string, label: string, args: JsonObject): string {
+  const maxLines = 1000;
   const lines = text.split(/\r?\n/);
-  const startLine = integerArg(args, 'start_line', 1, 1, Math.max(1, lines.length));
-  const requestedEnd = integerArg(
-    args,
-    'end_line',
-    Math.min(lines.length, startLine + 999),
-    startLine,
-    Math.max(startLine, lines.length),
-  );
-  const endLine = Math.min(requestedEnd, startLine + 999);
-  return `${area}/${normalized} (${lines.length} lines)\n${lines
+  const startLine = integerArg(args, 'start_line', 1, 1, lines.length);
+  const windowEnd = Math.min(lines.length, startLine + maxLines - 1);
+  const requestedEnd = integerArg(args, 'end_line', windowEnd, startLine, lines.length);
+  const endLine = Math.min(requestedEnd, windowEnd);
+  const body = lines
     .slice(startLine - 1, endLine)
     .map((line, index) => `${startLine + index}: ${line}`)
-    .join('\n')}${requestedEnd > endLine ? '\n[truncated at 1000 lines]' : ''}`;
+    .join('\n');
+  const truncation = requestedEnd > endLine ? `\n[truncated at ${maxLines} lines]` : '';
+  return `${label} (${lines.length} lines)\n${body}${truncation}`;
 }
 
 export function gitLog(args: JsonObject): Promise<string> {
