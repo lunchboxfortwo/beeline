@@ -27,6 +27,7 @@ concurrency:
   # Play allows one open edit per service account.
   group: unified-production-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   submit:

@@ -26,6 +26,20 @@ test('Other workflows cannot dispatch the Android Production submission', () => 
   assert.ok(!unified.on.workflow_dispatch.inputs.store_track.options.includes('production'));
 });
 
+test('The shared production release group keeps pending Android submissions and runs one at a time', () => {
+  const group = 'unified-production-release';
+  for (const name of [androidWorkflow, 'unified-release.yml', 'mobile-ota-rollback.yml', 'server-rollback.yml']) {
+    const { concurrency } = parse(readFileSync(new URL(name, workflows), 'utf8'));
+    if (name === 'unified-release.yml') {
+      assert.match(concurrency.group, /'usebeeline-npm-publish' \|\| 'unified-production-release'/);
+    } else {
+      assert.equal(concurrency.group, group, name);
+    }
+    assert.equal(concurrency.queue, 'max', name);
+    assert.equal(concurrency['cancel-in-progress'], false, name);
+  }
+});
+
 const identity = {
   buildId: 'c77c41fc-145e-4d3a-a42f-6deb8d2e1811',
   sha: 'dd6f0041fecfa97c361f788d2138a5caa1c71927',
