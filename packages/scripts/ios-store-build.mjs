@@ -83,12 +83,16 @@ function validateEvidence(evidence, appId) {
   }
 }
 
-export async function prepareUpload({ api, evidence, appId, now = Date.now }) {
+async function verifyAppIdentity({ api, evidence, appId }) {
   validateEvidence(evidence, appId);
   const app = await api(`/v1/apps/${appId}?fields[apps]=bundleId`);
   if (app.data?.attributes?.bundleId !== evidence.bundleId) {
     throw new Error(`App Store app ${appId} does not match IPA bundle ${evidence.bundleId}`);
   }
+}
+
+export async function prepareUpload({ api, evidence, appId, now = Date.now }) {
+  await verifyAppIdentity({ api, evidence, appId });
   const builds = await api(buildQuery(evidence, appId));
   if (!Array.isArray(builds.data)) throw new Error('App Store Connect returned no build collection');
   const existing = builds.data.filter((build) => {
@@ -116,27 +120,37 @@ export async function markIosBuild({ api, buildId, marker }) {
 
 const DELIVERY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function verifyUpload({ receipt, ...options }) {
-  const deliveryId = receipt.details?.['delivery-uuid'];
-  if (!receipt['success-message'] || !DELIVERY_ID.test(deliveryId ?? '')) {
+export async function verifyUpload({ receipt, output = '', ...options }) {
+  const json = output.match(/^[ \t]*(\{[\s\S]*\})[ \t\r]*$/m)?.[1];
+  try {
+    if (json) receipt ??= JSON.parse(json);
+  } catch {
+    // altool also reports the outcome and delivery in plain text.
+  }
+  const jsonId = receipt?.details?.['delivery-uuid'];
+  const printedId = output.match(/^Delivery UUID:[ \t]*(\S+)[ \t]*\r?$/im)?.[1];
+  const deliveryId = DELIVERY_ID.test(jsonId ?? '') ? jsonId : printedId;
+  const succeeded = receipt?.['success-message'] || /^UPLOAD SUCCEEDED(?:[ \t].*)?\r?$/m.test(output);
+  if (!succeeded || !DELIVERY_ID.test(deliveryId ?? '')) {
     throw new Error('altool did not provide a delivery UUID');
   }
   return awaitDelivery({ ...options, deliveryId });
 }
 
 /** Waits for Apple delivery `deliveryId` to become a VALID build, marking it for the release on the way. */
-export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now, wait = sleep,
+export async function awaitDelivery({ api, evidence, deliveryId, resume = false, now = Date.now, wait = sleep,
   timeoutMs = TIMEOUT_MS, log = console.log }) {
   const { appId, uploadStartedAt } = evidence.appStore ?? {};
   validateEvidence(evidence, appId);
-  if (!DELIVERY_ID.test(deliveryId ?? '') || !Number.isFinite(Date.parse(uploadStartedAt))) {
+  if (!DELIVERY_ID.test(deliveryId ?? '') || (!resume && !Number.isFinite(Date.parse(uploadStartedAt)))) {
     throw new Error('No Apple delivery UUID and prepared upload identity to verify');
   }
   const deadline = now() + timeoutMs;
   let marked = false;
   let lastState = 'delivery not yet visible';
+  const deliveryPath = `/v1/buildUploads/${deliveryId}${resume ? '?include=build' : ''}`;
   do {
-    const upload = await api(`/v1/buildUploads/${deliveryId}`, { allowMissing: true });
+    const upload = await api(deliveryPath, { allowMissing: true });
     if (upload) {
       const attrs = upload.data?.attributes;
       if (attrs?.cfBundleShortVersionString !== evidence.appVersion ||
@@ -151,19 +165,22 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
       lastState = `delivery ${state.state}`;
       log(`Apple delivery ${deliveryId}: ${state.state}`);
       if (state.state === 'COMPLETE') {
+        const startedAt = resume ? attrs.createdDate ?? attrs.uploadedDate : uploadStartedAt;
+        if (!Number.isFinite(Date.parse(startedAt))) throw new Error(`Apple delivery ${deliveryId} has no valid upload date`);
+        const deliveredBuildId = upload.data.relationships?.build?.data?.id;
         const builds = await api(buildQuery(evidence, appId));
         if (!Array.isArray(builds.data)) throw new Error('App Store Connect returned no build collection');
         const build = builds.data.find((item) => {
           const version = builds.included?.find((v) => v.type === 'preReleaseVersions' &&
             v.id === item.relationships?.preReleaseVersion?.data?.id);
-          return item.attributes?.version === evidence.buildNumber &&
+          return (!resume || item.id === deliveredBuildId) && item.attributes?.version === evidence.buildNumber &&
             version?.attributes?.platform === 'IOS' && version.attributes.version === evidence.appVersion;
         });
         if (build) {
           const attrs = build.attributes;
           lastState += `, build ${build.id} ${attrs.processingState ?? 'state unknown'}`;
           if (!Number.isFinite(Date.parse(attrs.uploadedDate)) ||
-              Date.parse(attrs.uploadedDate) < Date.parse(uploadStartedAt) - 60_000) {
+              Date.parse(attrs.uploadedDate) < Date.parse(startedAt) - 60_000) {
             throw new Error('App Store Connect returned an older build; no new iOS build landed');
           }
           if (['FAILED', 'INVALID'].includes(attrs.processingState) || attrs.expired) {
@@ -177,7 +194,7 @@ export async function awaitDelivery({ api, evidence, deliveryId, now = Date.now,
           }
           if (attrs.processingState === 'VALID') {
             log(`Verified App Store app ${appId}: iOS ${evidence.appVersion} (${evidence.buildNumber}), build ${build.id}, VALID`);
-            return { ...evidence, appStore: { ...evidence.appStore, deliveryId, buildId: build.id,
+            return { ...evidence, appStore: { ...evidence.appStore, uploadStartedAt: startedAt, deliveryId, buildId: build.id,
               processingState: attrs.processingState, uploadedDate: attrs.uploadedDate } };
           }
         }
@@ -261,22 +278,32 @@ export async function submitForReview({ api, evidence, whatsNew }) {
     submissionId: submission.id, submissionState: submitted.attributes.state, releaseType: 'AFTER_APPROVAL' } };
 }
 
+function storeAppId() {
+  const eas = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8'));
+  return eas.submit.production.ios.ascAppId;
+}
+
 async function main() {
-  const [command, evidencePath, relatedPath] = process.argv.slice(2);
+  const [command, evidencePath, argument] = process.argv.slice(2);
   const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
   const api = appStoreClient();
   if (command === 'resolve-version') {
-    const eas = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8'));
-    console.log(await resolveStoreVersion({ api, appId: eas.submit.production.ios.ascAppId, appVersion: evidence.version }));
+    console.log(await resolveStoreVersion({ api, appId: storeAppId(), appVersion: evidence.version }));
     return;
   }
   let verified;
   if (command === 'prepare') {
-    const eas = JSON.parse(readFileSync(new URL('../../apps/mobile/eas.json', import.meta.url), 'utf8'));
-    verified = await prepareUpload({ api, evidence, appId: eas.submit.production.ios.ascAppId });
-  } else if (command === 'verify') {
+    verified = await prepareUpload({ api, evidence, appId: storeAppId() });
+  } else if (command === 'verify' || command === 'resume') {
     try {
-      verified = await verifyUpload({ api, evidence, receipt: JSON.parse(readFileSync(relatedPath, 'utf8')) });
+      if (command === 'resume') {
+        const appId = storeAppId();
+        await verifyAppIdentity({ api, evidence, appId });
+        evidence.appStore = { appId };
+        verified = await awaitDelivery({ api, evidence, deliveryId: argument, resume: true });
+      } else {
+        verified = await verifyUpload({ api, evidence, output: readFileSync(argument, 'utf8') });
+      }
     } catch (error) {
       if (error.delivery) {
         evidence.appStore = { ...evidence.appStore, ...error.delivery };
@@ -285,9 +312,9 @@ async function main() {
       throw error;
     }
   } else if (command === 'submit') {
-    const notesPath = relatedPath ?? new URL('../../apps/mobile/store/listing/en-US/release-notes.txt', import.meta.url);
+    const notesPath = argument ?? new URL('../../apps/mobile/store/listing/en-US/release-notes.txt', import.meta.url);
     verified = await submitForReview({ api, evidence, whatsNew: readFileSync(notesPath, 'utf8') });
-  } else throw new Error('Usage: ios-store-build.mjs resolve-version|prepare|verify|submit <identity.json> [ios-upload.json|release-notes.txt]');
+  } else throw new Error('Usage: ios-store-build.mjs resolve-version|prepare|verify|resume|submit <identity.json> [ios-upload.log|delivery-uuid|release-notes.txt]');
   writeFileSync(evidencePath, `${JSON.stringify(verified)}\n`);
   if (verified.appStore.submissionOutcome) console.log(JSON.stringify(verified.appStore));
 }

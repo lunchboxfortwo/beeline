@@ -10,10 +10,11 @@ import { parse } from 'yaml';
 const root = resolve(import.meta.dirname, '../..');
 const workflow = parse(readFileSync(join(root, '.github/workflows/ios-store-submit.yml'), 'utf8'));
 const job = workflow.jobs.submit;
-const [credentials, , , verify, upload, review, report, cleanup] = job.steps;
+const [credentials, , , verify, prepareKey, upload, resume, review, report, cleanup] = job.steps;
 const version = '0.2.31';
 const buildNumber = '124';
 const expoId = '79f120fd-1dab-4b2b-86c4-305f8d94ee6e';
+const deliveryId = '3fca7f29-7f56-47f0-8cf9-6a7fe3a782be';
 
 function shell(step, env) {
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', step.run], { cwd: root, encoding: 'utf8', env, timeout: 10_000 });
@@ -26,13 +27,17 @@ test('Reproduction S1: iOS submission is manual and validates credentials first'
   assert.equal(workflow.on.workflow_dispatch.inputs.submit_for_review.default, true);
   assert.match(job.if, /github\.ref == 'refs\/heads\/main'/);
   assert.equal(verify.id, 'ipa');
+  assert.equal(workflow.on.workflow_dispatch.inputs.delivery_id.required, false);
+  assert.equal(upload.if, "inputs.delivery_id == ''");
+  assert.equal(resume.if, "inputs.delivery_id != ''");
+  assert.equal(resume.env.DELIVERY_ID, '${{ inputs.delivery_id }}');
   assert.equal(review.if, 'inputs.submit_for_review');
   assert.equal(cleanup.if, 'always()');
   const env = {
     PATH: process.env.PATH, EXPO_TOKEN: 'expo-fixture',
     EXPO_ASC_KEY_ID: 'FIXTURE', EXPO_ASC_ISSUER_ID: 'issuer', EXPO_ASC_API_KEY_P8: 'encoded',
   };
-  for (const name of Object.keys(upload.env)) {
+  for (const name of ['EXPO_ASC_KEY_ID', 'EXPO_ASC_ISSUER_ID', 'EXPO_ASC_API_KEY_P8']) {
     const result = shell(credentials, { ...env, [name]: '' });
     assert.equal(result.status, 1);
     assert.equal(result.stderr, `${name} is required for iOS store submission\n`);
@@ -82,7 +87,7 @@ if sys.argv[5] != sys.argv[1]:
     ipa_source: scenario.useUrl ? 'https://example.invalid/build.ipa' : expoId,
     expo_build_id: scenario.useUrl && !scenario.noExpoProof ? expoId : undefined,
     release_sha: sha.slice(0, 8), app_version: version, build_number: buildNumber,
-    submit_for_review: String(scenario.review !== false),
+    submit_for_review: String(scenario.review !== false), delivery_id: scenario.resume ? deliveryId : undefined,
   } }));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -114,7 +119,26 @@ if (!fs.readFileSync(ipa).equals(fs.readFileSync(process.env.FIXTURE_IPA))) thro
 if ((fs.statSync(process.env.EXPO_ASC_API_KEY_PATH).mode & 0o777) !== 0o600) throw Error('Key file permissions');
 if (process.env.EXPO_ASC_API_KEY_P8) throw Error('Unneeded copy of key passed to uploader');
 fs.writeFileSync(process.env.FIXTURE_UPLOADED, ipa);
-console.log(JSON.stringify({ 'success-message': 'Uploaded', details: { 'delivery-uuid': process.env.FIXTURE_DELIVERY } }));
+if (['printed-receipt', 'missing-uuid', 'missing-success'].includes(process.env.FIXTURE_STATE)) {
+  // Xcode 16.4 wrote a JSON receipt to stdout and the delivery line outside it in job 149288707231.
+  console.error('==========================================');
+  const receipt = {
+    'tool-version': '8.303.16303',
+    'tool-path': '/Applications/Xcode_16.4.app/Contents/SharedFrameworks/ContentDeliveryServices.framework/Versions/A/Frameworks/AppStoreService.framework',
+    'os-version': '15.8.3',
+    warnings: [{ message: 'SDK version issue.', code: 90725 }],
+  };
+  if (process.env.FIXTURE_STATE !== 'missing-success') {
+    console.error('UPLOAD SUCCEEDED with 1 warning, 0 messages');
+    receipt['success-message'] = "No errors uploading '/Users/runner/work/_temp/ios-store-submit/beeline-v0.3.3-rc.5-dd6f0041fecf.ipa'";
+  }
+  console.log(JSON.stringify(receipt));
+  if (process.env.FIXTURE_STATE !== 'missing-uuid') console.error('Delivery UUID: ' + process.env.FIXTURE_DELIVERY);
+  console.error('Transferred 39724404 bytes in 0.567 seconds (70.1MB/s)');
+  console.error('==========================================');
+} else {
+  console.log(JSON.stringify({ 'success-message': 'Uploaded', details: { 'delivery-uuid': process.env.FIXTURE_DELIVERY } }));
+}
 `, { mode: 0o755 });
   const mock = join(dir, 'fetch.mjs');
   writeFileSync(mock, `
@@ -123,17 +147,23 @@ import { existsSync } from 'node:fs';
 const clock = Date.now;
 let elapsed = 0;
 Date.now = () => clock() + elapsed;
+const resume = Boolean(process.env.DELIVERY_ID);
+const state = process.env.FIXTURE_STATE;
+const uploadedDate = new Date(clock() - (resume ? 3_600_000 : 0)).toISOString();
 const train = { id: 'train', type: 'preReleaseVersions', attributes: { version: '${version}', platform: 'IOS' } };
 const upload = {
   id: process.env.FIXTURE_DELIVERY, attributes: {
-    cfBundleShortVersionString: '${version}', cfBundleVersion: '${buildNumber}', platform: 'IOS',
-    state: { state: process.env.FIXTURE_STATE === 'slow' ? 'PROCESSING' : 'COMPLETE' },
+    cfBundleShortVersionString: state === 'delivery-version-mismatch' ? '0.2.30' : '${version}',
+    cfBundleVersion: state === 'delivery-build-mismatch' ? '123' : '${buildNumber}', platform: 'IOS',
+    createdDate: uploadedDate,
+    state: { state: state === 'slow' ? 'PROCESSING' : 'COMPLETE' },
   },
+  relationships: { build: { data: { type: 'builds', id: 'apple-build' } } },
 };
 const build = {
   id: 'apple-build',
   attributes: { version: '${buildNumber}', processingState: 'VALID', usesNonExemptEncryption: false,
-    uploadedDate: new Date().toISOString() },
+    uploadedDate },
   relationships: { preReleaseVersion: { data: { id: 'train' } } },
 };
 globalThis.fetch = async (address, options) => {
@@ -153,12 +183,13 @@ globalThis.fetch = async (address, options) => {
   const respond = (data, included) => Response.json({ data, included });
   if (path.endsWith('/buildUploads')) {
     assert.equal(url.searchParams.get('filter[cfBundleVersion]'), '${buildNumber}');
-    return respond(process.env.FIXTURE_STATE === 'duplicate' ? [upload] : []);
+    return respond(resume || state === 'duplicate' ? [upload] : []);
   }
   if (path === '/v1/apps/6803948500') return respond({ attributes: { bundleId: 'app.usebeeline.mobile' } });
-  if (path === '/v1/builds') return respond(existsSync(process.env.FIXTURE_UPLOADED) ? [build] : [], [train]);
+  if (path === '/v1/builds') return respond(resume || existsSync(process.env.FIXTURE_UPLOADED) ? [build] : [], [train]);
   if (path === '/v1/builds/apple-build') return respond(build, [train]);
   if (path === '/v1/buildUploads/' + process.env.FIXTURE_DELIVERY) {
+    if (resume) assert.equal(url.searchParams.get('include'), 'build');
     if (process.env.FIXTURE_STATE === 'slow') elapsed = 21 * 60_000;
     return respond(upload);
   }
@@ -191,12 +222,15 @@ globalThis.fetch = async (address, options) => {
     EXPO_ASC_API_KEY_P8: Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'),
     FIXTURE_UPLOADED: join(dir, 'uploaded'), FIXTURE_IPA: ipa, FIXTURE_MIRROR_IPA: mirrorIpa,
     FIXTURE_SHA: sha, FIXTURE_STATE: scenario.state ?? '',
-    FIXTURE_DELIVERY: 'efc5240a-3969-437c-8089-a7e1dcf7d982',
+    FIXTURE_DELIVERY: deliveryId, DELIVERY_ID: scenario.resume ? deliveryId : '',
   };
 }
 
 for (const [name, scenario] of [
   ['Expo build reaches TestFlight and App Review', { result: 'WAITING_FOR_REVIEW' }],
+  ['Reproduction ios-uuid-1: Xcode 16.4 prints the delivery UUID outside the JSON receipt', { state: 'printed-receipt', result: 'WAITING_FOR_REVIEW' }],
+  ['a receipt without a UUID cannot reach App Review', { state: 'missing-uuid', uploadError: /altool did not provide a delivery UUID/, uploaded: true }],
+  ['a delivery line without a success marker cannot reach App Review', { state: 'missing-success', uploadError: /altool did not provide a delivery UUID/, uploaded: true }],
   ['direct IPA URL reaches TestFlight only', { useUrl: true, review: false, result: 'Skipped by request' }],
   ['direct IPA with identical metadata but different bytes blocks upload', { useUrl: true, differentIpa: true, invalidIpa: /does not match the verified Expo build/ }],
   ['direct IPA without an Expo build ID blocks upload', { useUrl: true, noExpoProof: true, invalidIpa: /expo_build_id is required/ }],
@@ -205,7 +239,11 @@ for (const [name, scenario] of [
   ['wrong IPA build number blocks upload', { buildNumber: '123', invalidIpa: /IPA build number 123 does not match 124/ }],
   ['wrong IPA runtime blocks upload', { runtime: '41', invalidIpa: /IPA runtime '41' does not match the release's iOS pin 42/ }],
   ['accepted delivery blocks a duplicate upload', { state: 'duplicate', uploadError: /already uploaded: Apple delivery .* is COMPLETE/ }],
+  ['an accepted delivery resumes to App Review without an upload', { resume: true, result: 'WAITING_FOR_REVIEW' }],
+  ['resume rejects a delivery for a different iOS version', { resume: true, state: 'delivery-version-mismatch', uploadError: /does not match the IPA identity/ }],
+  ['resume rejects a delivery for a different build number', { resume: true, state: 'delivery-build-mismatch', uploadError: /does not match the IPA identity/ }],
   ['slow processing stops before App Review and reports the Apple state', { state: 'slow', uploadError: /within 20 minutes .*delivery PROCESSING/, uploaded: true }],
+  ['a resumed delivery still processing reports the Apple state without an upload', { resume: true, state: 'slow', uploadError: /within 20 minutes .*delivery PROCESSING/ }],
   ['another active review leaves this submission unconfirmed', { state: 'active-review', result: 'existing-review-active', reportFailure: true }],
 ]) {
   test(`Reproduction S1: ${name}`, t => {
@@ -222,24 +260,27 @@ for (const [name, scenario] of [
         return;
       }
       assert.equal(verified.status, 0, verified.stderr);
-      const submitted = shell(upload, env);
+      const key = shell(prepareKey, env);
+      assert.equal(key.status, 0, key.stderr);
+      const keyPath = readFileSync(env.GITHUB_ENV, 'utf8').trim().split('=')[1];
+      const appleEnv = { ...env, EXPO_ASC_API_KEY_PATH: keyPath, EXPO_ASC_API_KEY_P8: '' };
+      const submitted = shell(scenario.resume ? resume : upload, appleEnv);
       if (scenario.uploadError) {
         assert.equal(submitted.status, 1);
         assert.match(submitted.stderr, scenario.uploadError);
         assert.equal(existsSync(env.FIXTURE_UPLOADED), Boolean(scenario.uploaded));
-        if (scenario.uploaded) {
+        if (scenario.state === 'slow' || scenario.resume) {
           const summary = shell(report, env);
           assert.equal(summary.status, 0, summary.stderr);
-          assert.match(summary.stdout, /TestFlight: delivery PROCESSING/);
+          assert.match(summary.stdout, scenario.state === 'slow' ? /TestFlight: delivery PROCESSING/ : /TestFlight: Processing not confirmed/);
           assert.match(summary.stdout, /App Review: Submission not confirmed/);
         }
         return;
       }
       assert.equal(submitted.status, 0, submitted.stderr);
-      assert.equal(existsSync(env.FIXTURE_UPLOADED), true);
+      assert.equal(existsSync(env.FIXTURE_UPLOADED), !scenario.resume);
       if (scenario.review !== false) {
-        const keyPath = readFileSync(env.GITHUB_ENV, 'utf8').trim().split('=')[1];
-        const reviewed = shell(review, { ...env, EXPO_ASC_API_KEY_PATH: keyPath, EXPO_ASC_API_KEY_P8: '' });
+        const reviewed = shell(review, appleEnv);
         assert.equal(reviewed.status, 0, reviewed.stderr);
       }
       const summary = shell(report, env);
