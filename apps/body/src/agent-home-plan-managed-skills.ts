@@ -1,12 +1,62 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { PlannedSkill } from './agent-home-provision-agent-skills-and-mcp.js';
 import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
 import { roomSessionTmpDir } from './local-socket.js';
 import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 
+type PlannedSkill =
+  | { kind: 'managed'; name: string; content: string }
+  | { kind: 'shared'; name: string; source: string };
 
+const skillWriteQueues = new Map<string, Promise<void>>();
+
+/** Only changes to the live skills tree share this queue. */
+export async function withSkillWrites(target: string, write: () => Promise<void>): Promise<void> {
+  const prior = skillWriteQueues.get(target) ?? Promise.resolve();
+  const pending = prior.catch(() => undefined).then(write);
+  skillWriteQueues.set(target, pending);
+  try {
+    await pending;
+  } finally {
+    if (skillWriteQueues.get(target) === pending) skillWriteQueues.delete(target);
+  }
+}
+
+/** Stage the validated skills before replacing the live tree. */
+export async function provisionManagedSkillsDir(
+  target: string,
+  managedSkills: Array<{ name: string; content: string }>,
+  sharedSkills: Array<{ name: string; source: string }>,
+  optionalShares: boolean,
+): Promise<void> {
+  const parent = dirname(target);
+  await assertRealContainedDirectory(parent, dirname(parent));
+  const plan = await planManagedSkills(managedSkills, sharedSkills, optionalShares);
+  // The destination is agent-writable. Reuse it only when the manifest proves
+  // its contents and modes match, with no links or shared inodes.
+  if ((await materializedSkillManifest(target)) === plan.manifest) return;
+  const staged = resolve(parent, `.skills.${process.pid}.${randomUUID()}.tmp`);
+  await mkdir(staged, { mode: 0o700 });
+  try {
+    for (const entry of plan.entries) {
+      if (entry.kind === 'managed') {
+        const skillDir = resolve(staged, entry.name);
+        await mkdir(skillDir, { recursive: true });
+        await writeIsolatedHarnessFile(resolve(skillDir, 'SKILL.md'), entry.content);
+      } else {
+        await copySafeSkillTree(entry.source, resolve(staged, entry.name), entry.source);
+      }
+    }
+    await withSkillWrites(target, async () => {
+      const existing = await lstat(target).catch(() => undefined);
+      if (existing) await rm(target, { recursive: existing.isDirectory(), force: true });
+      await rename(staged, target);
+    });
+  } finally {
+    await rm(staged, { recursive: true, force: true });
+  }
+}
 
 /**
  * Everything this activation would materialize, plus the exact manifest of the

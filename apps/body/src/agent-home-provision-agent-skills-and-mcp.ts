@@ -46,11 +46,10 @@ import { provisionPiSettings } from './pi-retry-settings.js';
  * Pi uses `PI_CODING_AGENT_DIR` and the isolated `$HOME`, preventing its
  * otherwise-implicit reads from the operator's `~/.pi` and `~/.agents` trees.
  */
-import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rm, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
@@ -62,9 +61,9 @@ import {
 import {
   assertRealContainedDirectory,
   copySafeSkillTree,
-  materializedSkillManifest,
-  planManagedSkills,
+  provisionManagedSkillsDir,
   resolveSharedSkillSources,
+  withSkillWrites,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 import {
@@ -127,19 +126,21 @@ export async function provisionAgentSkills(
   const parent = resolve(root, skillDir);
   await assertRealContainedDirectory(parent, root);
   const target = resolve(parent, 'skills');
-  const existing = await lstat(target).catch(() => undefined);
-  if (existing && !existing.isDirectory()) await rm(target, { force: true });
-  await mkdir(target, { recursive: true, mode: 0o700 });
-  await assertRealContainedDirectory(target, parent);
-  if (isCorner) {
-    for (const name of chatOnlySkills) await rm(resolve(target, name), { recursive: true, force: true });
-  }
-  for (const skill of releaseSkills(skillReleaseId, isReviewer, isCorner)) {
-    const entry = resolve(target, skill.name);
-    await rm(entry, { recursive: true, force: true });
-    await mkdir(entry, { mode: 0o700 });
-    await writeIsolatedHarnessFile(resolve(entry, 'SKILL.md'), skill.content);
-  }
+  await withSkillWrites(target, async () => {
+    const existing = await lstat(target).catch(() => undefined);
+    if (existing && !existing.isDirectory()) await rm(target, { force: true });
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    await assertRealContainedDirectory(target, parent);
+    if (isCorner) {
+      for (const name of chatOnlySkills) await rm(resolve(target, name), { recursive: true, force: true });
+    }
+    for (const skill of releaseSkills(skillReleaseId, isReviewer, isCorner)) {
+      const entry = resolve(target, skill.name);
+      await rm(entry, { recursive: true, force: true });
+      await mkdir(entry, { mode: 0o700 });
+      await writeIsolatedHarnessFile(resolve(entry, 'SKILL.md'), skill.content);
+    }
+  });
 }
 
 /**
@@ -707,47 +708,3 @@ export function readJsonObject(path: string): Record<string, unknown> | undefine
     return undefined;
   }
 }
-
-/**
- * Atomically rebuild `target` with the exact release-owned defaults plus the
- * already-validated per-agent shares. No pre-existing destination entry is
- * followed or retained.
- */
-export async function provisionManagedSkillsDir(
-  target: string,
-  managedSkills: Array<{ name: string; content: string }>,
-  sharedSkills: Array<{ name: string; source: string }>,
-  optionalShares: boolean,
-): Promise<void> {
-  const parent = dirname(target);
-  await assertRealContainedDirectory(parent, dirname(parent));
-  const plan = await planManagedSkills(managedSkills, sharedSkills, optionalShares);
-  // The reuse test is content and file mode, on BOTH sides. The destination is agent-writable,
-  // so its own existence, mtime or a receipt file it could have written are all
-  // worthless as proof: the only evidence that matters is that every byte and
-  // file mode matches this plan, and that nothing there is a
-  // link or a shared inode a session could mutate underneath the harness.
-  if ((await materializedSkillManifest(target)) === plan.manifest) return;
-  const staged = resolve(parent, `.skills.${process.pid}.${randomUUID()}.tmp`);
-  await mkdir(staged, { mode: 0o700 });
-  try {
-    for (const entry of plan.entries) {
-      if (entry.kind === 'managed') {
-        const skillDir = resolve(staged, entry.name);
-        await mkdir(skillDir, { recursive: true });
-        await writeIsolatedHarnessFile(resolve(skillDir, 'SKILL.md'), entry.content);
-      } else {
-        await copySafeSkillTree(entry.source, resolve(staged, entry.name), entry.source);
-      }
-    }
-    const existing = await lstat(target).catch(() => undefined);
-    if (existing) await rm(target, { recursive: existing.isDirectory(), force: true });
-    await rename(staged, target);
-  } finally {
-    await rm(staged, { recursive: true, force: true });
-  }
-}
-
-export type PlannedSkill =
-  | { kind: 'managed'; name: string; content: string }
-  | { kind: 'shared'; name: string; source: string };

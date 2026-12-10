@@ -180,17 +180,6 @@ export class AgentHomeSecurityError extends Error {}
 
 export const agentHomeProvisionQueues = new Map<string, Promise<void>>();
 
-async function queueAgentHomeProvision(root: string, provision: () => Promise<void>): Promise<void> {
-  const prior = agentHomeProvisionQueues.get(root) ?? Promise.resolve();
-  const pending = prior.catch(() => undefined).then(provision);
-  agentHomeProvisionQueues.set(root, pending);
-  try {
-    await pending;
-  } finally {
-    if (agentHomeProvisionQueues.get(root) === pending) agentHomeProvisionQueues.delete(root);
-  }
-}
-
 /**
  * Harness MCP declarations copied from the operator's real home into the
  * isolated home, per that harness's own layout:
@@ -437,14 +426,12 @@ export async function prepareRoomAgentCredentials(
 ): Promise<Record<string, string>> {
   const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
-  await queueAgentHomeProvision(root, () =>
-    provisionAgentSkills(
-      root,
-      input.skillReleaseId ?? runningBeelineReleaseId(),
-      agentSkillDir(input.agentKind),
-      input.isReviewer ?? false,
-      input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
-    ),
+  await provisionAgentSkills(
+    root,
+    input.skillReleaseId ?? runningBeelineReleaseId(),
+    agentSkillDir(input.agentKind),
+    input.isReviewer ?? false,
+    input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
   ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
   return env;
 }
@@ -570,25 +557,34 @@ export async function prepareRoomAgentHome(
   const root = dirname(env.HOME);
   await retireNativeLogins(root);
   const operatorHome = input.operatorHome ?? homedir();
-  await queueAgentHomeProvision(root, () =>
-    provisionAgentSkillsAndMcp(
-      root,
-      operatorHome,
-      input.skillReleaseId ?? runningBeelineReleaseId(),
-      input.failClosed === true || Boolean(input.resourceAuthFile),
-      input.sharedSkills ?? [],
-      agentSkillDir(input.agentKind),
-      input.openRouterRouting,
-      input.isReviewer ?? false,
-      input.grantedHostRoutes ?? [],
-      input.extraHostRoutes ?? {},
-      input.agentKind,
-      input.resourceAuthFile,
-      input.squireScope,
-      input.cliProxy,
-      input.agentEnv,
-    ),
-  );
+  const prior = agentHomeProvisionQueues.get(root) ?? Promise.resolve();
+  const provision = prior
+    .catch(() => undefined)
+    .then(() =>
+      provisionAgentSkillsAndMcp(
+        root,
+        operatorHome,
+        input.skillReleaseId ?? runningBeelineReleaseId(),
+        input.failClosed === true || Boolean(input.resourceAuthFile),
+        input.sharedSkills ?? [],
+        agentSkillDir(input.agentKind),
+        input.openRouterRouting,
+        input.isReviewer ?? false,
+        input.grantedHostRoutes ?? [],
+        input.extraHostRoutes ?? {},
+        input.agentKind,
+        input.resourceAuthFile,
+        input.squireScope,
+        input.cliProxy,
+        input.agentEnv,
+      ),
+    );
+  agentHomeProvisionQueues.set(root, provision);
+  try {
+    await provision;
+  } finally {
+    if (agentHomeProvisionQueues.get(root) === provision) agentHomeProvisionQueues.delete(root);
+  }
 
   return env;
 }
