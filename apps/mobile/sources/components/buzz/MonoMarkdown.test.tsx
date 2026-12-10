@@ -511,6 +511,36 @@ it.each([false, true])('R1: renders quoted heading + ordered list as stacked blo
     }
 });
 
+it('preserves trailing blank lines and single Text runs in paragraph-only quotes', () => {
+    let trailingTree: any;
+    let blankTree: any;
+    act(() => {
+        trailingTree = create(<MonoMarkdown textStyle={{}} markdown={'> first\n>\n>'} />);
+        blankTree = create(<MonoMarkdown textStyle={{}} markdown={'> \n>'} />);
+    });
+    try {
+        const trailingQuote = findJsonNode(
+            trailingTree.toJSON(),
+            (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke',
+        );
+        expect(trailingQuote.children).toHaveLength(1);
+        expect(trailingQuote.children[0].type).toBe('Text');
+        expect(collectText(trailingQuote.children[0])).toBe('first\n');
+
+        const blankQuote = findJsonNode(
+            blankTree.toJSON(),
+            (node) => node.type === 'YStack' && node.props?.borderLeftColor === 'stroke',
+        );
+        expect(blankQuote.children).toHaveLength(1);
+        expect(blankQuote.children[0].type).toBe('Text');
+    } finally {
+        act(() => {
+            trailingTree.unmount();
+            blankTree.unmount();
+        });
+    }
+});
+
 it('renders a list-only blockquote without an empty leading Text node', () => {
     let tree: any;
     act(() => {

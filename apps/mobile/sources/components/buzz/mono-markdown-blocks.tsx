@@ -124,13 +124,13 @@ function isEmptyParagraph(node: React.ReactNode): boolean {
 function partitionBlocks(parts: React.ReactNode[]): BlockGroup[] {
   const groups: BlockGroup[] = [];
   let proseRun: React.ReactNode[] = [];
-  const flushProse = () => {
-    // Trim blank-line spacer paragraphs at block boundaries while preserving
-    // interior blank quoted lines (e.g. `> first\n>\n> second`).
+  const flushProse = (trimStart: boolean, trimEnd: boolean) => {
+    // Trim blank-line spacer paragraphs only where prose meets a nested block,
+    // preserving intentional trailing blank lines and interior blank lines.
     let start = 0;
     let end = proseRun.length;
-    while (start < end && isEmptyParagraph(proseRun[start])) start += 1;
-    while (end > start && isEmptyParagraph(proseRun[end - 1])) end -= 1;
+    if (trimStart) while (start < end && isEmptyParagraph(proseRun[start])) start += 1;
+    if (trimEnd) while (end > start && isEmptyParagraph(proseRun[end - 1])) end -= 1;
     if (start < end) {
       const merged = proseParts(proseRun.slice(start, end), '\n');
       if (merged.length) groups.push({ kind: 'prose', parts: merged });
@@ -140,18 +140,36 @@ function partitionBlocks(parts: React.ReactNode[]): BlockGroup[] {
   for (const part of parts) {
     if (part === null || part === undefined || part === false) continue;
     if (isNonParagraphBlock(part)) {
-      flushProse();
+      flushProse(groups.length > 0, true);
       groups.push({ kind: 'block', node: part });
     } else {
       proseRun.push(part);
     }
   }
-  flushProse();
+  flushProse(groups.length > 0, false);
   return groups;
 }
 
 export function Quote({ parts, ...slot }: Slot & { parts: React.ReactNode[] }) {
   const { document, select, base } = slot.options;
+  if (!parts.some(isNonParagraphBlock)) {
+    return (
+      <YStack
+        width="100%"
+        minWidth={0}
+        borderLeftWidth={2}
+        borderLeftColor="stroke"
+        paddingLeft="4"
+        paddingVertical={document ? '2' : 0}
+        marginBottom={slot.last ? 0 : document ? '4' : '2'}
+      >
+        <ProseRun userSelect={select} body={base} marks={['quiet']}>
+          {slot.lead}
+          {proseParts(parts, '\n')}
+        </ProseRun>
+      </YStack>
+    );
+  }
   const groups = partitionBlocks(parts);
   return (
     <YStack
