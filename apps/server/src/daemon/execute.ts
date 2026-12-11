@@ -205,7 +205,12 @@ import { sendSessionMessage } from '../session-message.js';
             : undefined;
       const committedTasks: Parameters<AfterCommit>[0][] = [];
       const output = await queueDatabaseWork(ctx.database, `turn:${scopedRoom}:${authenticatedAgentId}`, () => ctx.database.transaction(async (db) => {
-        if (name === 'createCorner' || name === 'reviseCornerBrief') await lockCornerLifecycle(db, scopedRoom);
+        if (name === 'createCorner') await lockCornerLifecycle(db, scopedRoom);
+        // A concurrent reviewer revision must see the claimed implementer, or vice versa.
+        if (name === 'becomeImplementer' || name === 'reviseCornerBrief') {
+          const target = typeof candidate.cornerId === 'string' ? candidate.cornerId : scopedRoom;
+          await lockCornerLifecycle(db, target);
+        }
         const requestId = candidate.requestId ?? candidate.turnId;
         if (name === 'postAgentDraft' || name === 'postAgentThought' || name === 'retractAgentLiveOutput' || name === 'postAgentActivity') {
           const { invocation } = input as Input<'postAgentActivity'>;

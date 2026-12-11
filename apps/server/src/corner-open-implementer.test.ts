@@ -240,7 +240,7 @@ it.each([undefined, 'alpha'])('keeps caller assignment for implementer %s', asyn
   });
 });
 
-it('OPENER-OWNER: a corner its Room reviewer opens is owned by that reviewer', async () => {
+it('Reproduction REVIEW-CLAIM: the designated reviewer can claim work assigned to it at open', async () => {
   await db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [ROOM, A]);
   try {
     const draft = await input();
@@ -249,7 +249,28 @@ it('OPENER-OWNER: a corner its Room reviewer opens is owned by that reviewer', a
     }, A);
     expect((await db.query(`SELECT ${cornerOwnerSql('$1::uuid')} owner_agent_id`, [cornerId])).rows)
       .toEqual([{ owner_agent_id: A }]);
+    await expect(daemon.execute('becomeImplementer', { roomId: ROOM, cornerId, requestId: draft.requestId }, A))
+      .resolves.toMatchObject({ receipt: 'Claimed thread #Reviewer-opened as @alpha' });
+    expect((await db.query(`SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1`, [cornerId])).rows)
+      .toEqual([{ reviewer_agent_id: B }]);
   } finally {
+    await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [ROOM]);
+  }
+});
+
+it('refuses to open a conflicting assignment without an eligible replacement', async () => {
+  await db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [ROOM, A]);
+  await db.query(`UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2`, [ROOM, B]);
+  try {
+    const request = { ...(await input()), implementer: 'alpha' };
+    const before = await openingCounts();
+    await expect(daemon.execute('createCorner', request, A)).rejects.toMatchObject({
+      status: 409,
+      message: '@alpha would be both the implementer and reviewer. The thread cannot be claimed without another eligible reviewer.',
+    });
+    expect(await openingCounts()).toEqual(before);
+  } finally {
+    await db.query(`UPDATE memberships SET removed_at=NULL WHERE room_id=$1 AND identity_id=$2`, [ROOM, B]);
     await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [ROOM]);
   }
 });
