@@ -44,7 +44,23 @@ export function workItemLinkLabel(url: string): string {
 }
 
 export const WORK_STATES = ['needs-you', 'in-progress', 'in-review', 'backlog', 'done'] as const;
+export const AGENT_TASK_READ_PROPERTIES = {
+  state: { type: 'string', enum: [...WORK_STATES] },
+  taskId: { type: 'string', minLength: 1 },
+};
 export type WorkState = (typeof WORK_STATES)[number];
+export type AgentTaskReadInput = {
+  readonly roomId?: string;
+  readonly state?: WorkState;
+  readonly taskId?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+};
+export type AgentTaskReadResult = {
+  readonly tasks: ReadonlyArray<WorkItemView | (Pick<WorkItemView, 'id' | 'title' | 'state' | 'objective' | 'updatedAt'> &
+    { assigneeHandle: string | null })>;
+  readonly next?: { readonly offset: number };
+};
 export type WorkAbout =
   | { readonly kind: 'thread'; readonly roomId: string }
   | { readonly kind: 'pr'; readonly roomId: string }

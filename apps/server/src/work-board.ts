@@ -1,4 +1,4 @@
-import type { OpenBacklogTask } from '@beeline/api-contract/daemon';
+import { AGENT_TOOL_OUTPUT_CAP_BYTES, type AgentTaskReadInput, type AgentTaskReadResult, type OpenBacklogTask } from '@beeline/api-contract/daemon';
 import { cornerBlockerSql } from './chat-corner-counts.js';
 import {
   cornerShortTitle,
@@ -596,7 +596,7 @@ export async function updateWorkItem(
   }
 }
 
-function workColumnsSql(viewer: string): string {
+function workColumnsSql(includeDetail = true): string {
   return `r.id room_id,CASE WHEN r.direct_participants IS NOT NULL THEN 'direct' WHEN r.parent_id IS NOT NULL THEN 'corner' ELSE 'room' END room_kind,
     (r.archived_at IS NOT NULL) room_archived,COALESCE(p.id,r.id) chat_id,COALESCE(p.name,r.name) chat_name,
     CASE WHEN w.id IS NOT NULL AND w.id<>r.id::text THEN COALESCE(w.title,r.name) ELSE r.name END name,r.name thread_name,
@@ -606,20 +606,52 @@ function workColumnsSql(viewer: string): string {
     CASE WHEN r.parent_id IS NOT NULL AND ref.id=r.id::text THEN NULL
       WHEN r.archived_at IS NOT NULL OR w.state='done' THEN 'done'
       WHEN w.state='backlog' OR w.state IS NULL THEN 'backlog'
-      WHEN w.state='needs-you' AND w.assignee_id IS DISTINCT FROM ${viewer} THEN 'in-progress' ELSE w.state END state,
+      WHEN w.state='needs-you' AND w.assignee_id IS DISTINCT FROM $2 THEN 'in-progress' ELSE w.state END state,
     COALESCE(NULLIF(CASE WHEN r.parent_id IS NOT NULL AND COALESCE(w.id,r.id::text)=r.id::text
       THEN ${cornerObjectiveSql('r')} END,''),w.objective,'') objective,
-    row_to_json(assignee) assignee,row_to_json(opener) opener,
+    ${includeDetail ? 'row_to_json(assignee)' : 'beeline_identity_profile(assignee.id,r.workspace_id)'} assignee,
+    row_to_json(opener) opener,
     COALESCE(w.created_at,r.created_at) created_at,
-    GREATEST(w.updated_at,r.archived_at,r.created_at) updated_at,${workDetailColumnsSql('ref.id')}
+    GREATEST(w.updated_at,r.archived_at,r.created_at) updated_at,
+    ${includeDetail ? workDetailColumnsSql('ref.id') : "'[]'::jsonb entries,'[]'::jsonb attachments"}
     FROM work_refs ref JOIN rooms r ON r.id=ref.room_id
-    JOIN room_access a ON a.room_id=COALESCE(r.parent_id,r.id) AND a.identity_id=${viewer} AND a.removed_at IS NULL
+    JOIN room_access a ON a.room_id=COALESCE(r.parent_id,r.id) AND a.identity_id=$2 AND a.removed_at IS NULL
     LEFT JOIN rooms p ON p.id=r.parent_id LEFT JOIN work_items w ON w.id=ref.id
     LEFT JOIN corner_facts f ON f.corner_id=r.id
-    ${cornerBlockerSql("ref.id=r.id::text AND f.machine->>'state'='waiting'", false, viewer, 'r')}
-    JOIN identities opener ON opener.id=COALESCE(w.opened_by,r.created_by,${viewer})
+    ${cornerBlockerSql("ref.id=r.id::text AND f.machine->>'state'='waiting'", false, '$2', 'r')}
+    JOIN identities opener ON opener.id=COALESCE(w.opened_by,r.created_by,$2)
     LEFT JOIN identities assignee ON assignee.id=CASE WHEN w.room_id IS NOT NULL THEN w.assignee_id
       ELSE ${cornerImplementerSql('f', 'r')} END`;
+}
+
+function readWorkRows(
+  db: SqlDatabase, viewerId: string, workspaceId: string | null, roomId: string | null = null,
+  taskId: string | null = null, includeDetail = true,
+) {
+  return db.query<WorkRow>(
+    `WITH visible_workspaces AS (
+      SELECT $1::uuid id WHERE $1 IS NOT NULL
+      UNION ALL SELECT workspace_id FROM memberships
+        WHERE $1 IS NULL AND room_id IS NULL AND identity_id=$2 AND removed_at IS NULL
+    ), work_refs AS (
+      SELECT room.id::text id,room.id room_id FROM rooms room
+        WHERE room.workspace_id IN (SELECT id FROM visible_workspaces) AND room.parent_id IS NOT NULL
+      UNION SELECT stored.id,stored.room_id FROM work_items stored JOIN rooms room ON room.id=stored.room_id
+        WHERE room.workspace_id IN (SELECT id FROM visible_workspaces) AND stored.source_message_id IS NULL
+    ) SELECT ref.id,${workColumnsSql(includeDetail)}
+    WHERE NOT (f.locked IS TRUE AND ref.id=r.id::text)
+      AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM rooms scope WHERE scope.id=$3 AND
+        (r.id=scope.id OR (scope.parent_id IS NULL AND (scope.direct_participants IS NOT NULL OR r.parent_id=scope.id)))))
+      AND ($4::text IS NULL OR ref.id=$4)
+      AND (r.archived_at IS NULL OR r.archived_at>=now()-interval '7 days')
+      AND (ref.id=r.id::text AND r.parent_id IS NOT NULL OR w.state IS DISTINCT FROM 'done' OR w.completed_at>=now()-interval '7 days')`,
+    [workspaceId, viewerId, roomId, taskId],
+  );
+}
+
+function compareWorkItems(a: WorkItemView, b: WorkItemView): number {
+  return Number(Boolean(a.idle)) - Number(Boolean(b.idle)) ||
+    b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 }
 
 /** One server projection shared by desktop and phone; no render-time model call. */
@@ -639,18 +671,7 @@ export async function readWorkBoard(
   ).rows[0];
   if (!workspace) throw new CommandRefusalError('workspace membership required', 403);
   const [work, needs, members, chats] = await Promise.all([
-    db.query<WorkRow>(
-      `WITH work_refs AS (
-        SELECT room.id::text id,room.id room_id FROM rooms room WHERE room.workspace_id=$1 AND room.parent_id IS NOT NULL
-        UNION SELECT stored.id,stored.room_id FROM work_items stored JOIN rooms room ON room.id=stored.room_id
-          WHERE room.workspace_id=$1 AND stored.source_message_id IS NULL
-      ) SELECT ref.id,${workColumnsSql('$2')}
-      WHERE r.workspace_id=$1 AND (r.parent_id IS NOT NULL OR w.room_id IS NOT NULL)
-        AND NOT (f.locked IS TRUE AND ref.id=r.id::text)
-        AND (r.archived_at IS NULL OR r.archived_at>=now()-interval '7 days')
-        AND (ref.id=r.id::text AND r.parent_id IS NOT NULL OR w.state IS DISTINCT FROM 'done' OR w.completed_at>=now()-interval '7 days')`,
-      [workspaceId, viewerId],
-    ),
+    readWorkRows(db, viewerId, workspaceId),
     needsYouItems(
       db,
       workspaceId,
@@ -773,12 +794,7 @@ export async function readWorkBoard(
     };
   });
   const rest = items.filter((item) => !(item.id === item.roomId && askingRooms.has(item.roomId)));
-  rest.sort(
-    (a, b) =>
-      Number(Boolean(a.idle)) - Number(Boolean(b.idle)) ||
-      b.updatedAt - a.updatedAt ||
-      a.id.localeCompare(b.id),
-  );
+  rest.sort(compareWorkItems);
   return {
     workspaceId,
     workspaceName: workspace.name,
@@ -789,65 +805,34 @@ export async function readWorkBoard(
   };
 }
 
-/** Accessible tasks for an agent: addressed chat, thread, or workspace when omitted/DM. */
+/** Accessible task summaries, or history for a single visible task. */
 export async function readWorkItemsForAgent(
-  db: SqlDatabase,
-  agentId: string,
-  input: { roomId?: string; state?: WorkState } = {},
-  publicOrigin = '',
-): Promise<{ tasks: WorkItemView[] }> {
-  if (input.state !== undefined && !WORK_STATES.includes(input.state))
+  db: SqlDatabase, agentId: string, input: AgentTaskReadInput = {},
+): Promise<AgentTaskReadResult> {
+  const { roomId = null, state, taskId = null, offset = 0, limit = 100 } = input;
+  if (state !== undefined && !WORK_STATES.includes(state))
     throw new CommandRefusalError('invalid work state', 400);
-  let workspaceIds: string[];
-  let scopeChatId: string | null = null;
-  let scopeThreadId: string | null = null;
-  if (input.roomId) {
-    const ws = await workBoardScope(db, input.roomId, agentId);
-    if (!ws) throw new CommandRefusalError('room access denied', 403);
-    workspaceIds = [ws];
-    const room = (
-      await db.query<{ parent_id: string | null; direct: boolean }>(
-        'SELECT parent_id,direct_participants IS NOT NULL direct FROM rooms WHERE id=$1',
-        [input.roomId],
-      )
-    ).rows[0];
-    if (room?.parent_id) scopeThreadId = input.roomId;
-    else if (room && !room.direct) scopeChatId = input.roomId;
-  } else {
-    workspaceIds = (
-      await db.query<{ workspace_id: string }>(
-        `SELECT workspace_id FROM memberships WHERE room_id IS NULL AND identity_id=$1 AND removed_at IS NULL`,
-        [agentId],
-      )
-    ).rows.map((r) => r.workspace_id);
-    if (!workspaceIds.length) return { tasks: [] };
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new CommandRefusalError('invalid task page', 400);
+  const workspace = roomId ? await workBoardScope(db, roomId, agentId) : null;
+  if (roomId && !workspace) throw new CommandRefusalError('room access denied', 403);
+  const { rows } = await readWorkRows(db, agentId, workspace, roomId, taskId, taskId !== null);
+  const items = rows.map(row => projectWorkRow(row, '', agentId))
+    .filter(item => state === undefined || item.state === state);
+  if (taskId !== null) return { tasks: items };
+  const tasks = items.sort(compareWorkItems).slice(offset, offset + limit)
+    .map(({ id, title, state, assignee, objective = '', updatedAt }) => ({
+      id, title, state, assigneeHandle: assignee?.handle ?? null, objective, updatedAt,
+    }));
+  const page = { tasks, next: { offset: offset + tasks.length } };
+  // A tool result carries the page JSON inside an MCP text field.
+  while (tasks.length > 1 && Buffer.byteLength(JSON.stringify({
+    content: [{ type: 'text', text: JSON.stringify(page) }],
+  })) > AGENT_TOOL_OUTPUT_CAP_BYTES) {
+    tasks.pop();
+    page.next.offset--;
   }
-  const rows = (
-    await db.query<WorkRow>(
-      `WITH work_refs AS (
-        SELECT room.id::text id,room.id room_id FROM rooms room
-          WHERE room.workspace_id=ANY($1::uuid[]) AND room.parent_id IS NOT NULL
-        UNION SELECT stored.id,stored.room_id FROM work_items stored JOIN rooms room ON room.id=stored.room_id
-          WHERE room.workspace_id=ANY($1::uuid[]) AND stored.source_message_id IS NULL
-      ) SELECT ref.id,${workColumnsSql('$2')}
-      WHERE r.workspace_id=ANY($1::uuid[]) AND (r.parent_id IS NOT NULL OR w.room_id IS NOT NULL)
-        AND NOT (f.locked IS TRUE AND ref.id=r.id::text)
-        AND ($3::uuid IS NULL OR COALESCE(r.parent_id,r.id)=$3)
-        AND ($4::uuid IS NULL OR r.id=$4)
-        AND (r.archived_at IS NULL OR r.archived_at>=now()-interval '7 days')
-        AND (ref.id=r.id::text AND r.parent_id IS NOT NULL OR w.state IS DISTINCT FROM 'done' OR w.completed_at>=now()-interval '7 days')`,
-      [workspaceIds, agentId, scopeChatId, scopeThreadId],
-    )
-  ).rows;
-  let tasks = rows.map((row) => projectWorkRow(row, publicOrigin, agentId));
-  if (input.state !== undefined) tasks = tasks.filter((item) => item.state === input.state);
-  tasks.sort(
-    (a, b) =>
-      Number(Boolean(a.idle)) - Number(Boolean(b.idle)) ||
-      b.updatedAt - a.updatedAt ||
-      a.id.localeCompare(b.id),
-  );
-  return { tasks };
+  return page.next.offset < items.length ? page : { tasks };
 }
 
 /** Bounded open backlog tasks for one chat, attached to room turn context. */
@@ -914,7 +899,7 @@ export async function readWorkThread(
   const rows = (
     await db.query<WorkRow>(
       `WITH work_refs AS (SELECT thread.id::text id,thread.id room_id FROM rooms thread WHERE thread.id=$1)
-      SELECT ref.id,${workColumnsSql('$2')} WHERE r.parent_id IS NOT NULL`,
+      SELECT ref.id,${workColumnsSql()} WHERE r.parent_id IS NOT NULL`,
       [roomId, viewerId],
     )
   ).rows;
@@ -929,7 +914,7 @@ function withoutIdle(item: WorkItemView): WorkItemView {
 
 function projectWorkRow(row: WorkRow, publicOrigin: string, viewerId: string): WorkItemView {
   const machine = row.thread_machine;
-  const threadState = row.thread
+  const state = row.thread
     ? threadWorkState(
         {
           state: machine?.state ?? 'idle',
@@ -940,13 +925,8 @@ function projectWorkRow(row: WorkRow, publicOrigin: string, viewerId: string): W
         },
         viewerId,
       )
-    : undefined;
-  const mark = threadState
-    ? {
-        state: threadState,
-        idle: threadState === 'in-progress' && (machine?.state ?? 'idle') === 'idle',
-      }
-    : { state: row.state ?? 'backlog', idle: false };
+    : row.state ?? 'backlog';
+  const title = cornerShortTitle(row.chat_name, row.name, row.thread ? row.room_id : row.id);
   return {
     ...projectWorkDetail(row, publicOrigin),
     id: row.id,
@@ -954,17 +934,12 @@ function projectWorkRow(row: WorkRow, publicOrigin: string, viewerId: string): W
     roomKind: row.room_kind,
     chatId: row.chat_id,
     chatName: row.chat_name,
-    title: row.thread
-      ? cornerShortTitle(row.chat_name, row.name, row.room_id)
-      : cornerShortTitle(row.chat_name, row.name, row.id),
-    threadName:
-      row.chat_id !== row.room_id
-        ? cornerShortTitle(row.chat_name, row.thread_name, row.room_id)
-        : cornerShortTitle(row.chat_name, row.name, row.id),
-    state: mark.state,
+    title,
+    threadName: row.chat_id !== row.room_id ? cornerShortTitle(row.chat_name, row.thread_name, row.room_id) : title,
+    state,
     ...(row.room_archived ? { roomArchived: true as const } : {}),
     priority: 'none',
-    ...(mark.idle ? { idle: true as const } : {}),
+    ...(row.thread && state === 'in-progress' && (machine?.state ?? 'idle') === 'idle' ? { idle: true as const } : {}),
     ...(row.objective ? { objective: row.objective } : {}),
     openedBy: phoneIdentity(row.opener, publicOrigin),
     assignee: row.assignee ? phoneIdentity(row.assignee, publicOrigin) : null,
