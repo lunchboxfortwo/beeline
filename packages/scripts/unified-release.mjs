@@ -377,11 +377,19 @@ function desktopVersionForRelease(previous) {
 // A rerun of an identity plans exactly what a first attempt would: there is
 // no attempt file. Each leg asks its own system whether its output already
 // shipped and skips what did.
-export function initializeRelease({ version, sourceSha, previous, selectedComponents = RELEASE_COMPONENTS, runtimePin, startedAt = now(), channel, freshIdentity = false }) {
+export function initializeRelease({
+  version, sourceSha, previous, selectedComponents = RELEASE_COMPONENTS, runtimePin, startedAt = now(),
+  channel, freshIdentity = false, storeBuilds = [],
+}) {
   if (channel) {
     if (channel !== 'next' || !/-rc\.[1-9]\d*$/.test(version)) fail('next requires an rc release version');
     const state = initializeRelease({ version, sourceSha, previous, selectedComponents, runtimePin, startedAt, freshIdentity: previous?.version !== version });
-    if (previous?.storeRuntime) state.storeRuntime = structuredClone(previous.storeRuntime);
+    if (previous?.storeRuntime || storeBuilds.length) {
+      state.storeRuntime = structuredClone({
+        ...previous?.storeRuntime,
+        builds: mergeStoreBuilds(previous?.storeRuntime?.builds ?? [], storeBuilds),
+      });
+    }
     state.channel = channel;
     const native = state.components['mobile-native'];
     // A production binary and a beta binary of the same source have different
@@ -663,7 +671,7 @@ export function planOutputs(state, previous) {
     `previous_sha=${previous?.sourceSha ?? ''}`,
     `previous_server_image_ref=${previous?.components?.server?.imageRef ?? ''}`,
     `rollback_server_image_ref=${previous?.components?.server?.previousImageRef ?? ''}`,
-    `ota_memory=${encodeReleaseOutput(otaMemory(previous))}`,
+    `ota_memory=${encodeReleaseOutput(otaMemory(previous, state.storeRuntime))}`,
     `previous_record=${previous ? encodeReleaseOutput(compactState(previous)) : ''}`,
     `no_op=${state.state === 'delivered'}`,
     `runtime_pin_changed=${plan.runtimePinChanged ?? false}`,
@@ -731,11 +739,11 @@ export function restoreReleasePlan({ version, sourceSha, plan, previous, started
 }
 
 /** What the OTA leg needs from the previous release: no file, a job output. */
-export function otaMemory(previous) {
+export function otaMemory(previous, storeRuntime = previous?.storeRuntime) {
   const ota = previous?.components?.['mobile-ota'];
   return {
-    builds: previous?.storeRuntime?.builds ?? [],
-    previouslyLive: previous?.storeRuntime?.previouslyLive ?? [],
+    builds: storeRuntime?.builds ?? [],
+    previouslyLive: storeRuntime?.previouslyLive ?? [],
     ...(ota?.otaTargets?.length ? {
       previousTargets: ota.otaTargets.map((key) => {
         const [platform, runtimeVersion] = key.split('@');
@@ -812,6 +820,7 @@ async function main(argv) {
   }
   if (command === 'plan') {
     const previous = args.previous ? readJson(args.previous) : undefined;
+    const storeBuilds = args['store-builds-from'] ? readJson(args['store-builds-from']).storeRuntime?.builds : undefined;
     const paths = args.paths ? readFileSync(args.paths, 'utf8').split(/\r?\n/).map((path) => path.trim()).filter(Boolean) : [];
     const componentPaths = args['component-paths'] ? readJson(args['component-paths']) : undefined;
     const selection = args.selection ?? 'auto';
@@ -822,7 +831,7 @@ async function main(argv) {
       ? selectReleaseComponentsFromPublishedInputs(componentPaths, selectOptions)
       : selectReleaseComponents(paths, selectOptions);
     const selectedComponents = channelComponents(selected, { storeTrack: selectOptions.storeTrack });
-    const state = initializeRelease({ ...identityFromOptions(args), previous, selectedComponents, runtimePin, channel });
+    const state = initializeRelease({ ...identityFromOptions(args), previous, selectedComponents, runtimePin, channel, storeBuilds });
     state.plan.paths = paths;
     if (componentPaths) state.plan.componentPaths = componentPaths;
     state.plan.selection = selection;

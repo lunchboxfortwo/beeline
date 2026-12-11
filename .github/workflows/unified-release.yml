@@ -241,6 +241,7 @@ jobs:
           CHANNEL: ${{ inputs.channel || 'next' }}
           SELECTION: ${{ inputs.selection || 'auto' }}
           STORE_TRACK: ${{ inputs.store_track || 'none' }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
         run: |
           set -euo pipefail
           previous="$RUNNER_TEMP/previous/release.json"
@@ -264,7 +265,12 @@ jobs:
             --selection "$SELECTION" --store-track "$STORE_TRACK" --channel "$CHANNEL"
             --state "$RUNNER_TEMP/unified-release.json" --summary "$RUNNER_TEMP/release-plan.json"
             --outputs "$GITHUB_OUTPUT")
-          if [ -f "$previous" ]; then args+=(--previous "$previous"); fi
+          if [ -f "$previous" ]; then
+            store_record="$RUNNER_TEMP/previous/store-evidence.json"
+            node packages/scripts/release-record.mjs previous --channel "$CHANNEL" \
+              --include-store-builds true --output "$store_record"
+            args+=(--previous "$previous" --store-builds-from "$store_record")
+          fi
           node packages/scripts/unified-release.mjs "${args[@]}"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/release-plan.json"
       - name: Mint a Play token to read this release's store builds

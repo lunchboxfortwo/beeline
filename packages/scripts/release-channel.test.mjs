@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { parse } from 'yaml';
 import { releaseChannel, channelComponents } from './release-channel.mjs';
 import { initializeRelease, planOutputs, restoreReleasePlan, applyJobFacts } from './unified-release.mjs';
-import { encodeReleaseOutput } from './release-job-output.mjs';
+import { decodeReleaseOutput, encodeReleaseOutput } from './release-job-output.mjs';
 import { latestPublished, assignReleaseVersion, compareVersions, versionedReleases, staleDrafts, listReleasePage, releaseIdentityReads, releaseStartRestCallCount } from './release-record.mjs';
 import { pagesChannelTag, publishPagesChannel, downloadPagesChannel } from './pages-channel.mjs';
 import { buildPagesSite } from './pages-site.mjs';
@@ -240,20 +240,32 @@ test('offline next workflow plan', () => fixture(directory => {
   // The CLI reads native pins with git show. Both fixture releases use the
   // current pins, so HEAD supplies that input without requiring its parent.
   const previous = delivered('v0.1.1', sha);
+  const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54' };
+  const ios = { platform: 'ios', buildNumber: '125', runtimeVersion: '42' };
+  const storeRecord = delivered('v0.1.2-rc.2', sha);
+  previous.storeRuntime = { builds: [{ ...android, buildNumber: 169 }], previouslyLive: [] };
+  storeRecord.storeRuntime = { builds: [android, ios] };
+  storeRecord.components['mobile-ota'].otaBranch = 'release-v0.1.2-rc.2';
   const next = nextRecord();
   writeFileSync(join(directory, 'previous.json'), JSON.stringify(previous));
+  writeFileSync(join(directory, 'store-record.json'), JSON.stringify(storeRecord));
   writeFileSync(join(directory, 'paths.txt'), 'apps/body/src/self-update-manifest.ts\napps/mobile/sources/app/index.tsx\n');
   const args = ['packages/scripts/unified-release.mjs', 'plan', '--version', next.version, '--sha', sha,
     '--paths', join(directory, 'paths.txt'), '--previous', join(directory, 'previous.json'),
-    '--channel', 'next', '--state', join(directory, 'state.json'), '--outputs', join(directory, 'outputs.txt')];
+    '--store-builds-from', join(directory, 'store-record.json'), '--channel', 'next',
+    '--state', join(directory, 'state.json'), '--outputs', join(directory, 'outputs.txt')];
   const output = execFileSync(process.execPath, args, { encoding: 'utf8' });
   const plan = JSON.parse(output.trim().split('\n').at(-1));
   assert.deepEqual(plan.selected, ['server', 'helper', 'mobile-ota', 'desktop', 'website']);
   const state = JSON.parse(readFileSync(join(directory, 'state.json')));
   assert.deepEqual(state.plan.nativePlatforms, ['android']);
+  assert.deepEqual(state.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
   const outputs = Object.fromEntries(readFileSync(join(directory, 'outputs.txt'), 'utf8').trim().split('\n').map(line => {
     const i = line.indexOf('='); return [line.slice(0, i), line.slice(i + 1)];
   }));
+  const ota = decodeReleaseOutput(outputs.ota_memory);
+  assert.deepEqual(ota.builds, state.storeRuntime.builds);
+  assert.equal(ota.previousBranch, previous.components['mobile-ota'].otaBranch);
   const restored = restoreReleasePlan({ version: state.version, sourceSha: sha, plan: outputs, previous });
   assert.equal(restored.channel, 'next');
   assert.deepEqual(restored.plan.selected, state.plan.selected);
@@ -262,7 +274,7 @@ test('offline next workflow plan', () => fixture(directory => {
 test('an OTA rc carries store builds from the newest published record with build evidence', () => fixture(directory => {
   const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54', evidence: `store release (${previousSha})` };
   const ios = { platform: 'ios', buildNumber: '125', runtimeVersion: '42', evidence: `store release (${previousSha})` };
-  const previous = delivered('v0.3.4-rc.1');
+  const previous = delivered('v0.3.4-rc.1', sha);
   previous.storeRuntime = { builds: [{ ...android, buildNumber: 169 }], previouslyLive: [] };
   const submissions = delivered('v0.3.3');
   submissions.storeRuntime = { builds: [android, ios] };
@@ -287,13 +299,21 @@ else throw new Error('Unexpected GitHub endpoint');
   const command = resultJob.run
     .replace('${{ needs.initialize.outputs.channel }}', 'next')
     .replace("${{ needs.initialize.outputs.no_op == 'false' }}", 'true');
-  execFileSync('bash', ['-c', command], {
-    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo', RUNNER_TEMP: directory },
-  });
-  const baseline = JSON.parse(readFileSync(join(directory, 'previous/release.json')));
+  const env = { ...process.env, PATH: `${directory}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo', RUNNER_TEMP: directory };
+  const previousPath = join(directory, 'previous/release.json');
+  execFileSync('bash', ['-c', command], { env });
+  const baseline = JSON.parse(readFileSync(previousPath));
   assert.equal(baseline.version, previous.version);
   assert.deepEqual(baseline.components, previous.components);
-  const state = initializeRelease({ version: 'v0.3.4-rc.2', sourceSha: sha, previous: baseline, channel: 'next', selectedComponents: ['mobile-ota'] });
+  assert.deepEqual(baseline.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
+
+  writeFileSync(previousPath, JSON.stringify(previous));
+  const planStep = workflow.jobs.initialize.steps.find(step => step.id === 'plan');
+  execFileSync('bash', ['-c', planStep.run], { env: {
+    ...env, RELEASE_VERSION: 'v0.3.4-rc.2', RELEASE_SHA: sha, CHANNEL: 'next', SELECTION: 'auto', STORE_TRACK: 'none',
+    GITHUB_OUTPUT: join(directory, 'outputs.txt'), GITHUB_STEP_SUMMARY: join(directory, 'summary.txt'),
+  } });
+  const state = JSON.parse(readFileSync(join(directory, 'unified-release.json')));
   assert.deepEqual(state.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
   assert.equal(state.components['mobile-native'].state, 'carried');
 }));
