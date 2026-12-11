@@ -288,7 +288,8 @@ function commandSource(
     body: payload?.text ?? reason,
     attachments: payload?.attachments ?? [], type: payload ? 'private' : 'system',
   };
-  return { ...source, authorHandle: sender_handle ?? undefined, authorName: sender_name ?? undefined };
+  return { ...source, id: reason === 'schedule' ? source_message_id ?? source.id : source.id,
+    authorHandle: sender_handle ?? undefined, authorName: sender_name ?? undefined };
 }
 
 /** Every current pending item in one agent's queue, in append order.
@@ -311,8 +312,6 @@ export async function readAgentCommands(
     commands: rows.rows.map(item => {
       const createdAt = Math.floor(new Date(item.created_at).getTime() / 1000);
       const source = commandSource(item, createdAt);
-      // The reply lookup uses the saved ask ID while the prompt shows the occurrence.
-      const promptId = item.wake_context?.scheduleReplyFrom ? item.source_message_id ?? source.id : source.id;
       const blockGuidance = 'If you cannot resolve this block, escalate with message(type:blocked).';
       const wakeContext = item.private_payload?.reportStatus === 'blocked' ? {
         conversationContext: [blockGuidance, source.conversationContext].filter(Boolean).join('\n\n'),
@@ -352,7 +351,7 @@ export async function readAgentCommands(
         ...(item.parent_command_id ? {parentCommandId:item.parent_command_id} : {}),
         agentDepth: item.agent_depth, ...(source.type === 'private' ? {private:true} : {}),
         ...(source.systemEvent?.scheduleId ? {scheduleId:source.systemEvent.scheduleId} : {}),
-        source: { ...source, ...wakeContext, id: promptId, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
+        source: { ...source, ...wakeContext, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
       };
     }),
   };
