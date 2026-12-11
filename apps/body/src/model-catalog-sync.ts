@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
-import type { AgentCommand } from './agent-command.js';
+import { AGENT_BEHAVIORS, installedAgentProgramEnvironment, type AgentCommand, type AgentKind } from './agent-command.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
 import { fetchAgentModelCatalog } from './model-catalog.js';
 import { withEffectiveCurrentValues } from './model-config.js';
@@ -92,6 +92,8 @@ export async function syncAgentModelCatalog(
   const fetchCatalog = input.fetchCatalog ?? fetchAgentModelCatalog;
   const hashPath = resolve(input.runtimeDir, MODEL_CATALOG_HASH_FILE);
   const versionPath = resolve(input.runtimeDir, MODEL_CATALOG_VERSION_FILE);
+  // A harness with no tracked program has nothing for a check to compare.
+  if (input.onlyIfProgramChanged && !input.programVersion) return 'unchanged';
   const programVersion = await input.programVersion?.().catch(() => undefined);
   // A known program that is missing or unreadable (mid-update) keeps the saved
   // catalog and version; the next change or picker open checks again.
@@ -221,5 +223,44 @@ export function watchHarnessProgram(
   return () => {
     closed = true;
     unwatch();
+  };
+}
+
+/**
+ * The harness program as resolved now (Codex, Claude and Pi adapters run the
+ * operator's program), with the adapter environment that names it, so the
+ * version check, the probe and the watch all use the same file. `program` is
+ * '' while a tracked program is missing (mid-update).
+ */
+export function currentHarnessProgram(
+  kind: AgentKind,
+  env: NodeJS.ProcessEnv,
+  agentEnv: Record<string, string>,
+): { program?: string; agentEnv: Record<string, string> } {
+  const variable = AGENT_BEHAVIORS[kind].programVariable;
+  if (!variable) return { agentEnv };
+  const resolved = installedAgentProgramEnvironment(kind, env);
+  return { program: resolved[variable] ?? '', agentEnv: { ...agentEnv, ...resolved } };
+}
+
+/** Keeps one program watch on the path last resolved, moving it when the path changes. */
+export function followHarnessProgram(onChange: () => void): {
+  follow(program: string | undefined): void;
+  stop(): void;
+} {
+  let path: string | undefined;
+  let stopWatch: (() => void) | undefined;
+  let stopped = false;
+  return {
+    follow(program) {
+      if (stopped || !program || program === path) return;
+      stopWatch?.();
+      path = program;
+      stopWatch = watchHarnessProgram(program, onChange);
+    },
+    stop() {
+      stopped = true;
+      stopWatch?.();
+    },
   };
 }

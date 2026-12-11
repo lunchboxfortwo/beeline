@@ -30,7 +30,7 @@ vi.mock('./bwrap-sandbox.js', () => ({
 vi.mock('./model-catalog-sync.js', async (original) => ({
   ...(await original<typeof import('./model-catalog-sync.js')>()),
   syncAgentModelCatalog: async () => 'unchanged',
-  watchHarnessProgram: () => () => {},
+  followHarnessProgram: () => ({ follow() {}, stop() {} }),
 }));
 vi.mock('./connector-assignments.js', () => ({
   ConnectorAssignmentLoop: class { start() {} stop() {} wake() {} },

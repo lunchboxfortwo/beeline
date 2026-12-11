@@ -1,13 +1,13 @@
 import { createUsageRefresh } from './agent-usage-refresh.js';
 import { storeVaultSubmission, type VaultSaveSubmission } from './vault-save.js';
 import { sharedSquireMcpClient } from './squire-mcp-client.js';
-import { AGENT_BEHAVIORS, executableOnPath, installedAgentProgramEnvironment, requireInstalledAgentProgram } from './agent-command.js';
+import { executableOnPath, requireInstalledAgentProgram } from './agent-command.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { bodyAgentCommand, loadBodyConfig } from './config.js';
 import { formatAgentCommand } from './agent-command.js';
 import { LEGACY_ACCESS_POLICY } from './access-policy.js';
-import { catalogRefresher, readProgramVersion, syncAgentModelCatalog, watchHarnessProgram } from './model-catalog-sync.js';
+import { catalogRefresher, currentHarnessProgram, followHarnessProgram, readProgramVersion, syncAgentModelCatalog } from './model-catalog-sync.js';
 import {
   AgentSignIn,
   agentSignInHarness,
@@ -226,27 +226,24 @@ export async function runAgentRuntime(
   let registryMcpBroker: RegistryMcpHostBroker | undefined;
   let browserShareHost: BrowserShareHost | undefined;
   let leaveHost: (() => void) | undefined;
-  let stopProgramWatch: (() => void) | undefined;
   const kind = runtime.agentKind ?? 'reference';
   // `force` (phone refresh, selection change) always re-posts; `probe`
   // (activation) posts a changed catalog; `check` (program file changed,
   // picker opened) probes only when the program version changed.
+  const programWatch = followHarnessProgram(() => void refreshCatalog('check'));
   const refreshCatalog = catalogRefresher((mode) => {
-    // Codex, Claude and Pi adapters run the operator's program, whose `--version`
-    // gates the probe. It is looked up on every run: an update can remove it for a moment.
-    const program = AGENT_BEHAVIORS[kind].programVariable
-      ? Object.values(installedAgentProgramEnvironment(kind, env))[0] ?? '' : undefined;
-    if (program && !controller.signal.aborted)
-      stopProgramWatch ??= watchHarnessProgram(program, () => void refreshCatalog('check'));
+    // Looked up on every run: an update can move the program or remove it for a moment.
+    const { program, agentEnv } = currentHarnessProgram(kind, env, config.agentEnv);
+    programWatch.follow(program);
     return syncAgentModelCatalog({
       api: daemonApi,
       agent,
-      agentEnv: config.agentEnv,
+      agentEnv,
       agentId,
       workspaceId: runtime.communityId,
       runtimeDir,
       ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-      ...(program !== undefined ? { programVersion: () => readProgramVersion(program, config.agentEnv) } : {}),
+      ...(program !== undefined ? { programVersion: () => readProgramVersion(program, agentEnv) } : {}),
       force: mode === 'force',
       onlyIfProgramChanged: mode === 'check',
     });
@@ -370,7 +367,7 @@ export async function runAgentRuntime(
   } finally {
     signal.removeEventListener('abort', abortFromHost);
     leaveHost?.();
-    stopProgramWatch?.();
+    programWatch.stop();
     connectorLoop?.stop();
     releaseMachineReport?.();
     agentSignIn?.stop();

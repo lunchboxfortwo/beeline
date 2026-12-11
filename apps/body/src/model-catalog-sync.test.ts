@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import {
   catalogRefresher,
+  currentHarnessProgram,
+  followHarnessProgram,
   readProgramVersion,
   syncAgentModelCatalog,
   watchHarnessProgram,
@@ -249,4 +251,68 @@ it('turns a burst of program writes into one probe, through a symlink, and keeps
   } finally {
     stop();
   }
+});
+
+it('never probes on a check for a harness without a tracked program', async () => {
+  const runtimeDir = await tempDir();
+  let probes = 0;
+  const run = (mode: { force?: boolean; onlyIfProgramChanged?: boolean }) =>
+    syncAgentModelCatalog({
+      api: { execute: async (name: string) => (name === 'getAgentConfiguration' ? { model: null, effort: null } : {}) } as never,
+      agent: { kind: 'goose', command: 'goose', args: [] },
+      agentEnv: {},
+      agentId: 'agent',
+      workspaceId: 'workspace',
+      runtimeDir,
+      ...mode,
+      fetchCatalog: async () => {
+        probes++;
+        return { catalog };
+      },
+      log: () => {},
+    });
+  expect(await run({ onlyIfProgramChanged: true })).toBe('unchanged');
+  expect(probes).toBe(0);
+  // Activation and an explicit refresh still probe.
+  expect(await run({})).toBe('posted');
+  expect(await run({ force: true })).toBe('posted');
+  expect(probes).toBe(2);
+});
+
+it('checks, probes and watches the same program when it moves to another path', async () => {
+  const dir = await tempDir();
+  const [first, second] = [join(dir, 'a'), join(dir, 'b')];
+  await mkdir(first);
+  await mkdir(second);
+  await writeProgram(join(first, 'codex'), '0.176.0');
+  const env = { PATH: `${first}:${second}`, HOME: dir, BEELINE_HARNESS_PATH_AUGMENT: '0' };
+  const before = currentHarnessProgram('codex', env, { PATH: 'x' });
+  expect(before).toEqual({ program: join(first, 'codex'), agentEnv: { PATH: 'x', CODEX_PATH: join(first, 'codex') } });
+  expect(currentHarnessProgram('goose', env, { PATH: 'x' })).toEqual({ agentEnv: { PATH: 'x' } });
+  let changes = 0;
+  const watch = followHarnessProgram(() => changes++);
+  try {
+    watch.follow(before.program);
+    await new Promise((settle) => setTimeout(settle, 50));
+    // The update installs the program on another path and removes the old one.
+    await writeProgram(join(second, 'codex'), '0.177.1');
+    await rm(join(first, 'codex'));
+    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThan(0);
+    const after = currentHarnessProgram('codex', env, { PATH: 'x' });
+    expect(after.program).toBe(join(second, 'codex'));
+    expect(after.agentEnv.CODEX_PATH).toBe(join(second, 'codex'));
+    expect(await readProgramVersion(after.program!)).toBe('codex-cli 0.177.1');
+    watch.follow(after.program);
+    await new Promise((settle) => setTimeout(settle, 50));
+    const settled = changes;
+    // The old path is no longer watched; the new one is.
+    await writeFile(join(first, 'unrelated'), '');
+    await new Promise((settle) => setTimeout(settle, 150));
+    expect(changes).toBe(settled);
+    await writeProgram(join(second, 'codex'), '0.178.0');
+    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThan(settled);
+  } finally {
+    watch.stop();
+  }
+  expect(currentHarnessProgram('codex', { ...env, PATH: first }, {}).program).toBe('');
 });
