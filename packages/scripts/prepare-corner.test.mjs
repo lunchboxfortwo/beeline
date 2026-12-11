@@ -26,7 +26,9 @@ async function fixture(fn) {
     await writeFile(join(cwd, 'bin/npm'), `#!${process.execPath}
 const fs=require('node:fs'),{spawnSync}=require('node:child_process');
 const args=process.argv.slice(2);
-if(args.includes('vitest')) {
+if(args[0]==='--version' && process.env.PREPARE_TEST_NPM_VERSION) {
+ process.stdout.write(process.env.PREPARE_TEST_NPM_VERSION+'\\n');
+} else if(args.includes('vitest')) {
  fs.appendFileSync(require('node:path').join(__dirname,'..','tests-ran'),require('node:path').relative(require('node:path').join(__dirname,'..'),process.cwd())+': '+args.join(' ')+'\\n');
 } else if(args.includes('turbo')) {
  fs.mkdirSync('node_modules/shared/dist',{recursive:true});
@@ -42,6 +44,39 @@ if(args.includes('vitest')) {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 const exists = (path) => access(path).then(() => true, () => false);
+test('review-worktree-setup: workspace preparation provisions the npm pin in a checkout-local cache', async () => fixture(async (cwd) => {
+  const manifest = join(cwd, 'package.json');
+  const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+  await writeFile(manifest, JSON.stringify({ ...pkg, packageManager: 'npm@10.8.0' }));
+  const cache = join(cwd, '.beeline-tools/corepack');
+  await writeFile(join(cwd, 'bin/corepack'), `#!${process.execPath}
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+assert.equal(process.env.COREPACK_HOME, ${JSON.stringify(cache)});
+const pin = path.join(process.env.COREPACK_HOME, 'pin');
+if (process.argv[2] === 'install') {
+  assert.equal(process.env.COREPACK_ENABLE_NETWORK, '1');
+  fs.mkdirSync(path.dirname(pin), { recursive: true });
+  fs.appendFileSync(pin, '10.8.0\\n');
+} else {
+  assert.equal(process.env.COREPACK_ENABLE_NETWORK, '0');
+  if (!fs.existsSync(pin)) process.exit(1);
+  process.stdout.write(fs.readFileSync(pin));
+}
+`, { mode: 0o755 });
+  const env = { ...environment(cwd), PREPARE_TEST_NPM_VERSION: '11.13.0', COREPACK_ENABLE_NETWORK: '1' };
+  for (const phase of ['online-prep', 'offline-prep']) {
+    const checkoutHome = join(cwd, phase);
+    await mkdir(checkoutHome);
+    const result = spawnSync(process.execPath, [prepare], {
+      cwd, encoding: 'utf8',
+      env: { ...env, HOME: checkoutHome, COREPACK_ENABLE_NETWORK: phase === 'online-prep' ? '1' : '0' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(join(cache, 'pin'), 'utf8'), '10.8.0\n');
+  }
+}));
 for (const options of [[], ['--mobile'], ['--build'], ['--mobile', '--build']]) {
   test(`Reproduction COLD-EXPORT: preparation builds shared exports and requested application stages: ${options.join(' ') || 'default'}`, async () => fixture(async (cwd) => {
     const result = spawnSync(process.execPath, [prepare, ...options], { cwd, encoding: 'utf8', env: environment(cwd) });

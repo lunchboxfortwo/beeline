@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSy
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { prepareReviewPackageManager } from './review-package-manager.mjs';
 
 const args = process.argv.slice(2);
 if (args[0] === '--extra') {
@@ -25,6 +26,7 @@ if (/\bmobile\b/i.test(process.env.BEELINE_BRIEF ?? '')) flags.add('--mobile');
 if (flags.has('--help')) {
   console.log('Usage: npm run corner:prepare -- [--mobile] [--build] | --extra <path>\nRoot dependencies and shared exports are prepared by default. Add --mobile for mobile work and --build for the full application build.');
 } else {
+  prepareReviewPackageManager(process.cwd());
   const run = (args, cwd) => {
     const result = spawnSync('npm', args, { stdio: 'inherit', cwd });
     if (result.error) throw result.error;

@@ -183,6 +183,13 @@ it('moves a promoted thread back to backlog via updateWorkItem and closes via ar
   expect(created.cornerId).toBe(id);
   await updateWorkItem(db, { roomId: id, state: 'backlog' }, H);
   expect((await readWorkBoard(db, W, H)).items.find((item) => item.id === id)?.state).toBe('backlog');
+  await phone.execute('updateRoom', { roomId: R, reviewerAgentId: A }, H);
+  try {
+    await expect(open([id])).rejects.toThrow('The thread cannot be claimed without another eligible reviewer.');
+    expect((await readWorkBoard(db, W, H)).items.find((item) => item.id === id)?.state).toBe('backlog');
+  } finally {
+    await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [R]);
+  }
   await daemon.execute('archiveCorner', { cornerId: id }, A);
   expect((await readWorkBoard(db, W, H)).items.find((item) => item.id === id)?.state).toBe('done');
 }, 30_000);

@@ -131,8 +131,34 @@ it('retains the Room reviewer when the corner override is unset', async () => {
   expect((await gate()).approved).toBe(true);
 });
 
-it('refuses the implementer, commit authors, people and nonmembers when setting the reviewer', async () => {
-  await expect(set('owner')).rejects.toThrow('implementer cannot review');
+it('skips the implementer and PR authors when revising a conflicting assignment', async () => {
+  await phone.execute('updateRoom', { roomId: R, reviewerAgentId: REVIEWER_A }, H);
+  authors.push(REVIEWER_A);
+  await expect(set('owner')).resolves.toMatchObject({ receipt: 'Updated thread #Corner reviewer to @reviewerb' });
+  expect(await isCornerReviewer(db, C, REVIEWER_B)).toBe(true);
+});
+
+it.each(['metadata', 'brief'] as const)('repairs a collision with the inherited reviewer during a %s revision', async (kind) => {
+  await phone.execute('updateRoom', { roomId: R, reviewerAgentId: OWNER_AGENT }, H);
+  const turn = { roomId: R, requestId, cornerId: C };
+  if (kind === 'metadata') await daemon.execute('renameCorner', { ...turn, name: 'Renamed' }, OUTSIDER);
+  else await daemon.execute('reviseCornerBrief', { ...turn, expectedRevision: 0,
+    brief: { spec: 'Keep the reviewer independent', change: 'Clarify the assignment', approval: { sourceMessageId: '9'.repeat(64) } },
+  }, OUTSIDER);
+  expect(await isCornerReviewer(db, C, OWNER_AGENT)).toBe(false);
+  expect(await isCornerReviewer(db, C, REVIEWER_A)).toBe(true);
+});
+
+it('refuses a conflicting revision when every replacement is a PR author', async () => {
+  await set('reviewerb');
+  authors.push(REVIEWER_A, REVIEWER_B, OUTSIDER);
+  await expect(set('owner')).rejects.toMatchObject({ status: 409,
+    message: '@owner would be both the implementer and reviewer. The thread cannot be claimed without another eligible reviewer.',
+  });
+  expect(await isCornerReviewer(db, C, REVIEWER_B)).toBe(true);
+});
+
+it('refuses commit authors, people and nonmembers when setting the reviewer', async () => {
   authors = [...Array<string>(100).fill(OWNER_AGENT), REVIEWER_B];
   await expect(set('reviewerb')).rejects.toThrow('commit author cannot review');
   await expect(set('human')).rejects.toThrow('agent member');

@@ -2,16 +2,16 @@
 /**
  * Deterministic exact-head review bootstrap.
  *
- * Checks one exact commit out into a temporary detached worktree, installs
- * from the committed lockfile, builds every workspace package export the
+ * Checks one exact commit out into a temporary detached worktree, reuses a
+ * matching prepared dependency install, builds the workspace exports the
  * server and body tests consume, then runs the requested
  * non-interactive typechecks and targeted tests and prints a per-step
- * PASS/FAIL summary. The worktree is removed on exit unless `--keep` is
- * passed, in which case the removal command is printed instead.
+ * PASS/FAIL summary. A successful preparation with no checks keeps the
+ * worktree for manual proof. Runs with checks clean up unless `--keep` is used.
  *
  * Usage:
  *   node packages/scripts/review-exact-head.mjs <sha>
- *       Prepare the worktree and print its path; run further commands by hand.
+ *       Prepare the worktree and print commands for manual proof and cleanup.
  *   node packages/scripts/review-exact-head.mjs <sha> -- <pkg>:<glob> [<pkg>:<glob> ...]
  *       Also run `npm test -w <pkg> -- --run <glob>` for each target.
  *   node packages/scripts/review-exact-head.mjs <sha> --typecheck <pkg> [--typecheck <pkg> ...]
@@ -30,14 +30,18 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, readdirSync, lstatSync, readlinkSync, symlinkSync, cpSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, readdirSync, lstatSync, readlinkSync, symlinkSync, copyFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { basename, join, resolve, relative, dirname, isAbsolute } from 'node:path';
+import { basename, delimiter, join, resolve, relative, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { matchesNpmVersion, offlineReviewEnvironment, pinnedNpm } from './review-package-manager.mjs';
+
+const script = fileURLToPath(import.meta.url);
 
 const USAGE = `Usage:
   node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> ...] [--prompt-audit] [--keep] [--] [<pkg>:<glob> ...]
+  node packages/scripts/review-exact-head.mjs --run <review-dir> -- <command> [args ...]
+  node packages/scripts/review-exact-head.mjs --cleanup <review-dir>
 `;
 
 /** Packages whose dist/ exports the server and body tests import. */
@@ -108,21 +112,96 @@ export function parseReviewArgs(argv) {
 }
 
 function defaultRun(command, args, opts) {
-  const result = spawnSync(command, args, { cwd: opts.cwd, stdio: 'inherit' });
+  const result = spawnSync(command, args, {
+    cwd: opts.cwd,
+    env: opts.env,
+    stdio: opts.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    encoding: 'utf8',
+  });
   return {
     status: result.status ?? 1,
     stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
+    stderr: result.error?.message ?? result.stderr ?? '',
   };
 }
 
-function defaultGit(args) {
-  const result = spawnSync('git', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+function reviewCommandOptions(cwd, scratch, sourceRoot, run) {
+  // Keep socket paths short and allow tools that require output outside the checkout.
+  const env = {
+    ...offlineReviewEnvironment(sourceRoot),
+    TMPDIR: scratch,
+    TMP: scratch,
+    TEMP: scratch,
+  };
+  const opts = { cwd, env };
+  const pin = pinnedNpm(cwd);
+  if (!pin) return opts;
+  const probe = { ...opts, capture: true };
+  const matches = () => matchesNpmVersion(run('npm', ['--version'], probe), pin.version);
+  if (matches()) return opts;
+
+  // Use a private shim for the cached pin so nested npm scripts use it too.
+  const bin = join(scratch, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const shim = run('corepack', ['enable', '--install-directory', bin, 'npm'], probe);
+  if (shim.status === 0) {
+    env.PATH = [bin, env.PATH].filter(Boolean).join(delimiter);
+    if (matches()) return opts;
+  }
+  throw new Error(`Pinned package manager ${pin.packageManager} is unavailable. Run workspace preparation before starting the review.`);
+}
+
+function defaultGit(args, cwd) {
+  const result = spawnSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   return {
     status: result.status ?? 1,
     stdout: (result.stdout ?? '').toString().trim(),
     stderr: (result.stderr ?? '').toString().trim(),
   };
+}
+
+const removeTree = dir => rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+
+function cleanupReview(reviewDir, git, remove = removeTree) {
+  const worktree = join(reviewDir, 'tree');
+  const args = ['worktree', 'remove', '--force', '--force', worktree];
+  if (git(args).status !== 0) {
+    remove(worktree);
+    const retry = git(args);
+    if (retry.status !== 0) {
+      const list = git(['worktree', 'list', '--porcelain', '-z']);
+      if (list.status !== 0 || list.stdout.split('\0').includes(`worktree ${worktree}`)) {
+        throw new Error(retry.stderr || `Unable to remove worktree ${worktree}`);
+      }
+    }
+  }
+  remove(reviewDir);
+}
+
+function manualReview([operation, reviewDir, separator, command, ...args]) {
+  const clean = operation === '--cleanup';
+  if (!/^\/tmp\/br-[a-zA-Z0-9]{6}$/.test(reviewDir ?? '') ||
+      (clean ? separator !== undefined : separator !== '--' || !command)) throw new Error(USAGE);
+
+  const directory = lstatSync(reviewDir, { throwIfNoEntry: false });
+  if (!directory && clean) {
+    console.log('[review] worktree already removed');
+    return 0;
+  }
+  if (!directory?.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077)) {
+    throw new Error(`Expected a private review directory owned by the current user: ${reviewDir}`);
+  }
+  const { sourceRoot } = JSON.parse(readFileSync(join(reviewDir, 'source.json'), 'utf8'));
+  if (clean) {
+    cleanupReview(reviewDir, args => defaultGit(args, sourceRoot));
+    console.log('[review] worktree removed');
+    return 0;
+  }
+  const opts = reviewCommandOptions(join(reviewDir, 'tree'), join(reviewDir, 'tmp'), sourceRoot, defaultRun);
+  opts.env.npm_config_offline = 'true';
+  const result = defaultRun(command, args, opts);
+  if (result.stderr) console.error(result.stderr);
+  return result.status;
 }
 
 function workspaceName(pkg, lockfile) {
@@ -154,47 +233,85 @@ function reviewInstallIdentity(root, mobile) {
   return createHash('sha256').update(JSON.stringify(contents)).digest('hex');
 }
 
-/** Reuse only the installed generation for this exact lockfile and runtime. */
+function dependencyTrees(packages) {
+  const trees = new Set(['node_modules']);
+  for (const path of Object.keys(packages)) {
+    const parts = path.split('/');
+    const index = parts.indexOf('node_modules');
+    if (index < 0) continue;
+    if (isAbsolute(path) || parts.includes('..')) throw new Error('Unsafe dependency lockfile');
+    trees.add(parts.slice(0, index + 1).join('/'));
+  }
+  return trees;
+}
+
+/** Reuse a matching managed generation or a completed private npm install. */
 export function reuseReviewDependencies(source, target, sourceRoot = source, targetRoot = target) {
   try {
     const lock = readFileSync(join(target, 'package-lock.json'));
     if (!lock.equals(readFileSync(join(source, 'package-lock.json')))) return false;
-    const marker = JSON.parse(readFileSync(join(source, 'node_modules/.beeline-generation'), 'utf8'));
-    const hash = createHash('sha256')
-      .update(`v2\0${process.platform}\0${process.arch}\0${process.versions.modules}\0`)
-      .update(lock);
-    const identity = reviewInstallIdentity(target, relative(targetRoot, target) === join('apps', 'mobile'));
-    const key = hash.copy().update(`\0${identity}`).digest('hex').slice(0, 32);
-    const legacyKey = hash.digest('hex').slice(0, 32);
-    if (marker.key !== key && marker.key !== legacyKey) return false;
+    const mobile = relative(targetRoot, target) === join('apps', 'mobile');
+    const identity = reviewInstallIdentity(target, mobile);
+    if (identity !== reviewInstallIdentity(source, mobile)) return false;
+    const modules = join(source, 'node_modules');
+    const marker = join(modules, '.beeline-generation');
+    const installedLock = join(modules, '.package-lock.json');
+    const managed = existsSync(marker);
+    if (managed) {
+      const { key } = JSON.parse(readFileSync(marker, 'utf8'));
+      const hash = createHash('sha256')
+        .update(`v2\0${process.platform}\0${process.arch}\0${process.versions.modules}\0`)
+        .update(lock);
+      const expected = hash.copy().update(`\0${identity}`).digest('hex').slice(0, 32);
+      if (key !== expected && key !== hash.digest('hex').slice(0, 32)) return false;
+    } else if (!existsSync(installedLock)) {
+      return false;
+    }
     const packages = JSON.parse(lock).packages;
-    const trees = new Set();
-    for (const [path, pkg] of Object.entries(packages)) {
-      const parts = path.split('/'), index = parts.indexOf('node_modules');
-      if (index < 0) continue;
-      if (isAbsolute(path) || parts.includes('..')) return false;
-      if (!pkg.optional && !existsSync(join(source, path))) return false;
-      trees.add(parts.slice(0, index + 1).join('/'));
+    const trees = dependencyTrees(packages);
+    // npm can leave orphan entries in the committed lock. Its hidden lockfile
+    // records what it actually installed, including workspace and nested links.
+    const hasInstalledLock = existsSync(installedLock);
+    const installed = hasInstalledLock
+      ? JSON.parse(readFileSync(installedLock, 'utf8')).packages
+      : packages;
+    if (!managed && Object.keys(installed).length === 0) return false;
+    for (const [path, pkg] of Object.entries(installed)) {
+      if (!path.split('/').includes('node_modules')) continue;
+      const locked = packages[path];
+      if (!locked || ['version', 'resolved', 'integrity', 'link'].some(key => pkg[key] !== locked[key])) return false;
+      const required = hasInstalledLock || (!locked.optional && !locked.os && !locked.cpu);
+      if (required && !existsSync(join(source, path))) return false;
     }
     // Keep package directories on their sealed mounts; recreate workspace links
     // and executable links against the review tree rather than the source head.
-    const place = (from, to, scope = false) => {
+    const place = (from, to, topLevel = true) => {
       mkdirSync(to, { recursive: true });
       for (const name of readdirSync(from)) {
+        if (topLevel && name.startsWith('.') && name !== '.bin' && name !== '.package-lock.json') continue;
         const src = join(from, name), dst = join(to, name);
-        if (name === '.beeline-generation') continue;
-        if (lstatSync(src).isSymbolicLink()) {
+        const info = lstatSync(src);
+        const entry = packages[relative(source, src)];
+        if (entry?.link) {
+          const dest = resolve(target, entry.resolved);
+          const rel = relative(targetRoot, dest);
+          if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('Workspace link leaves the review checkout');
+          symlinkSync(relative(dirname(dst), dest), dst);
+        } else if (info.isSymbolicLink()) {
           const dest = resolve(dirname(src), readlinkSync(src));
           const rel = relative(sourceRoot, dest);
-          symlinkSync(!rel.startsWith('../') && !isAbsolute(rel)
+          symlinkSync(rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
             ? relative(dirname(dst), join(targetRoot, rel)) : dest, dst);
-        } else if (!scope && name.startsWith('@')) place(src, dst, true);
-        else if (!scope && name === '.bin') cpSync(src, dst, { recursive: true, verbatimSymlinks: true });
-        else if (lstatSync(src).isDirectory()) symlinkSync(src, dst, 'dir');
-        else cpSync(src, dst);
+        } else if (info.isDirectory() && topLevel && (name.startsWith('@') || name === '.bin')) {
+          place(src, dst, false);
+        } else if (info.isDirectory()) symlinkSync(src, dst, 'dir');
+        else copyFileSync(src, dst);
       }
     };
-    for (const tree of trees) place(join(source, tree), join(target, tree));
+    for (const tree of trees) {
+      const from = join(source, tree);
+      if (existsSync(from)) place(from, join(target, tree));
+    }
     return true;
   } catch {
     return false;
@@ -205,8 +322,8 @@ export function reviewExactHead(argv, deps = {}) {
   const {
     run = defaultRun,
     git = defaultGit,
-    makeTemp = () => mkdtempSync(join(tmpdir(), 'beeline-review-')),
-    remove = (dir) => rmSync(dir, { recursive: true, force: true }),
+    makeTemp = () => mkdtempSync('/tmp/br-'),
+    remove = removeTree,
     reuse = reuseReviewDependencies,
     sourceRoot = process.cwd(),
     log = (line) => process.stdout.write(`${line}\n`),
@@ -214,22 +331,12 @@ export function reviewExactHead(argv, deps = {}) {
 
   const { sha, typechecks, targets, keep, promptAudit } = parseReviewArgs(argv);
   const verdicts = [];
-  let worktreeDir = null;
+  let reviewDir;
+  let added = false;
 
   const note = (name, status, detail = '') => {
     verdicts.push({ name, status, detail });
     log(`[review] ${status ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
-  };
-
-  const cleanup = () => {
-    if (!worktreeDir) return;
-    if (git(['worktree', 'remove', '--force', worktreeDir]).status === 0) {
-      log('[review] worktree removed');
-      return;
-    }
-    remove(worktreeDir);
-    git(['worktree', 'prune']);
-    log('[review] worktree directory removed and pruned');
   };
 
   try {
@@ -240,32 +347,32 @@ export function reviewExactHead(argv, deps = {}) {
     const head = resolved.stdout;
     log(`[review] head ${head}`);
 
-    worktreeDir = makeTemp();
-    const add = git(['worktree', 'add', '--detach', worktreeDir, head]);
+    reviewDir = makeTemp();
+    const worktreeDir = join(reviewDir, 'tree');
+    const scratch = join(reviewDir, 'tmp');
+    mkdirSync(scratch, { mode: 0o700 });
+    writeFileSync(join(reviewDir, 'source.json'), JSON.stringify({ sourceRoot }), { mode: 0o600 });
+    const add = git(['worktree', 'add', '--detach', '--lock', '--reason', 'Beeline review proof', worktreeDir, head]);
     if (add.status !== 0) {
       throw new Error(`git worktree add failed: ${add.stderr || add.stdout}`);
     }
+    added = true;
     log(`[review] worktree ${worktreeDir}`);
+    const opts = reviewCommandOptions(worktreeDir, scratch, sourceRoot, run);
+    const npm = args => run('npm', args, opts);
 
     const prepare = (part = '') => {
       const target = join(worktreeDir, part);
       if (reuse(join(sourceRoot, part), target, sourceRoot, worktreeDir)) {
-        note(`dependencies${part ? ' ' + part : ''}`, true, 'reused matching shared generation');
+        note(`dependencies${part ? ' ' + part : ''}`, true, 'reused matching prepared install');
         return;
       }
       // A failed reuse may have placed partial links. This is a new, private
       // worktree, so remove those aliases before installing into writable space.
       const lock = JSON.parse(readFileSync(join(target, 'package-lock.json'), 'utf8'));
-      const trees = new Set(['node_modules']);
-      for (const path of Object.keys(lock.packages ?? {})) {
-        const parts = path.split('/'), index = parts.indexOf('node_modules');
-        if (index < 0) continue;
-        if (isAbsolute(path) || parts.includes('..')) throw new Error('Unsafe dependency lockfile');
-        trees.add(parts.slice(0, index + 1).join('/'));
-      }
-      for (const tree of trees) rmSync(join(target, tree), { recursive: true, force: true });
-      const install = run('npm', ['ci', '--prefix', target], { cwd: worktreeDir });
-      if (install.status !== 0) throw new Error(`Dependencies${part ? ' ' + part : ''}: shared generation unavailable or lockfile differs; writable npm ci failed (exit ${install.status})`);
+      for (const tree of dependencyTrees(lock.packages ?? {})) remove(join(target, tree));
+      const install = npm(['ci', '--prefix', target, '--no-audit', '--no-fund']);
+      if (install.status !== 0) throw new Error(`Dependencies${part ? ' ' + part : ''}: matching prepared install unavailable; private npm ci failed (exit ${install.status})`);
       note(`npm ci${part ? ' ' + part : ''}`, true);
     };
     prepare();
@@ -277,7 +384,7 @@ export function reviewExactHead(argv, deps = {}) {
     for (const pkg of REVIEW_BUILD_PACKAGES) {
       buildArgs.push('-w', pkg);
     }
-    const build = run('npm', buildArgs, { cwd: worktreeDir });
+    const build = npm(buildArgs);
     note(
       'build workspace exports',
       build.status === 0,
@@ -285,7 +392,9 @@ export function reviewExactHead(argv, deps = {}) {
     );
 
     if (promptAudit && build.status === 0) {
-      const audit = run('npm', ['run', 'prompt-audit'], { cwd: worktreeDir });
+      // Audit output is evidence the reviewer reads after the worktree is gone.
+      const output = mkdtempSync('/tmp/beeline-prompt-audit-');
+      const audit = npm(['run', 'prompt-audit', '--', '--out', output]);
       note('prompt audit', audit.status === 0, audit.status === 0 ? '' : `exit ${audit.status}`);
     }
 
@@ -294,27 +403,33 @@ export function reviewExactHead(argv, deps = {}) {
 
     for (const pkg of typechecks) {
       const step = isMobilePackage(pkg)
-        ? run('npm', ['run', 'typecheck', '--prefix', 'apps/mobile'], { cwd: worktreeDir })
-        : run('npm', ['run', 'typecheck', '-w', workspaceName(pkg, lockfile)], { cwd: worktreeDir });
+        ? npm(['run', 'typecheck', '--prefix', 'apps/mobile'])
+        : npm(['run', 'typecheck', '-w', workspaceName(pkg, lockfile)]);
       note(`typecheck ${pkg}`, step.status === 0, step.status === 0 ? '' : `exit ${step.status}`);
     }
 
     for (const target of targets) {
       const [pkg, glob] = target.split(':');
       const step = isMobilePackage(pkg)
-        ? run('npm', ['test', '--prefix', 'apps/mobile', '--', '--run', glob], { cwd: worktreeDir })
-        : run('npm', ['test', '-w', workspaceName(pkg, lockfile), '--', '--run', glob], { cwd: worktreeDir });
+        ? npm(['test', '--prefix', 'apps/mobile', '--', '--run', glob])
+        : npm(['test', '-w', workspaceName(pkg, lockfile), '--', '--run', glob]);
       note(`test ${pkg} ${glob}`, step.status === 0, step.status === 0 ? '' : `exit ${step.status}`);
-    }
-
-    if (keep) {
-      log(`[review] kept; remove with: git worktree remove --force ${worktreeDir}`);
     }
   } catch (err) {
     note('prepare', false, err.message);
   } finally {
-    if (!keep) {
-      cleanup();
+    const setupOnly = !promptAudit && !typechecks.length && !targets.length;
+    if (added && (keep || (setupOnly && verdicts.every(step => step.status)))) {
+      const helper = `node '${script.replaceAll("'", "'\\''")}'`;
+      log(`[review] run manual proof: ${helper} --run ${reviewDir} -- npm --version`);
+      log(`[review] remove when finished: ${helper} --cleanup ${reviewDir}`);
+    } else if (reviewDir) {
+      try {
+        cleanupReview(reviewDir, git, remove);
+        log('[review] worktree removed');
+      } catch (err) {
+        note('cleanup', false, err.message);
+      }
     }
   }
 
@@ -327,10 +442,12 @@ export function reviewExactHead(argv, deps = {}) {
   return { ok: true, verdicts };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && script === process.argv[1]) {
   try {
-    const result = reviewExactHead(process.argv.slice(2));
-    process.exitCode = result.ok ? 0 : 1;
+    const args = process.argv.slice(2);
+    process.exitCode = ['--run', '--cleanup'].includes(args[0])
+      ? manualReview(args)
+      : reviewExactHead(args).ok ? 0 : 1;
   } catch (err) {
     console.error(err.message);
     process.exitCode = 1;
