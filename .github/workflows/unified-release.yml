@@ -139,6 +139,7 @@ jobs:
       has_previous: ${{ steps.plan.outputs.has_previous }}
       previous_version: ${{ steps.plan.outputs.previous_version }}
       previous_sha: ${{ steps.plan.outputs.previous_sha }}
+      store_evidence_asset: ${{ steps.identity.outputs.store_evidence_asset }}
       previous_server_image_ref: ${{ steps.plan.outputs.previous_server_image_ref }}
       rollback_server_image_ref: ${{ steps.plan.outputs.rollback_server_image_ref }}
       ota_memory: ${{ steps.plan.outputs.ota_memory }}
@@ -232,6 +233,7 @@ jobs:
           {
             echo "release_sha=$release_sha"
             echo "version=$version"
+            sed -n '/^store_evidence_asset=/p' "$RUNNER_TEMP/identity.txt"
           } >> "$GITHUB_OUTPUT"
       - name: Produce the inspectable release plan
         id: plan
@@ -1223,7 +1225,12 @@ jobs:
         if: needs.initialize.outputs.has_previous == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node packages/scripts/release-record.mjs previous --channel "${{ needs.initialize.outputs.channel }}" --output "$RUNNER_TEMP/previous/release.json"
+          CHANNEL: ${{ needs.initialize.outputs.channel }}
+          STORE_EVIDENCE_ASSET: ${{ needs.initialize.outputs.store_evidence_asset }}
+        run: |
+          node packages/scripts/release-record.mjs previous --channel "$CHANNEL" \
+            --store-evidence-asset "$STORE_EVIDENCE_ASSET" \
+            --output "$RUNNER_TEMP/previous/release.json"
       - name: Record each component job's result and classify the attempt
         id: result
         env:

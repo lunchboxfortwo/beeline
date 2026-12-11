@@ -45,13 +45,15 @@ export async function currentAgentInvocation(db: SqlDatabase, agent: string, roo
   return receipt.reset_id === (reset?.id ?? null);
 }
 
-/** Select the quoted wake, else the primary wake. */
+export type InvocationCommand = CommandRow & { collapsedScheduleIds?: string[] };
+
+/** Select the quoted wake, else the primary wake or its latest batched occurrence. */
 export async function currentInvocationCommand(db: SqlDatabase, agent: string, room: string,
-  reply?: { quote: string | undefined }): Promise<CommandRow | undefined> {
-  return (await db.query<CommandRow>(`WITH current_turn AS (
+  reply?: { quote: string | undefined }): Promise<InvocationCommand | undefined> {
+  const wake = (await db.query<CommandRow & { batched_command_ids: string[] }>(`WITH current_turn AS (
       SELECT request_id,invocation_id,status FROM agent_turns WHERE agent_id=$1 AND room_id=$2
       ORDER BY started_at DESC,version DESC LIMIT 1)
-    SELECT wake.* FROM current_turn turn
+    SELECT wake.*,receipt.batched_command_ids FROM current_turn turn
     JOIN agent_commands first ON first.agent_id=$1 AND first.room_id=$2 AND first.turn_request_id=turn.request_id
     JOIN agent_invocations receipt ON receipt.command_id=first.id AND receipt.invocation_id=turn.invocation_id
     JOIN agent_commands wake ON (wake.id=first.id OR wake.id=ANY(receipt.batched_command_ids))
@@ -70,6 +72,20 @@ export async function currentInvocationCommand(db: SqlDatabase, agent: string, r
       (wake.id=first.id) DESC,wake.inbox_sequence
     LIMIT 1 FOR UPDATE OF receipt,wake`,
     [agent,room,Boolean(reply),reply?.quote ?? null])).rows[0];
+  const scheduleId = wake?.message?.systemEvent?.scheduleId;
+  if (!reply || reply.quote !== undefined || wake?.reason !== 'schedule' || !scheduleId || !wake.batched_command_ids.length)
+    return wake;
+
+  // The prompt collapses repeated occurrences of this schedule in inbox order.
+  const runs = (await db.query<CommandRow>(`SELECT * FROM agent_commands
+    WHERE id=ANY($1::text[]) AND agent_id=$2 AND room_id=$3 AND state='pending' AND reason='schedule'
+      AND message#>>'{systemEvent,scheduleId}'=$4
+    ORDER BY inbox_sequence,id`, [[wake.id, ...wake.batched_command_ids], agent, room, scheduleId])).rows;
+  const latest = runs.pop();
+  if (!latest || !runs.length) return latest ?? wake;
+  const files = [...runs, latest].flatMap(run => run.answer_attachments ?? []);
+  return { ...latest, collapsedScheduleIds: runs.map(run => run.id),
+    answer_attachments: [...new Map(files.map(file => [file.url, file])).values()] };
 }
 
 /** Mark the calling agent's active self-closing invocation and return its commands. */

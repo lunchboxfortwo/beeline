@@ -68,10 +68,16 @@ test('local ASC build 115 resolves from its source marker without EAS or release
 });
 
 test('recorded iOS runtime wins without a source lookup', async () => {
-  await fixture(async ({ read, calls }) => {
+  await fixture(async ({ read, calls, sourceSha }) => {
     const stores = await read([{ platform: 'ios', buildNumber: '115', runtimeVersion: '40' }]);
     assert.equal(stores.ios.latestRuntimeVersion, '40');
     assert.deepEqual(calls, [versionsPath]);
+    const easBuild = { platform: 'IOS', appBuildVersion: '115', runtimeVersion: '40',
+      status: 'FINISHED', distribution: 'STORE', gitCommitHash: sourceSha };
+    const observation = await read([easBuild]);
+    assert.equal(observation.ios.live[0].runtimeVersion, '40');
+    assert.equal(observation.ios.live[0].evidence, undefined);
+    assert.deepEqual(calls, [versionsPath, versionsPath]);
   });
 });
 
