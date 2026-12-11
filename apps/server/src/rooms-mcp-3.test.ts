@@ -653,6 +653,12 @@ const scope3 = fixtureScope3(scope1);
       expect((listedAll.tasks as Array<{ id: string }>).some(t => t.id === created.id)).toBe(true);
       await scope3.ok(client, 'update_work', { roomId: ROOM, id: created.id, objective: 'Prove the current checks', assigneeId: `@${handle}` });
       await scope3.ok(client,'update_work',{roomId:ROOM,id:created.id,state:'in-review',assigneeId:member,note:'The local checks passed.',attachments:[{kind:'link',name:'Check evidence',url:'https://example.com/checks'}]});
+      const detail = await scope3.ok(client, 'read', { facet: 'tasks', address: ROOM, taskId: created.id });
+      expect(detail.tasks).toEqual([expect.objectContaining({
+        id: created.id,
+        entries: expect.arrayContaining([expect.objectContaining({ text: 'The local checks passed.' })]),
+        attachments: [expect.objectContaining({ name: 'Check evidence' })],
+      })]);
       const board = await scope1.phone.execute('readWorkBoard', { workspaceId: WORKSPACE }, USER);
       expect(board.items.find(item => item.id === created.id)).toMatchObject({ state: 'in-review',
         objective: 'Prove the current checks', assignee: { pubkey: member },
