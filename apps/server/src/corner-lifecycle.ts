@@ -802,7 +802,7 @@ export async function queueReviewerCommand(
     const command = await createAgentCommand(db, {
       ...input,id:input.id ?? randomBytes(32).toString('hex'),
       // The helper builds the head and newest brief revision at delivery.
-      wakeNote: prior ? `Prior reviewer verdict and evidence for PR #${context?.pullRequest} at ${prior.head_sha}:\n${prior.text}` : input.wakeNote,
+      priorReview: prior ? { heading: `Prior reviewer verdict and evidence for PR #${context.pullRequest} at ${prior.head_sha}:`, text: prior.text } : undefined,
     });
     if (command) {
       await db.query('UPDATE agent_commands SET review_context=$2::jsonb WHERE id=$1', [

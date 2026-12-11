@@ -157,7 +157,7 @@ async function workflowReceiptAttachments(
       attachments: DaemonAttachment[]; readable: boolean;
     }>(
       `SELECT command.private_payload->>'authorId' author_id,
-              COALESCE(CASE WHEN command.reason='corner_review_needed' THEN command.private_payload->>'fullReviewText' END,
+              COALESCE(CASE WHEN command.reason IN ('corner_review_needed','corner_review_dispatch') THEN command.private_payload->>'fullReviewText' END,
                 command.private_payload->>'text') body,
               command.private_payload->'attachments' attachments,
               ${privateHandoffReadableSql('command', '$2', '$3::boolean')} readable

@@ -98,7 +98,7 @@ it('Reproduction REVIEW-TARGET: a new head wake uses the newest brief and report
   expect(next?.source.body).toContain('FAIL: newest reported evidence');
 });
 
-it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue order', 'another PR reviewed'] as const)(
+it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue order', 'another PR reviewed', 'later acknowledgement'] as const)(
   'Reproduction review-wake-verdict: re-review carries only this PR’s newest findings (%s)', async history => {
     const { db, daemon, phone } = rootFixture;
     const pullRequest = 111;
@@ -109,7 +109,8 @@ it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue o
     const otherPR = 'FAIL\n\n1. Fix the unrelated settings button.';
     const manual = history === 'manual re-review';
     const reviewerChanged = manual || history === 'reviewer changed';
-    const newestIsFirst = !reviewerChanged;
+    const acknowledgement = 'Thanks, I’ll look again when the fix is ready.';
+    const newestIsFirst = !reviewerChanged && history !== 'later acknowledgement';
     const firstVerdict = newestIsFirst ? newest : superseded;
     const secondVerdict = history === 'another PR reviewed' ? otherPR : newestIsFirst ? superseded : newest;
 
@@ -152,12 +153,19 @@ it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue o
 
     await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
     await greenHead(pullRequest, '3'.repeat(40));
+    if (history === 'later acknowledgement') {
+      const [third] = await commands(B, C);
+      await claim(third!);
+      await result(third!, acknowledgement);
+      await greenHead(pullRequest, '4'.repeat(40));
+    }
     const [wake] = await commands(B, C);
     expect(wake?.reason).toBe('corner_review_dispatch');
     expect(wake!.source.body).toContain(newest);
     expect(wake!.source.body).toContain(newestIsFirst || manual ? firstHead : secondHead);
     expect(wake!.source.body).not.toContain(superseded);
     expect(wake!.source.body).not.toContain(otherPR);
+    expect(wake!.source.body).not.toContain(acknowledgement);
     expect(itemPrompt(wake!, { fresh: true })).toContain(wake!.source.body);
   },
 );

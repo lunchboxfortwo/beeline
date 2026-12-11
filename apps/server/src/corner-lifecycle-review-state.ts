@@ -73,34 +73,39 @@ export async function noteReviewDispatchFailure(
 
 
 /** Read recorded output from an ended review. Handback prefers findings already delivered. */
-function reviewOutputSql(command: string, order: 'handback' | 'newest'): string {
+function reviewOutputSql(order: 'handback' | 'newest'): string {
+  const recordedIds = `array_prepend(command.result_message_id,
+    ARRAY(SELECT jsonb_array_elements_text(COALESCE(command.review_context->'reportIds','[]'::jsonb))))`;
   const priority = order === 'handback' ? `output.delivered DESC,
-      (output.id IS NOT DISTINCT FROM ${command}.result_message_id) DESC,` : '';
+      (output.id IS NOT DISTINCT FROM command.result_message_id) DESC,` : '';
   return `(
     SELECT output.text,output.delivered,output.message_id,output.created_at,output.id FROM (
-      SELECT repair.private_payload->>'text' text,true delivered,repair.created_at,repair.id,NULL::text message_id
+      SELECT repair.private_payload->>'text' text,true delivered,repair.created_at,repair.id,NULL::text message_id,true recorded
       FROM agent_commands repair
-      WHERE repair.parent_command_id=${command}.id AND repair.reason IN ('order','message','reply')
-        AND repair.private_payload->>'authorId'=${command}.agent_id
+      WHERE repair.parent_command_id=command.id AND repair.reason IN ('order','message','reply')
+        AND repair.private_payload->>'authorId'=command.agent_id
         AND repair.review_context->>'purpose'='repair'
       UNION ALL
       SELECT message.text,false,message.created_at,message.id,
-        CASE WHEN message.room_id=${command}.room_id THEN message.id END
+        CASE WHEN message.room_id=command.room_id THEN message.id END,
+        command.review_context->'reportIds' ? message.id
       FROM messages message
-      WHERE message.author_id=${command}.agent_id AND message.deleted_at IS NULL
+      WHERE message.author_id=command.agent_id AND message.deleted_at IS NULL
         -- Recorded IDs include shared answers and legacy reports. Older posts
         -- may only carry the request ID on the thread's conversation message.
-        AND (message.id=ANY(array_prepend(${command}.result_message_id,
-          ARRAY(SELECT jsonb_array_elements_text(COALESCE(${command}.review_context->'reportIds','[]'::jsonb)))))
-          OR (message.request_id=${command}.turn_request_id AND message.room_id=${command}.room_id
+        AND (message.id=ANY(${recordedIds})
+          OR (message.request_id=command.turn_request_id AND message.room_id=command.room_id
             AND message.presentation='message' AND message.system_event IS NULL))
       UNION ALL
-      SELECT report.private_payload->>'text',false,report.created_at,report.id,NULL::text FROM agent_commands report
-      WHERE report.id=ANY(array_prepend(${command}.result_message_id,
-        ARRAY(SELECT jsonb_array_elements_text(COALESCE(${command}.review_context->'reportIds','[]'::jsonb)))))
-        AND report.private_payload->>'authorId'=${command}.agent_id
+      SELECT report.private_payload->>'text',false,report.created_at,report.id,NULL::text,
+        report.reason='report' OR command.review_context->'reportIds' ? report.id
+      FROM agent_commands report
+      WHERE report.id=ANY(${recordedIds})
+        AND report.private_payload->>'authorId'=command.agent_id
     ) output
-    WHERE ${command}.state IN ('complete','cancelled') AND btrim(output.text)<>''
+    WHERE command.state IN ('complete','cancelled') AND btrim(output.text)<>''
+      -- Completed review turns can also contain acknowledgements.
+      ${order === 'newest' ? `AND (output.recorded OR output.text ~* '^[[:space:]#*>_]*(verdict:[[:space:]*_]*)?(pass|fail)($|[[:space:]:*_.—-])')` : ''}
     ORDER BY ${priority} output.created_at DESC,output.id DESC LIMIT 1
   )`;
 }
@@ -110,7 +115,7 @@ export async function latestCornerReviewVerdict(db: SqlDatabase, cornerId: strin
   return (await db.query<{ text: string; head_sha: string }>(
     `SELECT verdict.text,command.review_context->>'headSha' head_sha
      FROM agent_commands command
-     CROSS JOIN LATERAL ${reviewOutputSql('command', 'newest')} verdict
+     CROSS JOIN LATERAL ${reviewOutputSql('newest')} verdict
      WHERE command.room_id=$1 AND command.state='complete'
        AND command.review_context->>'pullRequest'=$2::text
        AND command.review_context->>'headSha' IS NOT NULL
@@ -125,10 +130,7 @@ export async function latestCornerReviewVerdict(db: SqlDatabase, cornerId: strin
 }
 
 export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, headSha: string | undefined) {
-  const empty = {pending:false,requests:0,ended:undefined as undefined | {
-    id:string;findings?:string;messageId?:string;delivered:boolean;
-  }};
-  if(!headSha) return empty;
+  if (!headSha) return { pending: false, requests: 0, ended: undefined };
   const rows=(await db.query<{id:string;state:string;ended:boolean;findings:string|null;message_id:string|null;delivered:boolean;current:boolean}>(
     `SELECT command.id,command.state,
       (command.review_context->>'briefRevision')::int IS NOT DISTINCT FROM
@@ -137,7 +139,7 @@ export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, h
       verdict.text findings,verdict.message_id,COALESCE(verdict.delivered,false) delivered
      FROM agent_commands command JOIN rooms corner ON corner.id=command.room_id
      JOIN rooms parent ON parent.id=corner.parent_id
-     LEFT JOIN LATERAL ${reviewOutputSql('command', 'handback')} verdict ON true
+     LEFT JOIN LATERAL ${reviewOutputSql('handback')} verdict ON true
      WHERE command.room_id=$1 AND command.agent_id=${cornerReviewerSql()}
        AND (command.state<>'cancelled' OR EXISTS (SELECT 1 FROM agent_turns finished
          WHERE finished.room_id=command.room_id AND finished.agent_id=command.agent_id
@@ -161,10 +163,10 @@ const OTHER_HEADING = /^(?:#{1,6}\s+|\*\*[^*]+\*\*\s*$| {0,3}(?:=+|-+)[ \t]*$)/;
 const LIST_ITEM = /^(?:\d{1,9}([.)])|([-+*]))\s/;
 
 /** Keep complete findings in the wake and point to the full review. */
-function reviewWakeText(findings: string, cornerId: string, messageId: string): string {
-  if (findings.length <= REVIEW_WAKE_CHARS) return findings;
+export function reviewWake(findings: string, cornerId: string, messageId: string, prefix = '') {
+  if (prefix.length + findings.length <= REVIEW_WAKE_CHARS) return { text: systemText(prefix + findings) };
   const pointer = `Read the full review with read(facet:message, address:"${cornerId}", messageId:"${messageId}").`;
-  const previewBudget = REVIEW_WAKE_CHARS - pointer.length - 2;
+  const previewBudget = REVIEW_WAKE_CHARS - prefix.length - pointer.length - 2;
   const headings: number[] = [];
   const listItems: number[] = [];
   let listMarker: string | undefined;
@@ -192,7 +194,12 @@ function reviewWakeText(findings: string, cornerId: string, messageId: string): 
   // For an unrecognized heading structure, give the pointer without a preview.
   const starts = headings.length || hasOtherHeading ? headings : listItems;
   const end = starts.slice(1).filter(start => start <= previewBudget).at(-1);
-  return end ? `${findings.slice(0, end).trimEnd()}\n\n${pointer}` : pointer;
+  return {
+    text: systemText((prefix ? `${prefix.slice(0, REVIEW_WAKE_CHARS - pointer.length - 1).trimEnd()}\n` : '')
+      + (end ? `${findings.slice(0, end).trimEnd()}\n\n` : '') + pointer),
+    // Keep the pointer on the private wake so transcript IDs cannot shadow it.
+    fullReviewText: findings,
+  };
 }
 
 
@@ -204,13 +211,11 @@ export const reviewHandbackId = (cornerId: string, head: string, reviewId: strin
 export function reviewHandback(cornerId: string, head: string, review: NonNullable<CornerMachineFacts['reviewEnded']>) {
   const { findings, messageId } = review;
   const id = reviewHandbackId(cornerId, head, review.id);
-  const text = reviewWakeText(findings!, cornerId, id);
   return {
     id, omitFromConversation: messageId,
     privatePayload: {
-      kind: 'lifecycle' as const, authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId, text: systemText(text),
-      // Keep the pointer on the private wake so transcript IDs cannot shadow it.
-      ...(text !== findings ? { fullReviewText: findings } : {}),
+      kind: 'lifecycle' as const, authorId: SYSTEM_AUTHOR_ID, fromRoomId: cornerId,
+      ...reviewWake(findings!, cornerId, id),
     },
   };
 }

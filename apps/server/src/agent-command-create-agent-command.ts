@@ -37,8 +37,9 @@ export type AgentCommandInput = {
   avatarJob?: boolean;
   /** Explicit workflow assignee, excluding ordinary event subscribers. */
   workflowAssignment?: boolean;
-  /** A line appended to a lifecycle wake's text, fixed at dispatch. */
+  /** A line appended to a wake's text, fixed at dispatch. */
   wakeNote?: string;
+  priorReview?: { heading: string; text: string };
 };
 
 export const TAGGED_AGENT_LIFECYCLE_COMMANDS = [

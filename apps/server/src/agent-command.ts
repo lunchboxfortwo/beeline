@@ -5,6 +5,7 @@ import { legacyCommandPayload } from './messaging-cutover.js';
 import { parseAgentAccessPolicy,senderMayAddressAgent } from '@beeline/api-contract/agent-access';
 import { attachQueuedContext } from './agent-command-context.js';
 import { initializeThreadImplementer } from './corner-lifecycle.js';
+import { reviewWake } from './corner-lifecycle-review-state.js';
 import { sendMessage } from './agent-messaging.js';
 import { deliveredMessageRoute, replyParentSql, queuedReplyTargetSql, queuedRoomRoutingSql, recordedMessageRoute, type QueuedRoomRouting, replyableWake } from './message-route.js';
 import { ensureSystemIdentity } from './system-line.js';
@@ -626,9 +627,9 @@ async function insertAgentCommand(db: SqlDatabase, input: AgentCommandInput, cha
   const continuesCornerWake = parent?.agent_id === input.agentId && parent.return_room_id === chat.id && !parentReturn;
   const cornerWake = Boolean(chat.parent_id) && (lifecycle || continuesCornerWake)
     && payload?.kind !== 'order' && input.reason !== 'corner_brief_revision';
-  // A wake note is delivery context beside the payload's own text (not new speech).
   if (payload) payload = { ...payload,
     text: payload.text + (input.wakeNote ? `\n${input.wakeNote}` : ''),
+    ...(input.priorReview && reviewWake(input.priorReview.text, chat.id, id, `${payload.text}\n${input.priorReview.heading}\n`)),
     ...(chat.parent_id && payload.kind === 'order' && escalationIdentity && escalationRoom
       ? { escalation: { identityId: escalationIdentity, roomId: escalationRoom } } : {}),
     returnIdentityId: payload.replyAddress?.agent ?? (input.reason === 'corner_closed' ? undefined : payload.route?.from.agent) ?? (cornerWake ? undefined : payload.returnIdentityId ?? (payload.kind === 'order' ? payload.authorId
