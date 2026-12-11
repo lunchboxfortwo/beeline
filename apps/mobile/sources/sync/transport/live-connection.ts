@@ -1,4 +1,4 @@
-import { abortRequestError, isOpen, LIVENESS_PING_TIMEOUT_MS, SocketLiveness, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { abortRequestError, isOpen, LIVENESS_PING_TIMEOUT_MS, SocketLiveness, settleSilentStops, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -437,9 +437,8 @@ export class LiveConnection {
         onSent,
         // Stop owns its own silent-socket recovery after its deadline.
         watchSilence:
-          !options.recoverSilentSocket &&
-          !(PHONE_READ_OPERATIONS as readonly string[]).includes(operation) &&
-          !TELEMETRY_OPERATIONS.includes(operation),
+          (PHONE_READ_OPERATIONS as readonly string[]).includes(operation) || TELEMETRY_OPERATIONS.includes(operation)
+            ? undefined : options.recoverSilentSocket ? 'stop' : 'write',
         resolve: (value) => {
           if (!finish()) return;
           outcome(false, request.generation ?? this.socketGeneration);
@@ -523,8 +522,9 @@ export class LiveConnection {
   }
 
   /**
-   * A dead socket is retired as a transport failure: its owners reconnect as
-   * after a full deadline (reads retry once, the outbox replays the same
+   * A dead socket goes through the silent-socket replacement now: Stop settles
+   * as after its deadline, other requests as transport failures whose owners
+   * share the one replacement (reads retry once, the outbox replays the same
    * message id). A healthy socket keeps every request untouched.
    */
   private watchWriteSilence(request: PendingRequest, socket: WebSocket): void {
@@ -535,7 +535,7 @@ export class LiveConnection {
       socket,
       () => !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation,
       () => this.socketActivity === activityAtSend,
-      () => this.dropConnection(true),
+      () => this.replaceSilentSocket(generation, settleSilentStops(this.requests.values(), socket), true),
     );
   }
 
@@ -682,11 +682,12 @@ export class LiveConnection {
     this.refreshRoom();
   }
 
-  private replaceSilentSocket(generation: number, roomId?: string): void {
+  private replaceSilentSocket(generation: number, roomId?: string, transportFailed = false): void {
     // Drop the confirmed dead socket and admit one replacement without issuing
     // an extra workspace read. The caller's recovery Room read confirms the new
-    // socket and owns the outage banner if that replacement fails.
-    this.dropConnection();
+    // socket and owns the outage banner if that replacement fails. Requests
+    // still pending on it settle now as transport failures when asked.
+    this.dropConnection(transportFailed);
     this.silentReplacement = { afterGeneration: generation, roomId, claimed: false };
     this.reconnectNow();
   }

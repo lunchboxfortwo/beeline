@@ -98,9 +98,10 @@ it('SEND-RECONNECT reopens once and flushes a send that timed out while the app 
 });
 
 it('Reproduction dead-open-socket: a send on a dead OPEN socket is replayed with the same id on a new socket within 4 s', async () => {
-  const { room, first, enqueue } = await setup();
+  const { room, first, connection, enqueue } = await setup();
   const event = await enqueue(); const sending = room.send(event.id); await tick();
-  expect(first.requests()).toHaveLength(1);
+  const read = connection.request('readRoom', { roomId: 'room-a' });
+  expect(first.requests()).toHaveLength(2);
   // The socket swallows every frame, including the liveness ping, and never closes.
   await vi.advanceTimersByTimeAsync(3_500);
   expect(first.sent).toContain('{"type":"ping"}');
@@ -110,8 +111,13 @@ it('Reproduction dead-open-socket: a send on a dead OPEN socket is replayed with
   const replays = replacement.requests().filter(request => request.op === 'sendRoomMessage');
   expect(replays.map(request => request.args.messageId)).toEqual([event.id]);
   for (const request of replacement.requests()) replacement.reply(request, { messageId: event.id });
+  await tick();
+  // The read waited on the same recovery and retries on the same replacement.
+  for (const request of replacement.requests().filter(request => request.op === 'readRoom')) replacement.reply(request, { room: { id: 'room-a' } });
+  await expect(read).resolves.toEqual({ room: { id: 'room-a' } });
   await sending; await tick();
   expect(room.list()).toHaveLength(0);
+  expect(Socket.instances).toHaveLength(2);
 });
 
 it('a failed reconnect send becomes a failure without another reconnect or replay loop', async () => {

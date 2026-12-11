@@ -1,3 +1,4 @@
+import { MonolithRequestTimeoutError } from '@/auth/monolith-session';
 import { PhoneSocketError } from './phone-socket-error';
 
 export const isOpen = (socket: WebSocket | undefined): socket is WebSocket & { readyState: 1 } => socket?.readyState === 1;
@@ -33,8 +34,8 @@ export type PendingRequest = {
   socket?: WebSocket;
   generation?: number;
   onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void;
-  /** A write whose socket gets one liveness ping if it stays silent after the send. */
-  watchSilence?: boolean;
+  /** A write whose socket gets one liveness ping if it stays silent after the send. Stop keeps its own outcome. */
+  watchSilence?: 'write' | 'stop';
   silenceCheck?: ReturnType<typeof setTimeout>;
   resolve(value: unknown): void;
   reject(reason: unknown, transportFailed?: boolean): void;
@@ -82,6 +83,21 @@ export function settlePhoneRequest(
     clearCoverage(pending.roomId);
   }
   pending.reject(socketError);
+}
+
+/**
+ * Settles Stop requests on a dead socket as their own deadline would: the
+ * result is unknown and Stop is never replayed. Returns the Room whose
+ * recovery read confirms the replacement socket.
+ */
+export function settleSilentStops(requests: Iterable<PendingRequest>, socket: WebSocket): string | undefined {
+  let roomId: string | undefined;
+  for (const request of [...requests]) {
+    if (request.socket !== socket || request.watchSilence !== 'stop') continue;
+    roomId ??= request.roomId;
+    request.reject(Object.assign(new MonolithRequestTimeoutError(), { socketRequest: true }));
+  }
+  return roomId;
 }
 
 /** Bound for the one-shot zero-DB ping check. */

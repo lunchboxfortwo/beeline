@@ -451,6 +451,23 @@ describe('the one phone socket', () => {
     expect(Socket.instances).toHaveLength(2);
     expect(useConnectionFailure()).toBe(false);
   });
+  it.each(['inactive', 'background'])('a silent write gets no ping once the app is %s', async next => {
+    const { connection } = setup(); await connection.register([], () => {});
+    const socket = await open();
+    socket.autoPong = false;
+    const write = (messageId: string) => void connection.request('sendRoomReply',
+      { roomId: 'a', messageId, text: 'Hello', parentMessageId: 'p' } as never, { timeoutMs: 15_000, reconnectOwnedByOutbox: true }).catch(() => undefined);
+    write('foreground');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(socket.sent.filter(frame => frame === '{"type":"ping"}')).toHaveLength(1);
+    socket.emit({ type: 'pong' });
+    appState(next);
+    write('suspended');
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(socket.sent.filter(frame => frame === '{"type":"ping"}')).toHaveLength(1);
+    expect(socket.readyState).toBe(1);
+    expect(Socket.instances).toHaveLength(1);
+  });
   it('a slow server on a healthy socket answers the ping and the write keeps waiting for its reply', async () => {
     const { connection } = setup(); await connection.register([], () => {});
     const socket = await open();

@@ -113,8 +113,8 @@ describe('half-open silent socket recovery', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(deadSocket.requests().map(r => r.op)).toEqual(['cancelAgentTurn']);
 
-    // 20s cancelAgentTurn timeout + 2.5s one-shot ping liveness bound.
-    await vi.advanceTimersByTimeAsync(20_000 + 2_500);
+    // 1s of silence after the write + 2.5s one-shot ping bound, well before the 20s deadline.
+    await vi.advanceTimersByTimeAsync(1_000 + 2_500);
     expect(await stopPromise).toBe(false);
     expect(deadSocket.sent).toContain('{"type":"ping"}');
     expect(deadSocket.readyState).toBe(3);
