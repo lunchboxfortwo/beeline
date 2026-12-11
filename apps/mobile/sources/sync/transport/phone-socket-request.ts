@@ -33,6 +33,9 @@ export type PendingRequest = {
   socket?: WebSocket;
   generation?: number;
   onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void;
+  /** A write whose socket gets one liveness ping if it stays silent after the send. */
+  watchSilence?: boolean;
+  silenceCheck?: ReturnType<typeof setTimeout>;
   resolve(value: unknown): void;
   reject(reason: unknown, transportFailed?: boolean): void;
 };

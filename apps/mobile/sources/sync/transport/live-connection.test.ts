@@ -421,6 +421,50 @@ describe('the one phone socket', () => {
     expect(useConnectionFailure()).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it('fails writes on a dead OPEN socket within 4 s instead of the 15 s deadline, with one shared ping', async () => {
+    const { connection } = setup(); await connection.register([], () => {});
+    const dead = await open();
+    dead.autoPong = false;
+    const sends = ['m1', 'm2', 'm3'].map(messageId => connection
+      .request('sendRoomReply', { roomId: 'a', messageId, text: 'Hello', parentMessageId: 'p' } as never, { timeoutMs: 15_000, reconnectOwnedByOutbox: true })
+      .catch(error => error));
+    // The write goes out immediately; nothing waits on the check.
+    expect(dead.requests().map(frame => frame.op)).toEqual(['sendRoomReply', 'sendRoomReply', 'sendRoomReply']);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(dead.sent).not.toContain('{"type":"ping"}');
+    await vi.advanceTimersByTimeAsync(2_501);
+    expect(dead.sent.filter(frame => frame === '{"type":"ping"}')).toHaveLength(1);
+    for (const send of sends) expect(await send).toBeInstanceOf(PhoneSocketDisconnectedError);
+    expect(dead.readyState).toBe(3);
+  });
+  it('a read on the dead socket fails early too and retries once on the replacement', async () => {
+    const { connection } = setup(); await connection.register([], () => {});
+    const dead = await open();
+    dead.autoPong = false;
+    const read = connection.request('readRoom', { roomId: 'a' });
+    void connection.request('sendRoomReply', { roomId: 'a', messageId: 'm', text: 'Hello', parentMessageId: 'p' } as never,
+      { timeoutMs: 15_000, reconnectOwnedByOutbox: true }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(dead.readyState).toBe(3);
+    await recoverRead();
+    await expect(read).resolves.toEqual({ room: { id: 'a' } });
+    expect(Socket.instances).toHaveLength(2);
+    expect(useConnectionFailure()).toBe(false);
+  });
+  it('a slow server on a healthy socket answers the ping and the write keeps waiting for its reply', async () => {
+    const { connection } = setup(); await connection.register([], () => {});
+    const socket = await open();
+    const send = connection.request('sendRoomReply', { roomId: 'a', messageId: 'm', text: 'Hello', parentMessageId: 'p' } as never,
+      { timeoutMs: 15_000, reconnectOwnedByOutbox: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(socket.sent).toContain('{"type":"ping"}');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.readyState).toBe(1);
+    socket.reply({ messageId: 'm' });
+    await expect(send).resolves.toEqual({ messageId: 'm' });
+    expect(Socket.instances).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it.each(['open', 'read'] as const)('announces the connection banner only if the silent-socket replacement %s fails, without a third socket or readWorkspaces', async stage => {
     const { connection } = setup();
     const stop = connection

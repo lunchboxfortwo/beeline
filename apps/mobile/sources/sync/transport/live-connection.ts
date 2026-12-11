@@ -94,6 +94,8 @@ const roomIdsFromFilters = (filters: SurfaceFilters) =>
 const OUTAGE_RECONNECT_MS = 5_000;
 /** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
 const LIVENESS_PING_TIMEOUT_MS = 2_500;
+/** Silence after a write before its socket gets the one-shot liveness ping. */
+const WRITE_SILENCE_MS = 1_000;
 
 /** The only phone socket. Screens call request; push listeners call their same read. */
 export class LiveConnection {
@@ -421,6 +423,7 @@ export class LiveConnection {
         if (settled) return false;
         settled = true;
         clearTimeout(deadline);
+        clearTimeout(request.silenceCheck);
         options.signal?.removeEventListener('abort', abort);
         this.requests.delete(id);
         this.releaseIdleWaiters();
@@ -440,6 +443,11 @@ export class LiveConnection {
         }),
         onReceived: options.onReceived,
         onSent,
+        // Stop owns its own silent-socket recovery after its deadline.
+        watchSilence:
+          !options.recoverSilentSocket &&
+          !(PHONE_READ_OPERATIONS as readonly string[]).includes(operation) &&
+          !TELEMETRY_OPERATIONS.includes(operation),
         resolve: (value) => {
           if (!finish()) return;
           outcome(false, request.generation ?? this.socketGeneration);
@@ -514,11 +522,36 @@ export class LiveConnection {
       try {
         socket.send(request.frame);
         request.afterSend?.();
+        this.watchWriteSilence(request, socket);
       } catch {
         this.socketFailed(socket);
         return;
       }
     }
+  }
+
+  /**
+   * A socket can die without a close event and still read OPEN. A write sent
+   * on it would wait for its full deadline. If nothing at all arrives on the
+   * socket shortly after the write, ping it once beside the pending write.
+   * A dead socket is retired now: its requests fail as transport failures and
+   * their owners reconnect, as after a full deadline (reads retry once, the
+   * outbox replays the same message id). The write is never delayed, and a
+   * healthy socket keeps every request untouched.
+   */
+  private watchWriteSilence(request: PendingRequest, socket: WebSocket): void {
+    if (!request.watchSilence) return;
+    const generation = this.socketGeneration;
+    const activityAtSend = this.socketActivity;
+    const unchanged = () =>
+      !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation;
+    request.silenceCheck = setTimeout(() => {
+      request.silenceCheck = undefined;
+      if (!unchanged() || this.socketActivity > activityAtSend) return;
+      void this.checkSocketLiveness(socket).then((status) => {
+        if (status === 'dead' && unchanged()) this.dropConnection(true);
+      });
+    }, WRITE_SILENCE_MS);
   }
 
   private ensureSocket(): Promise<void> {
@@ -665,9 +698,10 @@ export class LiveConnection {
   }
 
   /**
-   * Event-driven one-shot liveness check triggered only after an explicit
-   * silent request timeout. Uses the server's zero-DB ping handler and never
-   * schedules periodic heartbeats or probes on idle sockets.
+   * Event-driven one-shot liveness check triggered only beside a silent
+   * pending write or after an explicit silent request timeout. Uses the
+   * server's zero-DB ping handler and never schedules periodic heartbeats or
+   * probes on idle sockets.
    */
   private checkSocketLiveness(socket: WebSocket): Promise<'alive' | 'dead' | 'aborted'> {
     if (this.livenessCheck?.socket === socket) return this.livenessCheck.promise;

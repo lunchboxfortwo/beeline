@@ -97,6 +97,23 @@ it('SEND-RECONNECT reopens once and flushes a send that timed out while the app 
   expect(replacement.requests()).toHaveLength(2);
 });
 
+it('Reproduction dead-open-socket: a send on a dead OPEN socket is replayed with the same id on a new socket within 4 s', async () => {
+  const { room, first, enqueue } = await setup();
+  const event = await enqueue(); const sending = room.send(event.id); await tick();
+  expect(first.requests()).toHaveLength(1);
+  // The socket swallows every frame, including the liveness ping, and never closes.
+  await vi.advanceTimersByTimeAsync(3_500);
+  expect(first.sent).toContain('{"type":"ping"}');
+  expect(first.readyState).toBe(3);
+  expect(Socket.instances).toHaveLength(2);
+  const replacement = Socket.instances[1]!; replacement.open(); await tick();
+  const replays = replacement.requests().filter(request => request.op === 'sendRoomMessage');
+  expect(replays.map(request => request.args.messageId)).toEqual([event.id]);
+  for (const request of replacement.requests()) replacement.reply(request, { messageId: event.id });
+  await sending; await tick();
+  expect(room.list()).toHaveLength(0);
+});
+
 it('a failed reconnect send becomes a failure without another reconnect or replay loop', async () => {
   const { room, first, connection, enqueue } = await setup();
   const event = await enqueue(); const sending = room.send(event.id); await tick();
