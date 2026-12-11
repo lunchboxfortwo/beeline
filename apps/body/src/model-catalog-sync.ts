@@ -51,10 +51,7 @@ export interface ModelCatalogSyncInput {
   force?: boolean;
   /** Reads the harness program version (`<program> --version`). */
   programVersion?: () => Promise<string>;
-  /**
-   * Probe only when the program version differs from the saved one. A failed
-   * version read keeps the saved catalog and posts nothing.
-   */
+  /** Probe only when the program version differs from the saved one. */
   onlyIfProgramChanged?: boolean;
   fetchCatalog?: CatalogFetcher;
   log?: (line: string) => void;
@@ -95,16 +92,15 @@ export async function syncAgentModelCatalog(
   const fetchCatalog = input.fetchCatalog ?? fetchAgentModelCatalog;
   const hashPath = resolve(input.runtimeDir, MODEL_CATALOG_HASH_FILE);
   const versionPath = resolve(input.runtimeDir, MODEL_CATALOG_VERSION_FILE);
-  // A harness without `--version` still gets its catalog probed at activation.
   const programVersion = await input.programVersion?.().catch(() => undefined);
-  if (input.onlyIfProgramChanged) {
-    // Unreadable (mid-update) or unchanged: keep the saved catalog.
-    if (!programVersion) {
-      log('[body] model catalog check skipped: harness program version unreadable');
-      return 'failed';
-    }
-    if ((await readFile(versionPath, 'utf8').catch(() => '')).trim() === programVersion) return 'unchanged';
+  // A known program that is missing or unreadable (mid-update) keeps the saved
+  // catalog and version; the next change or picker open checks again.
+  if (input.programVersion && !programVersion && !input.force) {
+    log('[body] model catalog not checked: harness program version unreadable');
+    return 'failed';
   }
+  if (input.onlyIfProgramChanged && (await readFile(versionPath, 'utf8').catch(() => '')).trim() === programVersion)
+    return 'unchanged';
   try {
     // The server scopes this read to the authenticated agent; no Room is
     // needed and naming one the agent has left would fail the access check.
@@ -128,7 +124,9 @@ export async function syncAgentModelCatalog(
         workspaceId: input.workspaceId,
         // `fetchAgentModelCatalog` already applied the category allow-list.
         options: effectiveCatalog as Input<'postAgentModelCatalog'>['options'],
-        ...(selection ? { selection } : {}),
+        // A background check leaves the server's selection alone: the owner may
+        // have changed it while the harness was probed.
+        ...(selection && !input.onlyIfProgramChanged ? { selection } : {}),
         ...(input.agent.kind ? { harness: input.agent.kind } : {}),
       });
       await writeFile(hashPath, `${hash}\n`, { mode: 0o600 });

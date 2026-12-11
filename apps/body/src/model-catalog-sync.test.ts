@@ -105,9 +105,10 @@ function harness(runtimeDir: string, program: string) {
   const posted: Array<Record<string, unknown>> = [];
   let models = ['gpt-6.2-astra'];
   let probes = 0;
+  let selection: { model: string | null; effort: string | null } = { model: null, effort: null };
   const api = {
     execute: async (name: string, input: Record<string, unknown>) => {
-      if (name === 'getAgentConfiguration') return { model: null, effort: null };
+      if (name === 'getAgentConfiguration') return selection;
       posted.push(input);
       return {};
     },
@@ -144,6 +145,9 @@ function harness(runtimeDir: string, program: string) {
     setModels: (next: string[]) => {
       models = next;
     },
+    select: (model: string) => {
+      selection = { model, effort: null };
+    },
   };
 }
 
@@ -158,8 +162,10 @@ it('re-posts the catalog when the harness program version changes (Reproduction 
   const program = join(dir, 'codex');
   await writeProgram(program, '0.176.0');
   const helper = harness(dir, program);
+  helper.select('gpt-6.2-astra');
   // Activation, before the update.
   expect(await helper.run()).toBe('posted');
+  expect(helper.posted[0]?.selection).toEqual({ model: 'gpt-6.2-astra' });
   // Picker opened with nothing changed: no probe.
   expect(await helper.run({ onlyIfProgramChanged: true })).toBe('unchanged');
   expect(helper.probes()).toBe(1);
@@ -170,6 +176,9 @@ it('re-posts the catalog when the harness program version changes (Reproduction 
   expect(helper.probes()).toBe(2);
   const options = helper.posted.at(-1)?.options as AgentModelConfigOption[];
   expect(options[0]?.options.map((option) => option.id)).toContain('gpt-6.3-astra');
+  // The owner's selection never rides a background check: one made while the
+  // harness was probed must not be written back over.
+  expect(helper.posted.at(-1)).not.toHaveProperty('selection');
   // Checked again at the new version: nothing more.
   expect(await helper.run({ onlyIfProgramChanged: true })).toBe('unchanged');
   expect(helper.posted).toHaveLength(2);
@@ -195,6 +204,8 @@ it('keeps the saved catalog when the version cannot be read mid-update', async (
   expect(await helper.run({ onlyIfProgramChanged: true })).toBe('failed');
   await rm(program);
   expect(await helper.run({ onlyIfProgramChanged: true })).toBe('failed');
+  // A helper restarted mid-update keeps the saved catalog too.
+  expect(await helper.run()).toBe('failed');
   expect(helper.probes()).toBe(1);
   expect(helper.posted).toHaveLength(1);
   // The next check after the update finishes picks it up.

@@ -52,3 +52,15 @@ it('shows that the opened model picker could not refresh when the machine is off
   expect(renderer.root.findAllByProps({ testID: 'model-catalog-check-failed' }).length).toBeGreaterThan(0);
   expect(renderer.root.findAllByProps({ testID: 'model-option-model-opus' }).length).toBeGreaterThan(0);
 });
+
+it('ignores an earlier picker open whose answer arrives after a reopen', async () => {
+  const renderer = await render(); await openAgentManagement(renderer);
+  let answerFirst: (value: unknown) => void = () => {};
+  phoneOperation.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }));
+  await press(renderer, 'model-axis-model');
+  await press(renderer, 'model-axis-model');
+  await press(renderer, 'model-axis-model');
+  await act(async () => { answerFirst({ status: 'offline' }); });
+  expect(renderer.root.findAllByProps({ testID: 'model-catalog-check-failed' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ testID: 'model-option-model-opus' }).length).toBeGreaterThan(0);
+});

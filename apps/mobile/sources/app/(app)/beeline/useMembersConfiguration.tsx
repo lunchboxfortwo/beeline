@@ -1,5 +1,5 @@
 import { appErrorCopy } from '@/buzz/app-error-copy';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import type { AgentDetailView, AgentModelConfigOption } from '@beeline/api-contract/phone';
 import type { AgentModelConfigInput } from '@/buzz/agent-model-picker';
@@ -51,6 +51,8 @@ export function useMembersConfiguration([
 ] {
   // The opened model picker could not ask the agent's machine to check its list.
   const [modelCatalogCheckFailed, setModelCatalogCheckFailed] = useState(false);
+  // Only the latest picker open's answer may set the note.
+  const modelCatalogCheckRef = useRef(0);
 
 
   const showModelAppliesNote = (kind: ModelAxisKind) => {
@@ -126,14 +128,18 @@ export function useMembersConfiguration([
       if (kind === 'model' && selectedAgent && ownsSelectedAgent) {
         // Keep the saved list on screen. If the agent's harness program
         // changed, its machine posts a new list and the picker updates in place.
+        const check = ++modelCatalogCheckRef.current;
+        const settle = (failed: boolean) => {
+          if (check === modelCatalogCheckRef.current) setModelCatalogCheckFailed(failed);
+        };
         setModelCatalogCheckFailed(false);
         void monolithPhoneOperation('refreshAgentModelCatalog', {
           workspaceId: selectedAgent.workspaceId,
           agentId: selectedAgent.agent.identity.pubkey,
           check: true,
         })
-          .then((outcome) => setModelCatalogCheckFailed(outcome?.status === 'offline'))
-          .catch(() => setModelCatalogCheckFailed(true));
+          .then((outcome) => settle(outcome?.status === 'offline'))
+          .catch(() => settle(true));
       }
       return;
     }

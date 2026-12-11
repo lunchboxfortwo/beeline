@@ -13,7 +13,7 @@ import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { readAgentGrantDecision } from '@beeline/api-contract/agent-grant-views';
 import { notifyAgentConfigRoom, notifyLive } from '../postgres-live.js';
 import { MODEL_CATALOG_CHECK_TABLE } from '../postgres-live-notifications.js';
-import { agentHelperOnline } from '../agent-sign-in.js';
+import { SERVER_LEASE_EXPIRY_MS } from '../connection-presence.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { prepareMachineGrantDecision, protectedGrantAsk } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
@@ -206,7 +206,15 @@ import { effortCatalogAxis } from './read-projection.js';
     // `check` (the owner opened the picker) keeps the saved catalog and asks the
     // helper to re-probe only if its harness program version changed.
     if (input.check) {
-      if (!(await agentHelperOnline(ctx.database, input.agentId))) return { status: 'offline' as const };
+      // Online means a held connection on a server whose lease is current.
+      const online = await ctx.database.query(
+        `SELECT 1 FROM agent_connections connection JOIN live_server_instances server
+           ON server.instance_id=connection.instance_id
+           AND server.renewed_at>clock_timestamp()-make_interval(secs=>$2::double precision/1000)
+         WHERE connection.agent_id=$1 AND connection.released_at IS NULL`,
+        [input.agentId, SERVER_LEASE_EXPIRY_MS],
+      );
+      if (!online.rowCount) return { status: 'offline' as const };
       await notifyLive(ctx.database, { table: MODEL_CATALOG_CHECK_TABLE, operation: 'UPDATE', roomId: '', agentId: input.agentId });
       return { status: 'requested' as const };
     }

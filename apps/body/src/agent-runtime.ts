@@ -1,7 +1,7 @@
 import { createUsageRefresh } from './agent-usage-refresh.js';
 import { storeVaultSubmission, type VaultSaveSubmission } from './vault-save.js';
 import { sharedSquireMcpClient } from './squire-mcp-client.js';
-import { executableOnPath, installedAgentProgramEnvironment, requireInstalledAgentProgram } from './agent-command.js';
+import { AGENT_BEHAVIORS, executableOnPath, installedAgentProgramEnvironment, requireInstalledAgentProgram } from './agent-command.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { bodyAgentCommand, loadBodyConfig } from './config.js';
@@ -227,23 +227,30 @@ export async function runAgentRuntime(
   let browserShareHost: BrowserShareHost | undefined;
   let leaveHost: (() => void) | undefined;
   let stopProgramWatch: (() => void) | undefined;
-  // Codex, Claude and Pi: the harness program whose `--version` gates a catalog check.
-  const program = Object.values(installedAgentProgramEnvironment(runtime.agentKind ?? 'reference', env))[0];
+  const kind = runtime.agentKind ?? 'reference';
   // `force` (phone refresh, selection change) always re-posts; `probe`
   // (activation) posts a changed catalog; `check` (program file changed,
   // picker opened) probes only when the program version changed.
-  const refreshCatalog = catalogRefresher((mode) => syncAgentModelCatalog({
-    api: daemonApi,
-    agent,
-    agentEnv: config.agentEnv,
-    agentId,
-    workspaceId: runtime.communityId,
-    runtimeDir,
-    ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-    ...(program ? { programVersion: () => readProgramVersion(program, config.agentEnv) } : {}),
-    force: mode === 'force',
-    onlyIfProgramChanged: mode === 'check',
-  }));
+  const refreshCatalog = catalogRefresher((mode) => {
+    // Codex, Claude and Pi adapters run the operator's program, whose `--version`
+    // gates the probe. It is looked up on every run: an update can remove it for a moment.
+    const program = AGENT_BEHAVIORS[kind].programVariable
+      ? Object.values(installedAgentProgramEnvironment(kind, env))[0] ?? '' : undefined;
+    if (program && !controller.signal.aborted)
+      stopProgramWatch ??= watchHarnessProgram(program, () => void refreshCatalog('check'));
+    return syncAgentModelCatalog({
+      api: daemonApi,
+      agent,
+      agentEnv: config.agentEnv,
+      agentId,
+      workspaceId: runtime.communityId,
+      runtimeDir,
+      ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
+      ...(program !== undefined ? { programVersion: () => readProgramVersion(program, config.agentEnv) } : {}),
+      force: mode === 'force',
+      onlyIfProgramChanged: mode === 'check',
+    });
+  });
   daemonApi.setModelCatalogCheckListener(() => void refreshCatalog('check'));
   let exitReason: AgentExitReason | undefined;
   try {
@@ -292,9 +299,8 @@ export async function runAgentRuntime(
           .catch(error => console.warn('[body] startup diagnostics not cleared:', error));
         // One independent harness probe per activation keeps the phone's MODEL /
         // EFFORT rows current; it never blocks readiness or the Room loop.
+        // A harness CLI update on disk re-checks it without a restart.
         void refreshCatalog('probe');
-        // A harness CLI update on disk re-checks the catalog without a restart.
-        if (program) stopProgramWatch ??= watchHarnessProgram(program, () => void refreshCatalog('check'));
         // Report the machine identity once per activation so the server can
         // collapse multiple agents on one physical host into one machine row
         // in readWorkbench. Best-effort: a failed report does not block

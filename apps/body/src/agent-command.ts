@@ -28,6 +28,8 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 /** Per-harness policy. Consumers select a capability; harness names stay here. */
 interface AgentBehavior {
   label?: string;
+  /** The adapter variable that names the operator's installed program. */
+  programVariable?: 'CLAUDE_CODE_EXECUTABLE' | 'CODEX_PATH' | 'PI_ACP_PI_COMMAND';
   cliSignIn?: 'cursor';
   providerKeyStore?: 'env' | 'auth-file';
   /** Native login directories a sandboxed session may write (`agent-home.ts`). */
@@ -108,6 +110,7 @@ export function cursorAcpBridgeLaunch(): { command: string; args: string[] } {
 export const AGENT_BEHAVIORS: Readonly<Record<AgentKind, AgentBehavior>> = {
   codex: {
     label: 'Codex',
+    programVariable: 'CODEX_PATH',
     roomTomlDefaults: true,
     codexCacheBindings: true,
     fastMode: true,
@@ -134,6 +137,7 @@ export const AGENT_BEHAVIORS: Readonly<Record<AgentKind, AgentBehavior>> = {
   },
   claude: {
     label: 'Claude',
+    programVariable: 'CLAUDE_CODE_EXECUTABLE',
     cliProxy: { route: 'claude-env', login: 'claude' },
     importedMcp: {
       format: 'json',
@@ -171,6 +175,7 @@ export const AGENT_BEHAVIORS: Readonly<Record<AgentKind, AgentBehavior>> = {
   },
   pi: {
     label: 'Pi',
+    programVariable: 'PI_ACP_PI_COMMAND',
     providerKeyStore: 'env',
     hostedModelConfig: 'model-file',
     cliProxy: {
@@ -439,14 +444,7 @@ export function installedAgentProgramEnvironment(
   kind: AgentKind,
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
-  const variable =
-    kind === 'claude'
-      ? 'CLAUDE_CODE_EXECUTABLE'
-      : kind === 'codex'
-        ? 'CODEX_PATH'
-        : kind === 'pi'
-          ? 'PI_ACP_PI_COMMAND'
-          : undefined;
+  const variable = AGENT_BEHAVIORS[kind].programVariable;
   if (!variable) return {};
   const path = executableOnPath(AGENT_PROGRAMS[kind as 'claude' | 'codex' | 'pi'].binary, env);
   return path ? { [variable]: path } : {};

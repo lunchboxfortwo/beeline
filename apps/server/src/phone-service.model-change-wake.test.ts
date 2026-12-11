@@ -327,6 +327,12 @@ it('checks the model catalog for only the owned agent without clearing it or wak
       .resolves.toEqual({ status: 'offline' });
     expect(recorder.notifies).toHaveLength(0);
     await database.query(`INSERT INTO agent_connections(agent_id,epoch,connection_id,instance_id) VALUES($1,1,'c','i')`, [AGENT]);
+    // A connection held by a server whose lease lapsed is not online.
+    await database.query(`INSERT INTO live_server_instances(instance_id,renewed_at) VALUES('i',now()-interval '5 minutes')`);
+    await expect(service.execute('refreshAgentModelCatalog', input, OWNER))
+      .resolves.toEqual({ status: 'offline' });
+    expect(recorder.notifies).toHaveLength(0);
+    await database.query(`UPDATE live_server_instances SET renewed_at=now() WHERE instance_id='i'`);
     await expect(service.execute('refreshAgentModelCatalog', input, OWNER))
       .resolves.toEqual({ status: 'requested' });
     // One agent-directed check, never the agent-config wake that restarts sessions.
