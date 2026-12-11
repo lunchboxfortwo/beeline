@@ -72,10 +72,12 @@ export async function noteReviewDispatchFailure(
 }
 
 
-/** Read recorded output from an ended review. An addressed repair already delivered its findings. */
-function reviewOutputSql(command: string): string {
+/** Read recorded output from an ended review. Handback prefers findings already delivered. */
+function reviewOutputSql(command: string, order: 'handback' | 'newest'): string {
+  const priority = order === 'handback' ? `output.delivered DESC,
+      (output.id IS NOT DISTINCT FROM ${command}.result_message_id) DESC,` : '';
   return `(
-    SELECT output.text,output.delivered,output.message_id FROM (
+    SELECT output.text,output.delivered,output.message_id,output.created_at,output.id FROM (
       SELECT repair.private_payload->>'text' text,true delivered,repair.created_at,repair.id,NULL::text message_id
       FROM agent_commands repair
       WHERE repair.parent_command_id=${command}.id AND repair.reason IN ('order','message','reply')
@@ -99,10 +101,27 @@ function reviewOutputSql(command: string): string {
         AND report.private_payload->>'authorId'=${command}.agent_id
     ) output
     WHERE ${command}.state IN ('complete','cancelled') AND btrim(output.text)<>''
-    ORDER BY output.delivered DESC,
-      (output.id IS NOT DISTINCT FROM ${command}.result_message_id) DESC,
-      output.created_at DESC,output.id DESC LIMIT 1
+    ORDER BY ${priority} output.created_at DESC,output.id DESC LIMIT 1
   )`;
+}
+
+/** Re-review follows the last posted verdict for the PR, across reviewer assignments. */
+export async function latestCornerReviewVerdict(db: SqlDatabase, cornerId: string, pullRequest: number) {
+  return (await db.query<{ text: string; head_sha: string }>(
+    `SELECT verdict.text,command.review_context->>'headSha' head_sha
+     FROM agent_commands command
+     CROSS JOIN LATERAL ${reviewOutputSql('command', 'newest')} verdict
+     WHERE command.room_id=$1 AND command.state='complete'
+       AND command.review_context->>'pullRequest'=$2::text
+       AND command.review_context->>'headSha' IS NOT NULL
+       AND (command.reason='corner_review_dispatch' OR (${greenReviewRequestSql('command')})
+         -- A request back to the reviewer can inherit its repair turn's purpose.
+         OR (command.reason IN ('message','order') AND command.review_context->>'purpose'='repair'
+           AND EXISTS (SELECT 1 FROM agent_commands parent WHERE parent.id=command.parent_command_id
+             AND parent.review_context->>'purpose'='repair')))
+     ORDER BY verdict.created_at DESC,command.inbox_sequence DESC,verdict.id DESC LIMIT 1`,
+    [cornerId, pullRequest],
+  )).rows[0];
 }
 
 export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, headSha: string | undefined) {
@@ -118,7 +137,7 @@ export async function loadCornerReviewState(db: SqlDatabase, cornerId: string, h
       verdict.text findings,verdict.message_id,COALESCE(verdict.delivered,false) delivered
      FROM agent_commands command JOIN rooms corner ON corner.id=command.room_id
      JOIN rooms parent ON parent.id=corner.parent_id
-     LEFT JOIN LATERAL ${reviewOutputSql('command')} verdict ON true
+     LEFT JOIN LATERAL ${reviewOutputSql('command', 'handback')} verdict ON true
      WHERE command.room_id=$1 AND command.agent_id=${cornerReviewerSql()}
        AND (command.state<>'cancelled' OR EXISTS (SELECT 1 FROM agent_turns finished
          WHERE finished.room_id=command.room_id AND finished.agent_id=command.agent_id

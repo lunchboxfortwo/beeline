@@ -13,7 +13,7 @@ import { releaseArchivedCornerHolds } from './corner-holds.js';
 import { alignProjectedIdle,cornerIdleSql,type CornerIdleRow } from './corner-idle.js';
 import { CORNER_IDLE_REPORT_BUDGET } from './corner-idle-budget.js';
 import { loadCorner,type CornerRow } from './corner-lifecycle-read-state.js';
-import { cornerMergeGate,independentReviewerConfigured,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewHandback,reviewHandbackId } from './corner-lifecycle-review-state.js';
+import { cornerMergeGate,independentReviewerConfigured,latestCornerReviewVerdict,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewHandback,reviewHandbackId } from './corner-lifecycle-review-state.js';
 import { OK,reviewChecksSql,type Applied,type CornerAdvance,type CornerClosedBy,type CornerEvent,type CornerGithubFact,type CornerMergeSummary,type RevisionWake } from './corner-lifecycle-values.js';
 import { transitionCorner,type CornerMachine,type CornerMachineFacts } from './corner-machine.js';
 import { deliverableCommandSql } from './chat-corner-counts.js';
@@ -809,26 +809,7 @@ export async function queueReviewerCommand(
     (await hasPendingCornerReview(db, input.roomId, input.agentId, headSha, pullRequest))
   )
     return { blocked: true };
-  const prior = (
-    await db.query<{ text: string }>(
-      `SELECT evidence.text FROM agent_commands command
-       CROSS JOIN LATERAL (
-         SELECT message.text,message.created_at FROM messages message
-         WHERE message.author_id=command.agent_id AND message.deleted_at IS NULL
-           AND (message.id=command.result_message_id OR message.id IN (
-             SELECT jsonb_array_elements_text(COALESCE(command.review_context->'reportIds','[]'::jsonb))))
-         UNION ALL
-         SELECT report.private_payload->>'text',report.created_at FROM agent_commands report
-         WHERE (report.id=command.result_message_id OR report.id IN (SELECT jsonb_array_elements_text(COALESCE(command.review_context->'reportIds','[]'::jsonb)))
-           OR report.parent_command_id=command.id AND report.review_context->>'purpose'='repair')
-           AND report.private_payload->>'authorId'=command.agent_id
-       ) evidence
-       WHERE command.room_id=$1 AND command.agent_id=$2 AND command.review_context IS NOT NULL
-         AND command.state='complete'
-       ORDER BY command.inbox_sequence DESC,evidence.created_at DESC LIMIT 1`,
-      [input.roomId, input.agentId],
-    )
-  ).rows[0]?.text;
+  const prior = pullRequest === null ? undefined : await latestCornerReviewVerdict(db, input.roomId, pullRequest);
   // A rejected insert must leave this transaction usable so the failure line
   // can commit. A broken connection still propagates rather than pretending
   // the reviewer was woken.
@@ -837,7 +818,7 @@ export async function queueReviewerCommand(
     const command = await createAgentCommand(db, {
       ...input,id:input.id ?? randomBytes(32).toString('hex'),
       // The helper builds the head and newest brief revision at delivery.
-      ...(prior ? { wakeNote: `Prior reviewer verdict and evidence (historical context):\n${prior}` } : {}),
+      ...(prior ? { wakeNote: `Prior reviewer verdict and evidence for PR #${pullRequest} at ${prior.head_sha}:\n${prior.text}` } : {}),
     });
     if (command)
       await db.query('UPDATE agent_commands SET review_context=$2::jsonb WHERE id=$1', [
