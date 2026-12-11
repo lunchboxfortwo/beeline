@@ -581,7 +581,7 @@ describe('session-message blocked commander fallback and structured ask', () => 
   const quoted = async (messageId: string) =>
     (await db.query('SELECT reply_to_message_id FROM messages WHERE id=$1', [messageId])).rows[0]?.reply_to_message_id;
 
-  it.each([false, true])('Reproduction schedule-reply: a one-shot scheduled turn replies once to the person message it answers (deleted: %s)', async deleted => {
+  it.each([false, true])('Reproduction schedule-reply: a one-shot scheduled turn quotes its occurrence (original request deleted: %s)', async deleted => {
     const { asked, wake, reply } = await scheduledTurn(1);
     // The final run deletes the schedule; the wake still knows its target.
     expect((await db.query('SELECT 1 FROM agent_schedules')).rowCount).toBe(0);
@@ -592,15 +592,9 @@ describe('session-message blocked commander fallback and structured ask', () => 
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
       .toBeNull();
 
-    // Quoting the scheduler's own message answers that message's author, quoting it, not the saved request.
-    const card = await reply(wake.source.id);
-    expect(card.destination).toEqual({ agent: OWNER, place: CHAT });
-    expect(await quoted(card.messageId!)).toBe(wake.source.id);
-
-    // Without a quote the reply answers the person message.
     const sent = await reply();
     expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
-    expect(await quoted(sent.messageId!)).toBe(deleted ? null : asked.id);
+    expect(await quoted(sent.messageId!)).toBe(wake.source.id);
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
       .toBe(sent.messageId);
 
@@ -609,23 +603,24 @@ describe('session-message blocked commander fallback and structured ask', () => 
       harnessEnded: true, invocation: { id: wake.id, requestId: wake.turnRequestId } }, RUBY);
     expect((await db.query(`SELECT id FROM messages WHERE room_id=$1 AND author_id=$2 AND deleted_at IS NULL
       AND presentation='message' ORDER BY created_at`, [CHAT, RUBY])).rows)
-      .toEqual([{ id: aside.messageId }, { id: card.messageId }, { id: sent.messageId }]);
+      .toEqual([{ id: aside.messageId }, { id: sent.messageId }]);
   });
 
-  it('a scheduled reply answers the person message in that message\'s chat', async () => {
-    const { asked, reply } = await scheduledTurn();
-    const sent = await reply();
+  it('an explicit quote answers the person message in that message\'s chat', async () => {
+    const { asked, wake, reply } = await scheduledTurn();
+    const sent = await reply(asked.id);
     expect(sent.destination).toEqual({ agent: OWNER, place: CHAT });
     expect(await quoted(sent.messageId!)).toBe(asked.id);
 
     await db.query('UPDATE messages SET room_id=$2 WHERE id=$1', [asked.id, PRIVATE_CHAT]);
     await db.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')`, [WS, PRIVATE_CHAT, OWNER]);
-    for (const quote of [undefined, asked.id]) {
-      const elsewhere = await reply(quote);
-      expect(elsewhere.destination).toEqual({ agent: OWNER, place: PRIVATE_CHAT });
-      expect(elsewhere.receipt).toContain('Replied to');
-      expect(await quoted(elsewhere.messageId!)).toBe(asked.id);
-    }
+    const elsewhere = await reply(asked.id);
+    expect(elsewhere.destination).toEqual({ agent: OWNER, place: PRIVATE_CHAT });
+    expect(elsewhere.receipt).toContain('Replied to');
+    expect(await quoted(elsewhere.messageId!)).toBe(asked.id);
+    const here = await reply();
+    expect(here.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await quoted(here.messageId!)).toBe(wake.source.id);
   });
 
   it('Reproduction ruby-30998: a scheduled or system-notice turn posts its reply here, or to a quoted person', async () => {
@@ -637,8 +632,8 @@ describe('session-message blocked commander fallback and structured ask', () => 
       'SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [sent.messageId])).rows[0];
 
     const scheduled = await reply();
-    expect(scheduled.receipt).toBe('Posted in #beeline');
-    expect(await here(scheduled)).toEqual({ room_id: CHAT, reply_to_message_id: null });
+    expect(scheduled.destination).toEqual({ agent: OWNER, place: CHAT });
+    expect(await here(scheduled)).toEqual({ room_id: CHAT, reply_to_message_id: wake.source.id });
 
     await db.query("UPDATE agent_commands SET reason='message' WHERE id=$1", [wake.id]);
     await db.query(`UPDATE agent_commands SET message=jsonb_set(message,'{route,from,agent}',to_jsonb($2::text)) WHERE id=$1`,
@@ -650,9 +645,9 @@ describe('session-message blocked commander fallback and structured ask', () => 
       { roomId: CHAT, requestId: wake.turnRequestId, type: 'reply', text: '<think>draft</think>' }, RUBY);
     expect(hidden.messageId).toBeUndefined();
     expect(hidden.receipt).not.toContain('Posted in');
-    // With no message to answer, the closing text still answers the turn.
+    // Unaddressed system-notice replies do not replace the saved answer.
     expect((await db.query('SELECT posted_reply_id FROM agent_commands WHERE id=$1', [wake.id])).rows[0].posted_reply_id)
-      .toBeNull();
+      .toBe(scheduled.messageId);
 
     // Quoting a person's message from a system-notice turn answers that person.
     const asked = await queueMessage(db, { kind: 'post', roomId: CHAT, authorId: OWNER, text: 'Fix replies' });

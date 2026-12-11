@@ -211,8 +211,8 @@ function itemPromptContext(item: AgentCommand, options: {
   ];
   const background = [
     ...(source.institutionalContext ? [source.institutionalContext] : []),
-    ...(item.reason === 'schedule' && item.sourceMessageId !== source.id
-      ? [`A reply with no quoteMsgId answers message "${item.sourceMessageId}", the request this schedule serves.`] : []),
+    ...(item.reason === 'schedule'
+      ? ['A reply with no quoteMsgId answers this schedule run in this place.'] : []),
     ...(context ? [context] : []),
     ...(options.asks ? [options.asks] : []),
     ...(personTag && !options.batched
