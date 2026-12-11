@@ -11,6 +11,7 @@ import {
 } from '@/auth/monolith-session';
 import { PhoneSocketError, PhoneSocketDisconnectedError } from './phone-socket-error';
 import { subscribeNetworkOnline } from './subscribe-network-online';
+import { LIVENESS_PING_TIMEOUT_MS, SocketLiveness } from './socket-liveness';
 export { subscribeNetworkOnline };
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -92,10 +93,6 @@ const roomIdsFromFilters = (filters: SurfaceFilters) =>
   );
 /** Pause between socket admissions while the outage banner shows in the foreground. */
 const OUTAGE_RECONNECT_MS = 5_000;
-/** Bound for the one-shot zero-DB ping check after an explicit silent timeout. */
-const LIVENESS_PING_TIMEOUT_MS = 2_500;
-/** Silence after a write before its socket gets the one-shot liveness ping. */
-const WRITE_SILENCE_MS = 1_000;
 
 /** The only phone socket. Screens call request; push listeners call their same read. */
 export class LiveConnection {
@@ -126,11 +123,7 @@ export class LiveConnection {
   private socketGeneration = 0;
   private socketActivity = 0;
   private lastSocketActivityAt = 0;
-  private livenessCheck?: {
-    socket: WebSocket;
-    promise: Promise<'alive' | 'dead' | 'aborted'>;
-    finish: (result: 'alive' | 'dead' | 'aborted') => void;
-  };
+  private readonly liveness = new SocketLiveness();
   // Identity protects against old authorization completing after sign-out.
   private identity = 0;
   // An old screen's release must not hide a new identity's view of the same Room.
@@ -531,27 +524,20 @@ export class LiveConnection {
   }
 
   /**
-   * A socket can die without a close event and still read OPEN. A write sent
-   * on it would wait for its full deadline. If nothing at all arrives on the
-   * socket shortly after the write, ping it once beside the pending write.
-   * A dead socket is retired now: its requests fail as transport failures and
-   * their owners reconnect, as after a full deadline (reads retry once, the
-   * outbox replays the same message id). The write is never delayed, and a
-   * healthy socket keeps every request untouched.
+   * A dead socket is retired as a transport failure: its owners reconnect as
+   * after a full deadline (reads retry once, the outbox replays the same
+   * message id). A healthy socket keeps every request untouched.
    */
   private watchWriteSilence(request: PendingRequest, socket: WebSocket): void {
     if (!request.watchSilence) return;
     const generation = this.socketGeneration;
     const activityAtSend = this.socketActivity;
-    const unchanged = () =>
-      !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation;
-    request.silenceCheck = setTimeout(() => {
-      request.silenceCheck = undefined;
-      if (!unchanged() || this.socketActivity > activityAtSend) return;
-      void this.checkSocketLiveness(socket).then((status) => {
-        if (status === 'dead' && unchanged()) this.dropConnection(true);
-      });
-    }, WRITE_SILENCE_MS);
+    request.silenceCheck = this.liveness.watchWrite(
+      socket,
+      () => !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation,
+      () => this.socketActivity === activityAtSend,
+      () => this.dropConnection(true),
+    );
   }
 
   private ensureSocket(): Promise<void> {
@@ -593,7 +579,7 @@ export class LiveConnection {
           if (this.socket !== socket) return;
           this.socketActivity++;
           this.lastSocketActivityAt = Date.now();
-          if (this.livenessCheck?.socket === socket) this.livenessCheck.finish('alive');
+          this.liveness.heard(socket);
           const receivedAt = performance.now();
           const frame = parseLiveFrame(event);
           if (!frame || typeof frame !== 'object') return;
@@ -667,7 +653,7 @@ export class LiveConnection {
     }
   }
   private dropConnection(transportFailed = false): void {
-    this.livenessCheck?.finish('aborted');
+    this.liveness.abort();
     this.endLaunch();
     const socket = this.socket;
     this.socket = undefined;
@@ -695,37 +681,6 @@ export class LiveConnection {
     if (isOpen(this.socket)) this.dropConnection();
     this.reconnectNow();
     this.refreshRoom();
-  }
-
-  /**
-   * Event-driven one-shot liveness check triggered only beside a silent
-   * pending write or after an explicit silent request timeout. Uses the
-   * server's zero-DB ping handler and never schedules periodic heartbeats or
-   * probes on idle sockets.
-   */
-  private checkSocketLiveness(socket: WebSocket): Promise<'alive' | 'dead' | 'aborted'> {
-    if (this.livenessCheck?.socket === socket) return this.livenessCheck.promise;
-    this.livenessCheck?.finish('aborted');
-    if (this.socket !== socket || !isOpen(socket)) return Promise.resolve('aborted');
-    let finish!: (result: 'alive' | 'dead' | 'aborted') => void;
-    const promise = new Promise<'alive' | 'dead' | 'aborted'>((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => finish('dead'), LIVENESS_PING_TIMEOUT_MS);
-      finish = (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (this.livenessCheck?.promise === promise) this.livenessCheck = undefined;
-        resolve(result);
-      };
-    });
-    this.livenessCheck = { socket, promise, finish };
-    try {
-      socket.send('{"type":"ping"}');
-    } catch {
-      finish('dead');
-    }
-    return promise;
   }
 
   private replaceSilentSocket(generation: number, roomId?: string): void {
@@ -759,7 +714,7 @@ export class LiveConnection {
       this.socketActivity > activityAtSend &&
       Date.now() - this.lastSocketActivityAt < LIVENESS_PING_TIMEOUT_MS;
     if (recentlyActive) return false;
-    const status = await this.checkSocketLiveness(socket);
+    const status = await this.liveness.probe(socket, this.socket === socket);
     if (
       status !== 'dead' ||
       this.socket !== socket ||
