@@ -1,6 +1,6 @@
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import * as daemonWorkbench from './daemon/workbench.js';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { migrate } from './database.js';
 import { PgliteDatabase, describedWorkflow, insertCornerFacts } from './test-support.js';
@@ -41,6 +41,9 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 30_000);
+beforeEach(async () => {
+  await db.query('UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1', [parent]);
+});
 afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   await db.close();

@@ -124,8 +124,9 @@ describe('the implementer merges when the gate opens (AC-5)', () => {
 
 
   it('Reproduction R5c: a departed self-reviewer cannot call merge; the gate no longer requires a reviewer', async () => {
-    await rootFixture.phone.execute('updateRoom', { roomId: R, reviewerAgentId: A }, H);
     const cornerId = await open('owner/widgets');
+    // Seed a legacy inherited conflict to exercise departure after assignment.
+    await rootFixture.db.query('UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1', [R, A]);
     await greenHead(cornerId, 7, SHA);
     await rootFixture.db.query(`UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2`, [R, A]);
     rootFixture.githubHead = SHA;
@@ -568,9 +569,9 @@ describe('the implementer merges when the gate opens (AC-5)', () => {
   });
 
 
-  it('Reproduction SR-1: a sole implementer reviewer receives the existing missing-reviewer handback', async () => {
-    await rootFixture.phone.execute('updateRoom', { roomId: R, reviewerAgentId: A }, H);
+  it('Reproduction SR-1: a legacy self-review assignment receives the existing missing-reviewer handback', async () => {
     const cornerId = await open('owner/widgets');
+    await rootFixture.db.query('UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1', [R, A]);
     await greenHead(cornerId, 7, SHA);
     expect(await currentState(cornerId)).toBe('working');
 
