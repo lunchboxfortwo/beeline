@@ -227,7 +227,7 @@ mergedDescribe27('read-only-mcp.order.test.ts', () => {
     });
     const tool = m27_agentToolsFor(true, true).find((t) => t.name === 'message')!;
     m27_expect(tool.description).not.toMatch(/broadcast/i);
-    m27_expect(tool.description).toMatch(/\bnormal asks the agent at address \(agentId@placeId\)/);
+    m27_expect(tool.description).toContain('normal asks the agent at address (handle@placeId or agentId@placeId)');
     m27_expect(Object.keys((tool.inputSchema as { properties: object }).properties)).toContain(
       'address',
     );

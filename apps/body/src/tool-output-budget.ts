@@ -2,8 +2,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { AGENT_TOOL_OUTPUT_CAP_BYTES } from '@beeline/api-contract/daemon';
 
-export const TOOL_OUTPUT_CAP_BYTES = 32_768;
+export const TOOL_OUTPUT_CAP_BYTES = AGENT_TOOL_OUTPUT_CAP_BYTES;
 
 export const textToolResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
