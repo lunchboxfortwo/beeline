@@ -852,9 +852,8 @@ export async function answerQueuedMessage(database: SqlDatabase, agentId: string
           createdAt: Math.floor(new Date(previous.created_at).getTime() / 1000), delivered: true, stored: true, visible: !previous.deleted_at };
         const replyId = item.reply_tool_message_id;
         if (harnessEnded && !input.keepFinal && !publicPost && !existing && !files.length && replyId) {
-          const noteFor = item.reason === 'schedule' && input.batchCommandIds ? replyId : item.id;
-          const reply = await holdFinalAfterReply(db, {id: hash(`suppressed-final:${noteFor}:${outputId}`), replyId,
-            roomId: item.room_id, agentId, requestId: item.turn_request_id, text: messageText, steps: input.steps});
+          const reply = await holdFinalAfterReply(db, item, {agentId, replyId, outputId, batched: Boolean(input.batchCommandIds),
+            text: messageText, steps: input.steps});
           if (reply) {
             if (item.state !== 'complete') await endAgentTurn(db, item, 'complete', null, reply.id);
             suppressedFinal = true;

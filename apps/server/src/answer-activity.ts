@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { CommandRow } from './agent-command.js';
 import type { SqlDatabase } from './database.js';
 import { recordStarPromptReply } from './github-star-prompt.js';
 import { assertMemberTranscript } from './message-origin.js';
@@ -111,13 +113,14 @@ export const INVOCATION_REPLIED_SQL = `EXISTS(SELECT 1 FROM agent_invocations in
  * in the turn's activity (the turn's steps, then the text as notes) and the
  * reply is returned. Otherwise nothing is written and the text posts normally.
  */
-export async function holdFinalAfterReply(db: SqlDatabase, input: {
-  id: string; replyId: string; roomId: string; agentId: string; requestId: string; text: string; steps?: unknown;
-}): Promise<{ id: string; created_at: Date } | undefined> {
+export async function holdFinalAfterReply(db: SqlDatabase,
+  item: Pick<CommandRow, 'id' | 'reason' | 'room_id' | 'turn_request_id'>,
+  input: { agentId: string; replyId: string; outputId: string; batched: boolean; text: string; steps?: unknown },
+): Promise<{ id: string; created_at: Date } | undefined> {
   const reply = (await db.query<{ id: string; created_at: Date }>(
     `SELECT id,created_at FROM messages WHERE id=$1 AND room_id=$2 AND author_id=$3
        AND deleted_at IS NULL AND presentation='message'`,
-    [input.replyId, input.roomId, input.agentId])).rows[0];
+    [input.replyId, item.room_id, input.agentId])).rows[0];
   if (!reply) return undefined;
   let steps: unknown[] = [];
   try {
@@ -134,11 +137,14 @@ export async function holdFinalAfterReply(db: SqlDatabase, input: {
   } catch {
     activity = replySteps(notes.slice(0, MAX_REPLY_STEPS));
   }
+  // Collapsed schedule runs share one reply and one copy of the closing note.
+  const noteFor = item.reason === 'schedule' && input.batched ? input.replyId : item.id;
+  const id = createHash('sha256').update(`suppressed-final:${noteFor}:${input.outputId}`).digest('hex');
   assertMemberTranscript(input.agentId);
   if (activity) await db.query(
     `INSERT INTO messages(id,room_id,author_id,text,presentation,request_id,activity,agent_model)
      VALUES($1,$2,$3,'','activity',$4,$5::jsonb,(SELECT selected_model FROM agents WHERE agent_id=$3))
      ON CONFLICT(id) DO NOTHING`,
-    [input.id, input.roomId, input.agentId, input.requestId, activity]);
+    [id, item.room_id, input.agentId, item.turn_request_id, activity]);
   return reply;
 }
