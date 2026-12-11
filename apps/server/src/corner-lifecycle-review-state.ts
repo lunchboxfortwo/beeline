@@ -117,8 +117,8 @@ function reviewOutputSql(order: 'handback' | 'newest'): string {
         AND report.private_payload->>'authorId'=command.agent_id
     ) output
     WHERE command.state IN ('complete','cancelled') AND btrim(output.text)<>''
-      -- Completed review turns can also contain acknowledgements.
-      ${order === 'newest' ? `AND (output.recorded OR output.text ~* '^[[:space:]#*>_]*(verdict:[[:space:]*_]*)?(pass|fail)($|[[:space:]:*_.—-])')` : ''}
+      -- A plain review answer needs a verdict marker alone or followed by punctuation.
+      ${order === 'newest' ? `AND (output.recorded OR output.text ~* '^[[:space:]#*>_]*(verdict:[[:space:]*_]*)?(pass|fail)[*_]*[[:blank:]]*($|[\\r\\n:—–]|[-.]($|[[:space:]]))')` : ''}
     ORDER BY ${priority} output.created_at DESC,output.id DESC LIMIT 1
   )`;
 }

@@ -98,19 +98,25 @@ it('Reproduction REVIEW-TARGET: a new head wake uses the newest brief and report
   expect(next?.source.body).toContain('FAIL: newest reported evidence');
 });
 
-it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue order', 'another PR reviewed', 'later acknowledgement'] as const)(
+it.each([
+  'reviewer changed', 'manual re-review', 'verdicts posted out of queue order', 'another PR reviewed',
+  'later acknowledgement', 'acknowledgement beginning with Pass',
+] as const)(
   'Reproduction review-wake-verdict: re-review carries only this PR’s newest findings (%s)', async history => {
     const { db, daemon, phone } = rootFixture;
     const pullRequest = 111;
     const firstHead = '1'.repeat(40);
     const secondHead = '2'.repeat(40);
-    const newest = 'FAIL\n\n1. Save the selected filters.\n\n2. Show the saved state after reopening.';
+    const marker = history === 'later acknowledgement' ? '**FAIL**:' : 'FAIL';
+    const newest = `${marker}\n\n1. Save the selected filters.\n\n2. Show the saved state after reopening.`;
     const superseded = 'FAIL\n\n1. Restore the missing label.';
     const otherPR = 'FAIL\n\n1. Fix the unrelated settings button.';
     const manual = history === 'manual re-review';
     const reviewerChanged = manual || history === 'reviewer changed';
-    const acknowledgement = 'Thanks, I’ll look again when the fix is ready.';
-    const newestIsFirst = !reviewerChanged && history !== 'later acknowledgement';
+    const acknowledgement = history === 'acknowledgement beginning with Pass'
+      ? 'Pass this back to me when the checks finish'
+      : history === 'later acknowledgement' ? 'Thanks, I’ll look again when the fix is ready.' : undefined;
+    const newestIsFirst = !reviewerChanged && !acknowledgement;
     const firstVerdict = newestIsFirst ? newest : superseded;
     const secondVerdict = history === 'another PR reviewed' ? otherPR : newestIsFirst ? superseded : newest;
 
@@ -153,7 +159,7 @@ it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue o
 
     await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
     await greenHead(pullRequest, '3'.repeat(40));
-    if (history === 'later acknowledgement') {
+    if (acknowledgement) {
       const [third] = await commands(B, C);
       await claim(third!);
       await result(third!, acknowledgement);
@@ -165,7 +171,7 @@ it.each(['reviewer changed', 'manual re-review', 'verdicts posted out of queue o
     expect(wake!.source.body).toContain(newestIsFirst || manual ? firstHead : secondHead);
     expect(wake!.source.body).not.toContain(superseded);
     expect(wake!.source.body).not.toContain(otherPR);
-    expect(wake!.source.body).not.toContain(acknowledgement);
+    if (acknowledgement) expect(wake!.source.body).not.toContain(acknowledgement);
     expect(itemPrompt(wake!, { fresh: true })).toContain(wake!.source.body);
   },
 );
