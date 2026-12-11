@@ -1223,7 +1223,10 @@ jobs:
         if: needs.initialize.outputs.has_previous == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node packages/scripts/release-record.mjs previous --channel "${{ needs.initialize.outputs.channel }}" --output "$RUNNER_TEMP/previous/release.json"
+        run: |
+          node packages/scripts/release-record.mjs previous --channel "${{ needs.initialize.outputs.channel }}" \
+            --include-store-builds "${{ needs.initialize.outputs.no_op == 'false' }}" \
+            --output "$RUNNER_TEMP/previous/release.json"
       - name: Record each component job's result and classify the attempt
         id: result
         env:

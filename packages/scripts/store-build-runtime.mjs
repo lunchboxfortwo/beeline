@@ -82,7 +82,9 @@ export async function easBuildInventory(env = process.env, fetchImpl = fetch) {
   for (let offset = 0; ; offset += 100) {
     const response = await fetchImpl(EXPO_API, {
       method: 'POST', headers: { Authorization: `Bearer ${env.EXPO_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: `query { app { byId(appId:"${EXPO_PROJECT_ID}") { builds(limit:100,offset:${offset}) { platform appBuildVersion runtimeVersion } } } }` }),
+      body: JSON.stringify({ query: `query { app { byId(appId:"${EXPO_PROJECT_ID}") {
+        builds(limit:100,offset:${offset}) { platform appBuildVersion runtimeVersion status distribution gitCommitHash isForIosSimulator }
+      } } }` }),
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`EAS build inventory HTTP ${response.status}`);

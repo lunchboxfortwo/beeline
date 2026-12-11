@@ -2,6 +2,7 @@
 import { carryHelperPlatform } from './helper-carry.mjs';
 import { channelComponents } from './release-channel.mjs';
 import { encodeReleaseOutput, decodeReleaseOutput } from './release-job-output.mjs';
+import { mergeStoreBuilds } from './release-record.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { runtimeVersionsFromConfig } from '../../apps/mobile/scripts/native-fingerprint.mjs';
@@ -625,19 +626,19 @@ export function applyJobFacts(state, needs, { previous, runtimePins = {} } = {})
   }
   if (state.channel && state.components['mobile-native'].selected && state.components['mobile-native'].state === 'checked')
     state.components['mobile-native'].storeTrack = 'beta';
+  const previouslyLive = state.storeRuntime?.previouslyLive ?? previous?.storeRuntime?.previouslyLive ?? [];
+  const observedBuilds = previouslyLive
+    .filter(build => build.observedLiveAt && build.buildNumber && build.evidence)
+    .map(({ platform, buildNumber, runtimeVersion, evidence }) => ({ platform, buildNumber, runtimeVersion, evidence }));
   // Store builds this release uploaded become known OTA runtimes once live.
-  const builds = [...(state.storeRuntime?.builds ?? previous?.storeRuntime?.builds ?? [])];
+  const uploadedBuilds = [];
   for (const [platform, job, key] of [['android', 'mobile_native_android', 'version_code']]) {
     const buildNumber = needs?.[job]?.result === 'success' ? needs[job].outputs?.[key] : '';
     if (!buildNumber || !/^\d+$/.test(runtimePins[platform] ?? '')) continue;
-    if (!builds.some((build) => build.platform === platform && String(build.buildNumber) === String(buildNumber))) {
-      builds.push({ platform, buildNumber: String(buildNumber), runtimeVersion: runtimePins[platform], evidence: `${state.version} (${state.sourceSha})` });
-    }
+    uploadedBuilds.push({ platform, buildNumber: String(buildNumber), runtimeVersion: runtimePins[platform], evidence: `${state.version} (${state.sourceSha})` });
   }
-  state.storeRuntime = {
-    builds,
-    previouslyLive: state.storeRuntime?.previouslyLive ?? previous?.storeRuntime?.previouslyLive ?? [],
-  };
+  const builds = mergeStoreBuilds(state.storeRuntime?.builds ?? previous?.storeRuntime?.builds ?? [], uploadedBuilds, observedBuilds);
+  state.storeRuntime = { builds, previouslyLive };
   state.updatedAt = now();
   return state;
 }
