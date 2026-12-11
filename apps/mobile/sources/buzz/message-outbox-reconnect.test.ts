@@ -97,6 +97,48 @@ it('SEND-RECONNECT reopens once and flushes a send that timed out while the app 
   expect(replacement.requests()).toHaveLength(2);
 });
 
+it('Reproduction dead-open-socket: a send on a dead OPEN socket is replayed with the same id on a new socket within 4 s', async () => {
+  const { room, first, connection, enqueue } = await setup();
+  const event = await enqueue(); const sending = room.send(event.id); await tick();
+  const read = connection.request('readRoom', { roomId: 'room-a' });
+  expect(first.requests()).toHaveLength(2);
+  // The socket swallows every frame, including the liveness ping, and never closes.
+  await vi.advanceTimersByTimeAsync(3_500);
+  expect(first.sent).toContain('{"type":"ping"}');
+  expect(first.readyState).toBe(3);
+  expect(Socket.instances).toHaveLength(2);
+  const replacement = Socket.instances[1]!; replacement.open(); await tick();
+  const replays = replacement.requests().filter(request => request.op === 'sendRoomMessage');
+  expect(replays.map(request => request.args.messageId)).toEqual([event.id]);
+  for (const request of replacement.requests()) replacement.reply(request, { messageId: event.id });
+  await tick();
+  // The read waited on the same recovery and retries on the same replacement.
+  for (const request of replacement.requests().filter(request => request.op === 'readRoom')) replacement.reply(request, { room: { id: 'room-a' } });
+  await expect(read).resolves.toEqual({ room: { id: 'room-a' } });
+  await sending; await tick();
+  expect(room.list()).toHaveLength(0);
+  expect(Socket.instances).toHaveLength(2);
+});
+
+it('a replay on a replacement that is also silent becomes Not sent without opening a third socket', async () => {
+  const { room, first, enqueue } = await setup();
+  const event = await enqueue(); const sending = room.send(event.id); await tick();
+  await vi.advanceTimersByTimeAsync(3_500); await sending;
+  expect(first.readyState).toBe(3);
+  const replacement = Socket.instances[1]!; replacement.open(); await tick();
+  expect(replacement.requests().filter(request => request.op === 'sendRoomMessage')).toHaveLength(1);
+  // The replacement swallows every frame too, including its ping.
+  await vi.advanceTimersByTimeAsync(3_500); await tick();
+  expect(replacement.sent).toContain('{"type":"ping"}');
+  expect(replacement.readyState).toBe(3);
+  expect(room.state(event.id)?.text).toBe('Not sent');
+  expect(Socket.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+  // While the banner shows, the socket is readmitted for a read only; the send is never replayed.
+  expect(Socket.instances.slice(2).flatMap(socket => socket.requests()).some(request => request.op === 'sendRoomMessage')).toBe(false);
+  expect(room.state(event.id)?.text).toBe('Not sent');
+});
+
 it('a failed reconnect send becomes a failure without another reconnect or replay loop', async () => {
   const { room, first, connection, enqueue } = await setup();
   const event = await enqueue(); const sending = room.send(event.id); await tick();
