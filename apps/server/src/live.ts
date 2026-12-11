@@ -127,6 +127,7 @@ export type LiveEvent =
    *  to a socket; every instance drops its own older connection for the agent. */
   /** An owner asked the agent's helper for a usage read (`agent-usage.ts`). */
   | { type: 'usage-refresh'; roomId: ''; agentId: string; requestId?: string }
+  | { type: 'model-catalog-check'; roomId: ''; agentId: string }
   /** The helper's answer, for the waiting phone request only; never sent to a socket. */
   | { type: 'usage-refresh-result'; roomId: ''; agentId: string; requestId?: string; outcome: UsageRefreshOutcome }
   | { type: 'agent-connection'; roomId: ''; agentId: string; epoch: number }

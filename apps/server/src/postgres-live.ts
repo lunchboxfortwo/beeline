@@ -6,7 +6,7 @@ import { readHelperOverlayMetadata } from "@beeline/api-contract/helper-overlay"
 import type { AgentSignInStep } from "./agent-sign-in.js";
 import type { UsageRefreshOutcome } from "@beeline/api-contract/daemon";
 import { decodePayload } from './postgres-live-decode-payload.js';
-import { X_SIGNUP_DELIVERY_TABLE, MCP_WEBHOOK_TABLE, USAGE_REFRESH_TABLE, USAGE_REFRESH_RESULT_TABLE, decodeUsageRefreshResult, AGENT_SIGN_IN_TABLE, decodeAgentSignInNotification, COMMAND_COMPLETION_CHANNEL, POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
+import { X_SIGNUP_DELIVERY_TABLE, MCP_WEBHOOK_TABLE, USAGE_REFRESH_TABLE, USAGE_REFRESH_RESULT_TABLE, decodeUsageRefreshResult, agentRequestEvent, AGENT_SIGN_IN_TABLE, decodeAgentSignInNotification, COMMAND_COMPLETION_CHANNEL, POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
 
 
 
@@ -346,13 +346,8 @@ export class PostgresLiveListener {
         (payload.table === 'agent_turns' && payload.operation === 'UPDATE'))
       this.pushWake?.();
     if (pushOnly) return;
-    if (payload.table === USAGE_REFRESH_TABLE && payload.agentId) {
-      this.live.publish({
-        type: 'usage-refresh', roomId: '', agentId: payload.agentId,
-        ...(payload.requestId ? { requestId: payload.requestId } : {}),
-      });
-      return;
-    }
+    const agentRequest = agentRequestEvent(payload);
+    if (agentRequest) return this.live.publish(agentRequest);
     if (payload.table === USAGE_REFRESH_RESULT_TABLE) {
       const event = decodeUsageRefreshResult(raw);
       if (event) this.live.publish(event);

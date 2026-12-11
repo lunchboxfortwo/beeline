@@ -418,8 +418,7 @@ import { phoneReadConnectionDetail, phoneRevokeConnectionGrants } from './connec
         return (await requestUsageRefresh(ctx.database, ctx.live, request.agentId)) as Output<Name>;
       }
       case 'refreshAgentModelCatalog':
-        await phoneRefreshAgentModelCatalog(ctx, input as Input<'refreshAgentModelCatalog'>, viewerId);
-        return undefined as Output<Name>;
+        return (await phoneRefreshAgentModelCatalog(ctx, input as Input<'refreshAgentModelCatalog'>, viewerId)) as Output<Name>;
       case 'completeAgentSignIn':
         return (await phoneCompleteAgentSignIn(ctx,
           input as Input<'completeAgentSignIn'>,

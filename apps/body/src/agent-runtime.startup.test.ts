@@ -27,7 +27,11 @@ vi.mock('./bwrap-sandbox.js', () => ({
   BUBBLEWRAP_INSTALL_BUDGET_MS: 1,
   ensureBwrapSandbox: async () => ({ advisory: 'isolated test' }),
 }));
-vi.mock('./model-catalog-sync.js', () => ({ syncAgentModelCatalog: async () => 'unchanged' }));
+vi.mock('./model-catalog-sync.js', async (original) => ({
+  ...(await original<typeof import('./model-catalog-sync.js')>()),
+  syncAgentModelCatalog: async () => 'unchanged',
+  followHarnessProgram: () => ({ follow() {}, stop() {} }),
+}));
 vi.mock('./connector-assignments.js', () => ({
   ConnectorAssignmentLoop: class { start() {} stop() {} wake() {} },
 }));

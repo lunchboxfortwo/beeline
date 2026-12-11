@@ -11,6 +11,7 @@ import { helperUsageEnabled } from './helper-usage.js';
 import { stoppedAnsweredCommandIds } from './agent-turn-end.js';
 import type { HelperVersionGate } from './helper-version-gate.js';
 import type { LiveHub } from './live.js';
+import { sendAgentRequest } from './postgres-live-notifications.js';
 import { MachineRequestResults } from './machine-request-results.js';
 import type { PhoneService } from './phone-service.js';
 import type { ReleaseNotifier } from './release-notify.js';
@@ -154,11 +155,7 @@ export class DaemonAgentSession {
     // Deliver an agent-directed wake instead so discovery starts now.
     this.#wakeReleases.push(
       live.subscribeAll((event) => {
-        if (event.type === 'usage-refresh') {
-          if (event.agentId === agentId && transport.isOpen())
-            transport.send({ type: 'usage-refresh', ...(event.requestId ? { requestId: event.requestId } : {}) });
-          return;
-        }
+        if (sendAgentRequest(event, agentId, transport)) return;
         if (event.type === 'agent-sign-in') {
           // Only this agent's own helper hears its sign-in steps; the
           // link/result answers stay on the server for the waiting phone.

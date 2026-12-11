@@ -210,7 +210,7 @@ export type PhoneOperationMap = PhoneRouteOperationMap & {
   updateAgentModelSelection: { input: UpdateAgentModelInput; output: AgentDetailView };
   /** Owner-only: read the agent's plan usage now; answers what the read found. */
   refreshAgentUsage: { input: WorkspaceAgentInput; output: UsageRefreshOutcome };
-  refreshAgentModelCatalog: { input: WorkspaceAgentInput; output: void };
+  refreshAgentModelCatalog: { input: WorkspaceAgentInput & { check?: boolean }; output: { status: 'requested' | 'offline' } | undefined };
   /** Owner-only: relay the code pasted into an `@agent /login` card to the agent's machine. */
   completeAgentSignIn: { input: CompleteAgentSignInInput; output: CompleteAgentSignInResult };
   startAgentSignIn: { input: StartAgentSignInInput; output: StartAgentSignInResult };

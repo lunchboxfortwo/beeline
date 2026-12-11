@@ -38,7 +38,7 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
         agentSoulDraft, close, messagePerson, agentId, navigation, setError, setWorking,
         pendingConfigWriteRef, writeClient, applyAgentReceipt, finishConfigWrite, setHandleError,
     ]);
-    const [toggleModelAxis, setModelOption, setFastMode, toggleAnswersEveryone, toggleYolo, removeSelectedAgent] = useMembersConfiguration([
+    const [toggleModelAxis, setModelOption, setFastMode, toggleAnswersEveryone, toggleYolo, removeSelectedAgent, modelCatalogCheckFailed] = useMembersConfiguration([
         modelAppliesTimerRef, setModelAppliesNote, selectedAgent, ownsSelectedAgent, () => modelAxes,
         setWorking, pendingConfigWriteRef, setError, writeClient, applyAgentReceipt, setOpenModelAxis,
         finishConfigWrite, setModelAxisError, waitingForEffortCatalogRef, setSelectedAgent,
@@ -66,7 +66,7 @@ export function useAgentProfile(agentId: string, workspaceId: string | undefined
         beginEdit: beginAgentSoulEdit, cancelEdit: () => { setHandleError(null); setEditingAgentSoul(false); }, saveEdit: () => void saveAgentSoul(),
         close: () => void closeAgentProfile(), message: () => void messageSelectedAgent(),
         modelAxes, openModelAxis, closeModelAxis: () => setOpenModelAxis(null), modelSearchQuery, setModelSearchQuery,
-        modelAppliesNote, modelAxisError, toggleModelAxis, setModelOption, setFastMode,
+        modelAppliesNote, modelAxisError, modelCatalogCheckFailed, toggleModelAxis, setModelOption, setFastMode,
         toggleAnswersEveryone, toggleYolo, removeAgent: removeSelectedAgent, accessError, yoloError,
         refreshUsage: () => monolithPhoneOperation('refreshAgentUsage', { workspaceId: selectedAgent!.workspaceId, agentId }, { timeoutMs: USAGE_REFRESH_CLIENT_TIMEOUT_MS }),
         saveWake: async (url: string, key?: string) => {

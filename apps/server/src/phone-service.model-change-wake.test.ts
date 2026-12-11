@@ -309,3 +309,37 @@ it('requests usage from only the owned agent without clearing its snapshot or st
     expect((await database.query('SELECT id FROM agent_commands')).rows).toHaveLength(0);
   } finally { await database.close(); }
 });
+
+it('checks the model catalog for only the owned agent without clearing it or waking sessions', async () => {
+  const database = await fixture();
+  try {
+    const recorder = new RecordingDatabase(database);
+    const service = new PhoneService(recorder, 'http://local.test');
+    const input = { workspaceId: WORKSPACE, agentId: AGENT, check: true };
+    const catalog = async () =>
+      (await database.query<{ model_catalog: unknown[] }>(
+        `SELECT model_catalog FROM agents WHERE agent_id=$1`, [AGENT],
+      )).rows[0]?.model_catalog;
+    const saved = await catalog();
+    await expect(service.execute('refreshAgentModelCatalog', input, OTHER)).rejects.toThrow();
+    // A machine without a live helper connection answers at once and asks nothing.
+    await expect(service.execute('refreshAgentModelCatalog', input, OWNER))
+      .resolves.toEqual({ status: 'offline' });
+    expect(recorder.notifies).toHaveLength(0);
+    await database.query(`INSERT INTO agent_connections(agent_id,epoch,connection_id,instance_id) VALUES($1,1,'c','i')`, [AGENT]);
+    // A connection held by a server whose lease lapsed is not online.
+    await database.query(`INSERT INTO live_server_instances(instance_id,renewed_at) VALUES('i',now()-interval '5 minutes')`);
+    await expect(service.execute('refreshAgentModelCatalog', input, OWNER))
+      .resolves.toEqual({ status: 'offline' });
+    expect(recorder.notifies).toHaveLength(0);
+    await database.query(`UPDATE live_server_instances SET renewed_at=now() WHERE instance_id='i'`);
+    await expect(service.execute('refreshAgentModelCatalog', input, OWNER))
+      .resolves.toEqual({ status: 'requested' });
+    // One agent-directed check, never the agent-config wake that restarts sessions.
+    expect(recorder.notifies).toEqual([{ channel: POSTGRES_LIVE_CHANNEL, payload: {
+      table: 'agent_model_catalog_check', operation: 'UPDATE', roomId: '', agentId: AGENT,
+    } }]);
+    expect(await catalog()).toEqual(saved);
+    expect(saved).not.toEqual([]);
+  } finally { await database.close(); }
+});

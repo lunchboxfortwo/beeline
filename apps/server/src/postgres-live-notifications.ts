@@ -7,6 +7,7 @@ export const COMMAND_COMPLETION_CHANNEL = 'beeline_command_completion';
 export const AGENT_SIGN_IN_TABLE = 'agent_sign_in';
 export const USAGE_REFRESH_TABLE = 'agent_usage_refresh';
 export const USAGE_REFRESH_RESULT_TABLE = 'agent_usage_refresh_result';
+export const MODEL_CATALOG_CHECK_TABLE = 'agent_model_catalog_check';
 export const X_SIGNUP_DELIVERY_TABLE = 'x_signup_delivery';
 export const MCP_WEBHOOK_TABLE = 'rooms_mcp_webhook_outbox';
 type AgentSignInEvent = Extract<LiveEvent, { type: 'agent-sign-in' }>;
@@ -107,4 +108,26 @@ export function decodeUsageRefreshResult(raw: string): UsageRefreshResult | unde
     type: 'usage-refresh-result', roomId: '', agentId: parsed.agentId, outcome,
     ...(parsed.requestId ? { requestId: parsed.requestId as string } : {}),
   };
+}
+
+type AgentRequest = Extract<LiveEvent, { type: 'usage-refresh' | 'model-catalog-check' }>;
+
+/** A request for one agent's helper: a usage read or a model catalog check. */
+export function agentRequestEvent(payload: { table: string; agentId?: string; requestId?: string }): AgentRequest | undefined {
+  if (!payload.agentId) return;
+  if (payload.table === MODEL_CATALOG_CHECK_TABLE) return { type: 'model-catalog-check', roomId: '', agentId: payload.agentId };
+  if (payload.table === USAGE_REFRESH_TABLE)
+    return { type: 'usage-refresh', roomId: '', agentId: payload.agentId, ...(payload.requestId ? { requestId: payload.requestId } : {}) };
+}
+
+/** Sends an agent request to the helper it names; true when the event was one. */
+export function sendAgentRequest(
+  event: LiveEvent,
+  agentId: string,
+  transport: { isOpen(): boolean; send(frame: Record<string, unknown>): void },
+): boolean {
+  if (event.type !== 'usage-refresh' && event.type !== 'model-catalog-check') return false;
+  if (event.agentId === agentId && transport.isOpen())
+    transport.send({ type: event.type, ...(event.type === 'usage-refresh' && event.requestId ? { requestId: event.requestId } : {}) });
+  return true;
 }

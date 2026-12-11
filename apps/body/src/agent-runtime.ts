@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { bodyAgentCommand, loadBodyConfig } from './config.js';
 import { formatAgentCommand } from './agent-command.js';
 import { LEGACY_ACCESS_POLICY } from './access-policy.js';
-import { syncAgentModelCatalog } from './model-catalog-sync.js';
+import { catalogRefresher, currentHarnessProgram, followHarnessProgram, readProgramVersion, syncAgentModelCatalog } from './model-catalog-sync.js';
 import {
   AgentSignIn,
   agentSignInHarness,
@@ -225,25 +225,30 @@ export async function runAgentRuntime(
   let agentSignIn: AgentSignIn | undefined;
   let registryMcpBroker: RegistryMcpHostBroker | undefined;
   let browserShareHost: BrowserShareHost | undefined;
-  let catalogRefresh: Promise<void> | undefined;
   let leaveHost: (() => void) | undefined;
-  const refreshCatalog = (): Promise<void> => {
-    catalogRefresh ??= syncAgentModelCatalog({
+  const kind = runtime.agentKind ?? 'reference';
+  // `force` (phone refresh, selection change) always re-posts; `probe`
+  // (activation) posts a changed catalog; `check` (program file changed,
+  // picker opened) probes only when the program version changed.
+  const programWatch = followHarnessProgram(() => void refreshCatalog('check'));
+  const refreshCatalog = catalogRefresher((mode) => {
+    // Looked up on every run: an update can move the program or remove it for a moment.
+    const { program, agentEnv } = currentHarnessProgram(kind, env, config.agentEnv);
+    programWatch.follow(program);
+    return syncAgentModelCatalog({
       api: daemonApi,
       agent,
-      agentEnv: config.agentEnv,
+      agentEnv,
       agentId,
       workspaceId: runtime.communityId,
       runtimeDir,
       ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-      force: true,
-    })
-      .then(() => undefined)
-      .finally(() => {
-        catalogRefresh = undefined;
-      });
-    return catalogRefresh;
-  };
+      ...(program !== undefined ? { programVersion: () => readProgramVersion(program, agentEnv) } : {}),
+      force: mode === 'force',
+      onlyIfProgramChanged: mode === 'check',
+    });
+  });
+  daemonApi.setModelCatalogCheckListener(() => void refreshCatalog('check'));
   let exitReason: AgentExitReason | undefined;
   try {
     registryMcpBroker = new RegistryMcpHostBroker(
@@ -274,7 +279,7 @@ export async function runAgentRuntime(
     void browserShareHost.start().catch(error => console.warn('[body] Browser sharing unavailable:', error));
     const core = new AgentRunner(runtime, configPath, config, {
       daemonApi,
-      onConfigChanged: refreshCatalog,
+      onConfigChanged: () => refreshCatalog('force'),
     });
     leaveHost = host.attach({ agentId, runtimeDir, lifecycle });
     daemonApi.setForceUpdateListener((minVersion) => host.requestForceUpdate(minVersion));
@@ -291,15 +296,8 @@ export async function runAgentRuntime(
           .catch(error => console.warn('[body] startup diagnostics not cleared:', error));
         // One independent harness probe per activation keeps the phone's MODEL /
         // EFFORT rows current; it never blocks readiness or the Room loop.
-        void syncAgentModelCatalog({
-          api: daemonApi,
-          agent,
-          agentEnv: config.agentEnv,
-          agentId,
-          workspaceId: runtime.communityId,
-          runtimeDir,
-          ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-        });
+        // A harness CLI update on disk re-checks it without a restart.
+        void refreshCatalog('probe');
         // Report the machine identity once per activation so the server can
         // collapse multiple agents on one physical host into one machine row
         // in readWorkbench. Best-effort: a failed report does not block
@@ -369,6 +367,7 @@ export async function runAgentRuntime(
   } finally {
     signal.removeEventListener('abort', abortFromHost);
     leaveHost?.();
+    programWatch.stop();
     connectorLoop?.stop();
     releaseMachineReport?.();
     agentSignIn?.stop();
