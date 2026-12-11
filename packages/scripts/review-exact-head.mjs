@@ -11,7 +11,7 @@
  *
  * Usage:
  *   node packages/scripts/review-exact-head.mjs <sha>
- *       Prepare the worktree and print its path; run further commands by hand.
+ *       Prepare the worktree and print commands for manual proof and cleanup.
  *   node packages/scripts/review-exact-head.mjs <sha> -- <pkg>:<glob> [<pkg>:<glob> ...]
  *       Also run `npm test -w <pkg> -- --run <glob>` for each target.
  *   node packages/scripts/review-exact-head.mjs <sha> --typecheck <pkg> [--typecheck <pkg> ...]
@@ -30,13 +30,18 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, readdirSync, lstatSync, readlinkSync, symlinkSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, readdirSync, lstatSync, readlinkSync, symlinkSync, copyFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, delimiter, join, resolve, relative, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { matchesNpmVersion, offlineReviewEnvironment, pinnedNpm } from './review-package-manager.mjs';
+
+const script = fileURLToPath(import.meta.url);
 
 const USAGE = `Usage:
   node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> ...] [--prompt-audit] [--keep] [--] [<pkg>:<glob> ...]
+  node packages/scripts/review-exact-head.mjs --run <review-dir> -- <command> [args ...]
+  node packages/scripts/review-exact-head.mjs --cleanup <review-dir>
 `;
 
 /** Packages whose dist/ exports the server and body tests import. */
@@ -120,47 +125,83 @@ function defaultRun(command, args, opts) {
   };
 }
 
-function reviewCommandOptions(cwd, run) {
-  // Keep socket paths short for every descendant, even with a long session TMPDIR.
-  const scratch = mkdtempSync(join(cwd, '.tmp-'));
+function reviewCommandOptions(cwd, scratch, sourceRoot, run) {
+  // Keep socket paths short and allow tools that require output outside the checkout.
   const env = {
-    ...process.env,
+    ...offlineReviewEnvironment(sourceRoot),
     TMPDIR: scratch,
     TMP: scratch,
     TEMP: scratch,
-    COREPACK_ENABLE_NETWORK: '0',
-    COREPACK_DEFAULT_TO_LATEST: '0',
-    COREPACK_ENABLE_AUTO_PIN: '0',
-    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
-    npm_config_manage_package_manager_versions: 'false',
   };
   const opts = { cwd, env };
-  const { packageManager } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-  if (!packageManager) return opts;
-  const pin = /^npm@(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+[\w.-]+)?$/.exec(packageManager)?.[1];
-  if (!pin) throw new Error(`Unsupported review package manager: ${packageManager}`);
+  const pin = pinnedNpm(cwd);
+  if (!pin) return opts;
   const probe = { ...opts, capture: true };
-  const matches = ({ status, stdout }) => status === 0 && stdout?.trim() === pin;
-  if (matches(run('npm', ['--version'], probe))) return opts;
+  const matches = () => matchesNpmVersion(run('npm', ['--version'], probe), pin.version);
+  if (matches()) return opts;
 
   // Use a private shim for the cached pin so nested npm scripts use it too.
   const bin = join(scratch, 'bin');
-  mkdirSync(bin);
+  mkdirSync(bin, { recursive: true });
   const shim = run('corepack', ['enable', '--install-directory', bin, 'npm'], probe);
   if (shim.status === 0) {
     env.PATH = [bin, env.PATH].filter(Boolean).join(delimiter);
-    if (matches(run('npm', ['--version'], probe))) return opts;
+    if (matches()) return opts;
   }
-  throw new Error(`Pinned package manager ${packageManager} is unavailable. Make it available on PATH or in the Corepack cache before running the review.`);
+  throw new Error(`Pinned package manager ${pin.packageManager} is unavailable. Run workspace preparation before starting the review.`);
 }
 
-function defaultGit(args) {
-  const result = spawnSync('git', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+function defaultGit(args, cwd) {
+  const result = spawnSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   return {
     status: result.status ?? 1,
     stdout: (result.stdout ?? '').toString().trim(),
     stderr: (result.stderr ?? '').toString().trim(),
   };
+}
+
+const removeTree = dir => rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+
+function cleanupReview(reviewDir, git, remove = removeTree) {
+  const worktree = join(reviewDir, 'tree');
+  const args = ['worktree', 'remove', '--force', '--force', worktree];
+  if (git(args).status !== 0) {
+    remove(worktree);
+    const retry = git(args);
+    if (retry.status !== 0) {
+      const list = git(['worktree', 'list', '--porcelain', '-z']);
+      if (list.status !== 0 || list.stdout.split('\0').includes(`worktree ${worktree}`)) {
+        throw new Error(retry.stderr || `Unable to remove worktree ${worktree}`);
+      }
+    }
+  }
+  remove(reviewDir);
+}
+
+function manualReview([operation, reviewDir, separator, command, ...args]) {
+  const clean = operation === '--cleanup';
+  if (!/^\/tmp\/br-[a-zA-Z0-9]{6}$/.test(reviewDir ?? '') ||
+      (clean ? separator !== undefined : separator !== '--' || !command)) throw new Error(USAGE);
+
+  const directory = lstatSync(reviewDir, { throwIfNoEntry: false });
+  if (!directory && clean) {
+    console.log('[review] worktree already removed');
+    return 0;
+  }
+  if (!directory?.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077)) {
+    throw new Error(`Expected a private review directory owned by the current user: ${reviewDir}`);
+  }
+  const { sourceRoot } = JSON.parse(readFileSync(join(reviewDir, 'source.json'), 'utf8'));
+  if (clean) {
+    cleanupReview(reviewDir, args => defaultGit(args, sourceRoot));
+    console.log('[review] worktree removed');
+    return 0;
+  }
+  const opts = reviewCommandOptions(join(reviewDir, 'tree'), join(reviewDir, 'tmp'), sourceRoot, defaultRun);
+  opts.env.npm_config_offline = 'true';
+  const result = defaultRun(command, args, opts);
+  if (result.stderr) console.error(result.stderr);
+  return result.status;
 }
 
 function workspaceName(pkg, lockfile) {
@@ -282,7 +323,7 @@ export function reviewExactHead(argv, deps = {}) {
     run = defaultRun,
     git = defaultGit,
     makeTemp = () => mkdtempSync('/tmp/br-'),
-    remove = (dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }),
+    remove = removeTree,
     reuse = reuseReviewDependencies,
     sourceRoot = process.cwd(),
     log = (line) => process.stdout.write(`${line}\n`),
@@ -290,29 +331,12 @@ export function reviewExactHead(argv, deps = {}) {
 
   const { sha, typechecks, targets, keep, promptAudit } = parseReviewArgs(argv);
   const verdicts = [];
-  let worktreeDir = null;
+  let reviewDir;
   let added = false;
-  let commandOptions;
 
   const note = (name, status, detail = '') => {
     verdicts.push({ name, status, detail });
     log(`[review] ${status ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
-  };
-
-  const cleanup = () => {
-    if (!worktreeDir) return;
-    const args = ['worktree', 'remove', '--force', '--force', worktreeDir];
-    if (git(args).status !== 0) {
-      remove(worktreeDir);
-      const retry = git(args);
-      if (retry.status !== 0) {
-        const list = git(['worktree', 'list', '--porcelain', '-z']);
-        if (list.status !== 0 || list.stdout.split('\0').includes(`worktree ${worktreeDir}`)) {
-          throw new Error(retry.stderr || `Unable to remove worktree ${worktreeDir}`);
-        }
-      }
-    }
-    log('[review] worktree removed');
   };
 
   try {
@@ -323,15 +347,19 @@ export function reviewExactHead(argv, deps = {}) {
     const head = resolved.stdout;
     log(`[review] head ${head}`);
 
-    worktreeDir = makeTemp();
+    reviewDir = makeTemp();
+    const worktreeDir = join(reviewDir, 'tree');
+    const scratch = join(reviewDir, 'tmp');
+    mkdirSync(scratch, { mode: 0o700 });
+    writeFileSync(join(reviewDir, 'source.json'), JSON.stringify({ sourceRoot }), { mode: 0o600 });
     const add = git(['worktree', 'add', '--detach', '--lock', '--reason', 'Beeline review proof', worktreeDir, head]);
     if (add.status !== 0) {
       throw new Error(`git worktree add failed: ${add.stderr || add.stdout}`);
     }
     added = true;
     log(`[review] worktree ${worktreeDir}`);
-    commandOptions = reviewCommandOptions(worktreeDir, run);
-    const npm = args => run('npm', args, commandOptions);
+    const opts = reviewCommandOptions(worktreeDir, scratch, sourceRoot, run);
+    const npm = args => run('npm', args, opts);
 
     const prepare = (part = '') => {
       const target = join(worktreeDir, part);
@@ -364,7 +392,9 @@ export function reviewExactHead(argv, deps = {}) {
     );
 
     if (promptAudit && build.status === 0) {
-      const audit = npm(['run', 'prompt-audit']);
+      // Audit output is evidence the reviewer reads after the worktree is gone.
+      const output = mkdtempSync('/tmp/beeline-prompt-audit-');
+      const audit = npm(['run', 'prompt-audit', '--', '--out', output]);
       note('prompt audit', audit.status === 0, audit.status === 0 ? '' : `exit ${audit.status}`);
     }
 
@@ -390,11 +420,13 @@ export function reviewExactHead(argv, deps = {}) {
   } finally {
     const setupOnly = !promptAudit && !typechecks.length && !targets.length;
     if (added && (keep || (setupOnly && verdicts.every(step => step.status)))) {
-      if (commandOptions) log(`[review] proof TMPDIR ${commandOptions.env.TMPDIR}`);
-      log(`[review] kept; remove with: git worktree remove --force --force ${worktreeDir}`);
-    } else {
+      const helper = `node '${script.replaceAll("'", "'\\''")}'`;
+      log(`[review] run manual proof: ${helper} --run ${reviewDir} -- npm --version`);
+      log(`[review] remove when finished: ${helper} --cleanup ${reviewDir}`);
+    } else if (reviewDir) {
       try {
-        cleanup();
+        cleanupReview(reviewDir, git, remove);
+        log('[review] worktree removed');
       } catch (err) {
         note('cleanup', false, err.message);
       }
@@ -410,10 +442,12 @@ export function reviewExactHead(argv, deps = {}) {
   return { ok: true, verdicts };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && script === process.argv[1]) {
   try {
-    const result = reviewExactHead(process.argv.slice(2));
-    process.exitCode = result.ok ? 0 : 1;
+    const args = process.argv.slice(2);
+    process.exitCode = ['--run', '--cleanup'].includes(args[0])
+      ? manualReview(args)
+      : reviewExactHead(args).ok ? 0 : 1;
   } catch (err) {
     console.error(err.message);
     process.exitCode = 1;

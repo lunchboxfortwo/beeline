@@ -37,9 +37,9 @@ Remaining fleet work: the shared main comparison checkout; cache/target consolid
 
 From your prepared checkout, run `node packages/scripts/review-exact-head.mjs <sha> -- <package>:<test>`. The helper compares lockfiles and install inputs. It accepts a matching managed generation or a private npm install with matching installed lockfile records. It aliases existing package directories and recreates workspace links against the detached review tree. Workspace builds stay in the review tree. Test and typecheck selectors can use a full package name, workspace path or unambiguous short name.
 
-Keep the repository's pinned npm version available on `PATH` or in the Corepack cache before running the helper. The helper disables package-manager downloads. If the lockfile differs or the prepared install is unusable, the helper can install the dependencies into its private worktree with `npm ci --prefix <path>`. This may fetch dependency packages.
+Workspace preparation caches the repository's pinned npm in the checkout if `PATH` supplies a different version. Preparation can fetch the pin. The review helper uses that cache with package-manager downloads disabled. If the lockfile differs or the prepared install is unusable, the helper can install the dependencies into its private worktree with `npm ci --prefix <path>`. This may fetch dependency packages.
 
-Use `--prompt-audit` to run the prompt audit after preparation. The helper keeps the worktree and its short temporary directory until the requested checks finish. With only the SHA, or with `--keep`, it prints the worktree, the `TMPDIR` for manual commands, and the cleanup command to run when finished.
+Use `--prompt-audit` to run the prompt audit after preparation. Its output remains available at the printed path after the worktree is removed. With only the SHA, or with `--keep`, the helper prints a `--run` command for manual proof and a `--cleanup` command. Replace `npm --version` in the example with your proof command. The runner uses the pinned npm, offline npm settings and a short temporary directory outside the checkout. Cleanup can be run again if needed.
 
 `node --test packages/scripts/review-exact-head.test.mjs` covers dependency reuse, workspace selection, audit ordering, worktree lifetime and cleanup, offline package-manager selection, and Unix socket paths.
 

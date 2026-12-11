@@ -4,22 +4,26 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { join, relative } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { reviewExactHead, reuseReviewDependencies } from './review-exact-head.mjs';
+
+const helper = fileURLToPath(new URL('./review-exact-head.mjs', import.meta.url));
 
 test('RUBY-15: exact-head bootstrap accepts workspace source entries and builds shared packages before consumers', () => {
   const base = new URL('../../.beeline-proof/', import.meta.url);
   mkdirSync(base, { recursive: true });
   const directory = mkdtempSync(join(base.pathname, 'review-bootstrap-'));
+  const checkout = join(directory, 'tree');
   const sha = 'a'.repeat(40);
   const mobile = JSON.parse(readFileSync(new URL('../../apps/mobile/package-lock.json', import.meta.url)));
   assert(Object.keys(mobile.packages).some(path => path.startsWith('../../packages/')));
   const commands = [];
   try {
-    mkdirSync(join(directory, 'apps/mobile'), { recursive: true });
-    writeFileSync(join(directory, 'package.json'), '{}');
-    writeFileSync(join(directory, 'package-lock.json'), JSON.stringify({ packages: {} }));
-    writeFileSync(join(directory, 'apps/mobile/package-lock.json'), JSON.stringify(mobile));
+    mkdirSync(join(checkout, 'apps/mobile'), { recursive: true });
+    writeFileSync(join(checkout, 'package.json'), '{}');
+    writeFileSync(join(checkout, 'package-lock.json'), JSON.stringify({ packages: {} }));
+    writeFileSync(join(checkout, 'apps/mobile/package-lock.json'), JSON.stringify(mobile));
     const result = reviewExactHead([sha, '--typecheck', '@beeline/mobile'], {
       makeTemp: () => directory,
       git: args => ({ status: 0, stdout: args[0] === 'rev-parse' ? sha : '', stderr: '' }),
@@ -45,7 +49,9 @@ test('RUBY-15: exact-head bootstrap accepts workspace source entries and builds 
     assert.equal(reuseReviewDependencies(sourceMobile, targetMobile, sourceRoot, targetRoot), true);
     assert.equal(realpathSync(join(targetMobile, 'node_modules/@beeline/api-contract')), targetPackage);
     // An actual dependency tree escaping the checkout remains unsafe.
-    writeFileSync(join(directory, 'package-lock.json'), JSON.stringify({ packages: { '../node_modules/escape': {} } }));
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, 'package.json'), '{}');
+    writeFileSync(join(checkout, 'package-lock.json'), JSON.stringify({ packages: { '../node_modules/escape': {} } }));
     const unsafe = reviewExactHead([sha], {
       makeTemp: () => directory, reuse: () => false,
       git: () => ({ status: 0, stdout: sha, stderr: '' }),
@@ -62,11 +68,14 @@ function reviewFixture(args, buildStatus = 0) {
   const base = new URL('../../.beeline-proof/', import.meta.url).pathname;
   mkdirSync(base, { recursive: true });
   const directory = mkdtempSync(join(base, 'review-setup-'));
+  const checkout = join(directory, 'tree');
   const sha = 'b'.repeat(40);
   const commands = [];
+  let auditOutput;
   try {
-    writeFileSync(join(directory, 'package.json'), '{}');
-    writeFileSync(join(directory, 'package-lock.json'), JSON.stringify({ packages: {
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, 'package.json'), '{}');
+    writeFileSync(join(checkout, 'package-lock.json'), JSON.stringify({ packages: {
       'node_modules/@beeline/server': { link: true, resolved: 'apps/server' },
       'node_modules/@beeline/body': { link: true, resolved: 'apps/body' },
     } }));
@@ -74,15 +83,22 @@ function reviewFixture(args, buildStatus = 0) {
       makeTemp: () => directory,
       git: () => ({ status: 0, stdout: sha, stderr: '' }),
       reuse: () => false,
-      run: (command, args) => {
+      run: (command, args, { cwd, env }) => {
         assert.equal(command, 'npm');
-        commands.push(args.map(arg => arg === directory ? '<worktree>' : arg));
+        commands.push(args.map(arg => arg === checkout ? '<worktree>' : arg));
+        if (args[1] === 'prompt-audit') {
+          auditOutput = args[args.indexOf('--out') + 1];
+          assert.match(relative(cwd, env.TMPDIR), /^\.\.\//);
+          assert.match(relative(cwd, auditOutput), /^\.\.\//);
+        }
         return { status: args[1] === 'build' ? buildStatus : 0 };
       },
       log: () => {},
     });
+    if (auditOutput) assert(existsSync(auditOutput), 'audit report is readable after checkout cleanup');
     return { commands, result };
   } finally {
+    if (auditOutput) rmSync(auditOutput, { recursive: true, force: true });
     rmSync(directory, { recursive: true, force: true });
   }
 }
@@ -213,19 +229,58 @@ function withReviewRepository(callback) {
       getWorktree: () => worktrees.at(-1),
     });
   } finally {
-    for (const path of worktrees) git(['worktree', 'remove', '--force', '--force', path]);
+    for (const path of worktrees) {
+      git(['worktree', 'remove', '--force', '--force', path]);
+      if (basename(path) === 'tree') rmSync(dirname(path), { recursive: true, force: true });
+    }
     rmSync(source, { recursive: true, force: true });
   }
 }
 
 const runWithPinnedNpm = (command, args) => ({ status: 0, stdout: '10.8.0\n' });
 
-test('REVIEW-SETUP-1: the path printed by a setup-only run still contains the requested head', () => {
+test('REVIEW-SETUP-1: a setup-only run hands off the exact head, pinned offline npm, and repeatable cleanup', () => {
   withReviewRepository(({ sha, getWorktree, ...deps }) => {
-    const result = reviewExactHead([sha], { ...deps, run: runWithPinnedNpm });
+    const lines = [];
+    const result = reviewExactHead([sha], {
+      ...deps, run: runWithPinnedNpm,
+      log(line) { deps.log(line); lines.push(line); },
+    });
     assert.equal(result.ok, true, result.failed?.detail);
     assert(existsSync(join(getWorktree(), 'package.json')));
     assert.equal(deps.gitOk(['-C', getWorktree(), 'rev-parse', 'HEAD']), sha);
+    const bin = join(deps.sourceRoot, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\necho 11.13.0\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'corepack'), String.raw`#!${process.execPath}
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+assert.equal(process.env.COREPACK_ENABLE_NETWORK, '0');
+const shim = '#!${process.execPath}\n' +
+  'if (process.argv[2] !== "--version") console.log(JSON.stringify({cwd: process.cwd(), temp: process.env.TMPDIR, offline: process.env.npm_config_offline}));\n' +
+  'else console.log("10.8.0");\n';
+fs.writeFileSync(path.join(process.argv[4], 'npm'), shim, { mode: 0o755 });
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH };
+    const reviewDir = dirname(getWorktree());
+    const cli = (...args) => spawnSync(process.execPath, [helper, ...args], { env, encoding: 'utf8' });
+    const version = cli('--run', reviewDir, '--', 'npm', '--version');
+    assert.equal(version.status, 0, version.stderr);
+    assert.equal(version.stdout.trim(), '10.8.0');
+    const manual = cli('--run', reviewDir, '--', 'npm', 'test');
+    assert.equal(manual.status, 0, manual.stderr);
+    assert.deepEqual(JSON.parse(manual.stdout), {
+      cwd: getWorktree(), temp: join(reviewDir, 'tmp'), offline: 'true',
+    });
+    assert(lines.some(line => line.includes(`--run ${reviewDir} -- npm --version`)));
+    assert(lines.some(line => line.endsWith(`--cleanup ${reviewDir}`)));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cleanup = cli('--cleanup', reviewDir);
+      assert.equal(cleanup.status, 0, cleanup.stderr);
+    }
+    assert(!existsSync(reviewDir));
+    assert(!deps.gitOk(['worktree', 'list', '--porcelain']).includes(getWorktree()));
   });
 });
 
