@@ -129,6 +129,7 @@ import { id,Input,Output } from './values.js';
     const objective = fixedObjective?.text;
     let approvedBy: ThreadApproverLink | undefined;
     let installedBrief = false;
+    let reviewerHandle: string | undefined;
     if (input.brief) validateCornerBrief(input.brief);
     await daemonReach(ctx, input.cornerId, agentId);
     await ctx.database.transaction(async (db) => {
@@ -144,7 +145,7 @@ import { id,Input,Output } from './values.js';
       if (!corner?.parent_id) throw new Error('thread not found');
       if (corner.archived_at) throw new CommandRefusalError('thread is archived', 409);
       name ??= corner.name;
-      if (input.reviewer !== undefined) await setCornerReviewer(db, input.cornerId, input.reviewer, agentId,
+      reviewerHandle = await setCornerReviewer(db, input.cornerId, input.reviewer, agentId,
         (id, reviewer) => daemonCheckReviewerAuthors(ctx, db, id, reviewer));
       const current = corner.kind === 'human'
         ? await currentCornerBrief(db, input.cornerId)
@@ -189,7 +190,7 @@ import { id,Input,Output } from './values.js';
       }
       if (name !== undefined) await writeCornerTitle(db, input.cornerId, name);
     });
-    const reviewerTag = input.reviewer?.trim() ? `@${input.reviewer.trim().replace(/^@/, '')}` : undefined;
+    const reviewerTag = reviewerHandle ? `@${reviewerHandle}` : undefined;
     const receipt = installedBrief
       ? `Installed brief on #${name!} (r1)${approvedBy ? ` · approved by ${approvedBy.name || approvedBy.identityId.slice(0, 8)}` : ''}`
       : input.name === undefined && reviewerTag

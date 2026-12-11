@@ -24,6 +24,12 @@ export class PhoneOperationError extends ExpectedRefusalError {
   }
 }
 
+export class CornerReviewerAuthorError extends CommandRefusalError {
+  constructor() {
+    super('reviewer must be independent: a PR commit author cannot review its own work', 409);
+  }
+}
+
 /** Refusals for a cancelled turn keep this prefix; status mapping and helpers match on it. */
 export const CANCELLED_TURN_PREFIX = 'command turn cancelled';
 

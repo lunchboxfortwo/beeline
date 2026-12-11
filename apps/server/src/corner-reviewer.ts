@@ -2,8 +2,7 @@ import { withdrawAgentMergeApprovals } from './corner-merge-approval.js';
 import { setCornerReviewerFact } from './corner-lifecycle.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import type { SqlDatabase } from './database.js';
-import { CommandRefusalError } from './command-refusal.js';
-import { cornerImplementerSql } from './corner-worker.js';
+import { CommandRefusalError, CornerReviewerAuthorError } from './command-refusal.js';
 import { systemLine } from './system-line.js';
 
 /**
@@ -23,36 +22,65 @@ export async function assertIndependentCornerReviewer(
   db: SqlDatabase, cornerId: string, agentId: string,
   checkAuthors: (cornerId: string, agentId: string) => Promise<void>,
 ): Promise<void> {
-  const worker = (await db.query<{ implementer: string | null }>(
-    `SELECT ${cornerImplementerSql('fact', 'corner')} implementer FROM rooms corner
-     JOIN corner_facts fact ON fact.corner_id=corner.id WHERE corner.id=$1`, [cornerId],
-  )).rows[0];
-  if (worker?.implementer === agentId)
+  if ((await db.query(`SELECT 1 FROM corner_facts WHERE corner_id=$1 AND implementer_agent_id=$2`, [cornerId, agentId])).rowCount)
     throw new CommandRefusalError('reviewer must be independent: the corner implementer cannot review its own work', 409);
   await checkAuthors(cornerId, agentId);
 }
 
 /** Caller holds the lifecycle lock and has checked membership and command authority. */
 export async function setCornerReviewer(
-  db: SqlDatabase, cornerId: string, handle: string, actorId: string,
+  db: SqlDatabase, cornerId: string, handle: string | undefined, actorId: string,
   checkAuthors: (cornerId: string, agentId: string) => Promise<void>,
-): Promise<void> {
-  const reviewer = (await db.query<{ id: string; name: string }>(
-    `SELECT identity.id,identity.name FROM rooms corner
-     JOIN room_access member ON member.room_id=corner.parent_id AND member.removed_at IS NULL
-     JOIN identities identity ON identity.id=member.identity_id AND identity.kind='agent'
-     WHERE corner.id=$1 AND beeline_workspace_handle(identity.id,corner.workspace_id)=$2`, [cornerId, handle],
-  )).rows[0];
-  if (!reviewer) throw new CommandRefusalError('reviewer must be an agent member of the parent Room', 409);
-  await assertIndependentCornerReviewer(db, cornerId, reviewer.id, checkAuthors);
-  if (!(await setCornerReviewerFact(db, cornerId, reviewer.id))) return;
-  // A changed assignment must never inherit an earlier agent's PASS.
-  await withdrawAgentMergeApprovals(db, cornerId);
-  const actor = (await db.query<{ name: string }>(`SELECT name FROM identities WHERE id=$1`, [actorId])).rows[0]!;
-  await systemLine(db, {
-    roomId: cornerId, subject: { kind: 'agent', id: actorId, name: actor.name },
-    verb: systemMessage("corner-reviewer.set-the-corner-reviewer"), object: { id: reviewer.id, text: reviewer.name },
-  });
+  openingImplementerId?: string,
+): Promise<string | undefined> {
+  const [requested, ...alternates] = (await db.query<{
+    id: string; name: string; handle: string | null; conflict: boolean;
+  }>(
+    `WITH members AS (
+       SELECT identity.id,identity.name,beeline_workspace_handle(identity.id,member.workspace_id) handle,member.id membership_id
+       FROM rooms corner JOIN memberships member ON member.room_id=corner.parent_id AND member.removed_at IS NULL
+       JOIN identities identity ON identity.id=member.identity_id AND identity.kind='agent'
+       WHERE corner.id=$1
+     ), assignment AS (
+       SELECT COALESCE($3,fact.implementer_agent_id) implementer,${cornerReviewerSql()} current_reviewer,
+              parent.reviewer_agent_id designated_reviewer
+       FROM rooms corner JOIN rooms parent ON parent.id=corner.parent_id
+       JOIN corner_facts fact ON fact.corner_id=corner.id WHERE corner.id=$1
+     ), preference AS (
+       SELECT *,CASE WHEN $2::text IS NULL THEN current_reviewer ELSE (SELECT id FROM members WHERE handle=$2) END requested
+       FROM assignment
+     )
+     SELECT members.id,members.name,members.handle,members.id=implementer conflict FROM preference CROSS JOIN members
+     JOIN memberships member ON member.id=members.membership_id AND member.removed_at IS NULL
+     WHERE ($2 IS NOT NULL AND members.id=requested) OR requested=implementer
+     ORDER BY (members.id=requested) DESC,(members.id IS NOT DISTINCT FROM current_reviewer) DESC,
+              (members.id IS NOT DISTINCT FROM designated_reviewer) DESC,member.joined_at,members.id
+     FOR SHARE OF member`, [cornerId, handle ?? null, openingImplementerId ?? null],
+  )).rows;
+  if (!requested) {
+    if (handle !== undefined) throw new CommandRefusalError('reviewer must be an agent member of the parent Room', 409);
+    return;
+  }
+  const candidates = requested.conflict ? alternates : [requested];
+  for (const reviewer of candidates) {
+    try {
+      await checkAuthors(cornerId, reviewer.id);
+    } catch (error) {
+      if (!requested.conflict || !(error instanceof CornerReviewerAuthorError)) throw error;
+      continue;
+    }
+    if (await setCornerReviewerFact(db, cornerId, reviewer.id)) {
+      await withdrawAgentMergeApprovals(db, cornerId);
+      const actor = (await db.query<{ name: string }>(`SELECT name FROM identities WHERE id=$1`, [actorId])).rows[0]!;
+      await systemLine(db, {
+        roomId: cornerId, subject: { kind: 'agent', id: actorId, name: actor.name },
+        verb: systemMessage("corner-reviewer.set-the-corner-reviewer"), object: { id: reviewer.id, text: reviewer.name },
+      });
+    }
+    return reviewer.handle ?? undefined;
+  }
+  const worker = requested.handle ? `@${requested.handle}` : 'The assigned agent';
+  throw new CommandRefusalError(`${worker} would be both the implementer and reviewer. The thread cannot be claimed without another eligible reviewer.`, 409);
 }
 
 /** Whether the configured reviewer can be / was woken for this corner's current check state. */

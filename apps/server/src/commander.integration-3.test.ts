@@ -143,24 +143,29 @@ it('inherits an independent Room reviewer and lets another member set its metada
   expect((await rootFixture.daemon.execute('createCorner', input, RUBY)).cornerId).toBe(opened.cornerId);
   const turn = await worker(opened.cornerId);
   await expect(rootFixture.daemon.execute('renameCorner', { ...authority(turn), cornerId: opened.cornerId, reviewer: 'worker' }, WORKER))
-    .rejects.toThrow('implementer cannot review');
+    .resolves.toMatchObject({ receipt: expect.stringContaining('reviewer to @ruby') });
   await rootFixture.daemon.execute('renameCorner', { ...authority(turn), cornerId: opened.cornerId, reviewer: 'ruby' }, WORKER);
   expect((await rootFixture.db.query(`SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1`, [opened.cornerId])).rows[0])
     .toEqual({reviewer_agent_id:RUBY});
   const lines = await rootFixture.db.query(`SELECT text FROM messages WHERE room_id=$1 AND text LIKE '%set the thread reviewer%'`, [opened.cornerId]);
   expect(lines.rowCount).toBe(1);
-  console.info('Demonstrated corner-reviewer: open inherits the Room reviewer; another member can set its override without editing the brief; self review is refused.');
+  console.info('Demonstrated corner-reviewer: open inherits the Room reviewer and a conflicting override selects the independent agent.');
 });
 
 
-it('refuses an implementer reviewer metadata override atomically', async () => {
+it('refuses an implementer reviewer metadata override atomically when no alternative remains', async () => {
   const opened = await rootFixture.daemon.execute('createCorner', { ...authority(rootFixture.order), requestId: rootFixture.order.turnRequestId,
     targetRoomId: ROOM, name: 'Reviewer', objective: 'Prove reviewer independence',
     implementer: 'worker', brief: { spec: 'Prove reviewer independence', repositoryWork: false } }, RUBY);
-  const before = (await rootFixture.db.query(`SELECT id FROM rooms WHERE parent_id=$1`, [ROOM])).rows;
-  await expect(rootFixture.daemon.execute('renameCorner', {...authority(rootFixture.order),cornerId:opened.cornerId,reviewer:'worker'},RUBY))
-    .rejects.toThrow('implementer cannot review');
-  expect((await rootFixture.db.query(`SELECT id FROM rooms WHERE parent_id=$1`, [ROOM])).rows).toEqual(before);
+  const turn = await worker(opened.cornerId);
+  await rootFixture.db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [ROOM, RUBY]);
+  const before = (await rootFixture.db.query('SELECT id,name FROM rooms WHERE parent_id=$1', [ROOM])).rows;
+  await expect(rootFixture.daemon.execute('renameCorner', {
+    ...authority(turn), cornerId: opened.cornerId, name: 'Replacement', reviewer: 'worker',
+  }, WORKER)).rejects.toMatchObject({ status: 409,
+    message: '@worker would be both the implementer and reviewer. The thread cannot be claimed without another eligible reviewer.',
+  });
+  expect((await rootFixture.db.query('SELECT id,name FROM rooms WHERE parent_id=$1', [ROOM])).rows).toEqual(before);
   expect((await rootFixture.db.query(`SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1`, [opened.cornerId])).rows[0])
     .toEqual({reviewer_agent_id:null});
   expect((await rootFixture.db.query(`SELECT id FROM messages WHERE room_id=$1 AND text LIKE '%set the thread reviewer%'`,[opened.cornerId])).rows).toEqual([]);
