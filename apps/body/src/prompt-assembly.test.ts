@@ -517,7 +517,7 @@ describe('prompt assembly guards', () => {
   it('collects all blockers first and limits re-review failures to prior blockers or new regressions', () => {
     const skill = beelineReviewSkillMarkdown('test');
     expect(skill).toContain('Read the whole diff on every round');
-    expect(skill).toContain('find your latest FAIL for this PR in the thread and its reviewed head in the review context');
+    expect(skill).toContain('use the newest prior verdict for this PR from the wake');
     expect(skill).toContain('git diff <last-reviewed-head> <assigned-head>');
     expect(skill).toContain('only on unfixed prior blockers or regressions introduced by that delta');
     expect(skill).toContain('Missed issues in unchanged code are non-blocking notes.');
@@ -526,8 +526,8 @@ describe('prompt assembly guards', () => {
 
     const instruction = cornerReviewerInstruction({ isReviewer: true, pullRequestNumber: 7, headSha: 'abc' })!;
     expect(instruction).toContain('list all blockers with concrete fixes, including every blocker on the first round');
-    expect(instruction).toContain('read the entire PR, find your last FAIL for this PR and its reviewed head in this thread');
-    expect(instruction).toContain('use git diff from that head to the assigned head');
+    expect(instruction).toContain('read the entire PR and use the newest prior verdict for this PR from the wake');
+    expect(instruction).toContain('Use git diff from its reviewed head to the assigned head');
     expect(instruction).toContain('Fail only for unresolved prior blockers or regressions introduced since that review');
     expect(instruction).toContain('newly found issues in unchanged code are notes, not blockers');
     for (const text of [skill, instruction]) {

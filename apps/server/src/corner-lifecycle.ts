@@ -6,14 +6,14 @@ import { CornerLifecycleView, threadState } from '@beeline/api-contract/phone';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash,randomBytes } from 'node:crypto';
-import { createAgentCommand,currentCornerCommandTargetSql,hasPendingCornerReview,type CommandRow } from './agent-command.js';
+import { createAgentCommand,currentCornerCommandTargetSql,type CommandRow } from './agent-command.js';
 import { activeClosingCornerCommands } from './agent-invocation.js';
 import { notifyCommanderCornerClosed,reportAgentAttention } from './commander.js';
 import { releaseArchivedCornerHolds } from './corner-holds.js';
 import { alignProjectedIdle,cornerIdleSql,type CornerIdleRow } from './corner-idle.js';
 import { CORNER_IDLE_REPORT_BUDGET } from './corner-idle-budget.js';
 import { loadCorner,type CornerRow } from './corner-lifecycle-read-state.js';
-import { cornerMergeGate,independentReviewerConfigured,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewHandback,reviewHandbackId } from './corner-lifecycle-review-state.js';
+import { cornerMergeGate,hasPendingCornerReview,independentReviewerConfigured,latestCornerReviewVerdict,loadCornerReviewState,lockCornerArchivalAuthority,lockCornerLifecycle,noteReviewDispatchFailure,reachableReviewer,reviewHandback,reviewHandbackId } from './corner-lifecycle-review-state.js';
 import { OK,reviewChecksSql,type Applied,type CornerAdvance,type CornerClosedBy,type CornerEvent,type CornerGithubFact,type CornerMergeSummary,type RevisionWake } from './corner-lifecycle-values.js';
 import { transitionCorner,type CornerMachine,type CornerMachineFacts } from './corner-machine.js';
 import { deliverableCommandSql } from './chat-corner-counts.js';
@@ -779,56 +779,21 @@ export async function queueReviewerCommand(
   input: Parameters<typeof createAgentCommand>[1],
   wakeCause?: string,
 ): Promise<{ command?: CommandRow; error?: string; blocked?: boolean }> {
-  const brief = (
-    await db.query<{ revision: number }>(
-      `SELECT revision FROM corner_brief_revisions WHERE corner_id=$1 ORDER BY revision DESC LIMIT 1`,
-      [input.roomId],
-    )
-  ).rows[0];
   const baseContext = (
-    await db.query<{ context: Record<string, unknown> | null }>(
+    await db.query<{ context: { headSha: string; pullRequest: number | string } | null }>(
       `SELECT CASE WHEN lifecycle->'pr'->>'headSha' IS NOT NULL AND lifecycle->'pr'->>'number' IS NOT NULL
        THEN jsonb_build_object('cornerId',corner_id,'headSha',lifecycle->'pr'->>'headSha',
-       'pullRequest',lifecycle->'pr'->'number','briefRevision',$2::int,
+       'pullRequest',lifecycle->'pr'->'number',
+       'briefRevision',COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=$1),0),
        'checks',${reviewChecksSql}) ELSE NULL END context
      FROM corner_github_cache WHERE corner_id=$1`,
-      [input.roomId, brief?.revision ?? 0],
+      [input.roomId],
     )
   ).rows[0]?.context;
   const context = baseContext && wakeCause ? { ...baseContext, wakeCause } : baseContext;
-  const headSha = typeof context?.headSha === 'string' ? context.headSha : undefined;
-  const rawPull = context?.pullRequest;
-  const pullRequest =
-    typeof rawPull === 'number'
-      ? rawPull
-      : typeof rawPull === 'string' && /^\d+$/.test(rawPull)
-        ? Number(rawPull)
-        : null;
-  if (
-    headSha !== undefined &&
-    (await hasPendingCornerReview(db, input.roomId, input.agentId, headSha, pullRequest))
-  )
+  if (context && await hasPendingCornerReview(db, input.roomId, input.agentId, context.headSha))
     return { blocked: true };
-  const prior = (
-    await db.query<{ text: string }>(
-      `SELECT evidence.text FROM agent_commands command
-       CROSS JOIN LATERAL (
-         SELECT message.text,message.created_at FROM messages message
-         WHERE message.author_id=command.agent_id AND message.deleted_at IS NULL
-           AND (message.id=command.result_message_id OR message.id IN (
-             SELECT jsonb_array_elements_text(COALESCE(command.review_context->'reportIds','[]'::jsonb))))
-         UNION ALL
-         SELECT report.private_payload->>'text',report.created_at FROM agent_commands report
-         WHERE (report.id=command.result_message_id OR report.id IN (SELECT jsonb_array_elements_text(COALESCE(command.review_context->'reportIds','[]'::jsonb)))
-           OR report.parent_command_id=command.id AND report.review_context->>'purpose'='repair')
-           AND report.private_payload->>'authorId'=command.agent_id
-       ) evidence
-       WHERE command.room_id=$1 AND command.agent_id=$2 AND command.review_context IS NOT NULL
-         AND command.state='complete'
-       ORDER BY command.inbox_sequence DESC,evidence.created_at DESC LIMIT 1`,
-      [input.roomId, input.agentId],
-    )
-  ).rows[0]?.text;
+  const prior = context && await latestCornerReviewVerdict(db, input.roomId, context.pullRequest);
   // A rejected insert must leave this transaction usable so the failure line
   // can commit. A broken connection still propagates rather than pretending
   // the reviewer was woken.
@@ -837,14 +802,15 @@ export async function queueReviewerCommand(
     const command = await createAgentCommand(db, {
       ...input,id:input.id ?? randomBytes(32).toString('hex'),
       // The helper builds the head and newest brief revision at delivery.
-      ...(prior ? { wakeNote: `Prior reviewer verdict and evidence (historical context):\n${prior}` } : {}),
+      priorReview: prior ? { heading: `Prior reviewer verdict and evidence for PR #${context.pullRequest} at ${prior.head_sha}:`, text: prior.text } : undefined,
     });
-    if (command)
+    if (command) {
       await db.query('UPDATE agent_commands SET review_context=$2::jsonb WHERE id=$1', [
         command.id,
         context ? JSON.stringify(context) : null,
       ]);
-    if (command) command.review_context = context as Record<string, unknown> | null;
+      command.review_context = context ?? null;
+    }
     await db.query('RELEASE SAVEPOINT corner_reviewer_dispatch');
     return { command };
   } catch (error) {

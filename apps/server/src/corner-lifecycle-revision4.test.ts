@@ -1,6 +1,6 @@
 import {
   describe, expect, it, advanceCorner, createAgentCommand, reconcileConfiguredCornerReviewers,
-  H, A, B, W, R, C, commands, claim, result, findings, greenHead, rootFixture,
+  H, A, B, W, R, C, commands, claim, result, findings, greenHead, itemPrompt, rootFixture,
 } from './test-support-corner-review-dispatch.test-support.js';
 
 describe('revision 4 simple corner review model', () => {
@@ -97,6 +97,84 @@ it('Reproduction REVIEW-TARGET: a new head wake uses the newest brief and report
   expect((await rootFixture.db.query(`SELECT review_context->>'headSha' head FROM agent_commands WHERE id=$1`,[next!.id])).rows[0]).toEqual({head:'2'.repeat(40)});
   expect(next?.source.body).toContain('FAIL: newest reported evidence');
 });
+
+it.each([
+  'reviewer changed', 'manual re-review', 'verdicts posted out of queue order', 'another PR reviewed',
+  'later acknowledgement', 'acknowledgement beginning with Pass',
+] as const)(
+  'Reproduction review-wake-verdict: re-review carries only this PR’s newest findings (%s)', async history => {
+    const { db, daemon, phone } = rootFixture;
+    const pullRequest = 111;
+    const firstHead = '1'.repeat(40);
+    const secondHead = '2'.repeat(40);
+    const marker = history === 'later acknowledgement' ? '**FAIL**:' : 'FAIL';
+    const newest = `${marker}\n\n1. Save the selected filters.\n\n2. Show the saved state after reopening.`;
+    const superseded = 'FAIL\n\n1. Restore the missing label.';
+    const otherPR = 'FAIL\n\n1. Fix the unrelated settings button.';
+    const manual = history === 'manual re-review';
+    const reviewerChanged = manual || history === 'reviewer changed';
+    const acknowledgement = history === 'acknowledgement beginning with Pass'
+      ? 'Pass this back to me when the checks finish'
+      : history === 'later acknowledgement' ? 'Thanks, I’ll look again when the fix is ready.' : undefined;
+    const newestIsFirst = !reviewerChanged && !acknowledgement;
+    const firstVerdict = newestIsFirst ? newest : superseded;
+    const secondVerdict = history === 'another PR reviewed' ? otherPR : newestIsFirst ? superseded : newest;
+
+    let secondReviewer = B;
+    if (reviewerChanged) {
+      secondReviewer = (manual ? 'f' : 'e').repeat(64);
+      await db.query("INSERT INTO identities(id,kind,name,handle) VALUES($1,'agent','Second reviewer','second-reviewer')", [secondReviewer]);
+      await db.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [secondReviewer, H]);
+      for (const room of [null, R]) await db.query(
+        "INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,$2,$3,'member')", [W, room, secondReviewer],
+      );
+    }
+
+    await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
+    await greenHead(pullRequest, firstHead);
+    const [first] = await commands(B, C);
+    await claim(first!);
+    await result(first!, firstVerdict);
+
+    if (manual) {
+      await advanceCorner(db, C, { kind: 'reconcile' });
+      const [repair] = await commands(A, C);
+      await claim(repair!);
+      await phone.execute('updateRoom', { roomId: R, reviewerAgentId: secondReviewer }, H);
+      await daemon.execute('message', { roomId: C, requestId: repair!.turnRequestId, type: 'normal',
+        address: `${secondReviewer}@${C}`, text: 'The label is restored. Please review the same head.' }, A);
+      await result(repair!, '');
+    } else {
+      await phone.execute('updateRoom', { roomId: R, reviewerAgentId: secondReviewer }, H);
+      await greenHead(history === 'another PR reviewed' ? pullRequest + 1 : pullRequest, secondHead);
+    }
+    const [second] = await commands(secondReviewer, C);
+    expect(second?.reason).toBe(manual ? 'message' : 'corner_review_dispatch');
+    await claim(second!);
+    await result(second!, secondVerdict);
+    if (history === 'verdicts posted out of queue order') {
+      await db.query("UPDATE messages SET created_at='2026-12-11T05:00:00Z' WHERE room_id=$1 AND text=$2", [C, firstVerdict]);
+      await db.query("UPDATE messages SET created_at='2026-12-11T04:00:00Z' WHERE room_id=$1 AND text=$2", [C, secondVerdict]);
+    }
+
+    await phone.execute('updateRoom', { roomId: R, reviewerAgentId: B }, H);
+    await greenHead(pullRequest, '3'.repeat(40));
+    if (acknowledgement) {
+      const [third] = await commands(B, C);
+      await claim(third!);
+      await result(third!, acknowledgement);
+      await greenHead(pullRequest, '4'.repeat(40));
+    }
+    const [wake] = await commands(B, C);
+    expect(wake?.reason).toBe('corner_review_dispatch');
+    expect(wake!.source.body).toContain(newest);
+    expect(wake!.source.body).toContain(newestIsFirst || manual ? firstHead : secondHead);
+    expect(wake!.source.body).not.toContain(superseded);
+    expect(wake!.source.body).not.toContain(otherPR);
+    if (acknowledgement) expect(wake!.source.body).not.toContain(acknowledgement);
+    expect(itemPrompt(wake!, { fresh: true })).toContain(wake!.source.body);
+  },
+);
 
 it('Reproduction REVIEW-ORDER: ordering the listed reviewer works and an archived thread says archived', async () => {
   await rootFixture.phone.execute('updateRoom',{roomId:R,reviewerAgentId:B},H);

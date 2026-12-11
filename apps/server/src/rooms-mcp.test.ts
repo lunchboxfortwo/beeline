@@ -1,7 +1,7 @@
 import { MCP_WEBHOOK_TABLE,POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
 import { startQueuedCommand } from './test-fixtures/queued-turn.test-support.js';
 import { closeCornerState } from './corner-close.js';
-import { createCornerFacts } from './corner-lifecycle.js';
+import { createCornerFacts, queueReviewerCommand } from './corner-lifecycle.js';
 import { AGENT,backfillMcpMemberAvatars,Client,createAgentCommand,createHash,createServer,deliverMcpMemberWebhooks,describe,ensureMcpMember,expect,fixtureScope1,it,opaque,openSecrets,OTHER,pendingMcpWakes,phoneFetch,postMcpWebhook,randomBytes,randomUUID,recordSigninAttempt,ROOM,routeHumanMessage,runMcpWebhookDelivery,StreamableHTTPClientTransport,tokenHash,USER,vi,Webhook,WORKSPACE,type AddressInfo } from './test-support-rooms-mcp.test-support.js';
 
 describe('chats connector HTTP OAuth and MCP', () => {
@@ -418,6 +418,52 @@ const scope1 = fixtureScope1();
       expect((await scope1.db.query('SELECT state FROM agent_commands WHERE id=$1', [sent.id])).rows)
         .toEqual([{ state: 'complete' }]);
     } finally { await unlisten(); }
+  });
+
+  it.each(['events', 'webhook'])('Reproduction review-wake-verdict: a long verdict can be read from the %s wake', async route => {
+    const { client, member, token, params, grant, secret } = await scope1.eventFixture();
+    const { db } = scope1, corner = randomUUID();
+    await db.query('INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,$4)', [corner, WORKSPACE, ROOM, 'Review delivery']);
+    await createCornerFacts(db, corner);
+    const reviewedHead = 'a'.repeat(40), assignedHead = 'b'.repeat(40);
+    const first = 'FAIL\n\n1. Restore the missing validation.';
+    const last = '3. Preserve the keyboard selection when reopening.';
+    const verdict = `${first}\n\n2. Include the result.\n${'x'.repeat(15_860)}\n\n${last}`;
+    const previous = (await createAgentCommand(db, { roomId: corner, agentId: AGENT, sourceMessageId: null, reason: 'corner_review_dispatch' }))!;
+    await db.query(`INSERT INTO messages(id,room_id,author_id,text,request_id) VALUES($1,$2,$3,$4,$5)`,
+      [randomUUID(), corner, AGENT, verdict, previous.turn_request_id]);
+    await db.query(`UPDATE agent_commands SET state='complete',review_context=$2::jsonb WHERE id=$1`,
+      [previous.id, JSON.stringify({ pullRequest: 53, headSha: reviewedHead })]);
+    await db.query(`UPDATE corner_github_cache SET lifecycle=$2::jsonb WHERE corner_id=$1`,
+      [corner, JSON.stringify({ checks: 'passing', pr: { number: 53, headSha: assignedHead } })]);
+    if (route === 'events') {
+      expect((await scope1.eventCall(token, 'events/subscribe', { ...params, name: 'wake' })).error).toBeUndefined();
+    } else {
+      await db.query('UPDATE rooms_mcp_clients SET callback_url=$2 WHERE id=$1', [grant.clientId, params.delivery.url]);
+    }
+
+    const { command } = await db.transaction(tx => queueReviewerCommand(tx, {
+      roomId: corner, agentId: member, sourceMessageId: null, reason: 'corner_review_dispatch',
+    }));
+    expect(command).toBeDefined();
+    const received: Array<{ commandId: string; text: string }> = [];
+    await deliverMcpMemberWebhooks(db, async (url, init) => {
+      if (url === params.delivery.url) {
+        const body = route === 'events' ? new Webhook(secret).verify(init.body, init.headers) : JSON.parse(init.body);
+        received.push(route === 'events' ? body.data : body);
+      }
+      return new Response(null, { status: 204 });
+    });
+    const wake = received.find(item => item.commandId === command!.id);
+    expect(wake?.text).toContain(`PR #53 at ${reviewedHead}`);
+    expect(wake?.text).toContain(first);
+    const pointer = /read\(facet:message, address:"([^"]+)", messageId:"([^"]+)"\)/.exec(wake!.text);
+    expect(pointer).not.toBeNull();
+    expect(wake!.text).not.toContain(last);
+    const read = await client.callTool({ name: 'read', arguments: { facet: 'message', address: pointer![1], messageId: pointer![2] } });
+    expect(read.isError).not.toBe(true);
+    expect(scope1.data(read).body).toBe(verdict);
+    expect(scope1.data(read).body).toContain(last);
   });
 
   it('creates and lists one-shot thread subscriptions and delivers their prompt to the wake webhook', async () => {
