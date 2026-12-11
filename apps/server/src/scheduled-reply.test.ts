@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { SCHEDULE_SCHEDULER_NAME } from '@beeline/api-contract/scheduled-prompts';
 import { expect, it } from 'vitest';
-import { itemPrompt } from '../../body/src/place-prompt.js';
+import { itemPrompt, offlineBatchPrompt } from '../../body/src/place-prompt.js';
 import { answerQueuedMessage, type CommandRow } from './agent-command.js';
 import { sendMessage } from './agent-messaging.js';
 import { AgentScheduleLoop } from './agent-schedules.js';
@@ -12,10 +12,14 @@ import { resourceReadAuthority } from './resource-requester.js';
 const cadence = { kind: 'interval', everyMinutes: 1 } as const;
 const prompt = 'Send the daily CI report.';
 
-async function fire(scheduleId: string) {
+async function tick(scheduleId: string) {
   const due = (await db.query<{ next_run_at: Date }>(
     'SELECT next_run_at FROM agent_schedules WHERE id=$1', [scheduleId])).rows[0]!.next_run_at;
   expect(await new AgentScheduleLoop(db).runOnce(due)).toBe(1);
+}
+
+async function fire(scheduleId: string) {
+  await tick(scheduleId);
   const { commands } = await daemon.execute('getAgentCommands', { roomId: THREAD }, B);
   const runs = commands.filter(item => item.reason === 'schedule');
   expect(runs).toHaveLength(1);
@@ -23,7 +27,7 @@ async function fire(scheduleId: string) {
   const invocation = { id: randomUUID(), requestId: run.turnRequestId };
   await daemon.execute('startAgentTurn', { roomId: THREAD, requestId: run.turnRequestId, invocationId: invocation.id }, B);
   const command = (await db.query<CommandRow>('SELECT * FROM agent_commands WHERE id=$1', [run.id])).rows[0]!;
-  return { run, command, reply: (quoteMsgId?: string) => daemon.execute('message', {
+  return { run, command, invocation, reply: (quoteMsgId?: string) => daemon.execute('message', {
     type: 'reply', roomId: THREAD, requestId: run.turnRequestId, invocation, text: 'CI is green.', ...(quoteMsgId && { quoteMsgId }),
   }, B) };
 }
@@ -64,7 +68,7 @@ it.each(['create', 'update'] as const)('Reproduction scheduled-wake-place: succe
 
   const occurrences = new Set<string | null>();
   for (let occurrence = 0; occurrence < 2; occurrence += 1) {
-    const { run, command, reply } = await fire(scheduleId);
+    const { run, command, invocation, reply } = await fire(scheduleId);
     expect(run).toMatchObject({ roomId: THREAD, returnRoomId: THREAD, parentRoomId: CHAT });
     const here = await reply();
     expect(here.receipt).toBe('Posted in #Widget');
@@ -96,12 +100,48 @@ it.each(['create', 'update'] as const)('Reproduction scheduled-wake-place: succe
     expect(command.source_message_id).not.toBe(ask.id);
     expect(await resourceReadAuthority(db, command)).toEqual(await resourceReadAuthority(db, original));
     occurrences.add(command.source_message_id);
-    await answerQueuedMessage(db, B, { roomId: THREAD, requestId: run.turnRequestId, text: '' });
+    await daemon.execute('postRoomMessage', { roomId: THREAD, requestId: run.turnRequestId,
+      text: 'The CI report is complete.', harnessEnded: true, invocation }, B);
+    expect((await phone.readRoom(THREAD, H))?.messages.some(message => message.text === 'The CI report is complete.')).toBe(false);
   }
   const history = (await db.query<{ message_id: string }>(
     'SELECT message_id FROM agent_schedule_occurrences WHERE schedule_id=$1', [scheduleId])).rows;
   expect(history).toHaveLength(2);
   expect(occurrences).toEqual(new Set(history.map(row => row.message_id)));
+});
+
+it('an offline batch replies to the visible occurrence and settles both runs with one report', async () => {
+  const { scheduleId } = await daemon.execute('createAgentSchedule', {
+    roomId: THREAD, title: 'Daily CI', prompt, cadence,
+  }, B);
+  await tick(scheduleId);
+  await tick(scheduleId);
+  const { commands } = await daemon.execute('getAgentCommands', { roomId: THREAD }, B);
+  const runs = commands.filter(item => item.reason === 'schedule');
+  expect(runs).toHaveLength(2);
+  const [older, latest] = [runs[0]!, runs[1]!];
+  const rendered = offlineBatchPrompt(runs, {});
+  expect(rendered).toContain(latest.source.id);
+  expect(rendered).not.toContain(`id: ${older.source.id}\ntext: ${prompt}`);
+  const invocation = { id: randomUUID(), requestId: older.turnRequestId };
+  await daemon.execute('startAgentTurn', { roomId: THREAD, requestId: invocation.requestId, invocationId: invocation.id,
+    batchedCommandIds: [latest.id] }, B);
+  const file = { url: 'https://server.test/v1/media/00000000-0000-4000-8000-000000000001', name: 'ci.json', mimeType: 'application/json', size: 3 };
+  await db.query('UPDATE agent_commands SET answer_attachments=$2::jsonb WHERE id=$1', [older.id, JSON.stringify([file])]);
+  const reply = await daemon.execute('message', {
+    type: 'reply', roomId: THREAD, requestId: invocation.requestId, invocation, text: 'CI is green.',
+  }, B);
+  await daemon.execute('postRoomMessage', { roomId: THREAD, requestId: invocation.requestId, invocation,
+    queuedRequestIds: [latest.id], text: 'The CI report is complete.', harnessEnded: true }, B);
+  const room = await new PhoneService(db, 'http://test').readRoom(THREAD, H);
+  expect(room?.messages.find(message => message.id === reply.id)).toMatchObject({
+    reply: { eventId: latest.source.id, channelId: THREAD }, attachments: [expect.objectContaining({ name: file.name })],
+  });
+  expect(room?.messages.some(message => message.text === 'The CI report is complete.')).toBe(false);
+  expect((await db.query('SELECT state,result_message_id FROM agent_commands WHERE id=ANY($1)', [runs.map(run => run.id)])).rows)
+    .toEqual(runs.map(() => ({ state: 'complete', result_message_id: reply.id })));
+  expect((await db.query(`SELECT id FROM messages WHERE room_id=$1 AND presentation='activity'
+    AND activity @> '[{"kind":"note","text":"The CI report is complete."}]'::jsonb`, [THREAD])).rowCount).toBe(1);
 });
 
 it('an unbound schedule posts its reply in its own chat, or to the author of a quoted past ask', async () => {

@@ -2,6 +2,8 @@ import { SCHEDULE_SCHEDULER_ID } from '@beeline/api-contract/scheduled-prompts';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { MessageAddress, MessageAsk } from '@beeline/api-contract/daemon';
 import { queueMessage, type CommandRow } from './agent-command.js';
+import type { InvocationCommand } from './agent-invocation.js';
+import { agentPostText } from './agent-post-text.js';
 import { modelText } from './message-origin.js';
 import { sendMessage, validateAskInput } from './agent-messaging.js';
 import { CommandRefusalError } from './command-refusal.js';
@@ -159,7 +161,7 @@ async function replyTarget(db: SqlDatabase, agent: string, roomId: string, quote
     (id === occurrence || (target.agent && [wake?.id, root, parent.source_message_id].includes(id))) };
 }
 
-export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
+export async function sendSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: InvocationCommand, id?: string) {
   return database.transaction(async db => {
     const saved = await saveSessionMessage(db, agent, input, parent, id);
     if (!saved.messageId) return saved;
@@ -170,7 +172,20 @@ export async function sendSessionMessage(database: SqlDatabase, agent: string, i
   });
 }
 
-async function saveSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: CommandRow, id?: string) {
+async function recordSessionReply(db: SqlDatabase, parent: InvocationCommand, place: string, messageId: string, attachments: CommandRow['answer_attachments']) {
+  const collapsed = parent.room_id === place ? parent.collapsedScheduleIds ?? [] : [];
+  await db.query(`UPDATE agent_commands command SET posted_reply_id=$2,reply_tool_message_id=$2,
+      answer_attachments=CASE WHEN command.id=$1 THEN command.answer_attachments ELSE
+        COALESCE((SELECT jsonb_agg(part) FROM jsonb_array_elements(command.answer_attachments) part
+          WHERE NOT (part->>'url'=ANY($5::text[]))),'[]'::jsonb) END
+    WHERE (command.id=$1 OR command.id=ANY($4::text[])) AND command.state='pending'
+      AND (command.room_id=$3 OR command.reason<>'schedule' OR NOT EXISTS(
+        SELECT 1 FROM messages reply WHERE reply.id=command.reply_tool_message_id
+          AND reply.room_id=command.room_id AND reply.deleted_at IS NULL AND reply.presentation='message'))`,
+  [parent.id, messageId, place, collapsed, (attachments ?? []).map(file => file.url)]);
+}
+
+async function saveSessionMessage(database: SqlDatabase, agent: string, input: SessionMessage, parent?: InvocationCommand, id?: string) {
   const from = { agent, place: input.roomId };
   return database.transaction(async db => {
     if (typeof input.text !== 'string' || ['to','question','brief','options'].some(field => field in input))
@@ -198,6 +213,9 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
       if (!input.text.trim()) throw new CommandRefusalError('Write the reply text; an empty reply is not sent.', 400);
+      const text = agentPostText(input.text);
+      if (!text) return { receipt: 'The reply has no public text; the request is still queued.' };
+      input = { ...input, text };
       const { place, agent: recipient, quote: replyTo, answers } =
         await replyTarget(db, agent, input.roomId, input.quoteMsgId, parent);
       if (!answers) parent = undefined;
@@ -217,8 +235,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         // The scheduler has no inbox. Its reply is the turn's public answer.
         const saved = await queueMessage(db, { kind: 'post', roomId: place, authorId: agent, text: modelText(input.text),
           agentIds: [], id, replyTo, requestId: local?.turn_request_id, commandRoomId: local?.room_id, attachments });
-        if (local && saved.stored) await db.query(
-          'UPDATE agent_commands SET posted_reply_id=$2,reply_tool_message_id=$2 WHERE id=$1', [local.id, saved.id]);
+        if (local && saved.stored) await recordSessionReply(db, local, place, saved.id, attachments);
         const { chat } = (await db.query("SELECT COALESCE('#'||NULLIF(name,''),left(id::text,8)) chat FROM rooms WHERE id=$1", [place])).rows[0]!;
         return saved.stored ? { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` } : { receipt: saved.receipt };
       }
@@ -297,9 +314,10 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
     }
     const saved = await sendMessage(db,{type:input.type,route:{from,to},text:input.text,ask:input.ask,replyTo:quote,parent,id,attachments});
     const replayed = existed && saved.messageId === id;
-    if (parent && saved.messageId && !replayed && (quote !== undefined || input.type === 'blocked')) await db.query(
-      // Only the reply tool records reply_tool_message_id; a later closing text checks it.
-      `UPDATE agent_commands SET posted_reply_id=$2${input.type === 'reply' ? ',reply_tool_message_id=$2' : ''} WHERE id=$1`, [parent.id,saved.messageId]);
+    if (parent && saved.messageId && !replayed) {
+      if (input.type === 'reply' && quote !== undefined) await recordSessionReply(db, parent, to.place, saved.messageId, attachments);
+      if (input.type === 'blocked') await db.query('UPDATE agent_commands SET posted_reply_id=$2 WHERE id=$1', [parent.id, saved.messageId]);
+    }
     if (input.type === 'blocked' && saved.messageId && openBlockIds.length && !replayed) {
       const createdOpenBlock = (await db.query(`SELECT 1 FROM (${openBlocksSql('$1')}) block WHERE id=$2`, [input.roomId, saved.messageId])).rowCount > 0;
       if (createdOpenBlock) {

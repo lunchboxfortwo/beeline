@@ -32,7 +32,7 @@ async function turn(requestId: string, quoteMsgId?: string) {
 
 const ask = (from: MessageAddress) => sendMessage(db, { route: { from, to: { agent: B, place: CHAT } }, text: 'Send me a morning card.' });
 
-it.each(['saved request', 'schedule occurrence'] as const)('Reproduction scheduled-reply-hold: a reply to the %s carries files and leaves the closing text in activity', async target => {
+it.each(['saved request', 'schedule occurrence', 'hidden text'] as const)('Reproduction scheduled-reply-hold: files stay with the public report after a reply with %s', async target => {
   const request = await ask({ agent: H, place: CHAT });
   await daemon.execute('startAgentTurn', { roomId: CHAT, requestId: request.id, invocationId: randomUUID() }, B);
   const { scheduleId } = await daemon.execute('createAgentSchedule', { roomId: CHAT, title: 'Morning card', prompt: 'Post the morning card.', cadence, requestId: request.id }, B);
@@ -40,6 +40,18 @@ it.each(['saved request', 'schedule occurrence'] as const)('Reproduction schedul
   const due = (await db.query<{ next_run_at: Date }>('SELECT next_run_at FROM agent_schedules WHERE id=$1', [scheduleId])).rows[0]!.next_run_at;
   expect(await new AgentScheduleLoop(db).runOnce(due)).toBe(1);
   const run = (await daemon.execute('getAgentCommands', { roomId: CHAT }, B)).commands.find(item => item.reason === 'schedule')!;
+  if (target === 'hidden text') {
+    const invocation = { id: randomUUID(), requestId: run.turnRequestId };
+    await daemon.execute('startAgentTurn', { roomId: CHAT, requestId: run.turnRequestId, invocationId: invocation.id }, B);
+    await upload(run.turnRequestId);
+    const hidden = await daemon.execute('message', { type: 'reply', roomId: CHAT, requestId: run.turnRequestId,
+      invocation, text: '<think>draft</think>' }, B);
+    await daemon.execute('postRoomMessage', { roomId: CHAT, requestId: run.turnRequestId, invocation, text: closing, harnessEnded: true }, B);
+    expect(hidden.messageId).toBeUndefined();
+    expect(await posts()).toEqual([{ text: 'Scheduled.', files: [] }, { text: closing, files: ['insights.json'] }]);
+    expect(await notes()).toEqual([]);
+    return;
+  }
   await turn(run.turnRequestId, target === 'saved request' ? request.id : undefined);
   expect(await posts()).toEqual([{ text: 'Scheduled.', files: [] }, { text: 'Morning card.', files: ['insights.json'] }]);
   expect(await notes()).toEqual([closing]);
