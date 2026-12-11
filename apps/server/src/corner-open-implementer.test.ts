@@ -240,19 +240,21 @@ it.each([undefined, 'alpha'])('keeps caller assignment for implementer %s', asyn
   });
 });
 
-it('Reproduction REVIEW-CLAIM: the designated reviewer can claim work assigned to it at open', async () => {
+it('Reproduction reviewer-equals-implementer: the chat reviewer can claim the thread assigned to it', async () => {
   await db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [ROOM, A]);
   try {
-    const draft = await input();
     const { cornerId } = await daemon.execute('createCorner', {
-      ...draft, name: 'Reviewer-opened', hold: true, sourceMessageId: draft.brief.approval.sourceMessageId,
-    }, A);
+      ...(await input(B)), name: 'Reviewer-opened', implementer: 'alpha',
+    }, B);
     expect((await db.query(`SELECT ${cornerOwnerSql('$1::uuid')} owner_agent_id`, [cornerId])).rows)
       .toEqual([{ owner_agent_id: A }]);
-    await expect(daemon.execute('becomeImplementer', { roomId: ROOM, cornerId, requestId: draft.requestId }, A))
+    const { commands } = await daemon.execute('getAgentCommands', { roomId: cornerId }, A);
+    const assignment = commands.find(command => command.roomId === cornerId && command.reason === 'corner_objective')!;
+    const { requestId } = await startQueuedCommand(daemon, { roomId: cornerId, commandId: assignment.id }, A);
+    await expect(daemon.execute('becomeImplementer', { roomId: cornerId, requestId }, A))
       .resolves.toMatchObject({ receipt: 'Claimed thread #Reviewer-opened as @alpha' });
-    expect((await db.query(`SELECT reviewer_agent_id FROM corner_facts WHERE corner_id=$1`, [cornerId])).rows)
-      .toEqual([{ reviewer_agent_id: B }]);
+    await expect(daemon.execute('getAgentConfiguration', { roomId: cornerId, agentId: B }, B))
+      .resolves.toMatchObject({ isReviewer: true });
   } finally {
     await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [ROOM]);
   }
