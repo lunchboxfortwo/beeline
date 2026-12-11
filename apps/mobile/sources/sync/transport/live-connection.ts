@@ -535,7 +535,13 @@ export class LiveConnection {
       socket,
       () => !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation,
       () => this.socketActivity === activityAtSend,
-      () => this.replaceSilentSocket(generation, settleSilentStops(this.requests.values(), socket), true),
+      () => {
+        const roomId = settleSilentStops(this.requests.values(), socket);
+        // A replacement that is itself silent keeps the one-replacement limit,
+        // exactly as if it had closed: its requests settle and nothing reopens.
+        if (this.recovering || this.silentReplacement?.afterGeneration === generation - 1) this.socketFailed(socket);
+        else this.replaceSilentSocket(generation, roomId, true);
+      },
     );
   }
 
