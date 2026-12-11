@@ -35,13 +35,20 @@ it('S3: replying to a recorded sender can return to its private chat without joi
   expect(await queued()).toEqual([[A,OTHER]]);
 });
 
-it('S3: native message and reply operations deliver the same immutable tuple envelope',async()=>{
-  const sent=await daemon.execute('message',{roomId:CHAT,type:'normal',address:`${B}@${THREAD}`,text:'Build widget'},A);
+it.each([B,'jellybean'])('S3: native messages to %s deliver the same immutable tuple envelope',async(recipient)=>{
+  const sent=await daemon.execute('message',{roomId:CHAT,type:'normal',address:`${recipient}@${THREAD}`,text:'Build widget'},A);
   expect(await queued()).toEqual([[B,THREAD]]);
   await daemon.execute('startAgentTurn',{roomId:THREAD,requestId:sent.id,invocationId:crypto.randomUUID()},B);
   await daemon.execute('message',{type:'reply',roomId:THREAD,requestId:sent.id,quoteMsgId:sent.id,text:'Done'},B);
   await daemon.execute('postRoomMessage',{roomId:THREAD,requestId:sent.id,text:''},B);
   expect(await queued()).toEqual([[A,CHAT]]);
+});
+
+it.each(['sol','unknown'])('S3: native messages name %s and the thread when the handle is not a member',async(recipient)=>{
+  await db.query('DELETE FROM memberships WHERE room_id=$1 AND identity_id=$2',[CHAT,C]);
+  await expect(daemon.execute('message',{roomId:CHAT,type:'normal',address:`${recipient}@${THREAD}`,text:'Build widget'},A))
+    .rejects.toThrow(`No agent member at "${recipient}@${THREAD}".`);
+  expect(await queued()).toEqual([]);
 });
 it('S3: an MCP message keeps its explicit sending place when another place has pending work',async()=>{
   await sendMessage(db,{route:{from:{agent:B,place:THREAD},to:{agent:A,place:CHAT}},text:'A different task'});
