@@ -31,3 +31,5 @@ export * from './work-board.js';
 export * from './agent-messaging.js';
 export * from './tool-schema-portability.js';
 export * from './agent-message-page.js';
+
+export const AGENT_TOOL_OUTPUT_CAP_BYTES = 32_768;

@@ -1,4 +1,4 @@
-import { MESSAGE_ASK_SCHEMA, MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
+import { AGENT_TASK_READ_PROPERTIES, MESSAGE_ASK_SCHEMA, MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
 import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import { COMMAND_SECRET_NAME } from '@beeline/api-contract/agent-grants';
 import { ARTIFACT_MIME_TYPES,INSTITUTIONAL_HISTORY_QUERY_SCHEMA,INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_HISTORY_RESULT_MIN,INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS } from '@beeline/api-contract/daemon';
@@ -10,7 +10,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
   ...WORK_BOARD_ACTION_TOOLS,
   {
     name: 'message',
-    description: 'reply goes to the author of quoteMsgId, any message you can read, at the place they sent it from, quoting it; without quoteMsgId it answers the message that woke this turn, or on a schedule the message the schedule answers; with neither it posts here unquoted. blocked tells the thread implementer during review and your commander otherwise (or the routine creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads); add optional ask on blocked when a person must choose from 2–4 short options. normal asks the agent at address (agentId@placeId). From a thread, address a thread agent.',
+    description: 'reply goes to the author of quoteMsgId, any message you can read, at the place they sent it from, quoting it; without quoteMsgId it answers the message that woke this turn, or on a schedule the message the schedule answers; with neither it posts here unquoted. blocked tells the thread implementer during review and your commander otherwise (or the routine creator or agent owner in Needs you on scheduled wakes and agent-opened standing threads); add optional ask on blocked when a person must choose from 2–4 short options. normal asks the agent at address (handle@placeId or agentId@placeId). From a thread, address a thread agent.',
     inputSchema: { type: 'object', required: ['type', 'text'], additionalProperties: false, properties: {
       type: { enum: ['blocked', 'reply', 'normal'] }, text: MESSAGE_TEXT_FIELD,
       address: NATIVE_MESSAGE_ADDRESS_FIELD, quoteMsgId: MESSAGE_ID_FIELD,
@@ -52,9 +52,9 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
             "usage",
             "session"
           ],
-          "description": "addresses discovers places; tasks lists work items (optional state filter); messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads checkout status and resource counts."
+          "description": "addresses discovers places; tasks lists task summaries (optional state filter), or one task with entries and attachments when taskId is set; messages uses bounded paging; procedure uses slug; message uses messageId; attachment uses attachmentId; usage reads only your own usage; session reads checkout status and resource counts."
         },
-        "state": {"type": "string", "enum": ["needs-you", "in-progress", "in-review", "backlog", "done"], "description": "Optional work state filter for facet tasks."},
+        ...AGENT_TASK_READ_PROPERTIES,
         "cursor": {
           "type": "object",
           "properties": {
@@ -70,7 +70,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
         "attachmentId": {"type": "string"},
         "slug": {"type": "string"},
         "name": {"type": "string", "description": "Alias for procedure slug. For session, use prepare for checkout and setup or details for session context. Follow its read links for more."},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Requested count, 1–100. messages returns at most 8, fewer when limit is smaller."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Requested count, 1–100. tasks defaults to 100 and may return fewer to fit the response. messages returns at most 8."},
         "from": {"type": "string", "enum": ["oldest", "newest"]},
         "activeOnly": {"type": "boolean"},
         "pullRequest": {"anyOf": [{"type": "string"}, {"type": "integer"}]}
