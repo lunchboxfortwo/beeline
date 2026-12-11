@@ -1,4 +1,4 @@
-import { abortRequestError, isOpen, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
+import { abortRequestError, isOpen, LIVENESS_PING_TIMEOUT_MS, SocketLiveness, settlePhoneRequest, parseLiveFrame, wireFirstByte, requestRoomId, type RequestOptions, type PendingRequest } from './phone-socket-request';
 import type { DiagnosticStep } from '@beeline/api-contract/diagnostics';
 import {
   PHONE_READ_OPERATIONS,
@@ -11,7 +11,6 @@ import {
 } from '@/auth/monolith-session';
 import { PhoneSocketError, PhoneSocketDisconnectedError } from './phone-socket-error';
 import { subscribeNetworkOnline } from './subscribe-network-online';
-import { LIVENESS_PING_TIMEOUT_MS, SocketLiveness } from './socket-liveness';
 export { subscribeNetworkOnline };
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
