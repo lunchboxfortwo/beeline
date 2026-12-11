@@ -60,10 +60,8 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
       case 'attachToWorkItem':
         await attachToWorkItem(ctx.database,{...input as Input<'attachToWorkItem'>,roomId:(input as Input<'attachToWorkItem'>).targetRoomId},authenticatedAgentId);
         return daemonWriteResult(ctx) as Output<Name>;
-      case 'listWorkItems': {
-        const query = input as Input<'listWorkItems'>;
-        return (await readWorkItemsForAgent(ctx.database, authenticatedAgentId, query)) as Output<Name>;
-      }
+      case 'listWorkItems':
+        return await readWorkItemsForAgent(ctx.database, authenticatedAgentId, input as Input<'listWorkItems'>) as Output<Name>;
       case 'updateWorkItem': {
         const raw = input as Input<'updateWorkItem'>;
         const update={...raw,roomId:raw.targetRoomId};

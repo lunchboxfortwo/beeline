@@ -32,6 +32,10 @@ const runPlaceOp = (op: string, extra: JsonObject = {}): Promise<string> =>
 
 export async function executeAgentOperation(name:string,args:JsonObject,toolCallId:string):Promise<string> {
   if (name === 'message') return runOp(name, args);
+  if (name === 'list_tasks') {
+    const { address, state, taskId, limit, offset } = args;
+    return runOp('listWorkItems', { roomId: address || undefined, state, taskId, limit, offset });
+  }
   return executeResourceOperation(name,args,toolCallId);
 }
 
@@ -58,11 +62,6 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
       });
       return JSON.stringify({...result, id: update.id ?? args.roomId});
     }
-    case 'list_tasks':
-      return JSON.stringify(await daemonExecute('listWorkItems', {
-        ...(typeof args.address === 'string' && args.address ? { roomId: args.address } : {}),
-        ...(typeof args.state === 'string' ? { state: args.state } : {}),
-      }));
     case 'close_ask':
       return JSON.stringify(await daemonExecute('closeAgentAsk', { messageId: args.id, reason: args.reason }));
     case 'get_chat_message': {
