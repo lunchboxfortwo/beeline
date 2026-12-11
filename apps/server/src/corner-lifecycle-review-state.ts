@@ -106,7 +106,7 @@ function reviewOutputSql(command: string, order: 'handback' | 'newest'): string 
 }
 
 /** Re-review follows the last posted verdict for the PR, across reviewer assignments. */
-export async function latestCornerReviewVerdict(db: SqlDatabase, cornerId: string, pullRequest: number) {
+export async function latestCornerReviewVerdict(db: SqlDatabase, cornerId: string, pullRequest: number | string) {
   return (await db.query<{ text: string; head_sha: string }>(
     `SELECT verdict.text,command.review_context->>'headSha' head_sha
      FROM agent_commands command

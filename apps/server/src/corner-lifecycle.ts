@@ -779,37 +779,21 @@ export async function queueReviewerCommand(
   input: Parameters<typeof createAgentCommand>[1],
   wakeCause?: string,
 ): Promise<{ command?: CommandRow; error?: string; blocked?: boolean }> {
-  const brief = (
-    await db.query<{ revision: number }>(
-      `SELECT revision FROM corner_brief_revisions WHERE corner_id=$1 ORDER BY revision DESC LIMIT 1`,
-      [input.roomId],
-    )
-  ).rows[0];
   const baseContext = (
-    await db.query<{ context: Record<string, unknown> | null }>(
+    await db.query<{ context: { headSha: string; pullRequest: number | string } | null }>(
       `SELECT CASE WHEN lifecycle->'pr'->>'headSha' IS NOT NULL AND lifecycle->'pr'->>'number' IS NOT NULL
        THEN jsonb_build_object('cornerId',corner_id,'headSha',lifecycle->'pr'->>'headSha',
-       'pullRequest',lifecycle->'pr'->'number','briefRevision',$2::int,
+       'pullRequest',lifecycle->'pr'->'number',
+       'briefRevision',COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=$1),0),
        'checks',${reviewChecksSql}) ELSE NULL END context
      FROM corner_github_cache WHERE corner_id=$1`,
-      [input.roomId, brief?.revision ?? 0],
+      [input.roomId],
     )
   ).rows[0]?.context;
   const context = baseContext && wakeCause ? { ...baseContext, wakeCause } : baseContext;
-  const headSha = typeof context?.headSha === 'string' ? context.headSha : undefined;
-  const rawPull = context?.pullRequest;
-  const pullRequest =
-    typeof rawPull === 'number'
-      ? rawPull
-      : typeof rawPull === 'string' && /^\d+$/.test(rawPull)
-        ? Number(rawPull)
-        : null;
-  if (
-    headSha !== undefined &&
-    (await hasPendingCornerReview(db, input.roomId, input.agentId, headSha, pullRequest))
-  )
+  if (context && await hasPendingCornerReview(db, input.roomId, input.agentId, context.headSha))
     return { blocked: true };
-  const prior = pullRequest === null ? undefined : await latestCornerReviewVerdict(db, input.roomId, pullRequest);
+  const prior = context && await latestCornerReviewVerdict(db, input.roomId, context.pullRequest);
   // A rejected insert must leave this transaction usable so the failure line
   // can commit. A broken connection still propagates rather than pretending
   // the reviewer was woken.
@@ -818,14 +802,15 @@ export async function queueReviewerCommand(
     const command = await createAgentCommand(db, {
       ...input,id:input.id ?? randomBytes(32).toString('hex'),
       // The helper builds the head and newest brief revision at delivery.
-      ...(prior ? { wakeNote: `Prior reviewer verdict and evidence for PR #${pullRequest} at ${prior.head_sha}:\n${prior.text}` } : {}),
+      wakeNote: prior ? `Prior reviewer verdict and evidence for PR #${context?.pullRequest} at ${prior.head_sha}:\n${prior.text}` : input.wakeNote,
     });
-    if (command)
+    if (command) {
       await db.query('UPDATE agent_commands SET review_context=$2::jsonb WHERE id=$1', [
         command.id,
         context ? JSON.stringify(context) : null,
       ]);
-    if (command) command.review_context = context as Record<string, unknown> | null;
+      command.review_context = context ?? null;
+    }
     await db.query('RELEASE SAVEPOINT corner_reviewer_dispatch');
     return { command };
   } catch (error) {
