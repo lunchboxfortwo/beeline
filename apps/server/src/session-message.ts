@@ -184,10 +184,9 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
     let openBlockIds: string[] = [];
     let existed = false;
     if (input.type === 'normal' && typeof input.address === 'string' && input.quoteMsgId === undefined) {
-      const parts = input.address.split('@');
-      const [recipient, place] = parts;
+      const [, recipient, place] = /^([^@]+)@([^@]+)$/.exec(input.address) ?? [];
       // Resolve handles only where the sender can see the membership.
-      const target = parts.length === 2 && (await db.query<MessageAddress & {allowed: boolean}>(`
+      const target = place && (await db.query<MessageAddress & {allowed: boolean}>(`
         SELECT identity.id agent, target.id place, origin.parent_id IS NULL OR target.parent_id IS NOT NULL allowed
         FROM rooms target JOIN rooms origin ON origin.id=$1
         LEFT JOIN workspace_handles handle ON handle.workspace_id=target.workspace_id AND handle.handle=lower($2)
@@ -200,7 +199,9 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         WHERE target.id::text=$3
         ORDER BY (identity.id=$2) DESC LIMIT 1`, [input.roomId, recipient, place, agent])).rows[0];
       if (!target)
-        throw new CommandRefusalError(`No agent member at "${input.address}". Use handle@placeId or agentId@placeId.`, 400);
+        throw new CommandRefusalError(place
+          ? `No agent member at "${input.address}".`
+          : 'Address an agent session as handle@placeId or agentId@placeId.', 400);
       if (!target.allowed) throw new CommandRefusalError('A thread must address a thread agent session.', 400);
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {
