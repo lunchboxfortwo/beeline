@@ -186,12 +186,21 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
     if (input.type === 'normal' && typeof input.address === 'string' && input.quoteMsgId === undefined) {
       const parts = input.address.split('@');
       const [recipient, place] = parts;
-      const target = parts.length === 2 && (await db.query<{agent: string; place: string; allowed: boolean}>(`
+      // Resolve handles only where the sender can see the membership.
+      const target = parts.length === 2 && (await db.query<MessageAddress & {allowed: boolean}>(`
         SELECT identity.id agent, target.id place, origin.parent_id IS NULL OR target.parent_id IS NOT NULL allowed
         FROM rooms target JOIN rooms origin ON origin.id=$1
-        JOIN identities identity ON identity.id=$2 AND identity.kind='agent'
-        WHERE target.id::text=$3`, [input.roomId, recipient, place])).rows[0];
-      if (!target) throw new CommandRefusalError('Address an agent session as agentId@placeId.',400);
+        LEFT JOIN workspace_handles handle ON handle.workspace_id=target.workspace_id AND handle.handle=lower($2)
+        LEFT JOIN room_access member ON member.room_id=target.id AND member.identity_id=handle.identity_id
+          AND member.removed_at IS NULL
+        JOIN identities identity ON identity.kind='agent' AND (identity.id=$2 OR (
+          identity.id=member.identity_id AND EXISTS (
+            SELECT 1 FROM room_access sender
+            WHERE sender.room_id=target.id AND sender.identity_id=$4 AND sender.removed_at IS NULL)))
+        WHERE target.id::text=$3
+        ORDER BY (identity.id=$2) DESC LIMIT 1`, [input.roomId, recipient, place, agent])).rows[0];
+      if (!target)
+        throw new CommandRefusalError(`No agent member at "${input.address}". Use handle@placeId or agentId@placeId.`, 400);
       if (!target.allowed) throw new CommandRefusalError('A thread must address a thread agent session.', 400);
       to = {agent: target.agent, place: target.place};
     } else if (input.type === 'reply' && input.address === undefined) {

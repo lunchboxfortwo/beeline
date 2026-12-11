@@ -18,7 +18,7 @@ export type MessageRoute = {
 export const MESSAGE_TEXT_FIELD = {type:'string'} as const;
 export const MESSAGE_ID_FIELD = {type:'string', minLength:1, maxLength:128} as const;
 export const MESSAGE_PLACE_FIELD = {type:'string', format:'uuid'} as const;
-export const NATIVE_MESSAGE_ADDRESS_FIELD = {type:'string', description:'Exact agentId@placeId.'} as const;
+export const NATIVE_MESSAGE_ADDRESS_FIELD = {type:'string', description:'Agent handle@placeId or agentId@placeId.'} as const;
 
 export const MESSAGE_ADDRESS_SCHEMA = {
   type: 'object', required: ['agent', 'place'], additionalProperties: false,
