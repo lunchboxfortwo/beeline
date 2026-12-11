@@ -240,16 +240,39 @@ it.each([undefined, 'alpha'])('keeps caller assignment for implementer %s', asyn
   });
 });
 
-it('OPENER-OWNER: a corner its Room reviewer opens is owned by that reviewer', async () => {
+it('Reproduction reviewer-equals-implementer: the chat reviewer can claim the thread assigned to it', async () => {
   await db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [ROOM, A]);
   try {
-    const draft = await input();
     const { cornerId } = await daemon.execute('createCorner', {
-      ...draft, name: 'Reviewer-opened', hold: true, sourceMessageId: draft.brief.approval.sourceMessageId,
-    }, A);
+      ...(await input(B)), name: 'Reviewer-opened', implementer: 'alpha',
+    }, B);
     expect((await db.query(`SELECT ${cornerOwnerSql('$1::uuid')} owner_agent_id`, [cornerId])).rows)
       .toEqual([{ owner_agent_id: A }]);
+    const { commands } = await daemon.execute('getAgentCommands', { roomId: cornerId }, A);
+    const assignment = commands.find(command => command.roomId === cornerId && command.reason === 'corner_objective')!;
+    const { requestId } = await startQueuedCommand(daemon, { roomId: cornerId, commandId: assignment.id }, A);
+    await expect(daemon.execute('becomeImplementer', { roomId: cornerId, requestId }, A))
+      .resolves.toMatchObject({ receipt: 'Claimed thread #Reviewer-opened as @alpha' });
+    await expect(daemon.execute('getAgentConfiguration', { roomId: cornerId, agentId: B }, B))
+      .resolves.toMatchObject({ isReviewer: true });
   } finally {
+    await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [ROOM]);
+  }
+});
+
+it('refuses to open a conflicting assignment without an eligible replacement', async () => {
+  await db.query(`UPDATE rooms SET reviewer_agent_id=$2 WHERE id=$1`, [ROOM, A]);
+  await db.query(`UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2`, [ROOM, B]);
+  try {
+    const request = { ...(await input()), implementer: 'alpha' };
+    const before = await openingCounts();
+    await expect(daemon.execute('createCorner', request, A)).rejects.toMatchObject({
+      status: 409,
+      message: '@alpha would be both the implementer and reviewer. The thread cannot be claimed without another eligible reviewer.',
+    });
+    expect(await openingCounts()).toEqual(before);
+  } finally {
+    await db.query(`UPDATE memberships SET removed_at=NULL WHERE room_id=$1 AND identity_id=$2`, [ROOM, B]);
     await db.query(`UPDATE rooms SET reviewer_agent_id=NULL WHERE id=$1`, [ROOM]);
   }
 });
