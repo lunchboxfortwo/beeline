@@ -48,7 +48,7 @@ function agent(overrides: Record<string, unknown> = {}) {
     editing: false, handleDraft: 'alan', handleError: null, soulDraft: 'Alan builds', setHandleDraft: vi.fn(), setSoulDraft: vi.fn(),
     beginEdit: vi.fn(), cancelEdit: vi.fn(), saveEdit: vi.fn(), close: vi.fn(), message: vi.fn(),
     modelAxes: { model: undefined, effort: undefined, fast: undefined }, openModelAxis: null, closeModelAxis: vi.fn(),
-    modelSearchQuery: '', setModelSearchQuery: vi.fn(), modelAppliesNote: null, modelAxisError: null,
+    modelSearchQuery: '', setModelSearchQuery: vi.fn(), modelAppliesNote: null, modelAxisError: null, modelCatalogCheckFailed: false,
     toggleModelAxis: vi.fn(), setModelOption: vi.fn(), setFastMode: vi.fn(), toggleAnswersEveryone: vi.fn(),
     toggleYolo: vi.fn(), removeAgent: vi.fn(), accessError: null, yoloError: null, refreshUsage: vi.fn(),
     saveWake: vi.fn(), voiceApi: undefined,

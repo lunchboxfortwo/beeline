@@ -11,7 +11,8 @@ import { CommandRefusalError } from '../command-refusal.js';
 import { type SqlDatabase } from '../database.js';
 import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { readAgentGrantDecision } from '@beeline/api-contract/agent-grant-views';
-import { notifyAgentConfigRoom } from '../postgres-live.js';
+import { notifyAgentConfigRoom, notifyModelCatalogCheck } from '../postgres-live.js';
+import { agentHelperOnline } from '../agent-sign-in.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { prepareMachineGrantDecision, protectedGrantAsk } from '../daemon/machine-grants.js';
 import { identitySubject, systemLine } from '../system-line.js';
@@ -220,6 +221,20 @@ import { effortCatalogAxis } from './read-projection.js';
         await notifyAgentConfigRoom(database, room.room_id, input.agentId);
       }
     });
+  }
+
+  /**
+   * The owner opened the model picker. The helper re-probes only if its
+   * harness program version changed; the saved catalog stays meanwhile.
+   */
+  export async function phoneCheckAgentModelCatalog(ctx: PhoneContext,
+    input: Input<'checkAgentModelCatalog'>,
+    viewerId: string,
+  ): Promise<{ status: 'requested' | 'offline' }> {
+    await phoneRequireWorkspaceAgent(ctx, input.workspaceId, input.agentId, viewerId);
+    if (!(await agentHelperOnline(ctx.database, input.agentId))) return { status: 'offline' };
+    await notifyModelCatalogCheck(ctx.database, input.agentId);
+    return { status: 'requested' };
   }
 
   /**

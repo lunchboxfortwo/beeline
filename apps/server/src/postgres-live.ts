@@ -6,7 +6,7 @@ import { readHelperOverlayMetadata } from "@beeline/api-contract/helper-overlay"
 import type { AgentSignInStep } from "./agent-sign-in.js";
 import type { UsageRefreshOutcome } from "@beeline/api-contract/daemon";
 import { decodePayload } from './postgres-live-decode-payload.js';
-import { X_SIGNUP_DELIVERY_TABLE, MCP_WEBHOOK_TABLE, USAGE_REFRESH_TABLE, USAGE_REFRESH_RESULT_TABLE, decodeUsageRefreshResult, AGENT_SIGN_IN_TABLE, decodeAgentSignInNotification, COMMAND_COMPLETION_CHANNEL, POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
+import { X_SIGNUP_DELIVERY_TABLE, MCP_WEBHOOK_TABLE, USAGE_REFRESH_TABLE, MODEL_CATALOG_CHECK_TABLE, USAGE_REFRESH_RESULT_TABLE, decodeUsageRefreshResult, AGENT_SIGN_IN_TABLE, decodeAgentSignInNotification, COMMAND_COMPLETION_CHANNEL, POSTGRES_LIVE_CHANNEL } from './postgres-live-notifications.js';
 
 
 
@@ -106,6 +106,9 @@ export function notifyUsageRefreshRequest(database: Pick<SqlDatabase, 'query'>, 
   return notifyLive(database, { table: USAGE_REFRESH_TABLE, operation: 'UPDATE', roomId: '', agentId, requestId });
 }
 
+export function notifyModelCatalogCheck(database: Pick<SqlDatabase, 'query'>, agentId: string) {
+  return notifyLive(database, { table: MODEL_CATALOG_CHECK_TABLE, operation: 'UPDATE', roomId: '', agentId });
+}
 
 export function notifyAgentConfigRoom(database: Pick<SqlDatabase, 'query'>, roomId: string, agentId: string) {
   return notifyLive(database, { table: 'agent_config', operation: 'UPDATE', roomId, agentId });
@@ -351,6 +354,10 @@ export class PostgresLiveListener {
         type: 'usage-refresh', roomId: '', agentId: payload.agentId,
         ...(payload.requestId ? { requestId: payload.requestId } : {}),
       });
+      return;
+    }
+    if (payload.table === MODEL_CATALOG_CHECK_TABLE && payload.agentId) {
+      this.live.publish({ type: 'model-catalog-check', roomId: '', agentId: payload.agentId });
       return;
     }
     if (payload.table === USAGE_REFRESH_RESULT_TABLE) {

@@ -211,6 +211,11 @@ export type PhoneOperationMap = PhoneRouteOperationMap & {
   /** Owner-only: read the agent's plan usage now; answers what the read found. */
   refreshAgentUsage: { input: WorkspaceAgentInput; output: UsageRefreshOutcome };
   refreshAgentModelCatalog: { input: WorkspaceAgentInput; output: void };
+  /**
+   * Owner-only, opened model picker: asks the helper to re-probe only if its
+   * harness program version changed. Never clears the saved catalog.
+   */
+  checkAgentModelCatalog: { input: WorkspaceAgentInput; output: ModelCatalogCheckOutcome };
   /** Owner-only: relay the code pasted into an `@agent /login` card to the agent's machine. */
   completeAgentSignIn: { input: CompleteAgentSignInInput; output: CompleteAgentSignInResult };
   startAgentSignIn: { input: StartAgentSignInInput; output: StartAgentSignInResult };
@@ -404,6 +409,8 @@ export type RoomWorkflowListResult = {
 };
 export type DispatchRoomWorkflowInput = RoomInput & { readonly workflowName: string };
 export type WorkspaceAgentInput = WorkspaceInput & { readonly agentId: string };
+/** `offline`: no helper connection, so the saved catalog could not be checked. */
+export type ModelCatalogCheckOutcome = { readonly status: 'requested' | 'offline' };
 export type RoomMemberInput = RoomInput & { readonly memberId: string };
 export type AddRoomMembersInput = RoomInput & { readonly includeRoomView?: boolean } & (
   | { readonly memberId: string; readonly memberIds?: never }

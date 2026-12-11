@@ -6,6 +6,7 @@ export const POSTGRES_LIVE_CHANNEL = 'beeline_live_v1';
 export const COMMAND_COMPLETION_CHANNEL = 'beeline_command_completion';
 export const AGENT_SIGN_IN_TABLE = 'agent_sign_in';
 export const USAGE_REFRESH_TABLE = 'agent_usage_refresh';
+export const MODEL_CATALOG_CHECK_TABLE = 'agent_model_catalog_check';
 export const USAGE_REFRESH_RESULT_TABLE = 'agent_usage_refresh_result';
 export const X_SIGNUP_DELIVERY_TABLE = 'x_signup_delivery';
 export const MCP_WEBHOOK_TABLE = 'rooms_mcp_webhook_outbox';

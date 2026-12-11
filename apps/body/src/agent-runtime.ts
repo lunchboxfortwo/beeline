@@ -1,13 +1,22 @@
 import { createUsageRefresh } from './agent-usage-refresh.js';
 import { storeVaultSubmission, type VaultSaveSubmission } from './vault-save.js';
 import { sharedSquireMcpClient } from './squire-mcp-client.js';
-import { executableOnPath, requireInstalledAgentProgram } from './agent-command.js';
+import {
+  executableOnPath,
+  installedAgentProgramEnvironment,
+  requireInstalledAgentProgram,
+} from './agent-command.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { bodyAgentCommand, loadBodyConfig } from './config.js';
 import { formatAgentCommand } from './agent-command.js';
 import { LEGACY_ACCESS_POLICY } from './access-policy.js';
-import { syncAgentModelCatalog } from './model-catalog-sync.js';
+import {
+  readProgramVersion,
+  syncAgentModelCatalog,
+  watchHarnessProgram,
+  type HarnessProgramWatch,
+} from './model-catalog-sync.js';
 import {
   AgentSignIn,
   agentSignInHarness,
@@ -226,9 +235,31 @@ export async function runAgentRuntime(
   let registryMcpBroker: RegistryMcpHostBroker | undefined;
   let browserShareHost: BrowserShareHost | undefined;
   let catalogRefresh: Promise<void> | undefined;
+  let queuedForcedRefresh = false;
+  let programWatch: HarnessProgramWatch | undefined;
   let leaveHost: (() => void) | undefined;
-  const refreshCatalog = (): Promise<void> => {
-    catalogRefresh ??= syncAgentModelCatalog({
+  // The harness program whose `--version` gates a catalog check.
+  const harnessProgram = (): string | undefined => {
+    const kind = runtime.agentKind ?? 'reference';
+    const pinned = Object.values(installedAgentProgramEnvironment(kind, env))[0];
+    if (pinned) return pinned;
+    try {
+      return requireInstalledAgentProgram(kind, env);
+    } catch {
+      return undefined;
+    }
+  };
+  // One catalog probe at a time. `force` (a phone refresh or selection
+  // change) always re-posts; `probe` (activation) posts a changed catalog;
+  // `check` (program file changed, picker opened) probes only when the
+  // program version changed. A forced request during another run follows it.
+  const refreshCatalog = (mode: 'force' | 'probe' | 'check' = 'force'): Promise<void> => {
+    if (catalogRefresh) {
+      if (mode === 'force') queuedForcedRefresh = true;
+      return catalogRefresh;
+    }
+    const program = harnessProgram();
+    catalogRefresh = syncAgentModelCatalog({
       api: daemonApi,
       agent,
       agentEnv: config.agentEnv,
@@ -236,14 +267,23 @@ export async function runAgentRuntime(
       workspaceId: runtime.communityId,
       runtimeDir,
       ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-      force: true,
+      ...(program ? { programVersion: () => readProgramVersion(program, config.agentEnv) } : {}),
+      ...(mode === 'force' ? { force: true } : {}),
+      ...(mode === 'check' ? { onlyIfProgramChanged: true } : {}),
     })
       .then(() => undefined)
       .finally(() => {
         catalogRefresh = undefined;
+        if (queuedForcedRefresh) {
+          queuedForcedRefresh = false;
+          void refreshCatalog('force');
+        }
       });
     return catalogRefresh;
   };
+  daemonApi.setModelCatalogCheckListener(() => {
+    void refreshCatalog('check');
+  });
   let exitReason: AgentExitReason | undefined;
   try {
     registryMcpBroker = new RegistryMcpHostBroker(
@@ -274,7 +314,7 @@ export async function runAgentRuntime(
     void browserShareHost.start().catch(error => console.warn('[body] Browser sharing unavailable:', error));
     const core = new AgentRunner(runtime, configPath, config, {
       daemonApi,
-      onConfigChanged: refreshCatalog,
+      onConfigChanged: () => refreshCatalog('force'),
     });
     leaveHost = host.attach({ agentId, runtimeDir, lifecycle });
     daemonApi.setForceUpdateListener((minVersion) => host.requestForceUpdate(minVersion));
@@ -291,15 +331,11 @@ export async function runAgentRuntime(
           .catch(error => console.warn('[body] startup diagnostics not cleared:', error));
         // One independent harness probe per activation keeps the phone's MODEL /
         // EFFORT rows current; it never blocks readiness or the Room loop.
-        void syncAgentModelCatalog({
-          api: daemonApi,
-          agent,
-          agentEnv: config.agentEnv,
-          agentId,
-          workspaceId: runtime.communityId,
-          runtimeDir,
-          ...(runtime.modelSelection ? { runtimeSelection: runtime.modelSelection } : {}),
-        });
+        void refreshCatalog('probe');
+        // A harness CLI update on disk re-checks the catalog without a restart.
+        const program = harnessProgram();
+        if (program && !programWatch)
+          programWatch = watchHarnessProgram(program, () => void refreshCatalog('check'));
         // Report the machine identity once per activation so the server can
         // collapse multiple agents on one physical host into one machine row
         // in readWorkbench. Best-effort: a failed report does not block
@@ -369,6 +405,7 @@ export async function runAgentRuntime(
   } finally {
     signal.removeEventListener('abort', abortFromHost);
     leaveHost?.();
+    programWatch?.close();
     connectorLoop?.stop();
     releaseMachineReport?.();
     agentSignIn?.stop();

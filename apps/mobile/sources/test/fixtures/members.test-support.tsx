@@ -204,6 +204,7 @@ const phoneOperation = vi.hoisted(() =>
     if (['addWorkspaceMember', 'removeWorkspaceMember'].includes(name)) return;
     // A direct profile open reads authority and detail in one answer.
     if (name === 'readAgentProfile') return { workspace: state.workspace, agent: state.agent };
+    if (name === 'checkAgentModelCatalog') return { status: 'requested' };
     if (name === 'updateAgentWake') {
       state.agent = { ...state.agent, wake: { url: input.url || null, keySet: Boolean(input.key) } };
       return state.agent;

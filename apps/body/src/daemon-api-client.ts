@@ -125,6 +125,7 @@ const DAEMON_LIVE_EVENT_TYPES = new Set<unknown>([
   'corner-complete',
   'connector-assignment',
   'usage-refresh',
+  'model-catalog-check',
   'agent-sign-in',
   'config-changed',
   'commands',
@@ -185,6 +186,7 @@ export class DaemonApiClient {
   private configChangedListener?: () => void;
   private connectorAssignmentListener?: () => void;
   private usageRefreshListener?: (requestId?: string) => void;
+  private modelCatalogCheckListener?: () => void;
   private vaultSaveListener?: (frame: Record<string, unknown>) => void;
   private agentSignInListener?: (frame: AgentSignInFrame) => void;
   private cornerCompleteListener?: (roomId: string) => void;
@@ -346,6 +348,11 @@ export class DaemonApiClient {
   /** One `@agent /login` step the agent's owner started in a Room. */
   setUsageRefreshListener(listener: (requestId?: string) => void): void {
     this.usageRefreshListener = listener;
+  }
+
+  /** The owner opened the model picker: re-probe only if the harness program changed. */
+  setModelCatalogCheckListener(listener: () => void): void {
+    this.modelCatalogCheckListener = listener;
   }
 
   setVaultSaveListener(listener: (frame: Record<string, unknown>) => void): void {
@@ -535,6 +542,10 @@ export class DaemonApiClient {
           ? event.requestId
           : undefined,
       );
+      return;
+    }
+    if (event.type === 'model-catalog-check') {
+      this.modelCatalogCheckListener?.();
       return;
     }
     if (event.type === 'agent-sign-in') {

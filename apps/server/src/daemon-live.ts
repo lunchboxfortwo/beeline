@@ -159,6 +159,10 @@ export class DaemonAgentSession {
             transport.send({ type: 'usage-refresh', ...(event.requestId ? { requestId: event.requestId } : {}) });
           return;
         }
+        if (event.type === 'model-catalog-check') {
+          if (event.agentId === agentId && transport.isOpen()) transport.send({ type: 'model-catalog-check' });
+          return;
+        }
         if (event.type === 'agent-sign-in') {
           // Only this agent's own helper hears its sign-in steps; the
           // link/result answers stay on the server for the waiting phone.

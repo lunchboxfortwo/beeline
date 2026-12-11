@@ -1,8 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { syncAgentModelCatalog } from './model-catalog-sync.js';
+import {
+  readProgramVersion,
+  syncAgentModelCatalog,
+  watchHarnessProgram,
+} from './model-catalog-sync.js';
 import type { AgentModelConfigOption } from './model-types.js';
 
 const catalog: AgentModelConfigOption[] = [
@@ -80,4 +84,152 @@ it('lets each owner-chosen axis outrank the runtime record', async () => {
 it('posts no selection when neither the owner nor the runtime chose one', async () => {
   const { posted } = await sync({ model: null, effort: null });
   expect(posted[0]).not.toHaveProperty('selection');
+});
+
+/** A fake harness CLI whose `--version` prints `version` (or fails when undefined). */
+async function writeProgram(path: string, version: string | undefined) {
+  // Replace, never edit in place, as npm does.
+  const staged = `${path}.staged`;
+  await writeFile(
+    staged,
+    version === undefined
+      ? '#!/bin/sh\nexit 1\n'
+      : `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli ${version}"\n`,
+  );
+  await chmod(staged, 0o755);
+  await rename(staged, path);
+}
+
+function harness(runtimeDir: string, program: string) {
+  const posted: Array<Record<string, unknown>> = [];
+  let models = ['gpt-6.2-astra'];
+  let probes = 0;
+  const api = {
+    execute: async (name: string, input: Record<string, unknown>) => {
+      if (name === 'getAgentConfiguration') return { model: null, effort: null };
+      posted.push(input);
+      return {};
+    },
+  };
+  const run = (mode: { onlyIfProgramChanged?: boolean } = {}) =>
+    syncAgentModelCatalog({
+      api: api as never,
+      agent: { kind: 'codex', command: 'codex-acp', args: [] },
+      agentEnv: { PATH: process.env.PATH ?? '' },
+      agentId: 'agent',
+      workspaceId: 'workspace',
+      runtimeDir,
+      programVersion: () => readProgramVersion(program),
+      ...mode,
+      fetchCatalog: async () => {
+        probes++;
+        return {
+          catalog: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: models[0]!,
+              options: models.map((id) => ({ id })),
+            },
+          ],
+        };
+      },
+      log: () => {},
+    });
+  return {
+    posted,
+    run,
+    probes: () => probes,
+    setModels: (next: string[]) => {
+      models = next;
+    },
+  };
+}
+
+async function tempDir() {
+  const dir = await mkdtemp(join(tmpdir(), 'model-catalog-program-'));
+  dirs.push(dir);
+  return dir;
+}
+
+it('re-posts the catalog when the harness program version changes (Reproduction emberus-6.3)', async () => {
+  const dir = await tempDir();
+  const program = join(dir, 'codex');
+  await writeProgram(program, '0.176.0');
+  const helper = harness(dir, program);
+  // Activation, before the update.
+  expect(await helper.run()).toBe('posted');
+  // Picker opened with nothing changed: no probe.
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('unchanged');
+  expect(helper.probes()).toBe(1);
+  // The owner updates codex; the new CLI lists a new model.
+  await writeProgram(program, '0.177.1');
+  helper.setModels(['gpt-6.2-astra', 'gpt-6.3-astra']);
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('posted');
+  expect(helper.probes()).toBe(2);
+  const options = helper.posted.at(-1)?.options as AgentModelConfigOption[];
+  expect(options[0]?.options.map((option) => option.id)).toContain('gpt-6.3-astra');
+  // Checked again at the new version: nothing more.
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('unchanged');
+  expect(helper.posted).toHaveLength(2);
+});
+
+it('re-probes once when no version was saved yet', async () => {
+  const dir = await tempDir();
+  const program = join(dir, 'codex');
+  await writeProgram(program, '0.177.1');
+  const helper = harness(dir, program);
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('posted');
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('unchanged');
+  expect(helper.probes()).toBe(1);
+});
+
+it('keeps the saved catalog when the version cannot be read mid-update', async () => {
+  const dir = await tempDir();
+  const program = join(dir, 'codex');
+  await writeProgram(program, '0.176.0');
+  const helper = harness(dir, program);
+  await helper.run();
+  await writeProgram(program, undefined);
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('failed');
+  await rm(program);
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('failed');
+  expect(helper.probes()).toBe(1);
+  expect(helper.posted).toHaveLength(1);
+  // The next check after the update finishes picks it up.
+  await writeProgram(program, '0.177.1');
+  expect(await helper.run({ onlyIfProgramChanged: true })).toBe('posted');
+});
+
+it('debounces a burst of program writes into one change, through a symlink, and keeps watching', async () => {
+  const dir = await tempDir();
+  const bin = join(dir, 'bin');
+  const pkg = join(dir, 'lib', 'codex', 'bin');
+  await mkdir(bin);
+  await mkdir(pkg, { recursive: true });
+  const target = join(pkg, 'codex.js');
+  await writeProgram(target, '0.176.0');
+  const link = join(bin, 'codex');
+  await symlink(target, link);
+  let changes = 0;
+  const watch = watchHarnessProgram(link, () => changes++, { debounceMs: 100, log: () => {} });
+  try {
+    await new Promise((settle) => setTimeout(settle, 50));
+    for (let index = 0; index < 5; index++) await writeProgram(target, `0.177.${index}`);
+    await expect.poll(() => changes, { timeout: 2_000 }).toBe(1);
+    await new Promise((settle) => setTimeout(settle, 250));
+    expect(changes).toBe(1);
+    // npm replaces the whole package directory on the next update.
+    await rm(join(dir, 'lib'), { recursive: true });
+    await mkdir(pkg, { recursive: true });
+    await writeProgram(target, '0.178.0');
+    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThanOrEqual(2);
+    const settled = changes;
+    await new Promise((settle) => setTimeout(settle, 250));
+    // After a replaced directory, the watch is armed again on the new one.
+    await writeProgram(target, '0.179.0');
+    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThan(settled);
+  } finally {
+    watch.close();
+  }
 });
