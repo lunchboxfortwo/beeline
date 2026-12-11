@@ -58,13 +58,6 @@ export function resolveStoreBuilds(platform, buildNumbers, builds) {
       error.code = 'UNKNOWN_STORE_RUNTIME';
       throw error;
     }
-    // This build number has been observed in the store. Keep its recorded
-    // source, or recover it when finished EAS store builds agree on the commit.
-    const recorded = matches.find(build => /\([a-f0-9]{40}\)\s*$/i.test(build.evidence ?? ''));
-    const storeBuilds = matches.filter(build => build.status === 'FINISHED' && build.distribution === 'STORE' && !build.isForIosSimulator);
-    const sources = [...new Set(storeBuilds.map(build => build.gitCommitHash))];
-    const evidence = recorded?.evidence ?? (sources.length === 1 && /^[a-f0-9]{40}$/i.test(sources[0] ?? '')
-      ? `EAS store build (${sources[0]})` : matches.find(build => build.evidence)?.evidence);
-    return { platform, runtimeVersion: versions[0], buildNumber, ...(evidence ? { evidence } : {}) };
+    return { platform, runtimeVersion: versions[0], buildNumber };
   });
 }

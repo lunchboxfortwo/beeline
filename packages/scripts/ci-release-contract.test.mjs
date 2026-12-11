@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,8 @@ import test from 'node:test';
 import { parse } from 'yaml';
 import { coverageMapReads } from '../../apps/server/scripts/coverage-map-artifact.mjs';
 import { releaseIdentityReads, releaseStartRestCallCount } from './release-record.mjs';
+import { decodeReleaseOutput } from './release-job-output.mjs';
+import { initializeRelease } from './unified-release.mjs';
 
 const workflow = name => parse(readFileSync(`.github/workflows/${name}.yml`, 'utf8'));
 const checks = workflow('checks');
@@ -131,6 +133,80 @@ test('a release start lists one page and creates its draft once', () => {
   assert.equal(clock.with['github-token'], '${{ steps.app_token.outputs.token }}');
   assert.equal(identity.env.GH_TOKEN, '${{ steps.app_token.outputs.token }}');
   assert.ok(steps.findIndex(step => step.id === 'app_token') < steps.findIndex(step => step.id === 'clock'));
+
+  const directory = mkdtempSync(join(tmpdir(), 'release-start-contract-'));
+  try {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const record = version => {
+      const state = initializeRelease({ version, sourceSha: sha });
+      state.state = 'delivered';
+      return state;
+    };
+    const evidence = `published store build (${sha})`;
+    const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54', evidence };
+    const ios = { platform: 'ios', buildNumber: '125', runtimeVersion: '42', evidence };
+    const records = {
+      101: { ...record('v0.3.4-rc.1'), storeRuntime: { builds: [{ ...android, buildNumber: 169, evidence: 'recorded runtime' }] } },
+      102: record('v0.3.3-rc.6'),
+      103: { ...record('v0.3.3'), storeRuntime: { builds: [android, ios] } },
+    };
+    const releases = Object.entries(records).map(([id, { version }], index) => ({
+      tag_name: version, draft: false, prerelease: version.includes('-rc.'),
+      published_at: ['2026-12-11T07:00:00Z', '2026-12-10T20:00:00Z', '2026-12-10T19:00:00Z'][index],
+      assets: [{ name: 'release.json', id }],
+    }));
+    const callsPath = join(directory, 'calls.jsonl');
+    writeFileSync(join(directory, 'gh'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + '\\n');
+const endpoint = args.find(arg => arg.startsWith('repos/'));
+if (args[0] === 'release' && args[1] === 'create') process.exit(0);
+if (endpoint?.endsWith('releases?per_page=100')) {
+  const releases = ${JSON.stringify(releases)};
+  const page = process.env.FINALIZING === 'true' ? releases.slice(0, 1) : releases;
+  console.log(JSON.stringify(args.includes('--slurp') ? [page] : page));
+} else if (endpoint?.includes('/releases/assets/')) {
+  console.log(JSON.stringify(${JSON.stringify(records)}[Number(endpoint.split('/').at(-1))]));
+} else throw new Error('Unexpected GitHub call');
+`, { mode: 0o700 });
+    writeFileSync(join(directory, 'git'), `#!/bin/sh
+if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && [ "$3" = "$GITHUB_SHA" ] && [ "$4" = origin/main ]; then exit 0; fi
+PATH="$RELEASE_FIXTURE_PATH" exec git "$@"
+`, { mode: 0o700 });
+    const outputsPath = join(directory, 'outputs');
+    const version = 'v0.3.4-rc.2';
+    const env = { ...process.env, PATH: `${directory}:${process.env.PATH}`, RELEASE_FIXTURE_PATH: process.env.PATH,
+      GITHUB_SHA: sha, RUNNER_TEMP: directory, GITHUB_REPOSITORY: 'owner/repo', CHANNEL: 'next',
+      GITHUB_OUTPUT: outputsPath, GITHUB_STEP_SUMMARY: join(directory, 'summary'), REQUESTED_SHA: '', REQUESTED_VERSION: version,
+      RELEASE_SHA: sha, RELEASE_VERSION: version, SELECTION: 'mobile-ota', STORE_TRACK: 'none' };
+    const run = (step, stepEnv = env) => execFileSync('bash', ['-c', step.run], { env: stepEnv, encoding: 'utf8', stdio: 'pipe' });
+    const calls = () => readFileSync(callsPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    run(identity);
+    const identityCalls = calls();
+    run(steps.find(step => step.id === 'plan'));
+    assert.deepEqual(calls(), identityCalls, 'the plan step makes no GitHub calls');
+    assert.deepEqual(identityCalls[0], ['api', 'repos/owner/repo/releases?per_page=100']);
+    assert.deepEqual(identityCalls.filter(args => args[0] === 'api').map(args => args.at(-1)), [
+      'repos/owner/repo/releases?per_page=100',
+      ...[101, 102, 103].map(id => `repos/owner/repo/releases/assets/${id}`),
+    ]);
+    assert.equal(identityCalls.filter(args => args[0] === 'release' && args[1] === 'create').length, 1);
+    const outputs = Object.fromEntries(readFileSync(outputsPath, 'utf8').trimEnd().split('\n').map(line => line.split(/=(.*)/s, 2)));
+    assert.equal(outputs.store_evidence_asset, '103');
+    assert.equal(outputs.previous_version, records[101].version);
+    assert.equal(outputs.run_mobile_native, 'false');
+    const expectedBuilds = [{ ...android, buildNumber: 169 }, ios];
+    assert.deepEqual(decodeReleaseOutput(outputs.ota_memory).builds, expectedBuilds);
+    assert.equal(release.jobs.initialize.outputs.store_evidence_asset, '${{ steps.identity.outputs.store_evidence_asset }}');
+    const readBaseline = release.jobs.release_result.steps.find(step => step.name === 'Read the published baseline for release finalization');
+    assert.equal(readBaseline.env.STORE_EVIDENCE_ASSET, '${{ needs.initialize.outputs.store_evidence_asset }}');
+    run(readBaseline, { ...env, FINALIZING: 'true', STORE_EVIDENCE_ASSET: outputs.store_evidence_asset });
+    const restored = JSON.parse(readFileSync(join(directory, 'previous/release.json'), 'utf8'));
+    assert.equal(restored.version, records[101].version);
+    assert.deepEqual(restored.components, records[101].components);
+    assert.deepEqual(restored.storeRuntime.builds, expectedBuilds);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('workspace archives and provenance use the checkout SHA when a release promotes an older commit', () => {

@@ -9,7 +9,6 @@ import { createServer } from 'node:http';
 import { parse } from 'yaml';
 import { releaseChannel, channelComponents } from './release-channel.mjs';
 import { initializeRelease, planOutputs, restoreReleasePlan, applyJobFacts } from './unified-release.mjs';
-import { decodeReleaseOutput, encodeReleaseOutput } from './release-job-output.mjs';
 import { latestPublished, assignReleaseVersion, compareVersions, versionedReleases, staleDrafts, listReleasePage, releaseIdentityReads, releaseStartRestCallCount } from './release-record.mjs';
 import { pagesChannelTag, publishPagesChannel, downloadPagesChannel } from './pages-channel.mjs';
 import { buildPagesSite } from './pages-site.mjs';
@@ -240,100 +239,24 @@ test('offline next workflow plan', () => fixture(directory => {
   // The CLI reads native pins with git show. Both fixture releases use the
   // current pins, so HEAD supplies that input without requiring its parent.
   const previous = delivered('v0.1.1', sha);
-  const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54' };
-  const ios = { platform: 'ios', buildNumber: '125', runtimeVersion: '42' };
-  const storeRecord = delivered('v0.1.2-rc.2', sha);
-  previous.storeRuntime = { builds: [{ ...android, buildNumber: 169 }], previouslyLive: [] };
-  storeRecord.storeRuntime = { builds: [android, ios] };
-  storeRecord.components['mobile-ota'].otaBranch = 'release-v0.1.2-rc.2';
   const next = nextRecord();
   writeFileSync(join(directory, 'previous.json'), JSON.stringify(previous));
-  writeFileSync(join(directory, 'store-record.json'), JSON.stringify(storeRecord));
   writeFileSync(join(directory, 'paths.txt'), 'apps/body/src/self-update-manifest.ts\napps/mobile/sources/app/index.tsx\n');
   const args = ['packages/scripts/unified-release.mjs', 'plan', '--version', next.version, '--sha', sha,
     '--paths', join(directory, 'paths.txt'), '--previous', join(directory, 'previous.json'),
-    '--store-builds-from', join(directory, 'store-record.json'), '--channel', 'next',
-    '--state', join(directory, 'state.json'), '--outputs', join(directory, 'outputs.txt')];
+    '--channel', 'next', '--state', join(directory, 'state.json'), '--outputs', join(directory, 'outputs.txt')];
   const output = execFileSync(process.execPath, args, { encoding: 'utf8' });
   const plan = JSON.parse(output.trim().split('\n').at(-1));
   assert.deepEqual(plan.selected, ['server', 'helper', 'mobile-ota', 'desktop', 'website']);
   const state = JSON.parse(readFileSync(join(directory, 'state.json')));
   assert.deepEqual(state.plan.nativePlatforms, ['android']);
-  assert.deepEqual(state.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
   const outputs = Object.fromEntries(readFileSync(join(directory, 'outputs.txt'), 'utf8').trim().split('\n').map(line => {
     const i = line.indexOf('='); return [line.slice(0, i), line.slice(i + 1)];
   }));
-  const ota = decodeReleaseOutput(outputs.ota_memory);
-  assert.deepEqual(ota.builds, state.storeRuntime.builds);
-  assert.equal(ota.previousBranch, previous.components['mobile-ota'].otaBranch);
   const restored = restoreReleasePlan({ version: state.version, sourceSha: sha, plan: outputs, previous });
   assert.equal(restored.channel, 'next');
   assert.deepEqual(restored.plan.selected, state.plan.selected);
 }));
-
-test('an OTA rc carries store builds from the newest published record with build evidence', () => fixture(directory => {
-  const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54', evidence: `store release (${previousSha})` };
-  const ios = { platform: 'ios', buildNumber: '125', runtimeVersion: '42', evidence: `store release (${previousSha})` };
-  const previous = delivered('v0.3.4-rc.1', sha);
-  previous.storeRuntime = { builds: [{ ...android, buildNumber: 169 }], previouslyLive: [] };
-  const submissions = delivered('v0.3.3');
-  submissions.storeRuntime = { builds: [android, ios] };
-  const draft = delivered('v0.3.4-rc.2');
-  draft.storeRuntime = { builds: [{ ...ios, buildNumber: '126' }] };
-  const records = [previous, delivered('v0.3.3-rc.6'), submissions, draft];
-  const releases = records.map(({ version }, id) => ({
-    tag_name: version, draft: version === draft.version, prerelease: version.includes('-rc.'),
-    published_at: ['2026-12-11', '2026-12-10T19:45:00Z', '2026-12-10T19:00:00Z', '2026-12-12'][id],
-    assets: [{ name: 'release.json', id }],
-  }));
-  const gh = join(directory, 'gh');
-  writeFileSync(gh, `#!${process.execPath}
-const args = process.argv.slice(2);
-if (args[0] !== 'api') throw new Error('Unexpected GitHub command');
-const endpoint = args.find(arg => arg.startsWith('repos/'));
-if (endpoint.endsWith('releases?per_page=100')) console.log(JSON.stringify([${JSON.stringify(releases)}]));
-else if (endpoint.includes('/releases/assets/')) console.log(JSON.stringify(${JSON.stringify(records)}[Number(endpoint.split('/').at(-1))]));
-else throw new Error('Unexpected GitHub endpoint');
-`, { mode: 0o700 });
-  const resultJob = workflow.jobs.release_result.steps.find(step => step.name === 'Read the published baseline for release finalization');
-  const command = resultJob.run
-    .replace('${{ needs.initialize.outputs.channel }}', 'next')
-    .replace("${{ needs.initialize.outputs.no_op == 'false' }}", 'true');
-  const env = { ...process.env, PATH: `${directory}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo', RUNNER_TEMP: directory };
-  const previousPath = join(directory, 'previous/release.json');
-  execFileSync('bash', ['-c', command], { env });
-  const baseline = JSON.parse(readFileSync(previousPath));
-  assert.equal(baseline.version, previous.version);
-  assert.deepEqual(baseline.components, previous.components);
-  assert.deepEqual(baseline.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
-
-  writeFileSync(previousPath, JSON.stringify(previous));
-  const planStep = workflow.jobs.initialize.steps.find(step => step.id === 'plan');
-  execFileSync('bash', ['-c', planStep.run], { env: {
-    ...env, RELEASE_VERSION: 'v0.3.4-rc.2', RELEASE_SHA: sha, CHANNEL: 'next', SELECTION: 'auto', STORE_TRACK: 'none',
-    GITHUB_OUTPUT: join(directory, 'outputs.txt'), GITHUB_STEP_SUMMARY: join(directory, 'summary.txt'),
-  } });
-  const state = JSON.parse(readFileSync(join(directory, 'unified-release.json')));
-  assert.deepEqual(state.storeRuntime.builds, [...previous.storeRuntime.builds, ios]);
-  assert.equal(state.components['mobile-native'].state, 'carried');
-}));
-
-test('OTA finalization keeps observed store builds and deduplicates by platform and build number', () => {
-  const previous = delivered();
-  const android = { platform: 'android', buildNumber: '169', runtimeVersion: '54', evidence: `store build (${previousSha})` };
-  const ios = { ...android, platform: 'ios', runtimeVersion: '42' };
-  previous.storeRuntime = { builds: [{ ...android, buildNumber: 169, evidence: 'Play generated APK native manifest' }] };
-  const state = initializeRelease({ version: 'v0.3.4-rc.2', sourceSha: sha, previous, channel: 'next', selectedComponents: ['mobile-ota'] });
-  state.components['mobile-ota'].state = 'checked';
-  const observations = [android, ios].map(build => ({ ...build, observedLiveAt: '2026-12-11T07:33:26.000Z' }));
-  const needs = { mobile_ota: { result: 'success', outputs: { ota_branch: 'release-v0.3.4-rc.2',
-    ota_targets: 'android@54,ios@42', store_runtime: encodeReleaseOutput({ previouslyLive: observations }),
-  } } };
-  applyJobFacts(state, needs, { previous });
-  applyJobFacts(state, needs, { previous });
-  assert.deepEqual(state.storeRuntime.builds, [{ ...android, buildNumber: 169 }, ios]);
-  assert.deepEqual(state.storeRuntime.previouslyLive, observations);
-});
 
 test('next builds and latest uses its dedicated promotion job', () => {
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.channel.options, ['next', 'latest']);
@@ -678,9 +601,7 @@ test('ASC distribution history and upload metadata select three distinct runtime
 test('build-time runtime inventory paginates instead of losing older App Store uploads', async () => {
   const offsets = [];
   const builds = await easBuildInventory({ EXPO_TOKEN: 'fixture' }, async (_url, options) => {
-    const { query } = JSON.parse(options.body);
-    assert.match(query, /\bstatus distribution gitCommitHash isForIosSimulator\b/);
-    const offset = Number(query.match(/offset:(\d+)/)[1]);
+    const offset = Number(JSON.parse(options.body).query.match(/offset:(\d+)/)[1]);
     offsets.push(offset);
     return Response.json({ data: { app: { byId: { builds: offset === 0 ? Array.from({ length: 100 }, (_, i) =>
       ({ platform: 'IOS', appBuildVersion: String(300 - i), runtimeVersion: '41' })) : [{ platform: 'IOS', appBuildVersion: '109', runtimeVersion: '39' }] } } } });

@@ -201,7 +201,7 @@ export function listReleasePage(readPage) {
   return page;
 }
 
-/** Workflow-run clock, one release page, release.json, and one draft create. */
+/** Workflow-run clock, one release page, baseline record, and one draft create, before any older asset reads. */
 export function releaseStartRestCallCount() {
   return releaseIdentityReads().length + 3;
 }
@@ -245,8 +245,11 @@ function recoverLocalReleases(repository, releases) {
 
 export function downloadAsset(repository, release, name) {
   const asset = release.assets?.find((candidate) => candidate.name === name);
-  if (!asset) return null;
-  return gh(['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${asset.id}`], { binary: true });
+  return asset ? downloadAssetById(repository, asset.id) : null;
+}
+
+function downloadAssetById(repository, id) {
+  return gh(['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${id}`], { binary: true });
 }
 
 export function mergeStoreBuilds(...buildLists) {
@@ -268,38 +271,51 @@ function commitOfTag(repository, tag) {
 
 function readRecordAsset(repository, release, candidate) {
   const promotion = !candidate && !release.prerelease && VERSION.exec(release.tag_name)?.[4]
-    ? downloadAsset(repository, release, PROMOTION_RECORD_ASSET) : null;
-  const bytes = promotion || downloadAsset(repository, release, RELEASE_RECORD_ASSET);
-  if (!bytes) return null;
-  const record = JSON.parse(bytes.toString('utf8'));
+    ? release.assets?.find(asset => asset.name === PROMOTION_RECORD_ASSET) : null;
+  const asset = promotion ?? release.assets?.find(asset => asset.name === RELEASE_RECORD_ASSET);
+  if (!asset) return null;
+  const record = JSON.parse(downloadAssetById(repository, asset.id).toString('utf8'));
   if (record.version !== release.tag_name) fail(`${release.tag_name} carries a release.json for ${record.version}`);
-  return record;
+  return { record, assetId: asset.id };
 }
 
 /** The newest published release's record, or a migration record for it. */
-export function readPublishedRecord(repository, releases = listReleases(repository), channel = 'latest', {
-  candidate = false, includeStoreBuilds = false,
-} = {}) {
-  const [release, ...olderReleases] = publishedReleases(releases, channel);
+export function readPublishedRecord(repository, releases = listReleases(repository), channel = 'latest', { candidate = false } = {}) {
+  const release = latestPublished(releases, channel);
   if (!release) return null;
-  let record = readRecordAsset(repository, release, candidate);
-  if (!record) {
-    const manifest = downloadAsset(repository, release, 'Beeline-latest.json');
-    record = migrationRecord({
-      version: release.tag_name,
-      sourceSha: commitOfTag(repository, release.tag_name),
-      desktopVersion: manifest ? JSON.parse(manifest.toString('utf8')).version : undefined,
-    });
+  const asset = readRecordAsset(repository, release, candidate);
+  if (asset) return asset.record;
+  const manifest = downloadAsset(repository, release, 'Beeline-latest.json');
+  return migrationRecord({
+    version: release.tag_name,
+    sourceSha: commitOfTag(repository, release.tag_name),
+    desktopVersion: manifest ? JSON.parse(manifest.toString('utf8')).version : undefined,
+  });
+}
+
+function mergePublishedStoreEvidence(record, builds) {
+  record.storeRuntime = { ...record.storeRuntime, builds: mergeStoreBuilds(record.storeRuntime?.builds ?? [], builds) };
+}
+
+function pinStoreEvidence(repository, releases, channel, previous) {
+  if (!previous) return 'none';
+  for (const release of publishedReleases(releases, channel).slice(1)) {
+    const asset = readRecordAsset(repository, release, false);
+    const builds = asset?.record.storeRuntime?.builds;
+    if (!Array.isArray(builds) || !builds.length) continue;
+    mergePublishedStoreEvidence(previous, builds);
+    return String(asset.assetId);
   }
-  // Finalization keeps the pinned component baseline and can recover evidence
-  // lost by an intervening OTA from the newest older record that has builds.
-  if (includeStoreBuilds) for (const olderRelease of olderReleases) {
-    const builds = readRecordAsset(repository, olderRelease, candidate)?.storeRuntime?.builds;
-    if (!builds?.length) continue;
-    record.storeRuntime = { ...record.storeRuntime, builds: mergeStoreBuilds(record.storeRuntime?.builds ?? [], builds) };
-    break;
-  }
-  return record;
+  return 'none';
+}
+
+function restoreStoreEvidence(repository, record, assetId) {
+  if (assetId === 'none') return;
+  if (!/^[1-9]\d*$/.test(assetId)) fail('invalid or missing store evidence asset ID');
+  const evidence = JSON.parse(downloadAssetById(repository, assetId).toString('utf8'));
+  const builds = evidence.storeRuntime?.builds;
+  if (!Array.isArray(builds) || !builds.length) fail('pinned release asset has no store build evidence');
+  mergePublishedStoreEvidence(record, builds);
 }
 
 function options(argv) {
@@ -332,6 +348,8 @@ function main(argv) {
       release.tag_name === args.requested && !release.draft && !release.prerelease))
       fail('next cannot reuse a published latest identity');
     const previous = readPublishedRecord(repository, releases, channel);
+    // The same bounded page drives identity and store evidence discovery.
+    const storeEvidenceAsset = pinStoreEvidence(repository, releases, channel, previous);
     const sha = args.sha;
     if (previous) write(args.previous, previous);
     const { version, reason } = assignReleaseVersion({ releases, previous, sha, requestedVersion: args.requested ?? '', channel,
@@ -339,16 +357,15 @@ function main(argv) {
         ...JSON.parse(process.env.BEELINE_LOCAL_OTA_VERSIONS || '[]')] });
     const draft = versionedReleases(releases).find((release) => release.tag_name === version);
     console.error(`release identity ${version}@${sha}: ${reason}${previous ? ` (previous ${previous.version}${previous.migrated ? ', migrated' : ''})` : ''}`);
-    process.stdout.write(`version=${version}\nrelease_sha=${sha}\nreason=${reason}\nhas_release=${draft ? 'true' : 'false'}\n`);
+    process.stdout.write(`version=${version}\nrelease_sha=${sha}\nreason=${reason}\nhas_release=${draft ? 'true' : 'false'}\nstore_evidence_asset=${storeEvidenceAsset}\n`);
     return;
   }
   if (command === 'previous') {
     const candidate = args['rc-only'] === 'true';
     const releases = candidate ? listReleases(repository).filter(release => VERSION.exec(release.tag_name ?? '')?.[4]) : undefined;
-    const record = readPublishedRecord(repository, releases, args.channel ?? 'latest', {
-      candidate, includeStoreBuilds: args['include-store-builds'] === 'true',
-    });
+    const record = readPublishedRecord(repository, releases, args.channel ?? 'latest', { candidate });
     if (!record) fail('no published release exists');
+    if (args['store-evidence-asset'] !== undefined) restoreStoreEvidence(repository, record, args['store-evidence-asset']);
     write(args.output, record);
     process.stdout.write(`version=${record.version}\n`);
     return;

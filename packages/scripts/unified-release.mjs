@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import { carryHelperPlatform } from './helper-carry.mjs';
 import { channelComponents } from './release-channel.mjs';
-import { encodeReleaseOutput } from './release-job-output.mjs';
-import { recordJobFacts } from './release-job-facts.mjs';
-import { mergeStoreBuilds } from './release-record.mjs';
+import { encodeReleaseOutput, decodeReleaseOutput } from './release-job-output.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { runtimeVersionsFromConfig } from '../../apps/mobile/scripts/native-fingerprint.mjs';
@@ -378,19 +376,11 @@ function desktopVersionForRelease(previous) {
 // A rerun of an identity plans exactly what a first attempt would: there is
 // no attempt file. Each leg asks its own system whether its output already
 // shipped and skips what did.
-export function initializeRelease({
-  version, sourceSha, previous, selectedComponents = RELEASE_COMPONENTS, runtimePin, startedAt = now(),
-  channel, freshIdentity = false, storeBuilds = [],
-}) {
+export function initializeRelease({ version, sourceSha, previous, selectedComponents = RELEASE_COMPONENTS, runtimePin, startedAt = now(), channel, freshIdentity = false }) {
   if (channel) {
     if (channel !== 'next' || !/-rc\.[1-9]\d*$/.test(version)) fail('next requires an rc release version');
     const state = initializeRelease({ version, sourceSha, previous, selectedComponents, runtimePin, startedAt, freshIdentity: previous?.version !== version });
-    if (previous?.storeRuntime || storeBuilds.length) {
-      state.storeRuntime = structuredClone({
-        ...previous?.storeRuntime,
-        builds: mergeStoreBuilds(previous?.storeRuntime?.builds ?? [], storeBuilds),
-      });
-    }
+    if (previous?.storeRuntime) state.storeRuntime = structuredClone(previous.storeRuntime);
     state.channel = channel;
     const native = state.components['mobile-native'];
     // A production binary and a beta binary of the same source have different
@@ -590,10 +580,64 @@ export function checkpointsFromJobs(needs, { version, sourceSha, releaseId }) {
   return checkpoints;
 }
 
+const FLY_IMAGE = /^registry\.fly\.io\/[a-z0-9-]+:[A-Za-z0-9._-]+$/;
+const OTA_BRANCH = /^(?:release-[A-Za-z0-9._-]+|production)$/;
+
+function parseJsonOutput(value, label) {
+  if (!value) return undefined;
+  try { return decodeReleaseOutput(value, label); } catch { fail(`${label} is not JSON`); }
+}
+
+/**
+ * Folds what each finished job reported through its job outputs into the
+ * release record: the server image (and the image it replaced), the phone OTA
+ * branch, and any store build numbers. Job outputs live only inside this run;
+ * the record is the one thing the next run reads.
+ */
 export function applyJobFacts(state, needs, { previous, runtimePins = {} } = {}) {
   currentRelease(state);
   if (state.state === 'delivered') return state;
-  recordJobFacts(state, needs, { previous, runtimePins });
+  const server = state.components.server;
+  const serverOutputs = needs?.server?.outputs ?? {};
+  if (server.selected && server.state === 'checked') {
+    if (!FLY_IMAGE.test(serverOutputs.image_ref ?? '')) fail('the server job reported no image');
+    server.imageRef = serverOutputs.image_ref;
+    // Rollback returns to the previous published release's image, never to
+    // whatever the fleet ran before: that may be an attempt that deployed and
+    // then failed elsewhere. Only a migrated record, which names no image,
+    // falls back to the image the fleet replaced.
+    const usable = (ref) => (FLY_IMAGE.test(ref ?? '') && ref !== server.imageRef ? ref : undefined);
+    server.previousImageRef = usable(previous?.components?.server?.imageRef)
+      ?? usable(serverOutputs.previous_image_ref)
+      ?? usable(previous?.components?.server?.previousImageRef);
+  }
+  const ota = state.components['mobile-ota'];
+  if (ota.selected && ota.state === 'checked') {
+    const job = ['mobile_ota', 'mobile_ota_after_proof'].find((name) => needs?.[name]?.result === 'success');
+    const outputs = needs[job].outputs ?? {};
+    if (!OTA_BRANCH.test(outputs.ota_branch ?? '')) fail('the mobile OTA job reported no branch');
+    ota.otaBranch = outputs.ota_branch;
+    ota.previousOtaBranch = previous?.components?.['mobile-ota']?.otaBranch ?? 'production';
+    if (ota.previousOtaBranch === ota.otaBranch) ota.previousOtaBranch = previous?.components?.['mobile-ota']?.previousOtaBranch;
+    ota.otaTargets = (outputs.ota_targets ?? '').split(',').filter(Boolean);
+    const storeRuntime = parseJsonOutput(outputs.store_runtime, 'store_runtime');
+    if (storeRuntime) state.storeRuntime = { ...state.storeRuntime, previouslyLive: storeRuntime.previouslyLive ?? [] };
+  }
+  if (state.channel && state.components['mobile-native'].selected && state.components['mobile-native'].state === 'checked')
+    state.components['mobile-native'].storeTrack = 'beta';
+  // Store builds this release uploaded become known OTA runtimes once live.
+  const builds = [...(state.storeRuntime?.builds ?? previous?.storeRuntime?.builds ?? [])];
+  for (const [platform, job, key] of [['android', 'mobile_native_android', 'version_code']]) {
+    const buildNumber = needs?.[job]?.result === 'success' ? needs[job].outputs?.[key] : '';
+    if (!buildNumber || !/^\d+$/.test(runtimePins[platform] ?? '')) continue;
+    if (!builds.some((build) => build.platform === platform && String(build.buildNumber) === String(buildNumber))) {
+      builds.push({ platform, buildNumber: String(buildNumber), runtimeVersion: runtimePins[platform], evidence: `${state.version} (${state.sourceSha})` });
+    }
+  }
+  state.storeRuntime = {
+    builds,
+    previouslyLive: state.storeRuntime?.previouslyLive ?? previous?.storeRuntime?.previouslyLive ?? [],
+  };
   state.updatedAt = now();
   return state;
 }
@@ -618,7 +662,7 @@ export function planOutputs(state, previous) {
     `previous_sha=${previous?.sourceSha ?? ''}`,
     `previous_server_image_ref=${previous?.components?.server?.imageRef ?? ''}`,
     `rollback_server_image_ref=${previous?.components?.server?.previousImageRef ?? ''}`,
-    `ota_memory=${encodeReleaseOutput(otaMemory(previous, state.storeRuntime))}`,
+    `ota_memory=${encodeReleaseOutput(otaMemory(previous))}`,
     `previous_record=${previous ? encodeReleaseOutput(compactState(previous)) : ''}`,
     `no_op=${state.state === 'delivered'}`,
     `runtime_pin_changed=${plan.runtimePinChanged ?? false}`,
@@ -686,11 +730,11 @@ export function restoreReleasePlan({ version, sourceSha, plan, previous, started
 }
 
 /** What the OTA leg needs from the previous release: no file, a job output. */
-export function otaMemory(previous, storeRuntime = previous?.storeRuntime) {
+export function otaMemory(previous) {
   const ota = previous?.components?.['mobile-ota'];
   return {
-    builds: storeRuntime?.builds ?? [],
-    previouslyLive: storeRuntime?.previouslyLive ?? [],
+    builds: previous?.storeRuntime?.builds ?? [],
+    previouslyLive: previous?.storeRuntime?.previouslyLive ?? [],
     ...(ota?.otaTargets?.length ? {
       previousTargets: ota.otaTargets.map((key) => {
         const [platform, runtimeVersion] = key.split('@');
@@ -767,7 +811,6 @@ async function main(argv) {
   }
   if (command === 'plan') {
     const previous = args.previous ? readJson(args.previous) : undefined;
-    const storeBuilds = args['store-builds-from'] ? readJson(args['store-builds-from']).storeRuntime?.builds : undefined;
     const paths = args.paths ? readFileSync(args.paths, 'utf8').split(/\r?\n/).map((path) => path.trim()).filter(Boolean) : [];
     const componentPaths = args['component-paths'] ? readJson(args['component-paths']) : undefined;
     const selection = args.selection ?? 'auto';
@@ -778,7 +821,7 @@ async function main(argv) {
       ? selectReleaseComponentsFromPublishedInputs(componentPaths, selectOptions)
       : selectReleaseComponents(paths, selectOptions);
     const selectedComponents = channelComponents(selected, { storeTrack: selectOptions.storeTrack });
-    const state = initializeRelease({ ...identityFromOptions(args), previous, selectedComponents, runtimePin, channel, storeBuilds });
+    const state = initializeRelease({ ...identityFromOptions(args), previous, selectedComponents, runtimePin, channel });
     state.plan.paths = paths;
     if (componentPaths) state.plan.componentPaths = componentPaths;
     state.plan.selection = selection;

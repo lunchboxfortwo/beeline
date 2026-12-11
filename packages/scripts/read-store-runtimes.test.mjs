@@ -74,11 +74,10 @@ test('recorded iOS runtime wins without a source lookup', async () => {
     assert.deepEqual(calls, [versionsPath]);
     const easBuild = { platform: 'IOS', appBuildVersion: '115', runtimeVersion: '40',
       status: 'FINISHED', distribution: 'STORE', gitCommitHash: sourceSha };
-    const observation = await read([easBuild, { ...easBuild, distribution: 'INTERNAL', gitCommitHash: 'a'.repeat(40) }]);
-    assert.equal(observation.ios.live[0].evidence, `EAS store build (${sourceSha})`);
-    const ambiguous = await read([easBuild, { ...easBuild, gitCommitHash: 'a'.repeat(40) }]);
-    assert.equal(ambiguous.ios.live[0].evidence, undefined);
-    assert.deepEqual(calls, [versionsPath, versionsPath, versionsPath]);
+    const observation = await read([easBuild]);
+    assert.equal(observation.ios.live[0].runtimeVersion, '40');
+    assert.equal(observation.ios.live[0].evidence, undefined);
+    assert.deepEqual(calls, [versionsPath, versionsPath]);
   });
 });
 
