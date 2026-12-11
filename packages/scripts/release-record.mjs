@@ -252,10 +252,10 @@ function downloadAssetById(repository, id) {
   return gh(['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${id}`], { binary: true });
 }
 
-export function mergeStoreBuilds(...buildLists) {
+function mergeStoreBuilds(recordedBuilds, publishedBuilds) {
   const merged = new Map();
   const hasSource = build => /\([a-f0-9]{40}\)\s*$/i.test(build.evidence ?? '');
-  for (const build of buildLists.flat()) {
+  for (const build of [...recordedBuilds, ...publishedBuilds]) {
     const key = JSON.stringify([build.platform, String(build.buildNumber)]);
     const recorded = merged.get(key);
     if (!recorded) merged.set(key, build);
