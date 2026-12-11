@@ -22,7 +22,6 @@ import { finishPublishedAnswer,holdFinalAfterReply,INVOCATION_REPLIED_SQL,provid
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
 import { currentIdleReportSql } from './corner-idle.js';
-import { greenReviewRequestSql } from './corner-lifecycle-values.js';
 import { cornerReviewerSql } from './corner-reviewer.js';
 import type { SqlDatabase } from './database.js';
 import { hasSystemReportMention,isChannelMentionToken,normalizeAgentIdMentions,typedMentionHandles } from './message-mentions.js';
@@ -290,18 +289,6 @@ export function reviewerDispatchCarriesHead(
   if (reason === 'subscribed_event' && sourceKind === 'check-passed') return true;
   if (!reviewContext) return false;
   return reason === 'report' && reviewContext.purpose === 'verdict';
-}
-/** Only a pending green-head request on the current brief revision suppresses another automatic review request. */
-export async function hasPendingCornerReview(db: SqlDatabase, roomId: string, agentId: string,
-  headSha: string, pullRequest?: number | null): Promise<boolean> {
-  return (await db.query(`SELECT 1 FROM agent_commands command
-    JOIN rooms corner ON corner.id=command.room_id JOIN rooms parent ON parent.id=corner.parent_id
-    WHERE command.room_id=$1 AND command.agent_id=$2 AND command.agent_id=${cornerReviewerSql()}
-      AND command.state='pending' AND ${greenReviewRequestSql('command')}
-      AND command.review_context->>'headSha'=$3
-      AND command.review_context->'pullRequest'=COALESCE($4::jsonb,
-        (SELECT lifecycle->'pr'->'number' FROM corner_github_cache WHERE corner_id=$1)) AND (command.review_context->>'briefRevision')::int IS NOT DISTINCT FROM COALESCE((SELECT max(revision) FROM corner_brief_revisions WHERE corner_id=$1),0) LIMIT 1`,
-    [roomId,agentId,headSha,pullRequest == null ? null : json(pullRequest)])).rowCount > 0;
 }
 export { turnRootMessageSql } from './message-route.js';
 export function nextAgentDepth(parentDepth: number): number {
