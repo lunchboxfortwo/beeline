@@ -1,4 +1,4 @@
-import { fixCornerText, type ThreadApproverLink } from '@beeline/api-contract/daemon';
+import { fixCornerText, type CornerBriefApproval, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { randomUUID } from 'node:crypto';
 import { authorizeCommandOutput } from '../agent-command.js';
@@ -10,9 +10,9 @@ import { closeCornerPullRequestBestEffort,closeCornerState,lockCornerArchivalAut
 import { setCornerHold } from '../corner-holds.js';
 import { advanceCorner,createCornerFacts,lockCornerLifecycle } from '../corner-lifecycle.js';
 import { cornerObjectiveSql,readCornerObjective } from '../corner-objective.js';
-import { cornerKindSql,cornerOpeningSql,cornerRequestSql } from '../corner-opening.js';
+import { cornerOpeningSql,cornerRequestSql } from '../corner-opening.js';
 import { setCornerReviewer } from '../corner-reviewer.js';
-import { cornerImplementerSql,cornerOwnerSql } from '../corner-worker.js';
+import { cornerOwnerSql } from '../corner-worker.js';
 import { type SqlDatabase } from '../database.js';
 import { joinRooms } from '../membership-join.js';
 import { systemLine } from '../system-line.js';
@@ -28,6 +28,16 @@ import { normalizeWorkTitle, promoteBacklogTaskInThread, recordBacklogThreadResu
 
 const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function briefApproverLink(approval?: CornerBriefApproval): ThreadApproverLink | undefined {
+  if (!approval) return;
+  const { approvedBy, approverName, sourceMessageId, kind } = approval;
+  return {
+    identityId: approvedBy,
+    ...(approverName ? { name: approverName } : {}),
+    ...(sourceMessageId ? { sourceMessageId } : {}),
+    ...(kind ? { kind } : {}),
+  };
+}
 
 
   export async function daemonCreateCorner(ctx: DaemonContext, input: Input<'createCorner'>, agentId: string) {
@@ -191,15 +201,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         }
         cornerId = existing.corner_id;
         effectiveName = existing.name;
-        const current = await currentCornerBrief(db, cornerId);
-        if (current?.approval) {
-          approvedBy = {
-            identityId: current.approval.approvedBy,
-            ...(current.approval.approverName ? { name: current.approval.approverName } : {}),
-            ...(current.approval.sourceMessageId ? { sourceMessageId: current.approval.sourceMessageId } : {}),
-            ...(current.approval.kind ? { kind: current.approval.kind } : {}),
-          };
-        }
+        approvedBy = briefApproverLink((await currentCornerBrief(db, cornerId))?.approval);
         implementerHandle =
           (await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [existing.owner_agent_id, roomId])).rows[0]?.handle ??
           input.implementer;
@@ -241,15 +243,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
             cornerId = resumedExisting.corner_id;
             effectiveName = resumedExisting.name;
             resumedThread = true;
-            const current = await currentCornerBrief(db, cornerId);
-            if (current?.approval) {
-              approvedBy = {
-                identityId: current.approval.approvedBy,
-                ...(current.approval.approverName ? { name: current.approval.approverName } : {}),
-                ...(current.approval.sourceMessageId ? { sourceMessageId: current.approval.sourceMessageId } : {}),
-                ...(current.approval.kind ? { kind: current.approval.kind } : {}),
-              };
-            }
+            approvedBy = briefApproverLink((await currentCornerBrief(db, cornerId))?.approval);
             implementerHandle = resumedExisting.reachable_implementer_id
               ? ((await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [resumedExisting.reachable_implementer_id, roomId])).rows[0]?.handle ?? undefined)
               : undefined;
@@ -323,15 +317,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         if (input.hold === true) {
           await setCornerHold(db, { cornerId, sourceMessageId: input.sourceMessageId }, commissionedBy ?? agentId, agentId);
         }
-        const current = await currentCornerBrief(db, cornerId);
-        if (current?.approval) {
-          approvedBy = {
-            identityId: current.approval.approvedBy,
-            ...(current.approval.approverName ? { name: current.approval.approverName } : {}),
-            ...(current.approval.sourceMessageId ? { sourceMessageId: current.approval.sourceMessageId } : {}),
-            ...(current.approval.kind ? { kind: current.approval.kind } : {}),
-          };
-        }
+        approvedBy = briefApproverLink((await currentCornerBrief(db, cornerId))?.approval);
         const existingImplementer = (
           await db.query<{ id: string }>(
             `SELECT i.id FROM corner_facts f
@@ -342,6 +328,8 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
             [cornerId, roomId],
           )
         ).rows[0]?.id;
+        if (existingImplementer) await setCornerReviewer(db, cornerId, undefined, agentId,
+          (id, reviewer) => daemonCheckReviewerAuthors(ctx, db, id, reviewer), existingImplementer);
         const from = { agent: agentId, place: commandRoomId };
         const resumeCommand = existingImplementer
           ? {
@@ -387,6 +375,8 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         ],
       );
       await createCornerFacts(db, cornerId);
+      await setCornerReviewer(db, cornerId, undefined, agentId,
+        (id, reviewer) => daemonCheckReviewerAuthors(ctx, db, id, reviewer), implementerAgentId);
       if (promotedTask) {
         await promoteBacklogTaskInThread(db, {
           taskId: promotedTask.id,
@@ -498,19 +488,15 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
     let draft = input.brief;
     if (!draft.change?.trim())
       throw new CommandRefusalError('thread brief revision requires a change description', 400);
-    const brief = await ctx.database.transaction(async (db) => {
+    return ctx.database.transaction(async (db) => {
       await lockCornerLifecycle(db, input.cornerId);
       const corner = (
         await db.query<{
           name: string;
           parent_id: string;
           repository_backed: boolean;
-          owner_agent_id: string | null;
-          implementer_agent_id: string | null;
-          kind: string;
         }>(
-          `SELECT room.name,room.parent_id,${cornerOwnerSql('room.id')} owner_agent_id,${cornerImplementerSql('fact', 'room')} implementer_agent_id,
-             ${cornerKindSql('room.id')} kind,EXISTS(SELECT 1 FROM rooms parent WHERE parent.id=room.parent_id
+          `SELECT room.name,room.parent_id,EXISTS(SELECT 1 FROM rooms parent WHERE parent.id=room.parent_id
                AND (parent.repository_resolution='repository' OR parent.repository_key IS NOT NULL)) repository_backed FROM rooms room
          JOIN corner_facts fact ON fact.corner_id=room.id
          WHERE room.id=$1 AND room.archived_at IS NULL FOR UPDATE OF room`,
@@ -572,7 +558,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         command.private_payload ? command.id : command.root_source_message_id,
         { cornerId: input.cornerId, agentId, command },
       );
-      if (input.reviewer !== undefined) await setCornerReviewer(db, input.cornerId, input.reviewer, agentId,
+      await setCornerReviewer(db, input.cornerId, input.reviewer, agentId,
         (id, reviewer) => daemonCheckReviewerAuthors(ctx, db, id, reviewer));
       const revision = input.expectedRevision + 1;
       await db.query(
@@ -611,14 +597,7 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
       const warnings = validateCornerBrief(draft, corner.repository_backed);
       const savedBrief = (await currentCornerBrief(db, input.cornerId))!;
       const wake = outcome.wake ?? { queued: false, reason: 'No lifecycle wake queued' };
-      const approvedBy: ThreadApproverLink | undefined = savedBrief.approval
-        ? {
-            identityId: savedBrief.approval.approvedBy,
-            ...(savedBrief.approval.approverName ? { name: savedBrief.approval.approverName } : {}),
-            ...(savedBrief.approval.sourceMessageId ? { sourceMessageId: savedBrief.approval.sourceMessageId } : {}),
-            ...(savedBrief.approval.kind ? { kind: savedBrief.approval.kind } : {}),
-          }
-        : undefined;
+      const approvedBy = briefApproverLink(savedBrief.approval);
       const wokenHandle =
         wake.queued && wake.agentId
           ? (await db.query<{ handle: string | null }>('SELECT beeline_room_handle($1,$2) handle', [wake.agentId, input.cornerId])).rows[0]?.handle
@@ -636,7 +615,6 @@ const CORNER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
         receipt: receiptParts.join(' · '),
       };
     });
-    return brief!;
   }
 
   export async function daemonArchiveCorner(ctx: DaemonContext, input: Input<'archiveCorner'>, agentId: string) {

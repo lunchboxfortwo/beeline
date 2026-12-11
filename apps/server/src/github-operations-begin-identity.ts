@@ -2,7 +2,7 @@ import { githubProviderKey } from './providers/index.js';
 import { storeGitHubInstallations } from './github-installation-store.js';
 import type { InstallationSnapshot } from './github-installation-store.js';
 import { cornerLifecycleSql } from './corner-github-cache.js';
-import { CommandRefusalError } from './command-refusal.js';
+import { CommandRefusalError, CornerReviewerAuthorError } from './command-refusal.js';
 import { cornerFeatureBranchSql } from './corner-branch.js';
 import { randomBytes } from 'node:crypto';
 import { GITHUB_IDENTITY_AUDIENCE, GitHubHttpError, type BootstrapEmptyRepositoryResult } from './auth/github.js';
@@ -493,7 +493,7 @@ import { GitHubOperations, Input, hash, challenge, record, GitHubRecord, text, i
         if ([author.email, committer.email].some(value => typeof value === 'string' && value.toLowerCase() === email)
           || (typeof commit?.message === 'string' && commit.message.split(/\r?\n/).some(line =>
             /^co-authored-by:\s/i.test(line) && line.trim().toLowerCase().endsWith(`<${email}>`))))
-          throw new CommandRefusalError('reviewer must be independent: a PR commit author cannot review its own work', 409);
+          throw new CornerReviewerAuthorError();
       }
       if (response.length < 100) {
         if (seen !== count || await verifyHead() !== count) throw new Error('PR commit list changed or is incomplete');
