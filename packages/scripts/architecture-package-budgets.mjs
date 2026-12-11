@@ -1,12 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import ts from 'typescript';
-
-const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const SKIP_FILE = /\.(?:test|spec|test-support|typecheck)\.[^.]+$|\.d\.ts$/;
-const SKIP_SEGMENT =
-  /(?:^|\/)(?:node_modules|dist|build|__tests__|test-fixtures|fixtures|evidence|\.expo|ios|android|src-tauri)\//;
+import { readSourceFiles } from './architecture-source-files.mjs';
 
 function scriptKindFor(file) {
   if (/\.tsx$/i.test(file)) return ts.ScriptKind.TSX;
@@ -45,20 +39,11 @@ export function measurePackageBudget(root, pkg) {
   const tracked = execFileSync('git', ['ls-files', '-z', '--', pkg], {
     cwd: root,
     encoding: 'utf8',
-  })
-    .split('\0')
-    .filter((file) => file && SOURCE_FILE.test(file) && !SKIP_FILE.test(file) && !SKIP_SEGMENT.test(file));
+  }).split('\0');
 
   let files = 0;
   let tokens = 0;
-  for (const file of tracked) {
-    let source;
-    try {
-      source = readFileSync(path.join(root, file), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
-    }
+  for (const [file, source] of readSourceFiles(root, tracked)) {
     files++;
     tokens += countCodeTokens(file, source);
   }

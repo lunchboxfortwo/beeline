@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measureModuleSimplicity } from './architecture-module-simplicity-metrics.mjs';
+import { isExcludedSourceDirectory, readSourceFiles } from './architecture-source-files.mjs';
 import { checkChatScroll } from "./architecture-chat-scroll.mjs";
 
 export const MODULE_SIMPLICITY_BASELINE_PATH = 'docs/architecture/module-simplicity-baseline.json';
@@ -15,14 +16,6 @@ export const MODULE_SIMPLICITY_DEFAULTS = Object.freeze({
 });
 
 const SCOPE = ['apps', 'packages', 'apps/mobile/tools'];
-const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const SKIP_FILE = /\.(?:test|spec|test-support|typecheck)\.[^.]+$|\.d\.ts$/;
-const SKIP_SEGMENT =
-  /(?:^|\/)(?:node_modules|dist|build|__tests__|test-fixtures|fixtures|evidence|\.expo|ios|android|src-tauri)\//;
-const SKIP_DIR_NAMES = new Set([
-  'node_modules', 'dist', 'build', '__tests__', 'test-fixtures',
-  'fixtures', 'evidence', '.expo', 'ios', 'android', 'src-tauri', '.git',
-]);
 const DEFAULT_METRIC_KEYS = ['maxLines', 'maxCrammedLines', 'maxHookStateCalls', 'maxInputProps'];
 const ALLOWED_METRIC_KEYS = new Set([...DEFAULT_METRIC_KEYS, 'maxStatements']);
 
@@ -41,7 +34,9 @@ function walkDirectory(root, dirRel, found) {
   if (!existsSync(abs)) return;
   for (const entry of readdirSync(abs, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (!SKIP_DIR_NAMES.has(entry.name)) walkDirectory(root, `${dirRel}/${entry.name}`, found);
+      if (entry.name !== '.git' && !isExcludedSourceDirectory(entry.name)) {
+        walkDirectory(root, `${dirRel}/${entry.name}`, found);
+      }
     } else if (entry.isFile()) {
       found.add(`${dirRel}/${entry.name}`);
     }
@@ -61,7 +56,7 @@ function runGit(root, args) {
   }
 }
 
-function listProductionFiles(root) {
+function readProductionFiles(root) {
   const generated = readGeneratedExclusions(root);
   const rawFiles = new Set();
   if (existsSync(path.join(root, '.git'))) {
@@ -74,15 +69,8 @@ function listProductionFiles(root) {
   } else {
     for (const dir of SCOPE) walkDirectory(root, dir, rawFiles);
   }
-  return [...rawFiles]
-    .filter(
-      (file) =>
-        SOURCE_FILE.test(file) &&
-        !SKIP_FILE.test(file) &&
-        !SKIP_SEGMENT.test(file) &&
-        !generated.has(file),
-    )
-    .sort();
+  const paths = [...rawFiles].filter((file) => !generated.has(file)).sort();
+  return readSourceFiles(root, paths);
 }
 
 function parseBaselineJson(raw) {
@@ -270,14 +258,7 @@ export function checkModuleSimplicity(root, base) {
   const hasBase = baseGit !== null;
   const d = MODULE_SIMPLICITY_DEFAULTS;
 
-  for (const file of listProductionFiles(root)) {
-    let source;
-    try {
-      source = readFileSync(path.join(root, file), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
-    }
+  for (const [file, source] of readProductionFiles(root)) {
     errors.push(...checkChatScroll(file, source));
     const current = measureModuleSimplicity(file, source);
     if (
@@ -309,14 +290,7 @@ export function checkModuleSimplicity(root, base) {
 function buildBaselineSnapshot(root) {
   const d = MODULE_SIMPLICITY_DEFAULTS;
   const files = {};
-  for (const file of listProductionFiles(root)) {
-    let source;
-    try {
-      source = readFileSync(path.join(root, file), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
-    }
+  for (const [file, source] of readProductionFiles(root)) {
     const metrics = measureModuleSimplicity(file, source);
     const entry = {};
     if (metrics.lines > d.maxLines) {

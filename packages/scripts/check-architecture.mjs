@@ -16,7 +16,7 @@ import { checkMachineConnections } from './machine-connection-boundaries.mjs';
 import { checkModuleSimplicity } from './architecture-module-simplicity.mjs';
 
 /** CI executes the candidate guard; changes remain visible in the weekly review. */
-const RUNNER_FILES = ['packages/scripts/check-architecture.mjs', 'packages/scripts/system-transcript-boundary.mjs', 'packages/scripts/corner-machine-boundary.mjs', 'packages/scripts/architecture-invariants.mjs', 'packages/scripts/architecture-helper-wait-owners.mjs', 'packages/scripts/architecture-storage.mjs', 'packages/scripts/architecture-file-lines.mjs', 'packages/scripts/architecture-package-budgets.mjs', 'packages/scripts/architecture-module-simplicity.mjs', 'packages/scripts/architecture-module-simplicity-metrics.mjs', 'docs/architecture/module-simplicity-baseline.json', 'packages/scripts/machine-connection-boundaries.mjs', 'docs/architecture/machine-connection-sinks.json'];
+const RUNNER_FILES = ['packages/scripts/check-architecture.mjs', 'packages/scripts/system-transcript-boundary.mjs', 'packages/scripts/corner-machine-boundary.mjs', 'packages/scripts/architecture-invariants.mjs', 'packages/scripts/architecture-helper-wait-owners.mjs', 'packages/scripts/architecture-storage.mjs', 'packages/scripts/architecture-file-lines.mjs', 'packages/scripts/architecture-package-budgets.mjs', 'packages/scripts/architecture-module-simplicity.mjs', 'packages/scripts/architecture-module-simplicity-metrics.mjs', 'packages/scripts/architecture-source-files.mjs', 'docs/architecture/module-simplicity-baseline.json', 'packages/scripts/machine-connection-boundaries.mjs', 'docs/architecture/machine-connection-sinks.json'];
 
 function changedRunnerFiles(root, base) {
   return RUNNER_FILES.filter((file) => {
