@@ -31,7 +31,7 @@ it('opening the model picker keeps the saved list, checks the machine, and updat
     node.props.testID.startsWith('model-option-model-') && typeof node.type !== 'string')
     .map((node: any) => node.props.testID as string);
   await press(renderer, 'model-axis-model');
-  expect(phoneOperation).toHaveBeenCalledWith('checkAgentModelCatalog', { workspaceId: WORKSPACE, agentId: AGENT });
+  expect(phoneOperation).toHaveBeenCalledWith('refreshAgentModelCatalog', { workspaceId: WORKSPACE, agentId: AGENT, check: true });
   const saved = [...new Set(ids())];
   expect(saved).toEqual(['model-option-model-sonnet', 'model-option-model-opus']);
   expect(renderer.root.findAllByProps({ testID: 'model-catalog-check-failed' })).toHaveLength(0);
@@ -45,7 +45,7 @@ it('opening the model picker keeps the saved list, checks the machine, and updat
 it('shows that the opened model picker could not refresh when the machine is offline', async () => {
   const renderer = await render(); await openAgentManagement(renderer);
   phoneOperation.mockImplementationOnce(async (name: string) => {
-    expect(name).toBe('checkAgentModelCatalog');
+    expect(name).toBe('refreshAgentModelCatalog');
     return { status: 'offline' };
   });
   await press(renderer, 'model-axis-model');

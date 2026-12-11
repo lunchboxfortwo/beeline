@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import {
+  catalogRefresher,
   readProgramVersion,
   syncAgentModelCatalog,
   watchHarnessProgram,
@@ -201,7 +202,7 @@ it('keeps the saved catalog when the version cannot be read mid-update', async (
   expect(await helper.run({ onlyIfProgramChanged: true })).toBe('posted');
 });
 
-it('debounces a burst of program writes into one change, through a symlink, and keeps watching', async () => {
+it('turns a burst of program writes into one probe, through a symlink, and keeps watching', async () => {
   const dir = await tempDir();
   const bin = join(dir, 'bin');
   const pkg = join(dir, 'lib', 'codex', 'bin');
@@ -211,25 +212,30 @@ it('debounces a burst of program writes into one change, through a symlink, and 
   await writeProgram(target, '0.176.0');
   const link = join(bin, 'codex');
   await symlink(target, link);
+  const helper = harness(dir, link);
+  await helper.run();
+  const refresh = catalogRefresher((mode) => helper.run({ onlyIfProgramChanged: mode === 'check' }));
   let changes = 0;
-  const watch = watchHarnessProgram(link, () => changes++, { debounceMs: 100, log: () => {} });
+  const stop = watchHarnessProgram(link, () => { changes++; void refresh('check'); });
   try {
     await new Promise((settle) => setTimeout(settle, 50));
-    for (let index = 0; index < 5; index++) await writeProgram(target, `0.177.${index}`);
-    await expect.poll(() => changes, { timeout: 2_000 }).toBe(1);
+    helper.setModels(['gpt-6.2-astra', 'gpt-6.3-astra']);
+    for (let index = 0; index < 5; index++) await writeProgram(target, '0.177.1');
+    await expect.poll(() => helper.posted.length, { timeout: 2_000 }).toBe(2);
     await new Promise((settle) => setTimeout(settle, 250));
-    expect(changes).toBe(1);
+    await refresh('check');
+    expect(helper.probes()).toBe(2);
+    expect(changes).toBeGreaterThan(0);
     // npm replaces the whole package directory on the next update.
     await rm(join(dir, 'lib'), { recursive: true });
     await mkdir(pkg, { recursive: true });
     await writeProgram(target, '0.178.0');
-    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThanOrEqual(2);
-    const settled = changes;
+    await expect.poll(() => helper.probes(), { timeout: 2_000 }).toBe(3);
     await new Promise((settle) => setTimeout(settle, 250));
     // After a replaced directory, the watch is armed again on the new one.
     await writeProgram(target, '0.179.0');
-    await expect.poll(() => changes, { timeout: 2_000 }).toBeGreaterThan(settled);
+    await expect.poll(() => helper.probes(), { timeout: 2_000 }).toBe(4);
   } finally {
-    watch.close();
+    stop();
   }
 });

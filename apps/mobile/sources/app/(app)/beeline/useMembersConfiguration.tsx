@@ -127,11 +127,12 @@ export function useMembersConfiguration([
         // Keep the saved list on screen. If the agent's harness program
         // changed, its machine posts a new list and the picker updates in place.
         setModelCatalogCheckFailed(false);
-        void monolithPhoneOperation('checkAgentModelCatalog', {
+        void monolithPhoneOperation('refreshAgentModelCatalog', {
           workspaceId: selectedAgent.workspaceId,
           agentId: selectedAgent.agent.identity.pubkey,
+          check: true,
         })
-          .then((outcome) => setModelCatalogCheckFailed(outcome.status === 'offline'))
+          .then((outcome) => setModelCatalogCheckFailed(outcome?.status === 'offline'))
           .catch(() => setModelCatalogCheckFailed(true));
       }
       return;

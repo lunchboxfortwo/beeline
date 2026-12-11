@@ -11,7 +11,8 @@ import { CommandRefusalError } from '../command-refusal.js';
 import { type SqlDatabase } from '../database.js';
 import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { readAgentGrantDecision } from '@beeline/api-contract/agent-grant-views';
-import { notifyAgentConfigRoom, notifyModelCatalogCheck } from '../postgres-live.js';
+import { notifyAgentConfigRoom, notifyLive } from '../postgres-live.js';
+import { MODEL_CATALOG_CHECK_TABLE } from '../postgres-live-notifications.js';
 import { agentHelperOnline } from '../agent-sign-in.js';
 import { settleGrantCard } from '../agent-retirement.js';
 import { prepareMachineGrantDecision, protectedGrantAsk } from '../daemon/machine-grants.js';
@@ -202,6 +203,13 @@ import { effortCatalogAxis } from './read-projection.js';
     viewerId: string,
   ) {
     await phoneRequireWorkspaceAgent(ctx, input.workspaceId, input.agentId, viewerId);
+    // `check` (the owner opened the picker) keeps the saved catalog and asks the
+    // helper to re-probe only if its harness program version changed.
+    if (input.check) {
+      if (!(await agentHelperOnline(ctx.database, input.agentId))) return { status: 'offline' as const };
+      await notifyLive(ctx.database, { table: MODEL_CATALOG_CHECK_TABLE, operation: 'UPDATE', roomId: '', agentId: input.agentId });
+      return { status: 'requested' as const };
+    }
     await ctx.database.transaction(async (database) => {
       // Empty the stale snapshot first. A successful daemon probe replaces it;
       // a failed probe therefore cannot leave the phone offering choices for
@@ -221,20 +229,6 @@ import { effortCatalogAxis } from './read-projection.js';
         await notifyAgentConfigRoom(database, room.room_id, input.agentId);
       }
     });
-  }
-
-  /**
-   * The owner opened the model picker. The helper re-probes only if its
-   * harness program version changed; the saved catalog stays meanwhile.
-   */
-  export async function phoneCheckAgentModelCatalog(ctx: PhoneContext,
-    input: Input<'checkAgentModelCatalog'>,
-    viewerId: string,
-  ): Promise<{ status: 'requested' | 'offline' }> {
-    await phoneRequireWorkspaceAgent(ctx, input.workspaceId, input.agentId, viewerId);
-    if (!(await agentHelperOnline(ctx.database, input.agentId))) return { status: 'offline' };
-    await notifyModelCatalogCheck(ctx.database, input.agentId);
-    return { status: 'requested' };
   }
 
   /**

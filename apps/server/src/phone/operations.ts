@@ -34,7 +34,7 @@ import { REVIEW_IDENTITY_MESSAGE, messageId, token, AGENT_OWNER_AUTHORITY_MESSAG
 import { phoneReadScheduledWork, phoneListRoomSchedules, phoneDeleteRoomSchedule, phoneListRoomWorkflowRuns, phoneReadWorkflowRun } from './schedules.js';
 import { phoneReadWelcomeCards, phoneCompleteWelcomeCards } from './live-reads.js';
 import { phoneSendMessage, phoneObserveSentMessage, phoneReactToMessage, phoneDeleteRoomMessage, phoneSetMessageBookmark, phoneClearMessageBookmarks, phoneUploadMedia } from './messages.js';
-import { phoneBeginAgentSignIn, phoneDecideAgentGrant, phoneRevokeAgentGrant, phoneCreatePairing, phoneUpdateAgentSoul, phoneUpdateAgentModel, phoneRefreshAgentModelCatalog, phoneCheckAgentModelCatalog, phoneCompleteAgentSignIn, phoneStartAgentSignIn } from './agent-configuration.js';
+import { phoneBeginAgentSignIn, phoneDecideAgentGrant, phoneRevokeAgentGrant, phoneCreatePairing, phoneUpdateAgentSoul, phoneUpdateAgentModel, phoneRefreshAgentModelCatalog, phoneCompleteAgentSignIn, phoneStartAgentSignIn } from './agent-configuration.js';
 import { phoneListMessageBookmarks, phoneReadNeedsYou, phoneReadTray, phoneCountNeedsYou, phoneClearNeedsYou, phoneClearNeedsYouSection } from './tray.js';
 import { phoneHasRoomAccess, phoneRequireWorkspaceAgent, phoneRequireWorkspaceMember, phoneRequireHumanRoomWorkspaceManager, phoneRequireGitHub } from './access.js';
 import { phoneCancelAgentTurn, phoneRequestCornerClose, phoneDecideApprovalCard, phoneDecidePermission } from './approvals.js';
@@ -418,10 +418,7 @@ import { phoneReadConnectionDetail, phoneRevokeConnectionGrants } from './connec
         return (await requestUsageRefresh(ctx.database, ctx.live, request.agentId)) as Output<Name>;
       }
       case 'refreshAgentModelCatalog':
-        await phoneRefreshAgentModelCatalog(ctx, input as Input<'refreshAgentModelCatalog'>, viewerId);
-        return undefined as Output<Name>;
-      case 'checkAgentModelCatalog':
-        return (await phoneCheckAgentModelCatalog(ctx, input as Input<'checkAgentModelCatalog'>, viewerId)) as Output<Name>;
+        return (await phoneRefreshAgentModelCatalog(ctx, input as Input<'refreshAgentModelCatalog'>, viewerId)) as Output<Name>;
       case 'completeAgentSignIn':
         return (await phoneCompleteAgentSignIn(ctx,
           input as Input<'completeAgentSignIn'>,
