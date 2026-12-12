@@ -48,6 +48,7 @@ import { AGENT_SUBSCRIPTIONS_SCHEMA } from './agent-subscriptions.js';
 import { PROVIDER_WEBHOOKS_SCHEMA } from './provider-webhooks.js';
 import { SENTRY_WAKE_SCHEMA } from './sentry-wake.js';
 import { seedSentryDigestAuthority } from './sentry-digest-authority.js';
+import { backfillFeedbackMessageGuidance } from './feedback-triage-workflow.js';
 import { CORNER_MERGE_HOLDS_SCHEMA } from './schema/corner-merge-holds.js';
 import { saveUnsavedWorkflowRunStatus, workflowBackfillOnce } from './workflow-cleanup.js';
 import { workflowRunIsLiveSql, workflowRunStatusUnsavedSql } from './workflow-run-saved-status.js';
@@ -504,6 +505,8 @@ export async function migrateData(database: SqlDatabase): Promise<void> {
   await dataStep('current agent profiles', () => migrateAgentProfiles(database));
   await dataStep('standing Sentry digest authority', () => workflowBackfillOnce(
     database, 'sentry-digest-authority-v1', seedSentryDigestAuthority));
+  await dataStep('feedback triage repository guidance', () => workflowBackfillOnce(
+    database, 'feedback-triage-repository-guidance-v1', backfillFeedbackMessageGuidance));
   await dataStep('archived corner holds', () => releaseArchivedCornerHolds(database));
   await dataStep('corner hold messages', () => backfillCornerHoldMessages(database));
   const searchDocuments = await backfillMessageSearchDocuments(database, 200, true);

@@ -22,6 +22,12 @@ New tools advertise only messages and replies.
 
 Paths and commands below are relative to the repository root. Read these invariants before editing this area; named code and tests hold implementation detail.
 
+## Reviewing Beeline changes
+
+- For supplemental checks in a separate worktree at the assigned head, use the [exact-head review helper](shared-dependency-generations.md) from the prepared checkout.
+- For UI changes, follow [the design guidelines](DESIGN.md) and run `npx vitest run sources/buzz/calm-lint sources/buzz/design-lint` from `apps/mobile`. Require proof in Stone Light and Stone Dark, plus Brass Obsidian and Bone when the change touches palette-specific styling.
+- For agent-facing prompt changes, run `npm run prompt-audit` and read every rendered file. Treat Promptdoctor findings as advisory, with chatbot safety coverage outside this audit.
+
 Membership departure clears matching Room reviewers and corner overrides atomically in the shared `membership-join.ts` removal primitives. Workspace and identity removal cover every affected Room; no replacement reviewer is inferred from a reused handle. The one-time `departed-reviewers-v1` backfill (`migrations/departed-reviewers.ts`) repairs earlier stale settings. With no current reviewer configured, the merge gate requires no approval. Coverage: `reviewer-membership.test.ts`.
 
 A check-event wake or a same-head request sent before checks pass does not count as the first green-head review. `review_context.checks` retains dispatch-time checks; reviewer activity independently owns the displayed Review state. Green events request a configured reviewer unless the implementer is active or a real current-head request is queued. Historical verdicts never veto a later green event. A green handoff held by implementer activity stays owed in the machine until a real pending review request fulfills it; committed turn-end events and reconciliation dispatch that obligation without a timer or polling. Review-result handback follows the [state reference](corner-state-reference.md). Each review wake carries the current head and brief revision plus the newest reviewer result or report. Orders to the configured reviewer use parent Room membership; reachable archived addresses report archived. Delivered findings retain their PR/head and are handed back once; a needed continuation includes prior reviewer text. A configured reviewer records its exact-head verdict with `approve_merge`; legacy report verdicts remain readable only through the cutover window.
