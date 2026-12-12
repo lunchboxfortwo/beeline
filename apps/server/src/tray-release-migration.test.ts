@@ -23,7 +23,8 @@ const bookmark = () => db.query(`INSERT INTO message_bookmarks(identity_id,works
   source_room_name,source_room_kind,message_created_at)
   SELECT $1,$2,$3,id,'Source Room','room',created_at FROM messages WHERE id='saved'
   ON CONFLICT(identity_id,message_id) DO NOTHING`, [viewer, workspace, room]);
-const read = () => new PhoneService(db, 'https://synthetic.invalid').execute('readTray', {workspaceId:workspace}, viewer);
+const phone = () => new PhoneService(db, 'https://synthetic.invalid');
+const read = () => phone().execute('readTray', {workspaceId:workspace}, viewer);
 
 it('reads and clears populated canonical Tray after release migration alone', async () => {
   await bookmark();
@@ -41,6 +42,36 @@ it('reads and clears populated canonical Tray after release migration alone', as
   await new PhoneService(db, 'https://synthetic.invalid').execute('clearMessageBookmarks', {workspaceId:workspace}, viewer);
   expect((await read()).saved!.bookmarks).toEqual([]);
   expect((await db.query('SELECT * FROM message_bookmarks')).rows).toEqual([]);
+});
+
+it('projects the same saved preview on list and live reads as source access changes', async () => {
+  await bookmark();
+  const service = phone();
+  const list = () => service.execute('listMessageBookmarks', { workspaceId: workspace }, viewer);
+  const live = () => service.readLiveBookmark('saved', viewer);
+
+  const { bookmarks: [preview] } = await list();
+  expect(preview).toMatchObject({
+    messageId: 'saved', roomId: room, roomName: 'Source Room', available: true,
+    text: 'Saved text', author: { pubkey: author, kind: 'human', name: 'Author' },
+  });
+  await expect(live()).resolves.toStrictEqual(preview);
+
+  const { text: _text, author: _author, ...metadata } = preview!;
+  const unavailable = { ...metadata, available: false };
+  await db.query('UPDATE memberships SET removed_at=now() WHERE room_id=$1 AND identity_id=$2', [room, viewer]);
+  await expect(list()).resolves.toStrictEqual({ bookmarks: [unavailable] });
+  await expect(live()).resolves.toStrictEqual(unavailable);
+
+  await db.query('UPDATE memberships SET removed_at=NULL WHERE room_id=$1 AND identity_id=$2', [room, viewer]);
+  await expect(live()).resolves.toStrictEqual(preview);
+  await db.query("UPDATE messages SET deleted_at=now() WHERE id='saved'");
+  await expect(list()).resolves.toStrictEqual({ bookmarks: [unavailable] });
+  await expect(live()).resolves.toStrictEqual(unavailable);
+
+  await db.query('UPDATE memberships SET removed_at=now() WHERE workspace_id=$1 AND room_id IS NULL AND identity_id=$2', [workspace, viewer]);
+  await expect(list()).rejects.toThrow('workspace membership required');
+  await expect(live()).resolves.toBeNull();
 });
 
 it('R-RELEASE-DDL: deploy builds schema indexes concurrently and validates checks separately', async () => {

@@ -24,7 +24,8 @@ import type { PhoneContext } from './context.js';
 import { phoneDecorateCornerOpenCards } from './message-decoration.js';
 import { projectedMessage, decorateAttachments, reactionIdentitiesSql, replyPreviewSql, reviveDates } from './read-projection.js';
 import { phoneAttachmentFacts, phoneProjectAgentTurns, phoneProjectPendingAgentCommands } from './message-enrichment.js';
-import { messageId, unix } from './values.js';
+import { messageId } from './values.js';
+import { readLiveMessageBookmark } from '../tray-projection.js';
 import { AgentTurnRow, MessageRow, deckCornerSummary } from './types.js';
 import { phoneLoadCorners } from './corner-reads.js';
 import { phoneCanReadRooms } from './access.js';
@@ -268,49 +269,7 @@ import { phoneListRoomWorkflowRuns } from './schedules.js';
    * Room membership can only remove fields from the result, never expose a
    * message the viewer can no longer read. */
   export async function phoneReadLiveBookmark(ctx: PhoneContext, messageId: string, viewerId: string): Promise<MessageBookmarkView | null> {
-    const row = (await ctx.database.query<{
-      message_id: string; workspace_id: string; room_id: string;
-      room_name: string; room_kind: 'room' | 'corner';
-      message_created_at: Date; bookmarked_at: Date; available: boolean;
-      text: string | null; author_id: string | null;
-      author_kind: 'human' | 'agent' | null; author_name: string | null;
-      author_handle: string | null; author_avatar: string | null; author_face: string | null;
-    }>(`SELECT bookmark.message_id,bookmark.workspace_id,bookmark.room_id,
-         COALESCE(room.name,bookmark.source_room_name) room_name,
-         bookmark.source_room_kind room_kind,
-         bookmark.message_created_at,bookmark.created_at bookmarked_at,
-         (message.id IS NOT NULL AND message.deleted_at IS NULL AND room_member.identity_id IS NOT NULL) available,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN message.text END text,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN author.id END author_id,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN author.kind END author_kind,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN author.name END author_name,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN beeline_room_handle(author.id,message.room_id) END author_handle,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN author.avatar END author_avatar,
-         CASE WHEN room_member.identity_id IS NOT NULL AND message.deleted_at IS NULL THEN author.face_id END author_face
-       FROM message_bookmarks bookmark
-       JOIN memberships workspace_member ON workspace_member.workspace_id=bookmark.workspace_id
-         AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2
-         AND workspace_member.removed_at IS NULL
-       LEFT JOIN rooms room ON room.id=bookmark.room_id AND room.workspace_id=bookmark.workspace_id
-       LEFT JOIN memberships room_member ON room_member.room_id=COALESCE(room.parent_id,room.id)
-         AND room_member.identity_id=$2 AND room_member.removed_at IS NULL
-       LEFT JOIN messages message ON message.id=bookmark.message_id AND message.room_id=room.id
-       LEFT JOIN identities author ON author.id=message.author_id
-       WHERE bookmark.message_id=$1 AND bookmark.identity_id=$2`,
-    [messageId, viewerId])).rows[0];
-    if (!row) return null;
-    return {
-      messageId: row.message_id, workspaceId: row.workspace_id, roomId: row.room_id,
-      roomName: row.room_name, roomKind: row.room_kind,
-      messageCreatedAt: unix(row.message_created_at), bookmarkedAt: unix(row.bookmarked_at),
-      available: row.available,
-      ...(row.available && row.text !== null ? { text: row.text } : {}),
-      ...(row.available && row.author_id && row.author_kind && row.author_name
-        ? { author: identity({ id: row.author_id, kind: row.author_kind,
-            name: row.author_name, handle: row.author_handle,
-            avatar: row.author_avatar, face_id: row.author_face }, ctx.publicOrigin) }
-        : {}),
-    };
+    return readLiveMessageBookmark(ctx.database, messageId, viewerId, ctx.publicOrigin);
   }
 
 

@@ -101,5 +101,5 @@ import { messageId } from './values.js';
     input: Input<'listMessageBookmarks'>,
     viewerId: string,
   ): Promise<Output<'listMessageBookmarks'>> {
-    return readMessageBookmarks(ctx.database, input, viewerId, row => identity(row, ctx.publicOrigin));
+    return readMessageBookmarks(ctx.database, input, viewerId, ctx.publicOrigin);
   }
