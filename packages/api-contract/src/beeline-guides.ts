@@ -322,7 +322,11 @@ Read the whole diff on every round before creating a checkout. Use \`gh pr view 
 
 For re-review, use the newest prior verdict for this PR from the wake and run \`git diff <last-reviewed-head> <assigned-head>\`. If the wake has no prior verdict, use the newest recorded verdict for this PR and its reviewed head from the thread. Re-review may block only on unfixed prior blockers or regressions introduced by that delta. Missed issues in unchanged code are non-blocking notes. This limit governs every check below.
 
-Run \`node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> …] [--] <pkg>:<glob> …\` from your prepared checkout. The helper uses a detached worktree, reuses matching dependencies, builds package exports and cleans up after the requested checks finish. With only a SHA, it keeps the prepared worktree for manual proof. Use the printed \`--run\` command with your proof command after \`--\` to keep the pinned npm and short scratch path. Run the printed \`--cleanup\` command when finished. If you create a separate worktree yourself, use an EXIT trap to remove it. Check synchronization with the target branch, types, relevant tests, docs, lint and CI. An empty CI rollup alone proves nothing: \`read(facet:checks)\` with checks="passed" and checkCount=0 is the server-confirmed green path. A missing reviewer PASS can keep mergeAllowed false while you review.
+If your prepared checkout contains \`packages/scripts/review-exact-head.mjs\`, run \`node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> …] [--] <pkg>:<glob> …\` from that checkout. The helper uses a detached worktree, reuses matching dependencies, builds package exports and cleans up after the requested checks finish. With only a SHA, it keeps the prepared worktree for manual proof. Use the printed \`--run\` command with your proof command after \`--\` to keep the pinned npm and short scratch path. Run the printed \`--cleanup\` command when finished.
+
+Otherwise, review in the prepared checkout pinned to the assigned head.
+
+If you create a separate worktree yourself, use an EXIT trap to remove it. Check synchronization with the target branch, types, relevant tests, docs, lint and CI. An empty CI rollup alone proves nothing: \`read(facet:checks)\` with checks="passed" and checkCount=0 is the server-confirmed green path. A missing reviewer PASS can keep mergeAllowed false while you review.
 
 ## Obtain proof
 

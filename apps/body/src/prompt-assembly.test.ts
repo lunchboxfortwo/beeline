@@ -514,6 +514,13 @@ describe('prompt assembly guards', () => {
     expect(skill).toContain('exact reviewed head SHA');
   });
 
+  it('runs the exact-head helper only when the prepared checkout has it', () => {
+    const skill = beelineManagedSkills('test', { isReviewer: true }).find(({ name }) => name === 'beeline-review');
+    expect(skill?.content.split('\n').filter(line => line.includes('node packages/scripts/review-exact-head.mjs')))
+      .toEqual([expect.stringMatching(/^If your prepared checkout contains `packages\/scripts\/review-exact-head\.mjs`, run `/)]);
+    expect(skill?.content).toContain('Otherwise, review in the prepared checkout pinned to the assigned head.');
+  });
+
   it('collects all blockers first and limits re-review failures to prior blockers or new regressions', () => {
     const skill = beelineReviewSkillMarkdown('test');
     expect(skill).toContain('Read the whole diff on every round');
