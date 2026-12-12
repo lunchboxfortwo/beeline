@@ -206,7 +206,9 @@ import { effortCatalogAxis } from './read-projection.js';
     // `check` (the owner opened the picker) keeps the saved catalog and asks the
     // helper to re-probe only if its harness program version changed.
     if (input.check) {
-      // Online means a held connection on a server whose lease is current.
+      // Online means a held connection on a server whose lease is current. An idle
+      // helper's WebSocket pings renew it (`server-live-connection.ts`); a
+      // crashed server's held rows lapse with it.
       const online = await ctx.database.query(
         `SELECT 1 FROM agent_connections connection JOIN live_server_instances server
            ON server.instance_id=connection.instance_id

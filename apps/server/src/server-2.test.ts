@@ -43,7 +43,7 @@ const scope2 = fixtureScope2();
         auth: { authenticatePhone: vi.fn().mockResolvedValue('reader') } as unknown as TokenAuth,
         phone: { canReadRooms: canReadRoomsFrom(async () => true) } as unknown as PhoneService,
         daemon: { execute: vi.fn() } as unknown as DaemonService,
-        connectionPresence: { holdServerConnection: () => () => {}, renewLease } as never,
+        connectionPresence: { renewLease } as never,
         live: new LiveHub(), mediaMaximumBytes: 1,
       });
       scope2.servers.push(server);
@@ -54,7 +54,7 @@ const scope2 = fixtureScope2();
       const pong = nextSocketMessage(socket, 'pong');
       socket.send(JSON.stringify({ type: 'ping' }));
       await expect(pong).resolves.toEqual({ type: 'pong' });
-      expect(renewLease).toHaveBeenCalledOnce();
+      expect(renewLease).toHaveBeenCalledTimes(2); // socket open and its message
       expect(report).toHaveBeenCalledWith('[live] lease renewal failed', failure);
     } finally { report.mockRestore(); }
   });

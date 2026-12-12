@@ -77,9 +77,9 @@ it('a late registration repair and old transport start cannot interrupt or reviv
     .toEqual([{status:'working',connection_epoch:current.epoch}]);
 });
 it('retains one aggregate server lease while actual connections are held',async()=>{
-  const release=presence.holdServerConnection();await presence.renewLease();
+  await presence.renewLease();
   expect((await database.query('SELECT 1 FROM live_server_instances WHERE instance_id=$1',[presence.instanceId])).rowCount).toBe(1);
-  release();release();await presence.stop();
+  await presence.stop();
 });
 // Reproduction turn-write-reject: a stale server lease no longer refuses a claimed turn's output.
 it('accepts a claimed turn’s output while its server instance lease is stale',async()=>{

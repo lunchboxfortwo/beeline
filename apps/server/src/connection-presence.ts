@@ -33,21 +33,22 @@ export class ConnectionPresence {
   readonly instanceId: string;
   private stopped = false;
   private leaseWrite?: Promise<void>;
+  private renewedAt = 0;
   constructor(private readonly database: SqlDatabase, private readonly live: LiveHub,
     lease: { instanceId?: string } = {}) {
     this.instanceId = lease.instanceId ?? randomUUID();
   }
   async start(): Promise<void> { await this.renewLease(); }
-  holdServerConnection(): () => void {
-    void this.renewLease().catch(this.report);
-    return () => {};
-  }
-  async renewLease(): Promise<void> {
-    if (this.stopped) return;
+  /**
+   * `dueOnly` serves a helper's WebSocket ping: idle helpers send nothing else,
+   * so pings keep a quiet server's lease current, at most every 30 s.
+   */
+  async renewLease(dueOnly = false): Promise<void> {
+    if (this.stopped || (dueOnly && Date.now() - this.renewedAt < SERVER_LEASE_EXPIRY_MS / 3)) return;
     if (this.leaseWrite) return this.leaseWrite;
     const work = this.database.query(`INSERT INTO live_server_instances(instance_id,renewed_at) VALUES($1,clock_timestamp())
       ON CONFLICT(instance_id) DO UPDATE SET renewed_at=EXCLUDED.renewed_at`, [this.instanceId])
-      .then(() => {});
+      .then(() => { this.renewedAt = Date.now(); });
     this.leaseWrite = work;
     try { await work; } finally { this.leaseWrite = undefined; }
   }
@@ -65,7 +66,6 @@ export class ConnectionPresence {
     if (!this.stopped && metadata.lifecycleId)
       await announceAgentLifecycle(this.database, this.live, roomId, agentId, { ...metadata, lifecycleId: metadata.lifecycleId });
   }
-  private readonly report = (error: unknown) => console.error('[presence] connection transition failed', error);
   async stop(): Promise<void> {
     this.stopped = true;
     await this.leaseWrite;
