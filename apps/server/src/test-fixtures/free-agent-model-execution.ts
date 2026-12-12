@@ -4,7 +4,8 @@ import {
   type FreeAgentModelProxyOptions,
 } from '../free-agent-model-proxy.js';
 import { tokenHash } from '../free-agents.js';
-import { freeAgentModelTakesImages, imageInput } from '../free-agent-image-input.js';
+import { imageInput } from '../free-agent-image-input.js';
+import { freeAgentModelTakesImages } from './free-agent-model-images.js';
 
 /** Synthetic caller of the shared server-owned model execution leaf. Production
  * HTTP accepts only invocation credentials; this fixture keeps accounting,
@@ -45,7 +46,9 @@ export async function handleModelExecutionFixture(
         Array.isArray(message?.content) &&
         message.content.some((part: { type?: string }) => part?.type === 'image_url'),
     );
-    imageInput(body, hasImages && (await freeAgentModelTakesImages(options.config.model)));
+    if (hasImages && !(await freeAgentModelTakesImages(options.config.model)))
+      throw new Error('free agent model requests support text content only for this model');
+    imageInput(body);
   } catch (error) {
     sendJson(response, 400, {
       error: { message: error instanceof Error ? error.message : 'invalid request' },

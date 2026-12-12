@@ -8,12 +8,12 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SqlDatabase } from './database.js';
 import { DEFAULT_FREE_AGENT_LIMITS } from './free-agent-limits.js';
-import { freeAgentModelTakesImages } from './free-agent-image-input.js';
+import { freeAgentModelTakesImages } from './test-fixtures/free-agent-model-images.js';
 import { handleFreeAgentModelRequest, type FreeAgentModelProxyOptions } from './free-agent-model-proxy.js';
 import { MODEL, MODEL_AGENT, MODEL_CLAIM, MODEL_OWNER, MODEL_ROOM, MODEL_WORKSPACE, ownedModelFixture } from './test-fixtures/owned-model.js';
 
-vi.mock('./free-agent-image-input.js', async original => ({
-  ...await original<typeof import('./free-agent-image-input.js')>(), freeAgentModelTakesImages: vi.fn(async () => false),
+vi.mock('./test-fixtures/free-agent-model-images.js', () => ({
+  freeAgentModelTakesImages: vi.fn(async () => false),
 }));
 const ONE = '11111111-1111-4111-8111-111111111111', TWO = '22222222-2222-4222-8222-222222222222';
 const input = { messages: [{ role: 'user', content: 'SYNTHETIC_PRIVATE_HISTORY' }], max_tokens: 8 };
@@ -596,9 +596,9 @@ describe('actual owned model endpoint and actual quota adapter', () => {
 
   const png = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(bytes, bytes % 251).toString('base64') } });
   it.each([
-    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'image/heic is not a supported image format', 0],
-    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
-    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', 8],
+    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'unsupported image format image/heic', 0],
+    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'over the 8-image / 4 MiB request limit', 0],
+    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'over the 8-image / 4 MiB request limit', 8],
   ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept) => {
     options.config = {...options.config,dailyTokenCap:5_000_000,firstDayTokenCap:5_000_000};
     const response = await call({ messages: [

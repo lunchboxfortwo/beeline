@@ -1,5 +1,5 @@
 import { OWNED_MODEL_KEEPALIVE, OwnedModelProviderError, OwnedModelStream, upstreamGenerationId } from './owned-model-stream.js';
-import { imageInput, prepareImageInput, withoutImageData } from './free-agent-image-input.js';
+import { imageInput, preparedModelRequest, withoutImageData } from './free-agent-image-input.js';
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -163,7 +163,7 @@ export async function freeAgentAllowance(
  * This is an estimate, not a tokenizer guarantee for arbitrary input.
  */
 export function promptTokenBound(body: Record<string, unknown>): number {
-  return Math.ceil(promptTextBytes(withoutImageData(forwardedFields(body))) / 3) + 256 + imageInput(body, true);
+  return Math.ceil(promptTextBytes(withoutImageData(forwardedFields(body))) / 3) + 256 + imageInput(body);
 }
 
 
@@ -285,13 +285,9 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   };
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse((await readBody(request)).toString('utf8')) as Record<string, unknown>;
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.messages)) throw new Error('messages required');
-    body = prepareImageInput(body);
-    imageInput(body, true);
+    body = preparedModelRequest((await readBody(request)).toString('utf8'));
   } catch (error) {
-    const reason = error instanceof SyntaxError ? 'malformed JSON' : error instanceof Error ? error.message : 'unreadable body';
-    const message = `Invalid owned model request: ${reason}`;
+    const message = `Invalid owned model request: ${error instanceof SyntaxError ? 'malformed JSON' : (error as Error).message}`;
     await failTurn(message);
     sendJson(response,400,{error:{message}});return true;
   }
@@ -303,8 +299,8 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   const semantic = modelPayload(body, binding.model, requestedOutput ?? DEFAULT_OUTPUT_RESERVATION, openRouter);
   const cacheBody = { ...forwardedFields(body), model: binding.model, upstream: upstreamBase };
   const estimated = promptTokenBound(body);
-  const coldPromptBound = Buffer.byteLength(JSON.stringify(withoutImageData(forwardedFields(body))), 'utf8') + 256 + imageInput(body, true);
-  const promptBytes = promptTextBytes(withoutImageData(forwardedFields(body))) + 256 + imageInput(body, true);
+  const coldPromptBound = Buffer.byteLength(JSON.stringify(withoutImageData(forwardedFields(body))), 'utf8') + 256 + imageInput(body);
+  const promptBytes = promptTextBytes(withoutImageData(forwardedFields(body))) + 256 + imageInput(body);
   const attempts = new OwnedModelAttempts(options.database, credentials);
   const downstream = new AbortController();
   const close = () => { if (!response.writableFinished) downstream.abort(); };
@@ -557,8 +553,8 @@ export async function executeFreeAgentModel(response: ServerResponse, body: Reco
     requested.length ? Math.min(...requested) : undefined,
     limits,
     // Keep the dollar budget's existing byte-based worst-case reservation.
-    Buffer.byteLength(JSON.stringify(withoutImageData(forwarded)), 'utf8') + 256 + imageInput(body, true),
-    promptTextBytes(withoutImageData(forwarded)) + 256 + imageInput(body, true),
+    Buffer.byteLength(JSON.stringify(withoutImageData(forwarded)), 'utf8') + 256 + imageInput(body),
+    promptTextBytes(withoutImageData(forwarded)) + 256 + imageInput(body),
   );
   if ('limit' in reservation) {
     if (reservation.limit === 'budget') {
