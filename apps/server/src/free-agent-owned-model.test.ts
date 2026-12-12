@@ -594,32 +594,48 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     expect(freeAgentModelTakesImages).not.toHaveBeenCalled(); expect((await counters()).usage).toHaveLength(1);
   });
 
+  const MiB = 1024 * 1024;
   const png = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(bytes, bytes % 251).toString('base64') } });
+  const remote = (i: number) => ({ type: 'image_url', image_url: { url: `https://example.com/photo-${i}.jpg` } });
+  const heic = { type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } };
+  const history = (parts: unknown[]) => ({ messages: [
+    { role: 'user', content: [{ type: 'text', text: 'earlier photo' }, ...parts] },
+    { role: 'assistant', content: 'seen' }, { role: 'user', content: 'and now?' }] });
   it.each([
-    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'image/heic is not supported', 0],
-    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
-    ['two 4.5 MiB PNGs past the 8 MiB transport limit', [png(Math.floor(4.5 * 1024 * 1024)), png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
-    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', 8],
-    ['an image with a 100,000-character media type', [{ type: 'image_url', image_url: { url: `data:image/${'x'.repeat(100_000)};base64,AAAA` } }], 'its format is not supported', 0],
-  ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept) => {
+    ['a HEIC photo', [heic], 'image/heic is not supported', []],
+    ['a HEIC photo with a JSON-escaped slash', [heic], 'image/heic is not supported', [], true],
+    ['a 4.5 MiB PNG', [png(4.5 * MiB)], 'larger than 4 MiB', []],
+    ['two 4.5 MiB PNGs past the 8 MiB transport limit', [png(4.5 * MiB), png(4.5 * MiB)], 'larger than 4 MiB', []],
+    ['a PNG of exactly 4 MiB', [png(4 * MiB)], 'left out', [0]],
+    ['2, 3 and 2 MiB PNGs', [png(2 * MiB), png(3 * MiB), png(2 * MiB)], 'only the newest 8 images', [0, 2]],
+    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', [1, 2, 3, 4, 5, 6, 7, 8]],
+    ['nine https images', Array.from({ length: 9 }, (_, i) => remote(i)), 'only the newest 8 images', [1, 2, 3, 4, 5, 6, 7, 8]],
+    ['an image with a 100,000-character media type', [{ type: 'image_url', image_url: { url: `data:image/${'x'.repeat(100_000)};base64,AAAA` } }], 'its format is not supported', []],
+  ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept, escaped = false) => {
     options.config = {...options.config,dailyTokenCap:5_000_000,firstDayTokenCap:5_000_000};
-    const response = await call({ messages: [
-      { role: 'user', content: [{ type: 'text', text: 'earlier photo' }, ...parts] },
-      { role: 'assistant', content: 'seen' }, { role: 'user', content: 'and now?' }] });
+    const body = JSON.stringify(history(parts));
+    const response = await call(escaped ? body.replaceAll('image/', 'image\\/') : body);
     expect(response.status).toBe(200); await response.text(); expect(calls).toHaveLength(1);
     const sent = JSON.parse(calls[0]!.body) as { messages: { content: unknown }[] };
     const content = sent.messages[0]!.content as { type: string; text?: string; image_url?: { url: string } }[];
-    expect(content.filter(part => part.type === 'text' && part.text?.includes(reason))).toHaveLength(parts.length - kept);
+    expect(content.filter(part => part.type === 'text' && part.text?.includes(reason))).toHaveLength(parts.length - kept.length);
     expect(Math.max(...content.map(part => part.text?.length ?? 0))).toBeLessThan(120);
     expect(content.filter(part => part.type === 'image_url').map(part => part.image_url!.url))
-      .toEqual(parts.slice(parts.length - kept).map(part => part.image_url.url));
+      .toEqual(kept.map(i => (parts[i] as { image_url: { url: string } }).image_url.url));
   });
 
   it.each([
     ['not json', 'malformed JSON'],
+    [JSON.stringify(history([heic])).replace('image/heic', 'image/he"ic'), 'malformed JSON'],
     [JSON.stringify({ messages: 'hi' }), 'messages required'],
-    [JSON.stringify({ messages: [{ content: [{ type: 'image_url', image_url: { url: 'http://example.com/a.png' } }] }] }), 'invalid image URL'],
-  ])('refuses a malformed request with its specific reason', async (raw, reason) => {
+    [JSON.stringify(history([remote(0)])).replace('https://example.com', 'http://example.com'), 'invalid image URL'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: 'beeline-omitted:it is larger than 4 MiB' } }])), 'invalid image URL'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: 'data:image/heic;base64,abc' } }])), 'invalid image data URI'],
+    [JSON.stringify(history([{ ...png(10), extra: true }])), 'invalid image part'],
+    [JSON.stringify(history([{ type: 'text', text: 'data:image/png;base64,' + 'A'.repeat(64) }])), 'free agent model requests do not support inline binary data'],
+    [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB) }])), 'model request too large'],
+    [JSON.stringify(history([png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB)])), 'model request too large'],
+  ])('refuses a malformed or oversized request with its specific reason', async (raw, reason) => {
     const response = await call(raw);
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: { message: `Invalid owned model request: ${reason}` } });

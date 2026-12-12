@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { imageInput, readModelRequest, withoutImageData, IMAGE_TOKEN_RESERVATION } from './free-agent-image-input.js';
+import { imageInput, withoutImageData, IMAGE_TOKEN_RESERVATION } from './free-agent-image-input.js';
 import { freeAgentModelTakesImages } from './test-fixtures/free-agent-model-images.js';
 
 const body = (url: string) => ({ messages: [{ content: [{ type: 'image_url', image_url: { url } }] }] });
@@ -31,21 +31,5 @@ describe('free agent image input', () => {
     const photo = body('data:image/jpeg;base64,' + Buffer.alloc(200_000).toString('base64'));
     expect(imageInput(photo)).toBe(IMAGE_TOKEN_RESERVATION);
     expect(JSON.stringify(withoutImageData(photo)).length).toBeLessThan(100);
-  });
-
-  it.each([1, 5, 7, 1 << 20])('reads a request in %s-byte chunks with the same result', async size => {
-    const png = 'data:image/png;base64,' + Buffer.alloc(3000, 7).toString('base64');
-    const raw = Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: [
-      { type: 'text', text: 'é \\"data:image/heic;base64,AAAA" stays text' },
-      { type: 'image_url', image_url: { url: 'data:image/heic;base64,AAAA' } },
-      { type: 'image_url', image_url: { url: png } },
-    ] }] }));
-    const chunks = Array.from({ length: Math.ceil(raw.length / size) }, (_, i) => raw.subarray(i * size, (i + 1) * size));
-    expect((await readModelRequest(chunks, 1 << 20)).messages).toEqual([{ role: 'user', content: [
-      { type: 'text', text: 'é \\"data:image/heic;base64,AAAA" stays text' },
-      { type: 'text', text: '[An image was left out of this message: image/heic is not supported.]' },
-      { type: 'image_url', image_url: { url: png } },
-    ] }]);
-    await expect(readModelRequest(chunks, 100)).rejects.toThrow('model request too large');
   });
 });

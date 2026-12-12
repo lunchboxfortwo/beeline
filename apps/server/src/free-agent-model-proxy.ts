@@ -43,6 +43,8 @@ interface Usage {
 }
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+/** Raw history may carry images that are left out before forwarding. */
+const MAX_WIRE_BYTES = 32 * 1024 * 1024;
 
 /**
  * Request fields a Machine may set. Everything else is dropped, so it cannot
@@ -273,8 +275,7 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   };
   let body: Record<string, unknown>;
   try {
-    body = await readModelRequest(request, MAX_REQUEST_BYTES);
-    imageInput(body);
+    body = await readModelRequest(request, MAX_WIRE_BYTES, MAX_REQUEST_BYTES);
   } catch (error) {
     const message = `Invalid owned model request: ${error instanceof SyntaxError ? 'malformed JSON' : (error as Error).message}`;
     await failTurn(message);
