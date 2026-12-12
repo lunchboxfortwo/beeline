@@ -24,6 +24,45 @@ export const IMAGE_TOKEN_RESERVATION = 131_072;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGES = 8;
 
+const SUPPORTED_DATA_URI = /^data:image\/(?:png|jpeg|webp|gif);base64,([a-z0-9+/]*={0,2})$/i;
+const left = (reason: string) => ({ type: 'text', text: `[An image was left out of this message: ${reason}.]` });
+
+/** Session history keeps every image, so one unsupported, oversized or extra image
+ * would otherwise fail every later turn. Keep the newest images that fit the request
+ * limits and replace the rest with a short text part. Malformed structure is left for
+ * imageInput to refuse. Returns the body unchanged when nothing is left out. */
+export function prepareImageInput(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  const images: Array<{ message: number; part: number; bytes: number }> = [];
+  const replaced = new Map<string, ReturnType<typeof left>>();
+  body.messages.forEach((message: unknown, m: number) => {
+    const content = (message as { content?: unknown } | null)?.content;
+    if (!Array.isArray(content)) return;
+    content.forEach((part: { type?: unknown; image_url?: { url?: unknown } } | null, p: number) => {
+      const url = part?.type === 'image_url' ? part.image_url?.url : undefined;
+      if (typeof url !== 'string') return;
+      if (!url.startsWith('data:')) { images.push({ message: m, part: p, bytes: 0 }); return; }
+      const type = /^data:(image\/[^;,]+)/i.exec(url)?.[1];
+      if (!type) return;
+      const match = SUPPORTED_DATA_URI.exec(url);
+      if (!match) { replaced.set(`${m}:${p}`, left(`${type.toLowerCase()} is not a supported image format`)); return; }
+      if (!match[1] || match[1].length % 4 !== 0) return;
+      const bytes = Buffer.from(match[1], 'base64').length;
+      if (bytes > MAX_IMAGE_BYTES) replaced.set(`${m}:${p}`, left('it is larger than 4 MiB'));
+      else images.push({ message: m, part: p, bytes });
+    });
+  });
+  let count = 0, bytes = 0;
+  for (const image of images.reverse()) {
+    if (count + 1 <= MAX_IMAGES && bytes + image.bytes <= MAX_IMAGE_BYTES) { count++; bytes += image.bytes; continue; }
+    replaced.set(`${image.message}:${image.part}`, left('only the newest 8 images, up to 4 MiB in total, are sent'));
+  }
+  if (!replaced.size) return body;
+  return { ...body, messages: body.messages.map((message: { content?: unknown }, m: number) =>
+    message && Array.isArray(message.content) ? { ...message, content: message.content.map((part: unknown, p: number) =>
+      replaced.get(`${m}:${p}`) ?? part) } : message) };
+}
+
 /** Images reserve a conservative fixed input estimate; settlement uses provider usage.
  * A remote URL is forwarded, never fetched by the server. The wire-body cap still applies. */
 export function imageInput(body: Record<string, unknown>, acceptsImages: boolean): number {

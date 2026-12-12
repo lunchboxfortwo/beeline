@@ -54,9 +54,9 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     vi.mocked(console.warn).mockRestore();
     vi.useRealTimers(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await closeDatabase();
   },60000);
-  const call = (body: Record<string, unknown> = input, id = ONE, token?: string, signal?: AbortSignal) => fetch(origin + '/v1/free-agents/model/chat/completions', {
+  const call = (body: Record<string, unknown> | string = input, id = ONE, token?: string, signal?: AbortSignal) => fetch(origin + '/v1/free-agents/model/chat/completions', {
     method: 'POST', headers: { authorization: `Bearer ${token ?? f.token}`, 'x-beeline-model-request': id, 'x-beeline-model-room': MODEL_ROOM,
-      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: JSON.stringify(body), signal,
+      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: typeof body === 'string' ? body : JSON.stringify(body), signal,
   });
   const counters = async () => ({
     usage: (await f.db.query('SELECT tokens,reservation_credit FROM free_agent_usage')).rows,
@@ -592,6 +592,36 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     const image = await call({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://synthetic.invalid/image.png' } }] }] });
     expect(image.status).toBe(200); await image.text(); expect(calls).toHaveLength(1);
     expect(freeAgentModelTakesImages).not.toHaveBeenCalled(); expect((await counters()).usage).toHaveLength(1);
+  });
+
+  const png = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(bytes, bytes % 251).toString('base64') } });
+  it.each([
+    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'image/heic is not a supported image format', 0],
+    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
+    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', 8],
+  ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept) => {
+    options.config = {...options.config,dailyTokenCap:5_000_000,firstDayTokenCap:5_000_000};
+    const response = await call({ messages: [
+      { role: 'user', content: [{ type: 'text', text: 'earlier photo' }, ...parts] },
+      { role: 'assistant', content: 'seen' }, { role: 'user', content: 'and now?' }] });
+    expect(response.status).toBe(200); await response.text(); expect(calls).toHaveLength(1);
+    const sent = JSON.parse(calls[0]!.body) as { messages: { content: unknown }[] };
+    const content = sent.messages[0]!.content as { type: string; text?: string; image_url?: { url: string } }[];
+    expect(content.filter(part => part.type === 'text' && part.text?.includes(reason))).toHaveLength(parts.length - kept);
+    expect(content.filter(part => part.type === 'image_url').map(part => part.image_url!.url))
+      .toEqual(parts.slice(parts.length - kept).map(part => part.image_url.url));
+  });
+
+  it.each([
+    ['not json', 'malformed JSON'],
+    [JSON.stringify({ messages: 'hi' }), 'messages required'],
+    [JSON.stringify({ messages: [{ content: [{ type: 'image_url', image_url: { url: 'http://example.com/a.png' } }] }] }), 'invalid image URL'],
+  ])('refuses a malformed request with its specific reason', async (raw, reason) => {
+    const response = await call(raw);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { message: `Invalid owned model request: ${reason}` } });
+    expect(calls).toHaveLength(0);
+    expect((await f.db.query('SELECT text FROM messages')).rows).toEqual([{ text: `@synthetic_model_agent failed · Invalid owned model request: ${reason}` }]);
   });
 
   it('rolls actual token/budget/rate reservation back when the attempt insert cannot commit', async () => {

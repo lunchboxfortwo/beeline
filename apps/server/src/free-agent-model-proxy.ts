@@ -1,5 +1,5 @@
 import { OWNED_MODEL_KEEPALIVE, OwnedModelProviderError, OwnedModelStream, upstreamGenerationId } from './owned-model-stream.js';
-import { imageInput, withoutImageData } from './free-agent-image-input.js';
+import { imageInput, prepareImageInput, withoutImageData } from './free-agent-image-input.js';
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -287,10 +287,13 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   try {
     body = JSON.parse((await readBody(request)).toString('utf8')) as Record<string, unknown>;
     if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.messages)) throw new Error('messages required');
+    body = prepareImageInput(body);
     imageInput(body, true);
-  } catch {
-    await failTurn('Invalid owned model request');
-    sendJson(response,400,{error:{message:'Invalid owned model request'}});return true;
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? 'malformed JSON' : error instanceof Error ? error.message : 'unreadable body';
+    const message = `Invalid owned model request: ${reason}`;
+    await failTurn(message);
+    sendJson(response,400,{error:{message}});return true;
   }
   const stream = body.stream === true;
   const requested = [body.max_tokens, body.max_completion_tokens].map(Number).filter(value => Number.isFinite(value) && value > 0);
