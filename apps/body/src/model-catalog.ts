@@ -133,8 +133,7 @@ async function withAgentModelCatalog<T>(
         model.options = [...model.options, selected];
       }
     }
-    const inspected = inspect({ client, sessionId, raw, catalog });
-    return await inspected;
+    return await inspect({ client, sessionId, raw, catalog });
   } finally {
     signal?.removeEventListener('abort', abort);
     await stopAgentProcess(client).catch(() => undefined);
