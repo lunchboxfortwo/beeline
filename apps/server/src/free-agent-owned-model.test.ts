@@ -596,9 +596,11 @@ describe('actual owned model endpoint and actual quota adapter', () => {
 
   const png = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(bytes, bytes % 251).toString('base64') } });
   it.each([
-    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'unsupported image format image/heic', 0],
-    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'over the 8-image / 4 MiB request limit', 0],
-    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'over the 8-image / 4 MiB request limit', 8],
+    ['a HEIC photo', [{ type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } }], 'image/heic is not supported', 0],
+    ['a 4.5 MiB PNG', [png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
+    ['two 4.5 MiB PNGs past the 8 MiB transport limit', [png(Math.floor(4.5 * 1024 * 1024)), png(Math.floor(4.5 * 1024 * 1024))], 'larger than 4 MiB', 0],
+    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', 8],
+    ['an image with a 100,000-character media type', [{ type: 'image_url', image_url: { url: `data:image/${'x'.repeat(100_000)};base64,AAAA` } }], 'its format is not supported', 0],
   ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept) => {
     options.config = {...options.config,dailyTokenCap:5_000_000,firstDayTokenCap:5_000_000};
     const response = await call({ messages: [
@@ -608,6 +610,7 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     const sent = JSON.parse(calls[0]!.body) as { messages: { content: unknown }[] };
     const content = sent.messages[0]!.content as { type: string; text?: string; image_url?: { url: string } }[];
     expect(content.filter(part => part.type === 'text' && part.text?.includes(reason))).toHaveLength(parts.length - kept);
+    expect(Math.max(...content.map(part => part.text?.length ?? 0))).toBeLessThan(120);
     expect(content.filter(part => part.type === 'image_url').map(part => part.image_url!.url))
       .toEqual(parts.slice(parts.length - kept).map(part => part.image_url.url));
   });

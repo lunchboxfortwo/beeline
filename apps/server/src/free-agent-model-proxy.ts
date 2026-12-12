@@ -1,5 +1,5 @@
 import { OWNED_MODEL_KEEPALIVE, OwnedModelProviderError, OwnedModelStream, upstreamGenerationId } from './owned-model-stream.js';
-import { imageInput, preparedModelRequest, withoutImageData } from './free-agent-image-input.js';
+import { imageInput, readModelRequest, withoutImageData } from './free-agent-image-input.js';
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -92,18 +92,6 @@ export function allowanceMessage(
   return kind === 'daily'
     ? `I've used today's free allowance (${tokens(config.dailyTokenCap)} tokens), so I have to pause until it resets at midnight UTC. To keep going now, connect your own agent: open Members, tap Add agent, and follow the steps.`
     : `I've used all of my free allowance (${tokens(config.lifetimeTokenCap)} tokens in total), so I can't take on more work. To keep going, connect your own agent: open Members, tap Add agent, and follow the steps.`;
-}
-
-async function readBody(request: IncomingMessage): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-    size += buffer.length;
-    if (size > MAX_REQUEST_BYTES) throw new Error('model request too large');
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks);
 }
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
@@ -285,7 +273,8 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   };
   let body: Record<string, unknown>;
   try {
-    body = preparedModelRequest((await readBody(request)).toString('utf8'));
+    body = await readModelRequest(request, MAX_REQUEST_BYTES);
+    imageInput(body);
   } catch (error) {
     const message = `Invalid owned model request: ${error instanceof SyntaxError ? 'malformed JSON' : (error as Error).message}`;
     await failTurn(message);
