@@ -22,6 +22,7 @@ import {
   filterAllowedModelConfigOptions,
   filterModelOptionsByCredentials,
   isGrokAgentCommand,
+  ModelSelectionUnavailableError,
   parseAdvertisedConfigOptions,
 } from './model-config.js';
 
@@ -108,12 +109,19 @@ async function withAgentModelCatalog<T>(
     // Session defaults need not match the requested model. Select it before
     // filtering: custom Pi providers can authenticate outside the env filter.
     // A successful live setter is authoritative for this selected candidate.
+    // A stored selection the harness no longer offers must not sink the probe:
+    // the live list is still published so the owner can pick a model it runs.
+    // `validateAgentModelSelection` re-applies below and still rejects it.
     if (selection?.model) {
-      raw = (
-        await applyAgentModelSelectionWithUpdatedCatalog(client, sessionId, raw, {
-          model: selection.model,
-        })
-      ).options;
+      try {
+        raw = (
+          await applyAgentModelSelectionWithUpdatedCatalog(client, sessionId, raw, {
+            model: selection.model,
+          })
+        ).options;
+      } catch (error) {
+        if (!(error instanceof ModelSelectionUnavailableError)) throw error;
+      }
     }
     const catalog = filterAgentModelCatalog(agent, raw, probeEnv);
     if (selection?.model) {

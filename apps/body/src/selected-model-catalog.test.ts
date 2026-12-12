@@ -43,3 +43,16 @@ it.each(['custom/plain', 'custom/reasoning'])(
     }
   },
 );
+
+it('publishes the live list when the stored model is no longer offered', async () => {
+  const agent = { kind: 'opencode' as const, command: 'opencode', args: [] };
+  const selection = { model: 'custom/retired' };
+  const { catalog } = await fetchAgentModelCatalog(agent, {}, selection);
+  expect(catalog.find(axis => axis.category === 'model')?.options.map(option => option.id)).toEqual([
+    'custom/plain',
+    'custom/reasoning',
+  ]);
+  await expect(validateAgentModelSelection(agent, {}, selection)).rejects.toThrow(
+    'model "custom/retired" is unavailable',
+  );
+});
