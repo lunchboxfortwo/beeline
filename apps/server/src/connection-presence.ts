@@ -15,6 +15,13 @@ function presenceRoomId(roomId: string | undefined): string | null {
 export const DELIVERY_PICKUP_WINDOW_MS = 90_000;
 /** A server that has not renewed for this long is gone; its connections are released. */
 export const SERVER_LEASE_EXPIRY_MS = 90_000;
+/**
+ * A running server renews its lease on this schedule even with no socket
+ * traffic. Idle helpers send only WebSocket control pings, which raise no
+ * message, so without it a quiet server looked gone while its helpers were
+ * connected. Three renewals fit inside one expiry window.
+ */
+export const SERVER_LEASE_RENEW_MS = SERVER_LEASE_EXPIRY_MS / 3;
 
 interface PresenceMetadata {
   releaseVersion?: string;
@@ -33,11 +40,18 @@ export class ConnectionPresence {
   readonly instanceId: string;
   private stopped = false;
   private leaseWrite?: Promise<void>;
+  private leaseTimer?: NodeJS.Timeout;
   constructor(private readonly database: SqlDatabase, private readonly live: LiveHub,
     lease: { instanceId?: string } = {}) {
     this.instanceId = lease.instanceId ?? randomUUID();
   }
-  async start(): Promise<void> { await this.renewLease(); }
+  async start(): Promise<void> {
+    await this.renewLease();
+    if (this.stopped || this.leaseTimer) return;
+    this.leaseTimer = setInterval(() => void this.renewLease().catch((error: unknown) =>
+      console.error('[presence] lease renewal failed', error)), SERVER_LEASE_RENEW_MS);
+    this.leaseTimer.unref?.();
+  }
   holdServerConnection(): () => void {
     void this.renewLease().catch(this.report);
     return () => {};
@@ -68,6 +82,8 @@ export class ConnectionPresence {
   private readonly report = (error: unknown) => console.error('[presence] connection transition failed', error);
   async stop(): Promise<void> {
     this.stopped = true;
+    clearInterval(this.leaseTimer);
+    this.leaseTimer = undefined;
     await this.leaseWrite;
   }
 }
