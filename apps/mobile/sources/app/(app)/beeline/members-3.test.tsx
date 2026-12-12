@@ -49,7 +49,10 @@ it('shows that the opened model picker could not refresh when the machine is off
     return { status: 'offline' };
   });
   await press(renderer, 'model-axis-model');
-  expect(renderer.root.findAllByProps({ testID: 'model-catalog-check-failed' }).length).toBeGreaterThan(0);
+  const note = renderer.root.findAllByProps({ testID: 'model-catalog-check-failed' });
+  expect(note.length).toBeGreaterThan(0);
+  // The sheet body is height-bounded; a shrinking note clips its second line.
+  expect(note[0].props.flexShrink).toBe(0);
   expect(renderer.root.findAllByProps({ testID: 'model-option-model-opus' }).length).toBeGreaterThan(0);
 });
 

@@ -183,7 +183,8 @@ function ModelSection({ p, detail }: { p: AgentProfile; detail: AgentDetailView 
                         aria-label="Search models" autoCapitalize="none" autoCorrect={false} disabled={p.busy} testID="model-search-model" />
                 ) : null}
                 {open === 'model' && p.modelCatalogCheckFailed ? (
-                    <Copy small quiet testID="model-catalog-check-failed">Couldn't load model choices from the agent's machine. Showing the saved list.</Copy>
+                    // flexShrink 0: the sheet body is height-bounded, and a shrinking text clips its second line.
+                    <Copy small quiet flexShrink={0} testID="model-catalog-check-failed">Couldn't load model choices from the agent's machine. Showing the saved list.</Copy>
                 ) : null}
                 <SheetScroll maxHeight={392}>
                     {choices.map((choice) => (
