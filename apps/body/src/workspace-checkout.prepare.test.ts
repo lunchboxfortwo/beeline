@@ -464,6 +464,7 @@ it('prepare says the checkout is not ready when no OS sandbox can run its script
 
 it('prepare hands its step the thread brief and a writable temp folder tests can use', async () => {
   const record = [
+    "require('node:assert/strict').equal(process.env.BEELINE_READONLY_DEPENDENCIES, undefined);",
     "const fs = require('node:fs');",
     "fs.writeFileSync(process.env.TMPDIR + '/probe', 'written');",
     "fs.writeFileSync('prepared.json', JSON.stringify({ brief: process.env.BEELINE_BRIEF, tmp: process.env.TMPDIR }));",
@@ -489,12 +490,11 @@ it('prepare hands its step the thread brief and a writable temp folder tests can
 
 it('shares matching root and mobile installs through sealed workspace paths and replaces a changed generation', async () => {
   const f = await fixture({
-    'corner:prepare': 'node packages/scripts/prepare-corner.mjs',
+    'corner:prepare': 'node prepare.mjs',
     'mobile:install': 'exit 1',
   }, { brief: { spec: 'Prepare the mobile app.' } });
   const source = f.source;
-  await mkdir(join(source, 'packages/scripts'), { recursive: true });
-  await writeFile(join(source, 'packages/scripts/prepare-corner.mjs'), `
+  await writeFile(join(source, 'prepare.mjs'), `
     import assert from 'node:assert/strict';
     import { createRequire } from 'node:module';
     assert.equal(process.env.BEELINE_READONLY_DEPENDENCIES, '1');
@@ -507,6 +507,7 @@ it('shares matching root and mobile installs through sealed workspace paths and 
   const tarball = (JSON.parse(stdout) as { filename: string }[])[0]!.filename;
   const manifestPath = join(source, 'package.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.beeline = { sharedNpmDependencies: true };
   manifest.dependencies.dep = `file:${tarball}`;
   await writeFile(manifestPath, JSON.stringify(manifest));
   const mobile = join(source, 'apps/mobile');

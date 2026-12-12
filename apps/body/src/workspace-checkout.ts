@@ -265,12 +265,14 @@ async function readyCheckout(
 ): Promise<string | undefined> {
   const manifest = await readFile(resolve(path, 'package.json'), 'utf8').catch(() => undefined);
   if (manifest === undefined) return undefined;
-  const { scripts = {}, packageManager } = JSON.parse(manifest) as {
+  const { scripts = {}, packageManager, beeline } = JSON.parse(manifest) as {
     scripts?: Record<string, unknown>;
     packageManager?: string;
+    beeline?: { sharedNpmDependencies?: boolean };
   };
+  const hasPrepareScript = Boolean(scripts['corner:prepare']);
   const steps: [string, ...string[]][] = [];
-  if (scripts['corner:prepare']) steps.push(['npm', 'run', 'corner:prepare']);
+  if (hasPrepareScript) steps.push(['npm', 'run', 'corner:prepare']);
   else {
     if (existsSync(resolve(path, 'package-lock.json'))) steps.push(['npm', 'ci']);
     else if (existsSync(resolve(path, 'pnpm-lock.yaml'))) {
@@ -292,7 +294,7 @@ async function readyCheckout(
     (await git(['rev-parse', '--git-path', 'beeline-prepared'])).stdout.trim(),
   );
   // A revised brief may touch other workspaces, so it is part of what was prepared.
-  const managed = gitCommonDir && scripts['corner:prepare'] === 'node packages/scripts/prepare-corner.mjs';
+  const managed = Boolean(gitCommonDir) && hasPrepareScript && beeline?.sharedNpmDependencies === true;
   const request = resolve(path, dependencyRequest);
   const requestedMobile = managed && await mobilePreparationRequested(request);
   const mobile = resolve(path, 'apps/mobile');

@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "description": "The merge you hold from your phone.",
+  "beeline": {
+    "sharedNpmDependencies": true
+  },
   "workspaces": [
     "apps/body",
     "apps/server",
