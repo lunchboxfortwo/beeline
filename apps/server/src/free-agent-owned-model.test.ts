@@ -634,6 +634,7 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     [JSON.stringify(history([{ ...png(10), extra: true }])), 'invalid image part'],
     [JSON.stringify(history([{ type: 'text', text: 'data:image/png;base64,' + 'A'.repeat(64) }])), 'free agent model requests do not support inline binary data'],
     [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB) }])), 'model request too large'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: `https://example.com/${'a'.repeat(9 * MiB)}.jpg` } }])), 'model request too large'],
     [JSON.stringify(history([png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB)])), 'model request too large'],
   ])('refuses a malformed or oversized request with its specific reason', async (raw, reason) => {
     const response = await call(raw);

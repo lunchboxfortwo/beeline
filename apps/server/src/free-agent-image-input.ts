@@ -61,7 +61,7 @@ export function imageInput(body: Record<string, unknown>): number {
 /** Read and validate an owned model request. Session history keeps every image, so one
  * unusable image would fail every later turn: each valid image the request cannot carry
  * becomes a short text note. The raw body may hold such images up to `maxWire`; what is
- * forwarded, apart from the kept images, must still fit `maxText`. */
+ * forwarded, apart from kept inline image data, must still fit `maxText`. */
 export async function readModelRequest(request: AsyncIterable<Buffer | string>, maxWire: number,
   maxText: number): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -75,11 +75,12 @@ export async function readModelRequest(request: AsyncIterable<Buffer | string>, 
   if (!Array.isArray(raw?.messages)) throw new Error('messages required');
   const { left } = scanImages(raw);
   const body = mapParts(raw, part => left.has(part) ? { type: 'text', text: `[An image was left out of this message: ${left.get(part)}.]` } : part);
-  if (Buffer.byteLength(JSON.stringify(withoutImageData(body))) > maxText) throw new Error('model request too large');
+  const text = mapParts(body, part => String(part?.image_url?.url).startsWith('data:') ? { type: 'image_url' } : part);
+  if (Buffer.byteLength(JSON.stringify(text)) > maxText) throw new Error('model request too large');
   return body;
 }
 
-function mapParts(body: Record<string, unknown>, map: (part: { type?: string }) => unknown): Record<string, unknown> {
+function mapParts(body: Record<string, unknown>, map: (part: { type?: string; image_url?: { url?: unknown } }) => unknown): Record<string, unknown> {
   return { ...body, messages: Array.isArray(body.messages) ? body.messages.map(message =>
     message && Array.isArray(message.content) ? { ...message, content: message.content.map(map) } : message) : body.messages };
 }
