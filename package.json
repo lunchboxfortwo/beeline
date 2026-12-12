@@ -4,7 +4,12 @@
   "private": true,
   "description": "The merge you hold from your phone.",
   "beeline": {
-    "sharedNpmDependencies": true
+    "sharedNpmDependencies": true,
+    "mobilePreparation": {
+      "directory": "apps/mobile",
+      "installScript": "mobile:install",
+      "cacheInputs": ["scripts/patch-livekit-abort.cjs", "scripts/patch-livekit-owned.cjs", "patches/*"]
+    }
   },
   "workspaces": [
     "apps/body",

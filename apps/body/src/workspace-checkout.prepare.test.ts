@@ -488,7 +488,26 @@ it('prepare hands its step the thread brief and a writable temp folder tests can
   expect((await prepared()).brief).toBe('Fix the server read path.');
 });
 
-it('shares matching root and mobile installs through sealed workspace paths and replaces a changed generation', async () => {
+it('runs root-only preparation for a repository with an independent mobile project', async () => {
+  const f = await fixture({ 'corner:prepare': 'node build.mjs' }, {
+    brief: { spec: 'Update the mobile project.' },
+  });
+  const manifestPath = join(f.source, 'package.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.beeline = { sharedNpmDependencies: true };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await mkdir(join(f.source, 'apps/mobile'), { recursive: true });
+  await writeFile(join(f.source, 'apps/mobile/package.json'), '{"name":"independent-mobile"}');
+  await commit(f.source, 'root only');
+
+  const result = await f.prepare('room');
+  expect(result).toContain('Checkout ready at ');
+  const checkout = result.slice('Checkout ready at '.length).split(' on ')[0]!;
+  expect(await readFile(join(checkout, 'dist/built.txt'), 'utf8')).toBe('root only\n');
+  expect(existsSync(join(checkout, 'apps/mobile/node_modules'))).toBe(false);
+});
+
+it('shares matching root and mobile installs and replaces changed dependency generations', async () => {
   const f = await fixture({
     'corner:prepare': 'node prepare.mjs',
     'mobile:install': 'exit 1',
@@ -507,11 +526,15 @@ it('shares matching root and mobile installs through sealed workspace paths and 
   const tarball = (JSON.parse(stdout) as { filename: string }[])[0]!.filename;
   const manifestPath = join(source, 'package.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  manifest.beeline = { sharedNpmDependencies: true };
+  manifest.beeline = {
+    sharedNpmDependencies: true,
+    mobilePreparation: { directory: 'apps/mobile', installScript: 'mobile:install', cacheInputs: ['dependency.patch'] },
+  };
   manifest.dependencies.dep = `file:${tarball}`;
   await writeFile(manifestPath, JSON.stringify(manifest));
   const mobile = join(source, 'apps/mobile');
   await mkdir(mobile, { recursive: true });
+  await writeFile(join(mobile, 'dependency.patch'), 'initial patch');
   await writeFile(join(mobile, 'package.json'), JSON.stringify({
     name: 'fixture-mobile', dependencies: { dep: `file:../../${tarball}` },
   }));
@@ -531,6 +554,15 @@ it('shares matching root and mobile installs through sealed workspace paths and 
   expect(await inode(first, dependency)).toBe(await inode(second, dependency));
   expect(await inode(first, `apps/mobile/${dependency}`))
     .toBe(await inode(second, `apps/mobile/${dependency}`));
+
+  const mobileDependency = `apps/mobile/${dependency}`;
+  const oldMobile = await inode(first, mobileDependency);
+  const oldRoot = await inode(first, dependency);
+  await writeFile(join(first, 'apps/mobile/dependency.patch'), 'updated patch');
+  expect(await prepare('first')).toBe(first);
+  expect(await inode(first, mobileDependency)).not.toBe(oldMobile);
+  expect(await inode(second, mobileDependency)).toBe(oldMobile);
+  expect(await inode(first, dependency)).toBe(oldRoot);
 
   const { stdout: gitDir } = await exec('git', ['-C', first, 'rev-parse', '--git-common-dir']);
   const gitCommonDir = gitDir.trim();
