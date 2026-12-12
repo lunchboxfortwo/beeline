@@ -33,6 +33,8 @@ describe('tabForPath', () => {
         expect(tabForPath('/beeline/chat-info')).toBe('chats');
         expect(tabForPath('/beeline/tray')).toBe('tags');
         expect(tabForPath('/beeline/people')).toBe('people');
+        expect(tabForPath('/beeline/agent-profile')).toBe('people');
+        expect(tabForPath('/beeline/human-profile')).toBe('people');
         expect(tabForPath('/beeline/settings/workbench')).toBe('settings');
     });
 

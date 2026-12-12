@@ -27,6 +27,8 @@ export function tabForPath(pathname: string): Tab | null {
     if (BARE.some((prefix) => pathname.startsWith(prefix))) return null;
     if (pathname.startsWith('/beeline/tray')) return 'tags';
     if (pathname.startsWith('/beeline/people')) return 'people';
+    // Profiles are Team content, wherever they were opened from.
+    if (pathname.startsWith('/beeline/agent-profile') || pathname.startsWith('/beeline/human-profile')) return 'people';
     if (pathname.startsWith('/beeline/settings')) return 'settings';
     return 'chats';
 }
