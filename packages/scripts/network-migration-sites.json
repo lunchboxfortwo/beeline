@@ -622,12 +622,13 @@
       "phase": "M2"
     },
     {
-      "id": "apps/server/src/free-agent-image-input.ts::fetch",
-      "file": "apps/server/src/free-agent-image-input.ts",
+      "id": "apps/server/src/test-fixtures/free-agent-model-images.ts::fetch",
+      "file": "apps/server/src/test-fixtures/free-agent-model-images.ts",
       "kind": "fetch",
       "count": 1,
       "compatibility": "legacy-only",
-      "phase": "M2"
+      "phase": "M2",
+      "reason": "Existing OpenRouter model-metadata request moved unchanged from free-agent-image-input.ts into the test fixture, its only caller."
     },
     {
       "id": "apps/server/src/free-agent-model-proxy.ts::fetch",

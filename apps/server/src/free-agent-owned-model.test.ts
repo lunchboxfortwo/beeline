@@ -8,12 +8,12 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SqlDatabase } from './database.js';
 import { DEFAULT_FREE_AGENT_LIMITS } from './free-agent-limits.js';
-import { freeAgentModelTakesImages } from './free-agent-image-input.js';
+import { freeAgentModelTakesImages } from './test-fixtures/free-agent-model-images.js';
 import { handleFreeAgentModelRequest, type FreeAgentModelProxyOptions } from './free-agent-model-proxy.js';
 import { MODEL, MODEL_AGENT, MODEL_CLAIM, MODEL_OWNER, MODEL_ROOM, MODEL_WORKSPACE, ownedModelFixture } from './test-fixtures/owned-model.js';
 
-vi.mock('./free-agent-image-input.js', async original => ({
-  ...await original<typeof import('./free-agent-image-input.js')>(), freeAgentModelTakesImages: vi.fn(async () => false),
+vi.mock('./test-fixtures/free-agent-model-images.js', () => ({
+  freeAgentModelTakesImages: vi.fn(async () => false),
 }));
 const ONE = '11111111-1111-4111-8111-111111111111', TWO = '22222222-2222-4222-8222-222222222222';
 const input = { messages: [{ role: 'user', content: 'SYNTHETIC_PRIVATE_HISTORY' }], max_tokens: 8 };
@@ -54,9 +54,9 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     vi.mocked(console.warn).mockRestore();
     vi.useRealTimers(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await closeDatabase();
   },60000);
-  const call = (body: Record<string, unknown> = input, id = ONE, token?: string, signal?: AbortSignal) => fetch(origin + '/v1/free-agents/model/chat/completions', {
+  const call = (body: Record<string, unknown> | string = input, id = ONE, token?: string, signal?: AbortSignal) => fetch(origin + '/v1/free-agents/model/chat/completions', {
     method: 'POST', headers: { authorization: `Bearer ${token ?? f.token}`, 'x-beeline-model-request': id, 'x-beeline-model-room': MODEL_ROOM,
-      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: JSON.stringify(body), signal,
+      'content-type': 'application/json', 'x-beeline-command-generation': 'UNTRUSTED_CALLER_METADATA' }, body: typeof body === 'string' ? body : JSON.stringify(body), signal,
   });
   const counters = async () => ({
     usage: (await f.db.query('SELECT tokens,reservation_credit FROM free_agent_usage')).rows,
@@ -592,6 +592,64 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     const image = await call({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://synthetic.invalid/image.png' } }] }] });
     expect(image.status).toBe(200); await image.text(); expect(calls).toHaveLength(1);
     expect(freeAgentModelTakesImages).not.toHaveBeenCalled(); expect((await counters()).usage).toHaveLength(1);
+  });
+
+  const MiB = 1024 * 1024;
+  const png = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(bytes, bytes % 251).toString('base64') } });
+  const remote = (i: number) => ({ type: 'image_url', image_url: { url: `https://example.com/photo-${i}.jpg` } });
+  const heic = { type: 'image_url', image_url: { url: 'data:image/heic;base64,' + Buffer.alloc(300).toString('base64') } };
+  const history = (parts: unknown[]) => ({ messages: [
+    { role: 'user', content: [{ type: 'text', text: 'earlier photo' }, ...parts] },
+    { role: 'assistant', content: 'seen' }, { role: 'user', content: 'and now?' }] });
+  it.each([
+    ['a HEIC photo', [heic], 'image/heic is not supported', []],
+    ['a HEIC photo with a JSON-escaped slash', [heic], 'image/heic is not supported', [], true],
+    ['a 4.5 MiB PNG', [png(4.5 * MiB)], 'larger than 4 MiB', []],
+    ['two 4.5 MiB PNGs past the 8 MiB transport limit', [png(4.5 * MiB), png(4.5 * MiB)], 'larger than 4 MiB', []],
+    ['a PNG of exactly 4 MiB', [png(4 * MiB)], 'left out', [0]],
+    ['2, 3 and 2 MiB PNGs', [png(2 * MiB), png(3 * MiB), png(2 * MiB)], 'only the newest 8 images', [0, 2]],
+    ['nine small PNGs', Array.from({ length: 9 }, (_, i) => png(100 + i)), 'only the newest 8 images', [1, 2, 3, 4, 5, 6, 7, 8]],
+    ['nine https images', Array.from({ length: 9 }, (_, i) => remote(i)), 'only the newest 8 images', [1, 2, 3, 4, 5, 6, 7, 8]],
+    ['an image with a 100,000-character media type', [{ type: 'image_url', image_url: { url: `data:image/${'x'.repeat(100_000)};base64,AAAA` } }], 'its format is not supported', []],
+  ])('forwards a history holding %s with a placeholder instead of failing every later turn', async (_name, parts, reason, kept, escaped = false) => {
+    options.config = {...options.config,dailyTokenCap:5_000_000,firstDayTokenCap:5_000_000};
+    const body = JSON.stringify(history(parts));
+    const response = await call(escaped ? body.replaceAll('image/', 'image\\/') : body);
+    expect(response.status).toBe(200); await response.text(); expect(calls).toHaveLength(1);
+    const sent = JSON.parse(calls[0]!.body) as { messages: { content: unknown }[] };
+    const content = sent.messages[0]!.content as { type: string; text?: string; image_url?: { url: string } }[];
+    expect(content.filter(part => part.type === 'text' && part.text?.includes(reason))).toHaveLength(parts.length - kept.length);
+    expect(Math.max(...content.map(part => part.text?.length ?? 0))).toBeLessThan(120);
+    expect(content.filter(part => part.type === 'image_url').map(part => part.image_url!.url))
+      .toEqual(kept.map(i => (parts[i] as { image_url: { url: string } }).image_url.url));
+  });
+
+  it('forwards ordinary text that carries unrelated image_url metadata', async () => {
+    const part = { type: 'text', text: 'hi', image_url: { url: { toString: 1 } } };
+    const response = await call(history([part]));
+    expect(response.status).toBe(200); await response.text(); expect(calls).toHaveLength(1);
+    expect((JSON.parse(calls[0]!.body) as { messages: { content: unknown[] }[] }).messages[0]!.content[1]).toEqual(part);
+  });
+
+  it.each([
+    ['not json', 'malformed JSON'],
+    [JSON.stringify(history([heic])).replace('image/heic', 'image/he"ic'), 'malformed JSON'],
+    [JSON.stringify({ messages: 'hi' }), 'messages required'],
+    [JSON.stringify(history([remote(0)])).replace('https://example.com', 'http://example.com'), 'invalid image URL'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: 'beeline-omitted:it is larger than 4 MiB' } }])), 'invalid image URL'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: 'data:image/heic;base64,abc' } }])), 'invalid image data URI'],
+    [JSON.stringify(history([{ ...png(10), extra: true }])), 'invalid image part'],
+    [JSON.stringify(history([{ type: 'text', text: 'data:image/png;base64,' + 'A'.repeat(64) }])), 'free agent model requests do not support inline binary data'],
+    [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB) }])), 'model request too large'],
+    [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB), image_url: { url: 'data:image/png;base64,AAAA' } }])), 'model request too large'],
+    [JSON.stringify(history([{ type: 'image_url', image_url: { url: `https://example.com/${'a'.repeat(9 * MiB)}.jpg` } }])), 'model request too large'],
+    [JSON.stringify(history([png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB)])), 'model request too large'],
+  ])('refuses a malformed or oversized request with its specific reason', async (raw, reason) => {
+    const response = await call(raw);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { message: `Invalid owned model request: ${reason}` } });
+    expect(calls).toHaveLength(0);
+    expect((await f.db.query('SELECT text FROM messages')).rows).toEqual([{ text: `@synthetic_model_agent failed · Invalid owned model request: ${reason}` }]);
   });
 
   it('rolls actual token/budget/rate reservation back when the attempt insert cannot commit', async () => {

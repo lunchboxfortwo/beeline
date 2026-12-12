@@ -1,5 +1,5 @@
 import { OWNED_MODEL_KEEPALIVE, OwnedModelProviderError, OwnedModelStream, upstreamGenerationId } from './owned-model-stream.js';
-import { imageInput, withoutImageData } from './free-agent-image-input.js';
+import { imageInput, readModelRequest, withoutImageData } from './free-agent-image-input.js';
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -43,6 +43,8 @@ interface Usage {
 }
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+/** Raw history may carry images that are left out before forwarding. */
+const MAX_WIRE_BYTES = 32 * 1024 * 1024;
 
 /**
  * Request fields a Machine may set. Everything else is dropped, so it cannot
@@ -92,18 +94,6 @@ export function allowanceMessage(
   return kind === 'daily'
     ? `I've used today's free allowance (${tokens(config.dailyTokenCap)} tokens), so I have to pause until it resets at midnight UTC. To keep going now, connect your own agent: open Members, tap Add agent, and follow the steps.`
     : `I've used all of my free allowance (${tokens(config.lifetimeTokenCap)} tokens in total), so I can't take on more work. To keep going, connect your own agent: open Members, tap Add agent, and follow the steps.`;
-}
-
-async function readBody(request: IncomingMessage): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-    size += buffer.length;
-    if (size > MAX_REQUEST_BYTES) throw new Error('model request too large');
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks);
 }
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
@@ -163,7 +153,7 @@ export async function freeAgentAllowance(
  * This is an estimate, not a tokenizer guarantee for arbitrary input.
  */
 export function promptTokenBound(body: Record<string, unknown>): number {
-  return Math.ceil(promptTextBytes(withoutImageData(forwardedFields(body))) / 3) + 256 + imageInput(body, true);
+  return Math.ceil(promptTextBytes(withoutImageData(forwardedFields(body))) / 3) + 256 + imageInput(body);
 }
 
 
@@ -285,12 +275,11 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   };
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse((await readBody(request)).toString('utf8')) as Record<string, unknown>;
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.messages)) throw new Error('messages required');
-    imageInput(body, true);
-  } catch {
-    await failTurn('Invalid owned model request');
-    sendJson(response,400,{error:{message:'Invalid owned model request'}});return true;
+    body = await readModelRequest(request, MAX_WIRE_BYTES, MAX_REQUEST_BYTES);
+  } catch (error) {
+    const message = `Invalid owned model request: ${error instanceof SyntaxError ? 'malformed JSON' : (error as Error).message}`;
+    await failTurn(message);
+    sendJson(response,400,{error:{message}});return true;
   }
   const stream = body.stream === true;
   const requested = [body.max_tokens, body.max_completion_tokens].map(Number).filter(value => Number.isFinite(value) && value > 0);
@@ -300,8 +289,8 @@ async function handleOwnedFreeAgentModel(request: IncomingMessage, response: Ser
   const semantic = modelPayload(body, binding.model, requestedOutput ?? DEFAULT_OUTPUT_RESERVATION, openRouter);
   const cacheBody = { ...forwardedFields(body), model: binding.model, upstream: upstreamBase };
   const estimated = promptTokenBound(body);
-  const coldPromptBound = Buffer.byteLength(JSON.stringify(withoutImageData(forwardedFields(body))), 'utf8') + 256 + imageInput(body, true);
-  const promptBytes = promptTextBytes(withoutImageData(forwardedFields(body))) + 256 + imageInput(body, true);
+  const coldPromptBound = Buffer.byteLength(JSON.stringify(withoutImageData(forwardedFields(body))), 'utf8') + 256 + imageInput(body);
+  const promptBytes = promptTextBytes(withoutImageData(forwardedFields(body))) + 256 + imageInput(body);
   const attempts = new OwnedModelAttempts(options.database, credentials);
   const downstream = new AbortController();
   const close = () => { if (!response.writableFinished) downstream.abort(); };
@@ -554,8 +543,8 @@ export async function executeFreeAgentModel(response: ServerResponse, body: Reco
     requested.length ? Math.min(...requested) : undefined,
     limits,
     // Keep the dollar budget's existing byte-based worst-case reservation.
-    Buffer.byteLength(JSON.stringify(withoutImageData(forwarded)), 'utf8') + 256 + imageInput(body, true),
-    promptTextBytes(withoutImageData(forwarded)) + 256 + imageInput(body, true),
+    Buffer.byteLength(JSON.stringify(withoutImageData(forwarded)), 'utf8') + 256 + imageInput(body),
+    promptTextBytes(withoutImageData(forwarded)) + 256 + imageInput(body),
   );
   if ('limit' in reservation) {
     if (reservation.limit === 'budget') {

@@ -2,7 +2,8 @@ import {handleModelExecutionFixture as handleFreeAgentModelRequest} from './test
 import { claimAgentConnection } from './connection-presence.js';
 import { DaemonService } from './daemon-service.js';
 import { LiveHub } from './live.js';
-import { freeAgentModelTakesImages, IMAGE_TOKEN_RESERVATION } from './free-agent-image-input.js';
+import { IMAGE_TOKEN_RESERVATION } from './free-agent-image-input.js';
+import { freeAgentModelTakesImages } from './test-fixtures/free-agent-model-images.js';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,8 +22,7 @@ import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { projectAgentUsage } from './agent-usage.js';
 import { PhoneService } from './phone-service.js';
 
-vi.mock('./free-agent-image-input.js', async importOriginal => ({
-  ...await importOriginal<typeof import('./free-agent-image-input.js')>(),
+vi.mock('./test-fixtures/free-agent-model-images.js', () => ({
   freeAgentModelTakesImages: vi.fn(async () => false),
 }));
 
