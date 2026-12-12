@@ -75,7 +75,8 @@ export async function readModelRequest(request: AsyncIterable<Buffer | string>, 
   if (!Array.isArray(raw?.messages)) throw new Error('messages required');
   const { left } = scanImages(raw);
   const body = mapParts(raw, part => left.has(part) ? { type: 'text', text: `[An image was left out of this message: ${left.get(part)}.]` } : part);
-  const text = mapParts(body, part => String(part?.image_url?.url).startsWith('data:') ? { type: 'image_url' } : part);
+  const text = mapParts(body, part => part?.type === 'image_url' && typeof part.image_url?.url === 'string' &&
+    part.image_url.url.startsWith('data:') ? { type: 'image_url' } : part);
   if (Buffer.byteLength(JSON.stringify(text)) > maxText) throw new Error('model request too large');
   return body;
 }

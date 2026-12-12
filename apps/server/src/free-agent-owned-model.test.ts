@@ -624,6 +624,13 @@ describe('actual owned model endpoint and actual quota adapter', () => {
       .toEqual(kept.map(i => (parts[i] as { image_url: { url: string } }).image_url.url));
   });
 
+  it('forwards ordinary text that carries unrelated image_url metadata', async () => {
+    const part = { type: 'text', text: 'hi', image_url: { url: { toString: 1 } } };
+    const response = await call(history([part]));
+    expect(response.status).toBe(200); await response.text(); expect(calls).toHaveLength(1);
+    expect((JSON.parse(calls[0]!.body) as { messages: { content: unknown[] }[] }).messages[0]!.content[1]).toEqual(part);
+  });
+
   it.each([
     ['not json', 'malformed JSON'],
     [JSON.stringify(history([heic])).replace('image/heic', 'image/he"ic'), 'malformed JSON'],
@@ -634,6 +641,7 @@ describe('actual owned model endpoint and actual quota adapter', () => {
     [JSON.stringify(history([{ ...png(10), extra: true }])), 'invalid image part'],
     [JSON.stringify(history([{ type: 'text', text: 'data:image/png;base64,' + 'A'.repeat(64) }])), 'free agent model requests do not support inline binary data'],
     [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB) }])), 'model request too large'],
+    [JSON.stringify(history([{ type: 'text', text: 'a'.repeat(9 * MiB), image_url: { url: 'data:image/png;base64,AAAA' } }])), 'model request too large'],
     [JSON.stringify(history([{ type: 'image_url', image_url: { url: `https://example.com/${'a'.repeat(9 * MiB)}.jpg` } }])), 'model request too large'],
     [JSON.stringify(history([png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB), png(4.5 * MiB)])), 'model request too large'],
   ])('refuses a malformed or oversized request with its specific reason', async (raw, reason) => {
