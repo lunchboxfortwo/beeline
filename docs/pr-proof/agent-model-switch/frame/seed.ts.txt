@@ -9,7 +9,7 @@ export function seeded() {
         workspaceId: 'w', configVersion: 1,
         agent: { identity: { pubkey: 'emberus', kind: 'agent', name: 'Emberus', handle: 'emberus' }, role: 'member' },
         owner: { pubkey: 'owner', kind: 'human', name: 'lunchboxfortwo', handle: 'lunchboxfortwo' },
-        soul: { name: 'Emberus', instructions: 'You only delegate work if you think that your disciples can handle it and delegation is more efficient.', avatarSeed: 'emberus' },
+        soul: { name: 'Emberus', instructions: 'Seeded persona text.', avatarSeed: 'emberus' },
         harness: 'codex',
         // Before: the failed probe left the saved catalog empty.
         catalog: recovered ? [
