@@ -130,7 +130,7 @@ describe('one machine socket for every agent on a helper machine', () => {
     try{
       const owner='e'.repeat(64),execute=vi.fn(async()=>({id:'synthetic-receipt',createdAt:1}));
       const database={query:vi.fn(async()=>({rows:[{owner_id:owner}],rowCount:1})),transaction:vi.fn()} as unknown as SqlDatabase;
-      const presence={instanceId:'synthetic-registration',holdServerConnection:()=>()=>undefined,renewLease:async()=>undefined,
+      const presence={instanceId:'synthetic-registration',renewLease:async()=>undefined,
         claimConnection:vi.fn(async()=>7),releaseConnection:vi.fn(async()=>undefined)} as unknown as ConnectionPresence;
       const authentication=auth();
       vi.mocked(authentication.authenticateDaemon).mockImplementation(async token => TOKENS[token] ? {agentId:TOKENS[token]!,ownerId:owner} : null);
@@ -403,6 +403,38 @@ describe('held presence for a live connection', () => {
         .toBe(0);
       expect((await database.query(`SELECT 1 FROM agent_connections WHERE agent_id=$1 AND released_at IS NOT NULL`, [AGENT_A])).rowCount).toBe(1);
     } finally {
+      await presence.stop();
+      await database.close();
+    }
+  });
+
+  // Reproduction emberus-picker: idle helpers send only pings, so a quiet server's lease lapsed and the model picker said offline.
+  it('keeps a quiet server lease current from helper pings so the model picker reaches the helper', async () => {
+    const database = await seeded();
+    const presence = new ConnectionPresence(database, new LiveHub());
+    try {
+      const { port } = await start({ database, connectionPresence: presence });
+      const client = await machine(port);
+      await register(client, AGENT_A, 'bdt_a');
+      await database.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'owner')`, [WORKSPACE, HUMAN]);
+      const phone = new (await import('./phone-service.js')).PhoneService(database, 'http://test');
+      const check = () => phone.execute('refreshAgentModelCatalog', { workspaceId: WORKSPACE, agentId: AGENT_A, check: true }, HUMAN);
+      const age = () => database.query(`UPDATE live_server_instances SET renewed_at=clock_timestamp()-interval '120 seconds' WHERE instance_id=$1`, [presence.instanceId]);
+      await age();
+      await expect(check()).resolves.toEqual({ status: 'offline' });
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+      client.socket.ping();
+      await vi.waitFor(async () => expect(await check()).toEqual({ status: 'requested' }));
+      // A stopped (crashed) server renews nothing, so its held row lapses with its lease.
+      await presence.stop();
+      await age();
+      vi.mocked(Date.now).mockReturnValue(now + 62_000);
+      client.socket.ping();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await expect(check()).resolves.toEqual({ status: 'offline' });
+    } finally {
+      vi.restoreAllMocks();
       await presence.stop();
       await database.close();
     }

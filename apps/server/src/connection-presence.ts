@@ -15,13 +15,6 @@ function presenceRoomId(roomId: string | undefined): string | null {
 export const DELIVERY_PICKUP_WINDOW_MS = 90_000;
 /** A server that has not renewed for this long is gone; its connections are released. */
 export const SERVER_LEASE_EXPIRY_MS = 90_000;
-/**
- * A running server renews its lease on this schedule even with no socket
- * traffic. Idle helpers send only WebSocket control pings, which raise no
- * message, so without it a quiet server looked gone while its helpers were
- * connected. Three renewals fit inside one expiry window.
- */
-export const SERVER_LEASE_RENEW_MS = SERVER_LEASE_EXPIRY_MS / 3;
 
 interface PresenceMetadata {
   releaseVersion?: string;
@@ -40,28 +33,22 @@ export class ConnectionPresence {
   readonly instanceId: string;
   private stopped = false;
   private leaseWrite?: Promise<void>;
-  private leaseTimer?: NodeJS.Timeout;
+  private renewedAt = 0;
   constructor(private readonly database: SqlDatabase, private readonly live: LiveHub,
     lease: { instanceId?: string } = {}) {
     this.instanceId = lease.instanceId ?? randomUUID();
   }
-  async start(): Promise<void> {
-    await this.renewLease();
-    if (this.stopped || this.leaseTimer) return;
-    this.leaseTimer = setInterval(() => void this.renewLease().catch((error: unknown) =>
-      console.error('[presence] lease renewal failed', error)), SERVER_LEASE_RENEW_MS);
-    this.leaseTimer.unref?.();
-  }
-  holdServerConnection(): () => void {
-    void this.renewLease().catch(this.report);
-    return () => {};
-  }
-  async renewLease(): Promise<void> {
-    if (this.stopped) return;
+  async start(): Promise<void> { await this.renewLease(); }
+  /**
+   * `dueOnly` serves a helper's WebSocket ping: idle helpers send nothing else,
+   * so pings keep a quiet server's lease current, at most every 30 s.
+   */
+  async renewLease(dueOnly = false): Promise<void> {
+    if (this.stopped || (dueOnly && Date.now() - this.renewedAt < SERVER_LEASE_EXPIRY_MS / 3)) return;
     if (this.leaseWrite) return this.leaseWrite;
     const work = this.database.query(`INSERT INTO live_server_instances(instance_id,renewed_at) VALUES($1,clock_timestamp())
       ON CONFLICT(instance_id) DO UPDATE SET renewed_at=EXCLUDED.renewed_at`, [this.instanceId])
-      .then(() => {});
+      .then(() => { this.renewedAt = Date.now(); });
     this.leaseWrite = work;
     try { await work; } finally { this.leaseWrite = undefined; }
   }
@@ -79,11 +66,8 @@ export class ConnectionPresence {
     if (!this.stopped && metadata.lifecycleId)
       await announceAgentLifecycle(this.database, this.live, roomId, agentId, { ...metadata, lifecycleId: metadata.lifecycleId });
   }
-  private readonly report = (error: unknown) => console.error('[presence] connection transition failed', error);
   async stop(): Promise<void> {
     this.stopped = true;
-    clearInterval(this.leaseTimer);
-    this.leaseTimer = undefined;
     await this.leaseWrite;
   }
 }

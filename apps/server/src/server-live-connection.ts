@@ -45,9 +45,14 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
       const sendLive = principal.kind === 'phone'
         ? phoneLiveOutput(client, MAX_LIVE_OUTBOUND_BUFFERED_BYTES, () => { ctx.liveErrors.overload++; })
         : machineConnectionOutput(client);
+      const renewLease = (dueOnly?: boolean) => void ctx.options.connectionPresence?.renewLease(dueOnly).catch(error => {
+        captureServerError(error, { surface: 'live' });
+        console.error('[live] lease renewal failed', error);
+      });
       if (principal.kind !== 'phone') {
         enableMachineTcpKeepalive(_request.socket);
         ctx.watchConnectionEpochs();
+        client.on('ping', () => renewLease(true));
         const trackSubscriptions = (count: () => number) => ctx.socketSubscriptions.set(client, count);
         client.on('close', () => ctx.socketSubscriptions.delete(client));
         if (principal.kind === 'machine')
@@ -61,15 +66,8 @@ export function handleLiveConnection(ctx: LiveConnectionContext, client: WebSock
         else serveAgentSocket(ctx.daemonLive, client, principal, sendLive, trackSubscriptions);
         return;
       }
-      const releaseServerConnection = ctx.options.connectionPresence?.holdServerConnection();
-      client.on('message', () => {
-        void ctx.options.connectionPresence?.renewLease().catch(error => {
-          captureServerError(error, { surface: 'live' });
-          console.error('[live] lease renewal failed', error);
-        });
-      });
-      client.once('close', () => releaseServerConnection?.());
-      client.once('error', () => releaseServerConnection?.());
+      renewLease();
+      client.on('message', () => renewLease());
       ctx.options.live.humanConnected(principal.identityId);
       // Rooms this socket views hold pushes until it says otherwise or closes.
       const viewingSession = randomUUID();

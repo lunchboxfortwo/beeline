@@ -3,7 +3,7 @@ import {DaemonService} from './daemon-service.js';
 import {PhoneService} from './phone-service.js';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {migratedDatabase,type PgliteDatabase} from './test-support.js';
-import {ConnectionPresence,SERVER_LEASE_RENEW_MS} from './connection-presence.js';
+import {ConnectionPresence} from './connection-presence.js';
 import { authorizeCommandOutput, createAgentCommand } from './agent-command.js';
 import {LiveHub} from './live.js';
 import {interruptAgentTurns} from './agent-turn-end.js';
@@ -77,33 +77,9 @@ it('a late registration repair and old transport start cannot interrupt or reviv
     .toEqual([{status:'working',connection_epoch:current.epoch}]);
 });
 it('retains one aggregate server lease while actual connections are held',async()=>{
-  const release=presence.holdServerConnection();await presence.renewLease();
+  await presence.renewLease();
   expect((await database.query('SELECT 1 FROM live_server_instances WHERE instance_id=$1',[presence.instanceId])).rowCount).toBe(1);
-  release();release();await presence.stop();
-});
-// Reproduction emberus-picker: an idle helper's server let its lease lapse, so the model picker said offline.
-it('keeps an idle server lease current so the model picker reaches a connected helper',async()=>{
-  vi.useFakeTimers({toFake:['setInterval','clearInterval']});
-  try {
-    await presence.start();
-    await presence.claimConnection(AGENT,{connectionId:'connection'});
-    await database.query(`INSERT INTO memberships(workspace_id,room_id,identity_id,role) VALUES($1,NULL,$2,'owner')`,[WORKSPACE,HUMAN]);
-    const phone=new PhoneService(database,'http://test');
-    const check=()=>phone.execute('refreshAgentModelCatalog',{workspaceId:WORKSPACE,agentId:AGENT,check:true},HUMAN);
-    // No socket traffic for two minutes: only the timer renews the lease.
-    await database.query(`UPDATE live_server_instances SET renewed_at=clock_timestamp()-interval '120 seconds' WHERE instance_id=$1`,[presence.instanceId]);
-    await expect(check()).resolves.toEqual({status:'offline'});
-    await vi.advanceTimersByTimeAsync(SERVER_LEASE_RENEW_MS);
-    const fresh=async()=>(await database.query(`SELECT 1 FROM live_server_instances WHERE instance_id=$1
-      AND renewed_at>clock_timestamp()-interval '10 seconds'`,[presence.instanceId])).rowCount;
-    for (let attempt=0;attempt<50&&!await fresh();attempt++) await new Promise(resolve=>setTimeout(resolve,20));
-    await expect(check()).resolves.toEqual({status:'requested'});
-    // A stopped (crashed) server renews nothing; its held row lapses with its lease.
-    await presence.stop();
-    await database.query(`UPDATE live_server_instances SET renewed_at=clock_timestamp()-interval '120 seconds' WHERE instance_id=$1`,[presence.instanceId]);
-    await vi.advanceTimersByTimeAsync(SERVER_LEASE_RENEW_MS*3);
-    await expect(check()).resolves.toEqual({status:'offline'});
-  } finally { vi.useRealTimers(); }
+  await presence.stop();
 });
 // Reproduction turn-write-reject: a stale server lease no longer refuses a claimed turn's output.
 it('accepts a claimed turn’s output while its server instance lease is stale',async()=>{
