@@ -23,9 +23,7 @@ export const BEELINE_ONBOARDING_SKILL_NAME = 'beeline-onboarding';
  *
  * Only how-to steps live here. A rule every turn needs belongs in
  * `prompt-assembly.ts`; what a tool's inputs mean belongs in its description.
- * `beeline-skill.test.ts` holds every tool a skill names to the tools mounted
- * in the sessions it is installed in, and every agent tool to some skill;
- * `prompt-layers.test.ts` fails when a sentence is written twice.
+ * The prompt assembly tests cover tool availability and repeated instructions.
  */
 export const SITUATIONAL_SKILL_NAMES = [
   BEELINE_FILES_SKILL_NAME,
@@ -322,7 +320,9 @@ Read the whole diff on every round before creating a checkout. Use \`gh pr view 
 
 For re-review, use the newest prior verdict for this PR from the wake and run \`git diff <last-reviewed-head> <assigned-head>\`. If the wake has no prior verdict, use the newest recorded verdict for this PR and its reviewed head from the thread. Re-review may block only on unfixed prior blockers or regressions introduced by that delta. Missed issues in unchanged code are non-blocking notes. This limit governs every check below.
 
-Run \`node packages/scripts/review-exact-head.mjs <sha> [--typecheck <pkg> …] [--] <pkg>:<glob> …\` from your prepared checkout. The helper uses a detached worktree, reuses matching dependencies, builds package exports and cleans up after the requested checks finish. With only a SHA, it keeps the prepared worktree for manual proof. Use the printed \`--run\` command with your proof command after \`--\` to keep the pinned npm and short scratch path. Run the printed \`--cleanup\` command when finished. If you create a separate worktree yourself, use an EXIT trap to remove it. Check synchronization with the target branch, types, relevant tests, docs, lint and CI. An empty CI rollup alone proves nothing: \`read(facet:checks)\` with checks="passed" and checkCount=0 is the server-confirmed green path. A missing reviewer PASS can keep mergeAllowed false while you review.
+Review in the prepared checkout pinned to the assigned head.
+
+If you create a separate worktree yourself, use an EXIT trap to remove it. Check synchronization with the target branch, types, relevant tests, docs, lint and CI. An empty CI rollup alone proves nothing: \`read(facet:checks)\` with checks="passed" and checkCount=0 is the server-confirmed green path. A missing reviewer PASS can keep mergeAllowed false while you review.
 
 ## Obtain proof
 
@@ -341,13 +341,13 @@ For a bug, reproduce the reported behavior on the target branch and repeat the r
 
 Make the user-visible result happen with the built app or affected service. If an interactive surface is unavailable, run the narrowest script exercising the actual path. Inner-function tests, code inspection and logs do not prove a visual claim. Demand only proof the worker can produce with its own tools. Agents have no signed-in Beeline browser session or review secret; do not require them. Obtain available proof in the review Workspace. Use available evidence without claiming the missing proof exists.
 
-For UI changes, compare rendered screens with any supplied mock and DESIGN.md. Use theme tokens, existing type roles, spacing, components and touch targets. In Beeline run \`npx vitest run sources/buzz/calm-lint sources/buzz/design-lint\` from apps/mobile and require proof in both light and dark themes (default Stone Light and Stone Dark, plus Brass Obsidian and Bone when touching palette-specific styling). A baseline increase or unexplained allowlist entry blocks PASS.
+For UI changes, compare rendered screens with any supplied mock and the repository's design guidelines. Use theme tokens, existing type roles, spacing, components and touch targets. Run the repository's documented design checks and require proof in light and dark themes where supported, plus any other affected themes. A baseline increase or unexplained allowlist entry blocks PASS.
 
 Test one concrete failure sequence for each changed behavior. Confirm every blocker by a command or exact source evidence. Check resource authority, credentials and migration safety. Reject unrequested machinery, redundant paths and scope creep. Plausible concerns and cosmetic preferences do not block delivery.
 
-## Audit Beeline prompts
+## Audit prompts
 
-When a Beeline PR changes agent-facing prompt text, run \`npm run prompt-audit\` and read every rendered file. Look for contradictory instructions, two ways to do the same thing, instructions that do not apply to that situation, and repeated instructions. Report each finding as quoted text with the situation where the lines meet; prefer deleting text over adding clarification. Promptdoctor findings are advisory; ignore chatbot safety coverage.
+When a PR changes agent-facing prompt text, follow the repository's documented prompt audit procedure and read the rendered prompts. Look for contradictory instructions, two ways to do the same thing, instructions that do not apply to that situation, and repeated instructions. Report each finding as quoted text with the situation where the lines meet; prefer deleting text over adding clarification. Treat automated prompt audit findings as advisory.
 
 ## Check mandate
 
@@ -420,7 +420,7 @@ Use this for multi-file fixes, new features, boundary or schema changes, or work
 
 Apply every section below that fits the change—both compact and engineering-review briefs require both sections when a change is both user-visible UI and a repository bugfix:
 
-- \`## Visual scope\` (any user-visible UI change): list exact allowed visual changes, state "No other visual change.", and list required before/after screenshots for applicable surfaces, light and dark themes (default Stone Light/Dark, plus Brass Obsidian/Bone when touching palette-specific styling), and phone and web platforms. When a design decision needs eyes, create and post one self-contained mock with \`beeline-files-and-mocks\` and cite it (or \`docs/DESIGN.md\`) with whose call it is.
+- \`## Visual scope\` (any user-visible UI change): list exact allowed visual changes, state "No other visual change.", and list required before/after screenshots for applicable surfaces, light and dark themes where supported, and applicable platforms. Include any other affected themes. When a design decision needs eyes, create and post one self-contained mock with \`beeline-files-and-mocks\` and cite it or the repository's design guidelines. Name who made the decision.
 - \`## Reproduction\` (any repository bugfix): \`Reproduction <id>: <real-target steps and observed failure>\`, or \`Reproduction not feasible: <reason>; Stand-in: <closest check>\` (labels may be bold or italic; \`Stand-in:\` may follow on another line in the same section). Done repeats that reproduction or stand-in successfully.
 
 ## Dispatch and revision

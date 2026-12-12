@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWorkflowContract, validateSavedWorkflow } from '@beeline/api-contract/daemon';
 import type { CommandRow } from './agent-command.js';
-import type { SqlDatabase } from './database.js';
+import { migrateData, type SqlDatabase } from './database.js';
 import { workflowBackfillOnce } from './workflow-cleanup.js';
 import {
   FEEDBACK_TRIAGE_CONTRACT,
@@ -167,18 +167,21 @@ describe('feedback-triage workflow', () => {
     expect(await current()).toBe('Team procedure');
   });
 
-  it('refreshes installed triage tag handoff guidance once while preserving team edits', async () => {
+  it('refreshes installed triage guidance once while preserving team edits', async () => {
     await backfillFeedbackTriageWorkflow(database);
-    await database.query(`UPDATE workspace_skill_versions SET markdown='Tag the agent best suited to the work',content_hash=repeat('0',64)
-      WHERE skill_id IN(SELECT id FROM workspace_skills WHERE slug=$1)`,[FEEDBACK_TRIAGE_STEPS_SLUG]);
+    await database.query(`UPDATE workspace_skill_versions SET markdown=$2,content_hash=repeat('0',64)
+      WHERE skill_id IN(SELECT id FROM workspace_skills WHERE slug=$1)`,
+      [FEEDBACK_TRIAGE_STEPS_SLUG, 'Tag the agent best suited to the work. Run node packages/scripts/feedback-signals.mjs.']);
     const current=async()=> (await database.query<{markdown:string;current_version:number}>(`SELECT v.markdown,s.current_version
       FROM workspace_skills s JOIN workspace_skill_versions v ON v.skill_id=s.id AND v.version=s.current_version
       WHERE s.workspace_id=$1 AND s.slug=$2`,[WORKSPACE,FEEDBACK_TRIAGE_STEPS_SLUG])).rows[0]!;
-    await backfillFeedbackMessageGuidance(database);
+    await database.query("DELETE FROM workflow_backfills WHERE name='feedback-triage-repository-guidance-v1'");
+    await migrateData(database);
     const updated=await current();
     expect(updated.markdown).toBe(FEEDBACK_TRIAGE_STEPS);
     expect(updated.markdown).toContain('call message to that agent at the thread address');
     expect(updated.markdown).not.toContain('Tag the agent best suited');
+    expect(updated.markdown).not.toContain('packages/scripts/');
     await backfillFeedbackMessageGuidance(database);
     expect(await current()).toEqual(updated);
     await database.query(`UPDATE workspace_skill_versions SET markdown='Team procedure',extractor_version='team'
@@ -458,11 +461,11 @@ describe('feedback-triage workflow', () => {
     // No label: the triager decides, and feedback storage is unchanged.
     expect(FEEDBACK_TRIAGE_STEPS).toContain('Judge each group: is it a prompt defect?');
     expect(FEEDBACK_TRIAGE_STEPS).toContain('No label marks this; decide it yourself.');
-    expect(FEEDBACK_TRIAGE_STEPS).toContain('draft its saved case in the format of\n`docs/prompts/cases/README.md`');
+    expect(FEEDBACK_TRIAGE_STEPS).toContain("Draft a saved case in the\nrepository's documented format");
     expect(FEEDBACK_TRIAGE_STEPS).toContain('Mark each prompt defect with\n`promptDefect: true`, its section, and its drafted case.');
     expect(FEEDBACK_TRIAGE_STEPS).toContain('Never quote a report, and never name\nthe people, chats, Workspaces or emails behind it.');
     expect(FEEDBACK_TRIAGE_STEPS).toContain('For a prompt defect, the brief also carries the drafted case.');
-    expect(FEEDBACK_TRIAGE_STEPS).toContain('add that case as `docs/prompts/cases/<id>.json`');
+    expect(FEEDBACK_TRIAGE_STEPS).toContain("the case in the repository's documented prompt cases location");
     expect(FEEDBACK_TRIAGE_STEPS).toContain('the worker orders one other agent in the chat to replay every saved case on the\npull request head with its own model');
     expect(FEEDBACK_TRIAGE_STEPS).toContain('The reviewer does not pass the pull request without that table.');
     expect(FEEDBACK_TRIAGE_CONTRACT.handoffs.pull!.requires).toEqual(['problems', 'dispositions']);

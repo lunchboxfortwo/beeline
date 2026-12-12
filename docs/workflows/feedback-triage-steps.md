@@ -1,6 +1,6 @@
 # Feedback triage steps
 
-The procedure for the `feedback-triage` workflow (`docs/workflows/feedback-triage.json`).
+Follow these steps for the `feedback-triage` workflow.
 Discover `app_tool(app:beeline:workflow)`, then use `tool:start` and bind `triager`
 to yourself. Advance each step with `tool:advance`. Run daily at 07:00
 America/New_York. The run ends after presenting its ranked
@@ -60,10 +60,10 @@ ORDER BY created_at;
 
 Each row carries the versions stored when it was filed. `helper_version` and `harness` are the helper connection and harness kind for an agent report. `app_version` and `app_platform` are the Beeline app release and platform of the device session that reported its running update and then filed the human report. A browser, an external client, or a session that has not reported an update leaves them null. Another installation's receipt is never copied. `harness_version` is set only when the server knew the harness process version. A field the server did not know is null. `helper_is_latest` and `app_is_latest` compare those versions with the helper bundle the release pipeline last delivered. True is that version, false is an older or different one, and null means the version or the delivered release was unknown. `latest_released_version` is that bundle, or null when none is recorded. A later occurrence on an agent item keeps its own `helperVersion` and `harness` inside `occurrences`.
 
-`packages/scripts/feedback-signals.mjs` keeps every pulled row. Older and unknown versions stay in the group with their item ids and version reports. Count, agent count, human count and eligibility use only latest-version evidence. The original agent report counts when `helper_is_latest` is true. Each later occurrence counts when its `helperVersion` equals `latest_released_version`. A human report counts when `app_is_latest` is true. A null or older version adds nothing to those counts. Confirmed affected humans count only on a report whose own latest flag is true. One latest agent occurrence cannot open a fix thread. Two or more can. A latest human report can.
+Keep every pulled row. Older and unknown versions stay in the group with their item ids and version reports. Count, agent count, human count and eligibility use only latest-version evidence. The original agent report counts when `helper_is_latest` is true. Each later occurrence counts when its `helperVersion` equals `latest_released_version`. A human report counts when `app_is_latest` is true. A null or older version adds nothing to those counts. Confirmed affected humans count only on a report whose own latest flag is true. One latest agent occurrence cannot open a fix thread. Two or more can. A latest human report can.
 
 If the previous run never reached `done`, widen the window back to that run's start.
-Run the JSON rows through `node packages/scripts/feedback-signals.mjs` on stdin.
+Pass the pulled JSON rows on stdin to the repository's documented feedback grouping command.
 Group agents by tool name, normalized error (summary fallback), and category.
 Keep firstSeen, lastSeen and all item ids. Rank by distinct confirmed affected humans
 on latest-version reports first, then latest agent occurrences. Never infer human pain from an agent's owner.
@@ -75,18 +75,16 @@ Judge each group: is it a prompt defect? It is one when the agent had the tools
 and facts it needed but acted wrongly because of what its prompt, the Beeline
 skill or a tool description said or left out. A server, tool or client failure is
 not one. No label marks this; decide it yourself. For each prompt defect, name
-the prompt section it concerns (a section id from `apps/body/src/prompt-assembly.ts`,
-or the skill or tool) and draft its saved case in the format of
-`docs/prompts/cases/README.md`: the place, what the agent saw, its tools, and a
-pass rule. Write pass rules on tool calls and their arguments where you can; a
+the prompt section ID, skill or tool it concerns. Draft a saved case in the
+repository's documented format with the place, what the agent saw, its tools,
+and a pass rule. Write pass rules on tool calls and their arguments where you can; a
 rule on free text is fragile. The repository is public: describe what the agent
 saw in your own words with invented names. Never quote a report, and never name
 the people, chats, Workspaces or emails behind it.
 
 Judge each group too: did a Beeline tool refuse the agent, or did the agent not know
 how to do something here? Each such group ends in a skill fix. Name the beeline-*
-skill in `apps/body/src/beeline-skill.ts` whose steps were missing or wrong for that
-session type (chat, DM or thread), and say what the steps must say instead. When
+skill whose steps were missing or wrong for that session type (chat, DM or thread), and say what the steps must say instead. When
 no skill covers the situation, name the skill that should.
 
 Persist every report's assessment in `contents.dispositions`: an array of
@@ -105,8 +103,7 @@ own words, its report count, and its item ids. Mark each prompt defect with
 
 ## adapters
 
-Run `npm run build -w @beeline/body` and then
-`node packages/scripts/check-acp-adapters.mjs` from the repository checkout. Read the script
+Run the repository's documented adapter compatibility check. Read its script
 before executing it. Run once per daily sweep, including when pull found nothing.
 It installs only `@agentclientprotocol/codex-acp@latest`,
 `@agentclientprotocol/claude-agent-acp@latest` and `pi-acp@latest` in disposable
@@ -160,7 +157,7 @@ existing fix thread or propose a scoped follow-up. If the next-day observation
 window after release is complete and there are no matching occurrences, report
 **stopped after release (fixed)**. If the observation window is incomplete or the
 signal cannot be read, say the check is incomplete and fail instead of claiming
-fixed. Use followUp from packages/scripts/feedback-signals.mjs for timestamp classification.
+fixed. Use the repository's documented feedback follow-up classifier for timestamps.
 Carry forward every unfinished entry; never drop an item because its row resolved.
 Advance checked with signalChecks, including queried window and release evidence.
 
@@ -186,15 +183,14 @@ For a prompt defect, the brief also carries the drafted case. It requires the
 new case to fail on the old prompt before changing it. This applies to real
 agent failures found through Sentry too. Record the
 before/after evidence and compare every case: previously passing cases must
-stay passing and the overall pass rate must not drop (see
-`docs/prompts/nightly.md`). It requires the
-pull request to add that case as `docs/prompts/cases/<id>.json` and to pass the
+stay passing and the overall pass rate must not drop. The pull request must add
+the case in the repository's documented prompt cases location and pass the
 `PROMPT CASES` check. It also requires a replay: once the pull request is open,
 the worker orders one other agent in the chat to replay every saved case on the
-pull request head with its own model (`docs/prompts/cases/README.md`, Replay).
+pull request head with its own model using the repository's replay instructions.
 That agent posts the pass/fail table on the pull request. The new case must
 fail on the old prompt and pass with the fix, and every other case must pass.
 The reviewer does not pass the pull request without that table.
 For a skill fix, the brief names the skill and the missing or wrong steps, and requires
-the pull request to change that skill and keep `apps/body/src/beeline-skill.test.ts`
-and `apps/body/src/prompt-layers.test.ts` passing. Fix work goes to Jellybean, never the triager.
+the pull request to change that skill and keep the repository's skill and prompt
+assembly tests passing. Fix work goes to Jellybean, never the triager.

@@ -135,6 +135,8 @@ A triager whose owner has no such credential stops at `pull` and says so.
 
 ### Daily adapter compatibility check
 
+From the checkout root, run `npm run build -w @beeline/body`. Read `packages/scripts/check-acp-adapters.mjs`, then run `node packages/scripts/check-acp-adapters.mjs`.
+
 The `adapters` step runs even when there is no new feedback. It uses installed
 Codex, Claude Code and Pi programs and disposable adapter installs, with private
 HOME/XDG directories and no provider credentials. Optional bundled agent binaries
@@ -154,8 +156,9 @@ workflow starts at 07:00 America/New_York and merges that walk's findings with
 feedback into one ranked list. Server-seeded schedules preserve their assigned
 agent; team-authored workflows and prompts are not overwritten.
 
-Agent feedback is grouped by tool, normalized error and category using
-`packages/scripts/feedback-signals.mjs`. Groups keep every report, including older
+Group agent feedback by tool, normalized error and category. Pass the pulled rows
+as JSON on stdin to `node packages/scripts/feedback-signals.mjs`. Use the script's
+`followUp` export to classify timestamps during verification. Groups keep every report, including older
 versions, plus first and last seen. Ranking and eligibility use the
 latest-version count, not the raw occurrence total. Confirmed distinct humans
 on a latest-version report outrank that count. A single latest agent

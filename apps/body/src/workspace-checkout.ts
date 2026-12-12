@@ -2,9 +2,9 @@ import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { runOwnedFile } from './wait.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { glob, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { sessionCredentialMaskPaths, siblingAgentMaskPaths, wrapAgentCommand } from './bwrap-sandbox.js';
 import { runtimeDirectory } from './runtime.js';
 import type { DaemonApiClient } from './daemon-api-client.js';
@@ -23,6 +23,7 @@ import { prepareCodegraphIndex } from './codegraph.js';
 import type { BodyConfig } from './config.js';
 import { dependencyRequest, prepareWorkspaceDependencies, workspaceDependenciesDir } from './dependency-generation.js';
 import { CheckoutPreparationError, compactPreparationText } from './tool-output-budget.js';
+import { isContainedPath } from './warm-node-modules.js';
 
 async function mobilePreparationRequested(path: string): Promise<boolean> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -91,15 +92,13 @@ export async function materializeCornerWorktree(input: {
   committer: { name: string; publicKey: string };
   bootstrapEmptyRemote?: () => Promise<boolean>;
 }): Promise<{ path: string; gitCommonDir: string }> {
-  const git = (args: string[], options: Parameters<typeof runOwnedFile>[2] = {}) =>
-    runOwnedFile('git', args, options);
   const remote = roomCheckoutRemote(input.remote);
   const sourceGitDir = cornerRepositoryCacheDir(input.supervisorRoot, remote);
   await mkdir(dirname(sourceGitDir), { recursive: true, mode: 0o700 });
   if (!existsSync(resolve(sourceGitDir, 'HEAD'))) {
     const staging = `${sourceGitDir}.creating-${randomUUID()}`;
     try {
-      await git(['clone', '--bare', ...CRASH_SAFE_CLONE_ARGS, remote, staging], {
+      await runOwnedFile('git', ['clone', '--bare', ...CRASH_SAFE_CLONE_ARGS, remote, staging], {
         env: githubGitEnv(input.token),
         maxBuffer: 4 * 1024 * 1024,
       });
@@ -137,17 +136,15 @@ export async function materializeCornerWorktree(input: {
     ...(onEmptyRemote ? { onEmptyRemote } : {}),
   });
   // materializeAgentCornerCheckout already pinned worktree config and the checkout's root.
-  await git([
-    '-C',
-    path,
-    'config',
-    '--worktree',
+  const configure = (key: string, value: string) =>
+    runOwnedFile('git', ['-C', path, 'config', '--worktree', key, value]);
+  await configure(
     'credential.https://github.com.helper',
     '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f',
-  ]);
+  );
   const identity = agentGitIdentity(input.committer);
-  await git(['-C', path, 'config', '--worktree', 'user.name', identity.name]);
-  await git(['-C', path, 'config', '--worktree', 'user.email', identity.email]);
+  await configure('user.name', identity.name);
+  await configure('user.email', identity.email);
   return { path, gitCommonDir };
 }
 
@@ -184,12 +181,16 @@ export type WorkspaceCheckout = {
   diagnostic?: string;
 };
 
+const checkoutGit = (path: string) => (...args: string[]) =>
+  runOwnedFile('git', ['-C', path, ...args]).then(({ stdout }) => stdout.trim());
+
 /** Describe an existing checkout without fetching or preparing it. */
 export async function readWorkspaceCheckout(path: string): Promise<WorkspaceCheckout | undefined> {
   if (!existsSync(resolve(path, '.git'))) return undefined;
-  const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args])
-    .then(({ stdout }) => stdout.trim(), () => undefined);
-  const [branch, headSha] = await Promise.all([git('symbolic-ref', '--quiet', '--short', 'HEAD'), git('rev-parse', '--verify', 'HEAD')]);
+  const git = checkoutGit(path);
+  const [branch, headSha] = await Promise.all([
+    git('symbolic-ref', '--quiet', '--short', 'HEAD'), git('rev-parse', '--verify', 'HEAD'),
+  ].map(result => result.catch(() => undefined)));
   return { path, branch, headSha };
 }
 
@@ -265,12 +266,17 @@ async function readyCheckout(
 ): Promise<string | undefined> {
   const manifest = await readFile(resolve(path, 'package.json'), 'utf8').catch(() => undefined);
   if (manifest === undefined) return undefined;
-  const { scripts = {}, packageManager } = JSON.parse(manifest) as {
+  const { scripts = {}, packageManager, beeline } = JSON.parse(manifest) as {
     scripts?: Record<string, unknown>;
     packageManager?: string;
+    beeline?: {
+      sharedNpmDependencies?: boolean;
+      mobilePreparation?: { directory: string; installScript: string; cacheInputs?: string[] };
+    };
   };
+  const prepareScript = scripts['corner:prepare'];
   const steps: [string, ...string[]][] = [];
-  if (scripts['corner:prepare']) steps.push(['npm', 'run', 'corner:prepare']);
+  if (prepareScript) steps.push(['npm', 'run', 'corner:prepare']);
   else {
     if (existsSync(resolve(path, 'package-lock.json'))) steps.push(['npm', 'ci']);
     else if (existsSync(resolve(path, 'pnpm-lock.yaml'))) {
@@ -285,35 +291,32 @@ async function readyCheckout(
   const { bwrapPath } = config;
   if (!bwrapPath)
     return 'packages were not installed and the build step did not run: this host has no OS sandbox to run the repository scripts in.';
-  const git = (args: string[]) => runOwnedFile('git', ['-C', path, ...args]);
+  const git = checkoutGit(path);
   // An unchanged clean tree keeps the packages and build it was prepared with.
-  const marker = resolve(
-    path,
-    (await git(['rev-parse', '--git-path', 'beeline-prepared'])).stdout.trim(),
-  );
-  // A revised brief may touch other workspaces, so it is part of what was prepared.
-  const managed = gitCommonDir && scripts['corner:prepare'] === 'node packages/scripts/prepare-corner.mjs';
+  const marker = resolve(path, await git('rev-parse', '--git-path', 'beeline-prepared'));
+  const sharedStorage = gitCommonDir && prepareScript && beeline?.sharedNpmDependencies === true
+    ? resolve(gitCommonDir, workspaceDependenciesDir)
+    : undefined;
+  const mobileSetup = beeline?.mobilePreparation;
+  const mobile = resolve(path, mobileSetup?.directory ?? '');
+  const mobileEnabled = sharedStorage && mobile.startsWith(path + sep);
   const request = resolve(path, dependencyRequest);
-  const requestedMobile = managed && await mobilePreparationRequested(request);
-  const mobile = resolve(path, 'apps/mobile');
-  const needsMobile = requestedMobile || /\bmobile\b/i.test(brief);
+  const requestedMobile = mobileEnabled && await mobilePreparationRequested(request);
+  const needsMobile = mobileEnabled && (requestedMobile || /\bmobile\b/i.test(brief));
+  // A revised brief may touch other workspaces, so it is part of what was prepared.
   const tree = [
-    (
-      await git(['rev-parse', 'HEAD^{tree}']).catch(() => ({
-        stdout: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-      }))
-    ).stdout.trim(),
+    await git('rev-parse', 'HEAD^{tree}').catch(() => '4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
     createHash('sha256')
       .update(brief)
       .digest('hex'),
-    ...(managed ? [`shared-npm:${process.platform}:${process.arch}:${process.versions.modules}`] : []),
+    ...(sharedStorage ? [`shared-npm:${process.platform}:${process.arch}:${process.versions.modules}`] : []),
   ].join(' ');
   if (
     (await readFile(marker, 'utf8').catch(() => '')) === tree &&
     !requestedMobile &&
-    (!managed || (existsSync(resolve(path, 'node_modules/.package-lock.json')) &&
+    (!sharedStorage || (existsSync(resolve(path, 'node_modules/.package-lock.json')) &&
       (!needsMobile || existsSync(resolve(mobile, 'node_modules/.package-lock.json'))))) &&
-    !(await git(['status', '--porcelain'])).stdout.trim()
+    !(await git('status', '--porcelain'))
   )
     return undefined;
   await rm(marker, { force: true });
@@ -331,13 +334,13 @@ async function readyCheckout(
       npm_config_cache: cache,
       TURBO_CACHE_DIR: resolve(path, '.turbo', 'cache'),
     };
-    async function run(executable: string, args: string[], cwd = path) {
+    async function run([executable, ...args]: [string, ...string[]], cwd = path) {
       const command = wrapAgentCommand({
         bwrapPath,
         spec: {
           mode: 'readonly',
           cwd,
-          ...(gitCommonDir ? { gitCommonDir } : {}),
+          gitCommonDir,
           additionalWritablePaths: [path, cache, tmp],
           maskPaths: [
             ...sessionCredentialMaskPaths(config, config.operatorHome ?? homedir()),
@@ -357,27 +360,26 @@ async function readyCheckout(
         throw new Error(`${[executable, ...args].join(' ')} failed:\n${output}`);
       });
     }
-    if (managed && gitCommonDir) {
-      const storage = resolve(gitCommonDir, workspaceDependenciesDir);
-      await mkdir(storage, { recursive: true, mode: 0o700 });
-      if ((await realpath(storage)) !== storage) throw new Error('Invalid workspace dependency storage');
+    if (sharedStorage) {
+      await mkdir(sharedStorage, { recursive: true, mode: 0o700 });
+      if ((await realpath(sharedStorage)) !== sharedStorage) throw new Error('Invalid workspace dependency storage');
       const install = async (root: string, mobile: boolean) =>
         prepareWorkspaceDependencies({
           root,
           checkout: path,
-          storage: resolve(storage, mobile ? 'mobile' : 'root'),
+          storage: resolve(sharedStorage, mobile ? 'mobile' : 'root'),
           storeRoot: resolve(state, mobile ? 'node-modules-mobile' : 'node-modules'),
-          installIdentity: await npmInstallIdentity(root, mobile),
-          install: () => run('npm', ['ci', '--no-audit', '--no-fund'], root),
+          installIdentity: await npmInstallIdentity(root, mobile ? mobileSetup?.cacheInputs : undefined),
+          install: () => run(['npm', 'ci', '--no-audit', '--no-fund'], root),
         });
       if (await install(path, false)) environment.BEELINE_READONLY_DEPENDENCIES = '1';
-      if (needsMobile && await realpath(mobile).catch(() => undefined) === mobile) {
-        if (!(await install(mobile, true))) await run('npm', ['run', 'mobile:install']);
+      if (mobileSetup && needsMobile && await realpath(mobile).catch(() => undefined) === mobile) {
+        if (!(await install(mobile, true))) await run(['npm', 'run', mobileSetup.installScript]);
         environment.BEELINE_MOBILE_DEPENDENCIES_READY = '1';
       }
     }
-    for (const [executable, ...args] of steps)
-      await run(executable, requestedMobile ? [...args, '--', '--mobile'] : args);
+    for (const step of steps)
+      await run(requestedMobile ? [...step, '--', '--mobile'] : step);
     if (requestedMobile && environment.BEELINE_MOBILE_DEPENDENCIES_READY) await rm(request, { force: true });
   } finally {
     await rm(tmp, { recursive: true, force: true });
@@ -386,16 +388,16 @@ async function readyCheckout(
   return undefined;
 }
 
-async function npmInstallIdentity(root: string, mobile = false): Promise<string> {
-  const files = ['package.json', '.npmrc'];
-  if (mobile) {
-    files.push('scripts/patch-livekit-abort.cjs', 'scripts/patch-livekit-owned.cjs');
-    for (const file of (await readdir(resolve(root, 'patches')).catch(() => [])).sort())
-      files.push(`patches/${file}`);
-  }
-  const contents = await Promise.all(files.map(async (file) => [
-    file, await readFile(resolve(root, file), 'base64').catch(() => undefined),
-  ]));
+async function npmInstallIdentity(root: string, inputs: string[] = []): Promise<string> {
+  const matches: string[] = [];
+  for await (const file of glob(inputs.filter(isContainedPath), { cwd: root }))
+    if (isContainedPath(file)) matches.push(file);
+  const contents = await Promise.all(['package.json', '.npmrc', ...matches.sort()].map(async file => {
+    const content = await realpath(resolve(root, file)).then(async path =>
+      path.startsWith(root + sep) && (await stat(path)).isFile() ? readFile(path, 'base64') : undefined,
+    ).catch(() => undefined);
+    return [file, content];
+  }));
   return createHash('sha256').update(JSON.stringify(contents)).digest('hex');
 }
 
@@ -455,26 +457,17 @@ async function prepareCheckout(input: WorkspaceInput): Promise<PreparedCheckout>
     : roomCheckoutPath({ ...input, roomId: input.placeId, remote, targetBranch });
   // Cover materialization through indexing, including recovery of abandoned staging.
   const lock = `${input.parentRoomId ? 'thread' : 'room'}-checkout:${path}`;
-  return withKernelLockWhenFree(lock, () =>
-    prepareCheckoutAtPath(input, { path, remote, targetBranch, token }),
-  );
+  return withKernelLockWhenFree(lock, () => prepareCheckoutAtPath(input, path, remote, targetBranch, token));
 }
 
 async function prepareCheckoutAtPath(
   input: WorkspaceInput,
-  {
-    path,
-    remote,
-    targetBranch,
-    token,
-  }: {
-    path: string;
-    remote: string;
-    targetBranch: string;
-    token?: string;
-  },
+  path: string,
+  remote: string,
+  targetBranch: string,
+  token?: string,
 ): Promise<PreparedCheckout> {
-  const git = (...args: string[]) => runOwnedFile('git', ['-C', path, ...args]);
+  const git = checkoutGit(path);
   const hasRef = (ref: string) => git('rev-parse', '--verify', ref).then(() => true, () => false);
   let gitCommonDir: string | undefined;
   let brief: string | undefined;
@@ -495,19 +488,13 @@ async function prepareCheckoutAtPath(
     }));
     // A checkout with no work of its own moves to the base just fetched.
     const base = `refs/remotes/origin/${targetBranch}`;
-    const hasHead = await hasRef('HEAD');
-    const hasBase = await hasRef(base);
-    if (hasHead && hasBase) {
-      if (
-        await git('merge-base', '--is-ancestor', 'HEAD', base).then(
-          () => true,
-          () => false,
-        )
-      )
-        await git('merge', '--ff-only', '--quiet', base);
-    } else if (!hasHead && hasBase) {
-      if (!(await git('status', '--porcelain')).stdout.trim())
+    if (await hasRef(base)) {
+      if (await hasRef('HEAD')) {
+        if (await git('merge-base', '--is-ancestor', 'HEAD', base).then(() => true, () => false))
+          await git('merge', '--ff-only', '--quiet', base);
+      } else if (!(await git('status', '--porcelain'))) {
         await git('checkout', '--quiet', '-B', branch, base);
+      }
     }
     await rememberStorageOwner(input.supervisorRoot, {
       workspaceId: input.workspaceId,
@@ -536,7 +523,7 @@ async function prepareCheckoutAtPath(
       supervisorRoot: input.supervisorRoot,
       remote,
       targetBranch,
-      ...(token ? { token } : {}),
+      token,
     });
   }
   let failure: PreparedCheckout['failure'];
@@ -546,7 +533,7 @@ async function prepareCheckoutAtPath(
   });
   const readOnly = !input.parentRoomId;
   const indexReady = failure ? undefined : await prepareCodegraphIndex(input.config, path, { readonly: readOnly });
-  const headSha = await git('rev-parse', '--verify', 'HEAD').then(({ stdout }) => stdout.trim(), () => undefined);
+  const headSha = await git('rev-parse', '--verify', 'HEAD').catch(() => undefined);
   return { checkout: { path, branch, targetBranch, headSha, readOnly, indexReady,
     diagnostic: notReady && compactPreparationText(notReady, 512) }, failure };
 }
