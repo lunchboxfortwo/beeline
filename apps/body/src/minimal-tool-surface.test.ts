@@ -269,7 +269,7 @@ describe('Beeline tool surface across harnesses', () => {
     expect(surface).toContain('request_grant(mode:"request", kind, target, action, purpose, reason)');
     expect(surface).toContain('Chat info → Routines');
     expect(surface).toContain('Tasks → Backlog');
-    expect(surface).toContain('Stone Light and Stone Dark');
+    expect(surface).toContain('require proof in light and dark themes where supported');
     expect(surface).toContain('wake(action:delete, trigger:event, subscriptionId)');
     expect(surface).toContain('connect(mode:ensure, service, reason, continuation, action, purpose)');
     expect(surface).not.toContain('Delete a subscription by subscriptionId');
