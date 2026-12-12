@@ -1,0 +1,28 @@
+import * as esbuild from '<repo>/apps/mobile/../../node_modules/esbuild/lib/main.js';
+import path from 'node:path';
+const M = '<repo>/apps/mobile';
+const here = '<frame dir>';
+const stub = (name) => path.join(here, 'stubs', name);
+await esbuild.build({
+  entryPoints: [path.join(here, 'frame.tsx')], bundle: true, outfile: path.join(here, 'out.js'),
+  format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', logLevel: 'error',
+  nodePaths: [path.join(M, 'node_modules'), path.join(M, '../../node_modules')],
+  resolveExtensions: ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.js', '.jsx', '.mjs', '.json'],
+  mainFields: ['browser', 'module', 'main'],
+  conditions: ['browser', 'import', 'default'],
+  define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false', global: 'window' },
+  loader: { '.png': 'dataurl', '.ttf': 'dataurl', '.otf': 'dataurl', '.js': 'jsx' },
+  tsconfig: path.join(M, 'tsconfig.json'),
+  alias: { 'react-native': 'react-native-web' },
+  plugins: [{ name: 'seed', setup(b) {
+    b.onResolve({ filter: /^@\// }, (a) => ({ path: require_resolve(path.join(M, 'sources', a.path.slice(2))) }));
+    b.onResolve({ filter: /\/useAgentProfile$/ }, () => ({ path: path.join(here, 'fake-profile.tsx') }));
+    b.onResolve({ filter: /^\.\/seed$/ }, () => ({ path: path.join(here, 'seed.ts') }));
+  } }],
+});
+import fs from 'node:fs';
+function require_resolve(base) {
+  for (const ext of ['.web.tsx', '.web.ts', '.tsx', '.ts', '.js', '/index.tsx', '/index.ts', '/index.js', ''])
+    if (fs.existsSync(base + ext) && fs.statSync(base + ext).isFile()) return base + ext;
+  return base;
+}

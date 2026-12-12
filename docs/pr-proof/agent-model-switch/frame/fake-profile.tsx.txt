@@ -1,0 +1,50 @@
+// Seeded stand-in for useAgentProfile: the real Members presentation and
+// configuration hooks over a seeded Emberus detail. Only the server is fake.
+import { useRef, useState } from 'react';
+import { useMembersConfiguration } from '@/app/(app)/beeline/useMembersConfiguration';
+import { useMembersPresentation } from '@/app/(app)/beeline/useMembersPresentation';
+import { agentSoulCopy } from '@/app/(app)/beeline/members';
+import { seeded, writes } from './seed';
+
+export function useAgentProfile(_agentId: string, _workspaceId: string | undefined, close: () => void) {
+    const [selectedAgent, setSelectedAgent] = useState<any>(seeded());
+    const [error, setError] = useState<string | null>(null);
+    const [working, setWorking] = useState<any>(null);
+    const [openModelAxis, setOpenModelAxis] = useState<any>(null);
+    const [modelSearchQuery, setModelSearchQuery] = useState('');
+    const [modelAppliesNote, setModelAppliesNote] = useState<any>(null);
+    const [modelAxisError, setModelAxisError] = useState<any>(null);
+    const modelAppliesTimerRef = useRef<any>(null);
+    const waitingForEffortCatalogRef = useRef(false);
+    const pendingConfigWriteRef = useRef(false);
+    (window as any).__setAgent = setSelectedAgent;
+    const writeClient = async () => ({
+        setAgentModelConfig: async (_w: string, _a: string, input: any) => {
+            writes.push(input);
+            // As the server answers: the stored reason belongs to the old selection.
+            const selected = { ...selectedAgent.selected, ...input };
+            return { ...selectedAgent, selected, modelMismatch: { selected: selected.model, running: selectedAgent.modelMismatch?.running } };
+        },
+        refreshAgentModelCatalog: async () => undefined,
+    }) as any;
+    const [toggleModelAxis, setModelOption, setFastMode] = useMembersConfiguration([
+        modelAppliesTimerRef, setModelAppliesNote, selectedAgent, true, () => modelAxes,
+        setWorking, pendingConfigWriteRef, setError, writeClient, setSelectedAgent, setOpenModelAxis,
+        () => { pendingConfigWriteRef.current = false; }, setModelAxisError, waitingForEffortCatalogRef, setSelectedAgent,
+        () => {}, () => {}, false, selectedAgent?.workspaceId, null, () => {}, selectedAgent?.agent.identity.pubkey, close,
+    ] as any);
+    const [modelAxes, displayedError, busy] = useMembersPresentation([selectedAgent, error, null, working]);
+    return {
+        detail: selectedAgent, workspaceId: selectedAgent?.workspaceId, viewerId: 'owner',
+        loading: false, error: displayedError, busy, working,
+        canEdit: true, canRemove: false, ownerByline: null, soul: selectedAgent ? agentSoulCopy(selectedAgent) : '',
+        editing: true, handleDraft: 'emberus', handleError: null, soulDraft: selectedAgent?.soul?.instructions ?? '',
+        setHandleDraft: () => {}, setSoulDraft: () => {}, beginEdit: () => {}, cancelEdit: () => {}, saveEdit: () => {},
+        close, message: () => {},
+        modelAxes, openModelAxis, closeModelAxis: () => setOpenModelAxis(null), modelSearchQuery, setModelSearchQuery,
+        modelAppliesNote, modelAxisError, modelCatalogCheckFailed: false, toggleModelAxis, setModelOption, setFastMode,
+        accessError: null, yoloError: null, toggleAnswersEveryone: async () => {}, toggleYolo: async () => {},
+        removeSelectedAgent: async () => {}, refreshUsage: async () => {}, voiceApi: undefined, revokeGrant: async () => {},
+    } as any;
+}
+export type AgentProfile = ReturnType<typeof useAgentProfile>;

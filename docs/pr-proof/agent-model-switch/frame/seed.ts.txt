@@ -1,0 +1,27 @@
+const step = new URLSearchParams(location.search).get('step') ?? 'before';
+export const writes: unknown[] = [];
+(window as any).__writes = writes;
+const live = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']
+    .map((id) => ({ id, name: id }));
+export function seeded() {
+    const recovered = step !== 'before';
+    return {
+        workspaceId: 'w', configVersion: 1,
+        agent: { identity: { pubkey: 'emberus', kind: 'agent', name: 'Emberus', handle: 'emberus' }, role: 'member' },
+        owner: { pubkey: 'owner', kind: 'human', name: 'lunchboxfortwo', handle: 'lunchboxfortwo' },
+        soul: { name: 'Emberus', instructions: 'You only delegate work if you think that your disciples can handle it and delegation is more efficient.', avatarSeed: 'emberus' },
+        harness: 'codex',
+        // Before: the failed probe left the saved catalog empty.
+        catalog: recovered ? [
+            { id: 'model', category: 'model', currentValue: 'gpt-6.3-astra', options: live },
+            { id: 'reasoning_effort', category: 'reasoning_effort', currentValue: 'high', options: ['low', 'medium', 'high'].map((id) => ({ id, name: id })) },
+        ] : [],
+        selected: { model: 'gpt-6.3-astra' },
+        runtimeSelection: { model: 'gpt-6.2-sol' },
+        ...(recovered ? {} : { modelUnavailable: 'model' }),
+        modelMismatch: { selected: 'gpt-6.3-astra', running: 'gpt-6.2-sol', reason: "This agent's harness does not offer gpt-6.3-astra." },
+        yolo: { enabled: false, canChange: true },
+        access: { policy: 'creator', owner: { id: 'owner', name: 'lunchboxfortwo', handle: 'lunchboxfortwo' }, canChange: true },
+        watchFilters: [], rooms: [], grants: [],
+    };
+}

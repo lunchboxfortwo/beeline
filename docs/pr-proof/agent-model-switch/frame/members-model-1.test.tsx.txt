@@ -1,0 +1,38 @@
+import { state, client, render, press, agentChanged, openAgentManagement } from '../../../test/fixtures/members.test-support';
+import { expect, it } from 'vitest';
+
+// Reproduction model-1 stand-in: gpt-6.3-astra is saved but the harness no
+// longer offers it, so the probe posted nothing and the saved list was empty.
+it('model-1: recovers from an unavailable saved model through the phone write', async () => {
+  const live = [
+    { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol' },
+    { id: 'gpt-6.2-astra', name: 'gpt-6.2-astra' },
+  ];
+  state.agent = {
+    ...state.agent,
+    catalog: [],
+    selected: { model: 'gpt-6.3-astra' },
+    modelMismatch: { selected: 'gpt-6.3-astra', running: 'gpt-6.2-sol', reason: "This agent's harness does not offer gpt-6.3-astra." },
+  };
+  const renderer = await render(); await openAgentManagement(renderer);
+  const row = () => renderer.root.findAllByProps({ testID: 'model-axis-model' }).find((node: any) => typeof node.type !== 'string');
+  const options = () => [...new Set(renderer.root.findAll((node: any) => typeof node.props.testID === 'string' &&
+    node.props.testID.startsWith('model-option-model-') && typeof node.type !== 'string').map((node: any) => node.props.testID))];
+  const mismatch = () => renderer.root.findAllByProps({ testID: 'model-mismatch' }).length;
+  // Before: the stuck state in the owner's screenshot.
+  expect(row()!.props.onPress).toBeUndefined();
+  expect(mismatch()).toBeGreaterThan(0);
+  // The fixed probe posts the live list (no gpt-6.3-astra).
+  state.agent = { ...state.agent, catalog: [{ id: 'model', category: 'model', currentValue: 'gpt-6.3-astra', options: live }] };
+  await agentChanged();
+  await press(renderer, 'model-axis-model');
+  expect(options()).toEqual(['model-option-model-gpt-6.2-sol', 'model-option-model-gpt-6.2-astra']);
+  await press(renderer, 'model-option-model-gpt-6.2-astra');
+  expect(client.setAgentModelConfig).toHaveBeenCalledWith(state.agent.workspaceId, state.agent.agent.identity.pubkey,
+    expect.objectContaining({ model: 'gpt-6.2-astra' }));
+  expect(state.agent.selected.model).toBe('gpt-6.2-astra');
+  // The next session reports the new model: the mismatch line clears.
+  state.agent = { ...state.agent, modelMismatch: undefined };
+  await agentChanged();
+  expect(mismatch()).toBe(0);
+});
