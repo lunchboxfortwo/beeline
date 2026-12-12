@@ -15,10 +15,13 @@ export function launchModelSelection(
   selection: { model?: string; effort?: string; fastMode?: boolean },
   catalog: readonly AgentModelConfigOption[] | undefined,
 ) {
-  const knownModels = catalog?.find((option) => option.category === 'model');
   if (!selection.model) return undefined;
   // An empty selection clears stale model arguments so the harness can start.
-  return knownModels?.options.some((option) => option.id === selection.model) ? selection : {};
+  return catalog
+    ?.find((option) => option.category === 'model')
+    ?.options.some((option) => option.id === selection.model)
+    ? selection
+    : {};
 }
 
 /**
@@ -124,7 +127,7 @@ export function reconcileStartupModel(input: {
     (option) =>
       option.category === 'model' && option.options.some((value) => value.id === selection.model),
   );
-  const reconcilingModel = Boolean(selection.model && selection.model !== runningModel && available);
+  const modelChange = Boolean(selection.model && selection.model !== runningModel);
   const configurationNote = `persona and reviewer skills use ${input.cached ? 'cached configuration' : 'the agent default'}.`;
   const effortAxis = catalog.find((option) =>
     AGENT_MODEL_EFFORT_CATEGORIES.includes(option.category),
@@ -138,7 +141,6 @@ export function reconcileStartupModel(input: {
       fastAxis &&
       fastAxis.currentValue !== (selection.fastMode ? 'on' : 'off'),
     );
-  const modelChange = Boolean(selection.model && selection.model !== runningModel);
   if (modelChange || axesDiffer) {
     if (!modelChange || available) {
       applying = applyAgentModelSelectionWithUpdatedCatalog(
@@ -178,6 +180,6 @@ export function reconcileStartupModel(input: {
     }
   }
   if (!modelChange) input.report({ model: advertisedDefault, selected: selection.model });
-  notes.push(`${reconcilingModel ? '' : `This session uses ${runningModel}; `}${configurationNote}`);
+  notes.push(`${modelChange && available ? '' : `This session uses ${runningModel}; `}${configurationNote}`);
   return modelChange ? applying : undefined;
 }

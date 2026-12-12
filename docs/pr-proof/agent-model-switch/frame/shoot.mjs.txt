@@ -1,0 +1,34 @@
+const { chromium } = await import('<repo>/node_modules/playwright-core/index.mjs');
+const dir = process.argv[2];
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--allow-file-access-from-files'] });
+const errors = [];
+const open = async (step) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(`file://${dir}/index.html?step=${step}`);
+  await page.waitForTimeout(1500);
+  return page;
+};
+const p1 = await open('before');
+await p1.getByTestId('model-axis-model').scrollIntoViewIfNeeded();
+await p1.screenshot({ path: `${dir}/before.png` });
+const p2 = await open('after');
+await p2.getByTestId('model-axis-model').scrollIntoViewIfNeeded();
+await p2.getByTestId('model-axis-model').click();
+await p2.waitForTimeout(800);
+await p2.screenshot({ path: `${dir}/after-picker.png` });
+const options = await p2.locator('[data-testid^="model-option-model-"]').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-testid')))]);
+console.log('options', options);
+await p2.getByTestId('model-option-model-gpt-6.2-astra').first().click();
+await p2.waitForTimeout(800);
+console.log('writes', JSON.stringify(await p2.evaluate(() => window.__writes)));
+await p2.screenshot({ path: `${dir}/after-saved.png` });
+// The next session reports gpt-6.2-astra.
+await p2.evaluate(() => window.__setAgent((a) => ({ ...a, runtimeSelection: { model: 'gpt-6.2-astra' }, modelMismatch: undefined,
+  catalog: a.catalog.map((x) => x.category === 'model' ? { ...x, currentValue: 'gpt-6.2-astra' } : x) })));
+await p2.waitForTimeout(800);
+console.log('mismatch lines after report:', await p2.getByTestId('model-mismatch').count());
+await p2.screenshot({ path: `${dir}/after-reported.png` });
+console.log('errors', errors.slice(0, 5));
+await browser.close();
