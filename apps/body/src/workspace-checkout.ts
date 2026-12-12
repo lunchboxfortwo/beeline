@@ -270,9 +270,9 @@ async function readyCheckout(
     packageManager?: string;
     beeline?: { sharedNpmDependencies?: boolean };
   };
-  const hasPrepareScript = Boolean(scripts['corner:prepare']);
+  const prepareScript = scripts['corner:prepare'];
   const steps: [string, ...string[]][] = [];
-  if (hasPrepareScript) steps.push(['npm', 'run', 'corner:prepare']);
+  if (prepareScript) steps.push(['npm', 'run', 'corner:prepare']);
   else {
     if (existsSync(resolve(path, 'package-lock.json'))) steps.push(['npm', 'ci']);
     else if (existsSync(resolve(path, 'pnpm-lock.yaml'))) {
@@ -287,35 +287,31 @@ async function readyCheckout(
   const { bwrapPath } = config;
   if (!bwrapPath)
     return 'packages were not installed and the build step did not run: this host has no OS sandbox to run the repository scripts in.';
-  const git = (args: string[]) => runOwnedFile('git', ['-C', path, ...args]);
+  const git = (...args: string[]) =>
+    runOwnedFile('git', ['-C', path, ...args]).then(({ stdout }) => stdout.trim());
   // An unchanged clean tree keeps the packages and build it was prepared with.
-  const marker = resolve(
-    path,
-    (await git(['rev-parse', '--git-path', 'beeline-prepared'])).stdout.trim(),
-  );
-  // A revised brief may touch other workspaces, so it is part of what was prepared.
-  const managed = Boolean(gitCommonDir) && hasPrepareScript && beeline?.sharedNpmDependencies === true;
+  const marker = resolve(path, await git('rev-parse', '--git-path', 'beeline-prepared'));
+  const sharedStorage = gitCommonDir && prepareScript && beeline?.sharedNpmDependencies === true
+    ? resolve(gitCommonDir, workspaceDependenciesDir)
+    : undefined;
   const request = resolve(path, dependencyRequest);
-  const requestedMobile = managed && await mobilePreparationRequested(request);
+  const requestedMobile = sharedStorage && await mobilePreparationRequested(request);
   const mobile = resolve(path, 'apps/mobile');
   const needsMobile = requestedMobile || /\bmobile\b/i.test(brief);
+  // A revised brief may touch other workspaces, so it is part of what was prepared.
   const tree = [
-    (
-      await git(['rev-parse', 'HEAD^{tree}']).catch(() => ({
-        stdout: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-      }))
-    ).stdout.trim(),
+    await git('rev-parse', 'HEAD^{tree}').catch(() => '4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
     createHash('sha256')
       .update(brief)
       .digest('hex'),
-    ...(managed ? [`shared-npm:${process.platform}:${process.arch}:${process.versions.modules}`] : []),
+    ...(sharedStorage ? [`shared-npm:${process.platform}:${process.arch}:${process.versions.modules}`] : []),
   ].join(' ');
   if (
     (await readFile(marker, 'utf8').catch(() => '')) === tree &&
     !requestedMobile &&
-    (!managed || (existsSync(resolve(path, 'node_modules/.package-lock.json')) &&
+    (!sharedStorage || (existsSync(resolve(path, 'node_modules/.package-lock.json')) &&
       (!needsMobile || existsSync(resolve(mobile, 'node_modules/.package-lock.json'))))) &&
-    !(await git(['status', '--porcelain'])).stdout.trim()
+    !(await git('status', '--porcelain'))
   )
     return undefined;
   await rm(marker, { force: true });
@@ -333,7 +329,7 @@ async function readyCheckout(
       npm_config_cache: cache,
       TURBO_CACHE_DIR: resolve(path, '.turbo', 'cache'),
     };
-    async function run(executable: string, args: string[], cwd = path) {
+    async function run([executable, ...args]: [string, ...string[]], cwd = path) {
       const command = wrapAgentCommand({
         bwrapPath,
         spec: {
@@ -359,27 +355,26 @@ async function readyCheckout(
         throw new Error(`${[executable, ...args].join(' ')} failed:\n${output}`);
       });
     }
-    if (managed && gitCommonDir) {
-      const storage = resolve(gitCommonDir, workspaceDependenciesDir);
-      await mkdir(storage, { recursive: true, mode: 0o700 });
-      if ((await realpath(storage)) !== storage) throw new Error('Invalid workspace dependency storage');
+    if (sharedStorage) {
+      await mkdir(sharedStorage, { recursive: true, mode: 0o700 });
+      if ((await realpath(sharedStorage)) !== sharedStorage) throw new Error('Invalid workspace dependency storage');
       const install = async (root: string, mobile: boolean) =>
         prepareWorkspaceDependencies({
           root,
           checkout: path,
-          storage: resolve(storage, mobile ? 'mobile' : 'root'),
+          storage: resolve(sharedStorage, mobile ? 'mobile' : 'root'),
           storeRoot: resolve(state, mobile ? 'node-modules-mobile' : 'node-modules'),
           installIdentity: await npmInstallIdentity(root, mobile),
-          install: () => run('npm', ['ci', '--no-audit', '--no-fund'], root),
+          install: () => run(['npm', 'ci', '--no-audit', '--no-fund'], root),
         });
       if (await install(path, false)) environment.BEELINE_READONLY_DEPENDENCIES = '1';
       if (needsMobile && await realpath(mobile).catch(() => undefined) === mobile) {
-        if (!(await install(mobile, true))) await run('npm', ['run', 'mobile:install']);
+        if (!(await install(mobile, true))) await run(['npm', 'run', 'mobile:install']);
         environment.BEELINE_MOBILE_DEPENDENCIES_READY = '1';
       }
     }
-    for (const [executable, ...args] of steps)
-      await run(executable, requestedMobile ? [...args, '--', '--mobile'] : args);
+    for (const step of steps)
+      await run(requestedMobile ? [...step, '--', '--mobile'] : step);
     if (requestedMobile && environment.BEELINE_MOBILE_DEPENDENCIES_READY) await rm(request, { force: true });
   } finally {
     await rm(tmp, { recursive: true, force: true });
