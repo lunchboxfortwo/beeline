@@ -8,7 +8,7 @@ import { RoomsMcpAgentTools } from './rooms-mcp-agent.js';
 const reviewReport = findings;
 
 describe('thread message attribution', () => {
-  it('REVIEW-SOURCE-1 reads only current brief citations during an assigned review', async () => {
+  it('REVIEW-SOURCE-1 reads approval citations and keeps the dispatched review scope for legacy intent', async () => {
     const source = '44444444-4444-4444-8444-444444444444';
     await rootFixture.db.query(`INSERT INTO rooms(id,workspace_id,name) VALUES($1,$2,'Brief source')`, [source,W]);
     await rootFixture.db.query(`INSERT INTO messages(id,room_id,author_id,presentation,text) VALUES
@@ -38,20 +38,21 @@ describe('thread message attribution', () => {
     await rootFixture.daemon.execute('postAgentTurnReceipt', { roomId:C, requestId:review!.turnRequestId, status:'complete' }, B);
     await expect(read('review-approval')).resolves.toMatchObject({body:'Approved scope'});
     await result(review!, 'The review is complete.');
-    await expect(read('review-approval')).rejects.toThrow('message access denied');
-    await rootFixture.db.query(`UPDATE agent_commands SET state='pending',completed_at=NULL WHERE id=$1`, [review!.id]);
     await expect(read('review-approval')).resolves.toMatchObject({body:'Approved scope'});
+    await expect(read('review-intent')).rejects.toThrow('message access denied');
+    await rootFixture.db.query(`UPDATE agent_commands SET state='pending',completed_at=NULL WHERE id=$1`, [review!.id]);
+    await expect(read('review-intent')).resolves.toMatchObject({body:'Original intent'});
     await rootFixture.db.query(`UPDATE agent_commands SET state='cancelled' WHERE id=$1`, [review!.id]);
-    await expect(read('review-approval')).rejects.toThrow('message access denied');
+    await expect(read('review-intent')).rejects.toThrow('message access denied');
     await rootFixture.db.query(`UPDATE agent_commands SET state='pending' WHERE id=$1`, [review!.id]);
     await rootFixture.db.query(`UPDATE rooms SET archived_at=now() WHERE id=$1`, [C]);
     await expect(read('review-approval')).rejects.toThrow('message access denied');
     await rootFixture.db.query(`UPDATE rooms SET archived_at=NULL WHERE id=$1`, [C]);
     await rootFixture.db.query(`UPDATE corner_brief_revisions SET revision=2 WHERE corner_id=$1`, [C]);
-    await expect(read('review-approval')).rejects.toThrow('message access denied');
+    await expect(read('review-intent')).rejects.toThrow('message access denied');
     await rootFixture.db.query(`UPDATE corner_brief_revisions SET revision=1 WHERE corner_id=$1`, [C]);
     await rootFixture.db.query(`UPDATE corner_github_cache SET lifecycle=jsonb_set(lifecycle,'{pr,headSha}','"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"') WHERE corner_id=$1`, [C]);
-    await expect(read('review-approval')).rejects.toThrow('message access denied');
+    await expect(read('review-intent')).rejects.toThrow('message access denied');
     await rootFixture.db.query(`DELETE FROM rooms WHERE id=$1`, [source]);
   });
 

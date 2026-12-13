@@ -509,8 +509,8 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         [privateSourceRoom, WORKSPACE, OWNER],
       );
       await database.query(
-        `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name,reviewer_agent_id) VALUES($1,$2,$3,$4,'review-only-proof',$5)`,
-        [reviewCorner, WORKSPACE, ROOM, AGENT, reviewer],
+        `INSERT INTO rooms(id,workspace_id,parent_id,created_by,name) VALUES($1,$2,$3,$4,'review-only-proof')`,
+        [reviewCorner, WORKSPACE, ROOM, AGENT],
       );
       // Reviewer is in the workspace and parent room (giving corner reach), but NOT in privateSourceRoom.
       await database.query(
@@ -519,8 +519,8 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         [WORKSPACE, reviewer, ROOM, privateSourceRoom, OWNER],
       );
       await database.query(
-        `INSERT INTO corner_facts(corner_id,owner_agent_id) VALUES($1,$2)`,
-        [reviewCorner, WORKER],
+        `INSERT INTO corner_facts(corner_id,owner_agent_id,reviewer_agent_id) VALUES($1,$2,$3)`,
+        [reviewCorner, WORKER, reviewer],
       );
       await database.query(
         `INSERT INTO corner_github_cache(corner_id,lifecycle) VALUES($1,$2::jsonb)

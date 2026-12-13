@@ -7,6 +7,7 @@ import { Input, AccessDeniedError, daemonTranscriptVisibilitySql, markExpiredAtt
 import { agentRoomMembershipJoins } from './access.js';
 import { daemonReach } from './corner-messages.js';
 import { deliveredMessage } from '../corner-brief.js';
+import { cornerReviewerSql } from '../corner-reviewer.js';
 import { privateHandoffReadableSql, unreadablePrivateHandoffSql } from '../private-handoff-access.js';
 
 function boundMessageReplyExcerpt(text: string): string {
@@ -90,6 +91,83 @@ const reviewOnlyMessageMetadataColumns = `
      AND ${citedInBriefSql('request.id')}) request_author_id`;
 
 const readableMessage = daemonTranscriptVisibilitySql('message');
+const privateHandoffBody = `COALESCE(
+  CASE WHEN command.reason IN ('corner_review_needed','corner_review_dispatch')
+    THEN command.private_payload->>'fullReviewText' END, command.private_payload->>'text')`;
+
+// Briefs can name a full message ID or use the displayed abbreviation after
+// "msg" or "message". An abbreviation must identify just one stored message.
+function citesMessageSql(prose: string): string {
+  return String.raw`EXISTS (
+    SELECT 1 FROM regexp_matches(${prose},
+      '(?:\m(?:msg|message)(?:[[:blank:]]+id)?[[:blank:]:]+\x60?([0-9a-f]{8,63})\M|\m([0-9a-f]{64})\M)', 'gi') citation(parts)
+    WHERE lower(parts[2])=requested.id
+      OR (starts_with(requested.id,lower(parts[1]))
+        AND NOT EXISTS (
+          SELECT 1 FROM messages other WHERE starts_with(other.id,lower(parts[1])) AND other.id<>requested.id
+          UNION ALL
+          SELECT 1 FROM agent_commands other WHERE other.private_payload IS NOT NULL
+            AND starts_with(other.id,lower(parts[1])) AND other.id<>requested.id)))`;
+}
+
+// IDs in free text authorize a read only when the citer can open the source.
+function citationAuthorCanReadSql(author: string): string {
+  return `CASE WHEN command.id IS NOT NULL THEN ${privateHandoffReadableSql('command', author)}
+    ELSE EXISTS (SELECT 1 FROM rooms citation_source ${agentRoomMembershipJoins('citation_source', author)}
+      WHERE citation_source.id=source.id) END`;
+}
+
+/** A single-message grant from the addressed thread's current assignment. */
+async function readReviewerCitation(
+  ctx: DaemonContext, roomId: string, agentId: string, messageId: string,
+): Promise<(ReadableMessageRow & { id: string }) | undefined> {
+  const prefix = /^[0-9a-f]{8,63}$/.test(messageId);
+  const match = (alias: string) => prefix ? `starts_with(${alias}.id,$3)` : `${alias}.id=$3`;
+  const { rows } = await ctx.database.query<ReadableMessageRow & { id: string }>(
+    String.raw`WITH requested AS (
+      SELECT message.id FROM messages message WHERE ${match('message')}
+      UNION
+      SELECT command.id FROM agent_commands command WHERE ${match('command')} AND command.private_payload IS NOT NULL
+    )
+    SELECT requested.id,
+      CASE WHEN command.id IS NOT NULL THEN ${privateHandoffBody}
+        WHEN message.card_type='agent-command' THEN COALESCE(message.card->>'text',message.text) ELSE message.text END body,
+      CASE WHEN command.id IS NOT NULL THEN command.private_payload->'attachments' ELSE message.attachments END attachments,
+      COALESCE(command.private_payload->>'authorId',message.author_id) author_id
+    FROM requested
+    LEFT JOIN messages message ON message.id=requested.id
+    LEFT JOIN agent_commands command ON command.id=requested.id AND command.private_payload IS NOT NULL
+    JOIN rooms source ON source.id=COALESCE(command.room_id,message.room_id)
+    JOIN rooms corner ON corner.id=$1 AND corner.workspace_id=source.workspace_id AND corner.archived_at IS NULL
+    JOIN rooms parent ON parent.id=corner.parent_id
+    JOIN corner_facts fact ON fact.corner_id=corner.id
+    JOIN memberships workspace_member ON workspace_member.workspace_id=corner.workspace_id
+      AND workspace_member.room_id IS NULL AND workspace_member.identity_id=$2 AND workspace_member.removed_at IS NULL
+    WHERE ${readableMessage} AND ${cornerReviewerSql()}=$2
+      AND (EXISTS (
+        SELECT 1 FROM corner_brief_revisions brief WHERE brief.corner_id=corner.id
+          AND ((brief.approval_basis->>'sourceMessageId'=requested.id AND brief.source_room_id=source.id
+            AND brief.approval_basis->>'kind' IS DISTINCT FROM 'agent-initiated')
+          OR (${citationAuthorCanReadSql('brief.author_id')} AND EXISTS (
+            SELECT 1 FROM regexp_split_to_table(brief.spec, '(?n)^[[:blank:]]{0,3}#{1,6}[[:blank:]]+') section
+            WHERE section ~* '^Provenance[[:blank:]#]*\r?\n' AND ${citesMessageSql('section')}))))
+        OR EXISTS (
+          SELECT 1 FROM agent_commands handoff
+          LEFT JOIN messages transcript ON transcript.id=handoff.id
+          WHERE handoff.agent_id=$2 AND handoff.private_payload->>'authorId'=fact.implementer_agent_id
+            AND handoff.private_payload->>'fromRoomId'=corner.id::text
+            AND handoff.private_payload->>'kind' IN ('order','report','message','reply')
+            AND transcript.deleted_at IS NULL
+            AND ${citationAuthorCanReadSql('fact.implementer_agent_id')}
+            AND (handoff.private_payload->>'inReplyTo'=requested.id OR ${citesMessageSql("handoff.private_payload->>'text'")})))
+    ORDER BY (requested.id=$3) DESC
+    LIMIT 2`,
+    [roomId, agentId, messageId],
+  );
+  if (rows[0]?.id === messageId || rows.length === 1) return rows[0];
+  return undefined;
+}
+
 // A borrowed review source grants access only to the addressed transcript.
 // A lookup outside the addressed chat must also respect its human audience.
 const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::boolean AND EXISTS (
@@ -132,9 +210,11 @@ async function workflowReceiptAttachments(
   return rows.map(row => row.attachment);
 }
 
-  export async function daemonRoomMessage(ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string): Promise<RoomMessageResult> {
+  export async function daemonRoomMessage(
+    ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string, allowReviewerCitation = true,
+  ): Promise<RoomMessageResult> {
     let borrowedSource = false;
-    await ctx.access(input.roomId, agentId).catch(async (error: unknown) => {
+    const access = await ctx.access(input.roomId, agentId).catch(async (error: unknown) => {
       if (!(error instanceof AccessDeniedError)) throw error;
       try {
         await ctx.reviewSourceAccess(input.roomId, agentId);
@@ -150,25 +230,24 @@ async function workflowReceiptAttachments(
       throw new CommandRefusalError('invalid message offset', 400);
     const delivered = await deliveredMessage(ctx.database, input.messageId, agentId);
     if (delivered) input = { ...input, messageId: delivered.id };
-    // Private hand-offs expose the command id as their message id. Only the
-    // sender and recipient may reopen that payload, even in a shared Room.
+    // Private hand-offs expose the command ID as their message ID.
     const handoff = (await ctx.database.query<{
       author_id: string; body: string;
-      attachments: DaemonAttachment[]; readable: boolean;
+      attachments: DaemonAttachment[]; readable: boolean; deleted: boolean;
     }>(
       `SELECT command.private_payload->>'authorId' author_id,
-              COALESCE(CASE WHEN command.reason IN ('corner_review_needed','corner_review_dispatch') THEN command.private_payload->>'fullReviewText' END,
-                command.private_payload->>'text') body,
+              ${privateHandoffBody} body,
               command.private_payload->'attachments' attachments,
-              ${privateHandoffReadableSql('command', '$2', '$3::boolean')} readable
+              ${privateHandoffReadableSql('command', '$2', '$3::boolean')} readable,
+              transcript.deleted_at IS NOT NULL deleted
        FROM agent_commands command
+       LEFT JOIN messages transcript ON transcript.id=command.id
        WHERE command.id=$1 AND command.private_payload IS NOT NULL`,
       [input.messageId, agentId, borrowedSource],
     )).rows[0];
-    if (handoff && !handoff.readable)
-      throw new CommandRefusalError('message access denied: private hand-off', 403);
+    if (handoff?.deleted) throw new CommandRefusalError('message not found in this chat', 404);
     let row: ReadableMessageRow | undefined = handoff
-      ? { body: handoff.body, attachments: handoff.attachments, author_id: handoff.author_id }
+      ? (handoff.readable ? handoff : undefined)
       : (
       await ctx.database.query<ReadableMessageRow>(
         `SELECT CASE WHEN card_type='agent-command' THEN COALESCE(card->>'text',text) ELSE text END body,
@@ -180,7 +259,7 @@ async function workflowReceiptAttachments(
         [input.roomId, input.messageId, agentId, borrowedSource],
       )
     ).rows[0];
-    if (!row && !borrowedSource) {
+    if (!row && !handoff && !borrowedSource) {
       // A dispatched review lends access to current brief citations only.
       // Keep this separate from Room access and requester-derived authority.
       row = (await ctx.database.query<ReadableMessageRow>(
@@ -188,12 +267,14 @@ async function workflowReceiptAttachments(
                 ${reviewOnlyMessageMetadataColumns}
          FROM messages message
          JOIN rooms corner ON corner.id=$1 AND corner.archived_at IS NULL
+         JOIN rooms parent ON parent.id=corner.parent_id
          JOIN rooms source ON source.id=message.room_id AND source.workspace_id=corner.workspace_id
          JOIN corner_github_cache fact ON fact.corner_id=corner.id
          JOIN LATERAL (SELECT corner_brief_revisions.* FROM corner_brief_revisions
            WHERE corner_id=corner.id ORDER BY revision DESC LIMIT 1) brief
            ON brief.source_room_id=message.room_id
          WHERE message.id=$3 AND ${readableMessage} AND message.presentation='message'
+           AND ${cornerReviewerSql()}=$2
            AND ${citedInBriefSql('message.id')}
            AND EXISTS(SELECT 1 FROM agent_commands command
              WHERE command.room_id=corner.id AND command.agent_id=$2
@@ -205,6 +286,14 @@ async function workflowReceiptAttachments(
         [input.roomId,agentId,input.messageId],
       )).rows[0];
     }
+    if (!row && allowReviewerCitation && access?.cornerReviewer) {
+      const cited = await readReviewerCitation(ctx, input.roomId, agentId, input.messageId);
+      if (cited) {
+        row = cited;
+        input = { ...input, messageId: cited.id };
+      }
+    }
+    if (!row && handoff) throw new CommandRefusalError('message access denied: private hand-off', 403);
     if (!row) {
       // Literal prefix comparison avoids treating user-supplied % or _ as wildcards.
       // Resolve the entire readable scope before selecting a candidate.
@@ -217,7 +306,7 @@ async function workflowReceiptAttachments(
       if (candidates.rows.length > 1)
         throw new CommandRefusalError(`ambiguous message id: ${candidates.rows.slice(0, 20).map(candidate => candidate.id).join(', ')}${candidates.rows.length > 20 ? ' (more matches; use a longer id)' : ''}`, 400);
       if (candidates.rows.length === 1 && candidates.rows[0]!.id !== input.messageId)
-        return ctx.roomMessage({ ...input, messageId: candidates.rows[0]!.id }, agentId);
+        return ctx.roomMessage({ ...input, messageId: candidates.rows[0]!.id }, agentId, allowReviewerCitation);
       if (borrowedSource) throw new AccessDeniedError();
       // Existing messages outside the readable scope are refusals, not misses:
       // download_attachment must preserve forbidden rather than not_found.
@@ -283,7 +372,7 @@ async function workflowReceiptAttachments(
          WHERE file->>'mediaId'=$1 OR file->>'url' LIKE '%/v1/media/' || $1)`, [wanted])).rows;
     for (const candidate of candidates) {
       try {
-        const message = await daemonRoomMessage(ctx, { ...input, attachmentId: undefined, messageId: candidate.id }, agentId);
+        const message = await daemonRoomMessage(ctx, { ...input, attachmentId: undefined, messageId: candidate.id }, agentId, false);
         const attachment = message.attachments.find(file => file.attachmentId === wanted);
         if (attachment) {
           const source = await ctx.database.query('SELECT 1 FROM messages WHERE id=$1 AND deleted_at IS NULL', [message.messageId]);
