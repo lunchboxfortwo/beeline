@@ -1,11 +1,11 @@
+import { lexer, walkTokens } from 'marked';
 import { CommandRefusalError } from '../command-refusal.js';
-import { MESSAGE_PAGE_REPLY_EXCERPT_MAX, type DaemonAttachment, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
+import { MESSAGE_PAGE_REPLY_EXCERPT_MAX, type CornerBriefAttachment, type DaemonAttachment, type RoomAttachmentResult, type RoomMessageResult } from '@beeline/api-contract/daemon';
 import { roomAudienceCanReadSourceSql } from '../institutional-history.js';
 import { mediaIdFromPublicUrl, mediaIdFromUrl } from '../media-ttl.js';
 import type { DaemonContext } from './context.js';
 import { Input, AccessDeniedError, daemonTranscriptVisibilitySql, markExpiredAttachments, messageLinkSql, seconds } from './values.js';
 import { agentRoomMembershipJoins } from './access.js';
-import { daemonReach } from './corner-messages.js';
 import { deliveredMessage } from '../corner-brief.js';
 import { cornerReviewerSql } from '../corner-reviewer.js';
 import { privateHandoffReadableSql, unreadablePrivateHandoffSql } from '../private-handoff-access.js';
@@ -16,21 +16,20 @@ function boundMessageReplyExcerpt(text: string): string {
   return `${clean.slice(0, MESSAGE_PAGE_REPLY_EXCERPT_MAX - 1).trimEnd()}…`;
 }
 
-type ReadableMessageRow = {
+function presentFields(fields: object) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+}
+
+type ReadableMessageRow = Partial<Record<
+  'author_id' | 'author_handle' | 'message_link' | 'root_message_id' | 'request_author_id'
+  | 'reply_to_message_id' | 'reply_to_author_id' | 'reply_to_author_name' | 'reply_to_excerpt',
+  string | null
+>> & {
   id?: string;
   body: string;
   attachments: DaemonAttachment[];
   receipt_refs?: unknown;
-  author_id?: string | null;
-  author_handle?: string | null;
   created_at?: Date | null;
-  reply_to_message_id?: string | null;
-  reply_to_author_id?: string | null;
-  reply_to_author_name?: string | null;
-  reply_to_excerpt?: string | null;
-  root_message_id?: string | null;
-  request_author_id?: string | null;
-  message_link?: string | null;
 };
 
 const messageMetadataColumns = `
@@ -61,10 +60,9 @@ const privateHandoffBody = `COALESCE(
 
 // Briefs can name a full message ID or use the displayed abbreviation after
 // "msg" or "message". An abbreviation must identify just one stored message.
-function citesMessageSql(prose: string): string {
-  return String.raw`EXISTS (
-    SELECT 1 FROM regexp_matches(${prose},
-      '(?:\m(?:msg|message)(?:[[:blank:]]+id)?[[:blank:]:]+\x60?([0-9a-f]{8,63})\M|\m([0-9a-f]{64})\M)', 'gi') citation(parts)
+const citedMessageSql = String.raw`EXISTS (
+    SELECT 1 FROM regexp_matches(citation.body,
+      '(?:\m(?:msg|message)(?:[[:blank:]]+id)?[[:blank:]:]+\x60?([0-9a-f]{8,63})\M|\m([0-9a-f]{64})\M)', 'gi') reference(parts)
     WHERE lower(parts[2])=requested.id
       OR (starts_with(requested.id,lower(parts[1]))
         AND NOT EXISTS (
@@ -72,22 +70,33 @@ function citesMessageSql(prose: string): string {
           UNION ALL
           SELECT 1 FROM agent_commands other WHERE other.private_payload IS NOT NULL
             AND starts_with(other.id,lower(parts[1])) AND other.id<>requested.id)))`;
-}
 
-// IDs in free text authorize a read only when the citer can open the source.
-function citationAuthorCanReadSql(author: string): string {
-  return `CASE WHEN command.id IS NOT NULL THEN ${privateHandoffReadableSql('command', author)}
-    ELSE EXISTS (SELECT 1 FROM rooms citation_source ${agentRoomMembershipJoins('citation_source', author)}
-      WHERE citation_source.id=source.id) END`;
+function briefProvenance(spec: string): string {
+  let inProvenance = false;
+  const sections: string[] = [];
+  for (const block of lexer(spec)) {
+    if (block.type === 'heading') inProvenance = /^provenance$/i.test(block.text);
+    else if (inProvenance) walkTokens([block], token => {
+      const inlineText = token.type === 'codespan' || token.type === 'text' && !token.tokens;
+      sections.push(inlineText ? token.raw : token.type === 'link' ? ` ${token.href} ` : '\n');
+    });
+  }
+  return sections.join('');
 }
 
 /** A single-message grant from the addressed thread's current assignment. */
 async function readReviewerCitation(ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string) {
+  const { rows: briefs } = await ctx.database.query<{ spec: string }>(
+    'SELECT DISTINCT spec FROM corner_brief_revisions WHERE corner_id=$1 AND spec IS NOT NULL', [input.roomId],
+  );
+  // Match the parsed text to a saved brief and its author in the access query.
+  const provenance = briefs.map(({ spec }) => [spec, briefProvenance(spec)]);
   const { rows: [first, second] } = await ctx.database.query<ReadableMessageRow>(
-    String.raw`WITH candidates AS (
-      SELECT id FROM messages WHERE id=$3 OR ($4 AND starts_with(id,$3))
+    `WITH candidates AS (
+      SELECT id FROM messages WHERE id=$3 OR ($3 ~ '^[0-9a-f]{8,63}$' AND starts_with(id,$3))
       UNION
-      SELECT id FROM agent_commands WHERE private_payload IS NOT NULL AND (id=$3 OR ($4 AND starts_with(id,$3)))
+      SELECT id FROM agent_commands WHERE private_payload IS NOT NULL
+        AND (id=$3 OR ($3 ~ '^[0-9a-f]{8,63}$' AND starts_with(id,$3)))
     )
     SELECT requested.id,
       CASE WHEN command.id IS NOT NULL THEN ${privateHandoffBody}
@@ -106,23 +115,30 @@ async function readReviewerCitation(ctx: DaemonContext, input: Input<'getRoomMes
     WHERE ${readableMessage} AND ${cornerReviewerSql()}=$2
       AND (EXISTS (
         SELECT 1 FROM corner_brief_revisions brief WHERE brief.corner_id=corner.id
-          AND ((brief.approval_basis->>'sourceMessageId'=requested.id AND brief.source_room_id=source.id
+          AND brief.approval_basis->>'sourceMessageId'=requested.id AND brief.source_room_id=source.id
             AND brief.approval_basis->>'kind' IS DISTINCT FROM 'agent-initiated')
-          OR (${citationAuthorCanReadSql('brief.author_id')} AND EXISTS (
-            SELECT 1 FROM regexp_split_to_table(brief.spec, '(?n)^[[:blank:]]{0,3}#{1,6}[[:blank:]]+') section
-            WHERE section ~* '^Provenance[[:blank:]#]*\r?\n' AND ${citesMessageSql('section')}))))
         OR EXISTS (
-          SELECT 1 FROM agent_commands handoff
-          LEFT JOIN messages transcript ON transcript.id=handoff.id
-          WHERE handoff.agent_id=$2 AND handoff.private_payload->>'authorId'=fact.implementer_agent_id
-            AND handoff.private_payload->>'fromRoomId'=corner.id::text
-            AND handoff.private_payload->>'kind' IN ('order','report','message','reply')
-            AND transcript.deleted_at IS NULL
-            AND ${citationAuthorCanReadSql('fact.implementer_agent_id')}
-            AND (handoff.private_payload->>'inReplyTo'=requested.id OR ${citesMessageSql("handoff.private_payload->>'text'")})))
+          SELECT 1 FROM (
+            SELECT brief.author_id,parsed->>1 body,NULL::text reply_to
+            FROM corner_brief_revisions brief
+            JOIN jsonb_array_elements($4::jsonb) parsed ON parsed->>0=brief.spec
+            WHERE brief.corner_id=corner.id
+            UNION ALL
+            SELECT fact.implementer_agent_id,handoff.private_payload->>'text',handoff.private_payload->>'inReplyTo'
+            FROM agent_commands handoff
+            LEFT JOIN messages transcript ON transcript.id=handoff.id
+            WHERE handoff.agent_id=$2 AND handoff.private_payload->>'authorId'=fact.implementer_agent_id
+              AND handoff.private_payload->>'fromRoomId'=corner.id::text
+              AND handoff.private_payload->>'kind' IN ('order','report','message','reply')
+              AND transcript.deleted_at IS NULL
+          ) citation
+          WHERE (citation.reply_to=requested.id OR ${citedMessageSql})
+            AND CASE WHEN command.id IS NOT NULL THEN ${privateHandoffReadableSql('command', 'citation.author_id')}
+              ELSE EXISTS (SELECT 1 FROM rooms citation_source ${agentRoomMembershipJoins('citation_source', 'citation.author_id')}
+                WHERE citation_source.id=source.id) END))
     ORDER BY (requested.id=$3) DESC
     LIMIT 2`,
-    [input.roomId, agentId, input.messageId, /^[0-9a-f]{8,63}$/.test(input.messageId)],
+    [input.roomId, agentId, input.messageId, JSON.stringify(provenance)],
   );
   if (!second || first?.id === input.messageId) return first;
 }
@@ -255,26 +271,28 @@ async function workflowReceiptAttachments(
     if (!row) {
       // Literal prefix comparison avoids treating user-supplied % or _ as wildcards.
       // Resolve the entire readable scope before selecting a candidate.
-      const { rows: candidates } = await ctx.database.query<{ id: string }>(
-        `SELECT message.id FROM messages message
-         WHERE starts_with(message.id,$2) AND ${readableScope}
-         ORDER BY message.id LIMIT 21`,
+      const { rows: candidates } = await ctx.database.query<{ id: string; readable: boolean }>(
+        `WITH readable AS (
+           SELECT message.id,true readable FROM messages message
+           WHERE starts_with(message.id,$2) AND ${readableScope}
+           ORDER BY message.id LIMIT 21
+         )
+         SELECT * FROM readable
+         UNION ALL
+         SELECT message.id,false FROM messages message
+         WHERE message.id=$2 AND ${readableMessage} AND NOT EXISTS (SELECT 1 FROM readable)
+         ORDER BY id`,
         [input.roomId, input.messageId, agentId, borrowedSource],
       );
       if (candidates.length > 1)
         throw new CommandRefusalError(`ambiguous message id: ${candidates.slice(0, 20).map(candidate => candidate.id).join(', ')}${candidates.length > 20 ? ' (more matches; use a longer id)' : ''}`, 400);
       const candidate = candidates[0];
-      if (candidate && candidate.id !== input.messageId)
+      if (candidate?.readable && candidate.id !== input.messageId)
         return ctx.roomMessage({ ...input, messageId: candidate.id }, agentId);
       if (borrowedSource) throw new AccessDeniedError();
       // Existing messages outside the readable scope are refusals, not misses:
       // download_attachment must preserve forbidden rather than not_found.
-      const elsewhere = await ctx.database.query(
-        `SELECT 1 FROM messages message
-         WHERE message.id=$1 AND ${readableMessage}`,
-        [input.messageId],
-      );
-      if (elsewhere.rowCount) throw new CommandRefusalError('message access denied from this chat', 403);
+      if (candidate) throw new CommandRefusalError('message access denied from this chat', 403);
       throw new CommandRefusalError('message not found in this chat', 404);
     }
     let body = row.body;
@@ -283,30 +301,27 @@ async function workflowReceiptAttachments(
       if (offset > characters.length) throw new CommandRefusalError('offset exceeds message body', 400);
       body = characters.slice(offset).join('');
     }
-    const referencedFiles = await workflowReceiptAttachments(ctx, row.receipt_refs, input.roomId, agentId, borrowedSource);
-    const files = [...(row.attachments ?? []), ...referencedFiles];
-    const attachments = markExpiredAttachments(files, await ctx.expiredMediaIds(files));
+    const files = [
+      ...(row.attachments ?? []),
+      ...await workflowReceiptAttachments(ctx, row.receipt_refs, input.roomId, agentId, borrowedSource),
+    ];
     const replyExcerpt = row.reply_to_excerpt && boundMessageReplyExcerpt(row.reply_to_excerpt);
     return {
       messageId: row.id ?? input.messageId,
       body,
-      attachments: await ctx.withStoredDigests(attachments),
-      ...(row.author_id ? { authorId: row.author_id } : {}),
-      ...(row.author_handle ? { authorHandle: row.author_handle } : {}),
-      ...(row.message_link ? { messageLink: row.message_link } : {}),
+      attachments: await ctx.withStoredDigests(markExpiredAttachments(files, await ctx.expiredMediaIds(files))),
+      ...presentFields({
+        authorId: row.author_id,
+        authorHandle: row.author_handle,
+        messageLink: row.message_link,
+        repliesTo: row.reply_to_message_id && {
+          messageId: row.reply_to_message_id,
+          ...presentFields({ authorId: row.reply_to_author_id, authorName: row.reply_to_author_name, excerpt: replyExcerpt }),
+        },
+        rootMessageId: row.root_message_id,
+        requestAuthorId: row.request_author_id,
+      }),
       ...(row.created_at ? { createdAt: seconds(row.created_at) } : {}),
-      ...(row.reply_to_message_id
-        ? {
-            repliesTo: {
-              messageId: row.reply_to_message_id,
-              ...(row.reply_to_author_id ? { authorId: row.reply_to_author_id } : {}),
-              ...(row.reply_to_author_name ? { authorName: row.reply_to_author_name } : {}),
-              ...(replyExcerpt ? { excerpt: replyExcerpt } : {}),
-            },
-          }
-        : {}),
-      ...(row.root_message_id ? { rootMessageId: row.root_message_id } : {}),
-      ...(row.request_author_id ? { requestAuthorId: row.request_author_id } : {}),
     };
   }
 
@@ -339,14 +354,14 @@ async function workflowReceiptAttachments(
       }
     }
     if (input.messageId) throw new CommandRefusalError('no attachment with this id is visible from this address', 404);
-    const briefs = await ctx.database.query<{ corner_id: string; attachments: import('@beeline/api-contract/daemon').CornerBriefAttachment[] }>(
-      `SELECT corner_id,attachments FROM corner_brief_revisions brief WHERE EXISTS (
-         SELECT 1 FROM jsonb_array_elements(brief.attachments) file WHERE file->>'objectId'=$1)
-       ORDER BY revision DESC`, [wanted]);
-    for (const brief of briefs.rows) {
-      try { await daemonReach(ctx, brief.corner_id, agentId); }
+    const { rows: briefs } = await ctx.database.query<{ corner_id: string; file: CornerBriefAttachment }>(
+      `SELECT corner_id,file FROM corner_brief_revisions brief
+       CROSS JOIN LATERAL (
+         SELECT file FROM jsonb_array_elements(brief.attachments) file WHERE file->>'objectId'=$1 LIMIT 1
+       ) attachment ORDER BY revision DESC`, [wanted]);
+    for (const { corner_id, file } of briefs) {
+      try { await ctx.reach(corner_id, agentId); }
       catch (error) { if (error instanceof AccessDeniedError) continue; throw error; }
-      const file = brief.attachments.find(file => file.objectId === wanted)!;
       return { attachmentId:wanted, messageId:null, attachment: {
         attachmentId:wanted, url: `/v1/media/${wanted}`, name: file.title, mimeType: file.mime,
         size: file.size, sha256: file.sha256,
@@ -355,21 +370,19 @@ async function workflowReceiptAttachments(
     throw new CommandRefusalError('no attachment with this id is visible from this address', 404);
   }
 
+  const attachmentMediaIds = (attachments: readonly DaemonAttachment[]) =>
+    attachments.flatMap(({ url }) => mediaIdFromUrl(url) ?? []);
 
   /** Each ready attachment's stored sha256, so a helper can skip re-downloading bytes it holds. */
   export async function daemonWithStoredDigests(ctx: DaemonContext,
     attachments: readonly DaemonAttachment[],
   ): Promise<DaemonAttachment[]> {
-    const ids = attachments.flatMap((attachment) => mediaIdFromUrl(attachment.url) ?? []);
+    const ids = attachmentMediaIds(attachments);
     if (!ids.length) return [...attachments];
-    const digests = new Map(
-      (
-        await ctx.database.query<{ id: string; sha256: string }>(
-          `SELECT id::text id,sha256 FROM objects WHERE id=ANY($1::uuid[]) AND state='ready'`,
-          [ids],
-        )
-      ).rows.map((object) => [object.id, object.sha256]),
+    const { rows } = await ctx.database.query<{ id: string; sha256: string }>(
+      `SELECT id::text id,sha256 FROM objects WHERE id=ANY($1::uuid[]) AND state='ready'`, [ids],
     );
+    const digests = new Map(rows.map(({ id, sha256 }) => [id, sha256]));
     return attachments.map((attachment) => {
       const attachmentId = mediaIdFromUrl(attachment.url);
       if (!attachmentId) return attachment;
@@ -383,15 +396,11 @@ async function workflowReceiptAttachments(
   export async function daemonExpiredMediaIds(ctx: DaemonContext,
     attachments: readonly DaemonAttachment[],
   ): Promise<ReadonlySet<string>> {
-    const ids = new Set<string>();
-    for (const attachment of attachments) {
-      const id = mediaIdFromUrl(attachment.url);
-      if (id) ids.add(id);
-    }
-    if (!ids.size) return ids;
-    const expired = await ctx.database.query<{ id: string }>(
+    const ids = attachmentMediaIds(attachments);
+    if (!ids.length) return new Set();
+    const { rows } = await ctx.database.query<{ id: string }>(
       `SELECT id::text id FROM object_expirations WHERE id=ANY($1::uuid[])`,
-      [[...ids]],
+      [ids],
     );
-    return new Set(expired.rows.map((row) => row.id));
+    return new Set(rows.map(({ id }) => id));
   }

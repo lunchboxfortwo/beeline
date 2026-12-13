@@ -78,6 +78,8 @@ it('Reproduction feedback-c3b124db / feedback-f24dc98d: reads only cited private
   const provenance = await dispatch('This is the original decision.');
   const evidence = await dispatch('This hand-off records the acceptance evidence.');
   const outsideProvenance = await dispatch('This message is outside the provenance section.');
+  const inExample = await dispatch('This message only appears in a Markdown example.');
+  const inProvenanceExample = await dispatch('This message appears in code inside the real section.');
   const fromPeer = await dispatch('This message was cited by a peer.');
   const deleted = await dispatch('This cited message was deleted.');
   const unreadableToWorker = await sendMessage(db, {
@@ -93,8 +95,19 @@ it('Reproduction feedback-c3b124db / feedback-f24dc98d: reads only cited private
     `- Message \`${deleted.id}\`.`,
     `- Message \`${unreadableToWorker.id}\`.`,
     '',
+    '- Example of an evidence entry',
+    '',
+    '  ~~~markdown',
+    `  - Message \`${inProvenanceExample.id}\`.`,
+    '  ~~~',
+    '',
     '## Tasks',
     `- ${outsideProvenance.id}`,
+    '',
+    '```markdown',
+    '## Provenance',
+    `- Message \`${inExample.id}\`.`,
+    '```',
   ].join('\n');
   await db.query(
     `INSERT INTO corner_brief_revisions(corner_id,revision,author_id,source_room_id,spec,approval_basis)
@@ -117,6 +130,8 @@ it('Reproduction feedback-c3b124db / feedback-f24dc98d: reads only cited private
   await expect(read(provenance.id.slice(0, 8))).resolves.toMatchObject({ body: 'This is the original decision.' });
   await expect(read(evidence.id)).resolves.toMatchObject({ body: 'This hand-off records the acceptance evidence.' });
   await expect(read(outsideProvenance.id)).rejects.toThrow('message access denied: private hand-off');
+  await expect(read(inExample.id)).rejects.toThrow('message access denied: private hand-off');
+  await expect(read(inProvenanceExample.id)).rejects.toThrow('message access denied: private hand-off');
   await expect(read(fromPeer.id)).rejects.toThrow('message access denied: private hand-off');
   await expect(read(unreadableToWorker.id)).rejects.toThrow('message access denied: private hand-off');
   await expect(read(deleted.id)).rejects.toThrow('message not found in this chat');
