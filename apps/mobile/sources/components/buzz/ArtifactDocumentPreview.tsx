@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import { FillView, T } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
-import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery-read';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import { ARTIFACT_MAX_PREVIEW_HEIGHT, createInitialLoadGuard, wrapArtifactMarkup } from '@/buzz/artifact';
 import { artifactPdfLocalUri, fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { artifactWebViewProps } from './artifact-webview';

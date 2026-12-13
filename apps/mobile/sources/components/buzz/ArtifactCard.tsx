@@ -1,6 +1,6 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery-read';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileGroup, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';

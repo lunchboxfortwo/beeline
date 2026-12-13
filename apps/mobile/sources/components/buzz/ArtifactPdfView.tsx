@@ -1,5 +1,5 @@
 import { IndexRow } from '@/components/buzz/IndexRow';
-import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery-read';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
