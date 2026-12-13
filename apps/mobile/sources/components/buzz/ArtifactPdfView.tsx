@@ -1,5 +1,5 @@
 import { IndexRow } from '@/components/buzz/IndexRow';
-import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery-read';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { XStack, YStack } from 'tamagui';
@@ -34,17 +34,6 @@ import { useSandboxWebView, useSandboxWebViewStatus } from '@/components/buzz/sa
  * that never loads, or a WebView that never arrives ends in the failure
  * state, so the reader never sits on "Loading…" for good.
  */
-function usePdfRecoveryRead() {
-  const recovery = useArtifactRecoveryGeneration();
-  const reread = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    const read = reread.current;
-    reread.current = undefined;
-    read?.();
-  }, [recovery]);
-  return reread;
-}
-
 export function ArtifactPdfView({
   attachment,
   mode,
@@ -56,7 +45,7 @@ export function ArtifactPdfView({
   onLoadEnd?: () => void;
   testID?: string;
 }) {
-  const reread = usePdfRecoveryRead();
+  const reread = useArtifactRecoveryRead();
   const attachmentRef = useRef(attachment);
   attachmentRef.current = attachment;
   const [documentHtml, setDocumentHtml] = useState<string | null>(null);
