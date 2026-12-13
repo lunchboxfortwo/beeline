@@ -2,7 +2,12 @@ import { IndexRow } from './IndexRow';
 // The row has its own suite; this one only needs to find it.
 vi.mock('./IndexRow', () => ({ IndexRow: 'IndexRow' }));
 vi.mock('@/components/buzz/IndexRow', () => ({ IndexRow: 'IndexRow' }));
-vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: () => 0 }));
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({
+    subscribeConnected: () => () => {},
+    commandState: () => ({ generation: 0 }),
+  }),
+}));
 import * as React from 'react';
 // @ts-expect-error react-test-renderer has no declarations in this workspace.
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';

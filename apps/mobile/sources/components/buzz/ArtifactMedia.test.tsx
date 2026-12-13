@@ -19,7 +19,12 @@ vi.mock('react-native-reanimated', () => ({ default: { View: 'AnimatedView' } })
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('./IndexRow', () => ({ IndexRow: 'IndexRow' }));
 vi.mock('@/buzz/runtime-config', () => ({ getBuzzRuntimeConfig: () => ({ monolithUrl: host.monolithUrl }) }));
-vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: () => host.recovery }));
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({
+    subscribeConnected: () => () => {},
+    commandState: () => ({ generation: host.recovery }),
+  }),
+}));
 vi.mock('@/buzz/artifact-link', () => ({
   fetchArtifactText: host.text,
   subscribeArtifactBytesPurge: (_attachment: unknown, listener: () => void) => {

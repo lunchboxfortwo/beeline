@@ -42,7 +42,12 @@ vi.mock('@/buzz/artifact-pdf', async importOriginal => ({
 }));
 vi.mock('@/buzz/desktop-artifact-pane', () => ({ openArtifactInDesktopWorkPane: vi.fn() }));
 vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: () => null }));
-vi.mock('@/buzz/use-artifact-recovery', () => ({ useArtifactRecoveryGeneration: () => host.recovery }));
+vi.mock('@/sync/transport/live-connection', () => ({
+  sharedLiveConnection: () => ({
+    subscribeConnected: () => () => {},
+    commandState: () => ({ generation: host.recovery }),
+  }),
+}));
 vi.mock('@/auth/buzz-identity-storage', () => ({
   loadBuzzIdentity: async () => ({ publicKey: 'reader' }),
   peekBuzzViewerContext: () => ({ relayUrl: 'https://media.test', viewerPubkey: 'reader' }),

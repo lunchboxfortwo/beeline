@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { YStack } from 'tamagui';
 import { FillView, T } from '@/ui/grammar';
 import type { AttachmentReference } from '@beeline/api-contract/phone';
-import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import { ARTIFACT_MAX_PREVIEW_HEIGHT, createInitialLoadGuard, wrapArtifactMarkup } from '@/buzz/artifact';
 import { artifactPdfLocalUri, fetchArtifactText, subscribeArtifactBytesPurge } from '@/buzz/artifact-link';
 import { artifactWebViewProps } from './artifact-webview';
@@ -13,24 +13,12 @@ import { IndexRow } from './IndexRow';
 
 type SandboxPreviewFormat = 'html' | 'svg' | 'pdf';
 
-/** Only a failed document preview hands one reread to confirmed connection recovery. */
-function useDocumentPreviewRecovery() {
-  const recovery = useArtifactRecoveryGeneration();
-  const reread = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    const read = reread.current;
-    reread.current = undefined;
-    read?.();
-  }, [recovery]);
-  return reread;
-}
-
 /** The existing 25 MB byte owner bounds downloads; the card bounds painting. */
 export function ArtifactDocumentPreview({ attachment, format }: {
   attachment: AttachmentReference;
   format: SandboxPreviewFormat;
 }) {
-  const reread = useDocumentPreviewRecovery();
+  const reread = useArtifactRecoveryRead();
   const attachmentRef = useRef(attachment);
   attachmentRef.current = attachment;
   const [source, setSource] = useState<{ html: string } | { uri: string } | null>(null);

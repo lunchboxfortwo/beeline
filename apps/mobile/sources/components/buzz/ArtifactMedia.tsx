@@ -2,7 +2,7 @@ import { IndexRow } from '@/components/buzz/IndexRow';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ExpoImage } from 'expo-image';
 import { thumbHashToDataURL } from 'thumbhash';
-import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
+import { useArtifactRecoveryGeneration, useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
 import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { base64ToBytes } from '@/buzz/byte-base64';
@@ -186,19 +186,6 @@ export function ArtifactRaster({
       testID={testID}
     />
   );
-}
-
-/** A failed read can hand one reread to confirmed connection recovery.
- * Recovery never interrupts an in-progress read or reloads a displayed file. */
-function useArtifactRecoveryRead() {
-  const recovery = useArtifactRecoveryGeneration();
-  const reread = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    const read = reread.current;
-    reread.current = undefined;
-    read?.();
-  }, [recovery]);
-  return reread;
 }
 
 /**

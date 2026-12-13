@@ -1,6 +1,6 @@
 import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import { appReadErrorCopy } from '@/buzz/app-error-copy';
-import { useArtifactRecoveryGeneration } from '@/buzz/use-artifact-recovery';
+import { useArtifactRecoveryRead } from '@/buzz/use-artifact-recovery';
 import { ArtifactByteError, ArtifactPreviewUnavailable } from '@/buzz/artifact-byte-error';
 import { IndexRow } from './IndexRow';
 import { ArtifactCardFrame, ArtifactFileGroup, ArtifactFileRow } from '@/ui/screens/transcript/cards/ArtifactCardFrame';
@@ -385,18 +385,6 @@ function fileGlyph(mimeType: string) {
 
 type SandboxPreviewFormat = 'html' | 'svg' | 'pdf';
 
-/** Only a failed preview read hands one reread to confirmed connection recovery. */
-function useArtifactPreviewRecovery() {
-  const recovery = useArtifactRecoveryGeneration();
-  const reread = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    const read = reread.current;
-    reread.current = undefined;
-    read?.();
-  }, [recovery]);
-  return reread;
-}
-
 /**
  * Prefer a server-generated snapshot thumbnail rendered directly via `/v1/media/<id>`.
  * Documents without a thumbnail render in the same sandbox as Open immediately on Frame 1.
@@ -435,7 +423,7 @@ export function ArtifactSandboxPreview({
 
 /** Markdown renders through the app's own message renderer, cropped to the card. */
 export function ArtifactMarkdownPreview({ attachment }: { attachment: AttachmentReference }) {
-  const reread = useArtifactPreviewRecovery();
+  const reread = useArtifactRecoveryRead();
   const attachmentRef = useRef(attachment);
   attachmentRef.current = attachment;
   const [markdown, setMarkdown] = useTranscriptRowState<string | null>(null);
