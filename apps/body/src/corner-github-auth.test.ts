@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { installCornerGitHubWrappers } from './corner-github-auth.js';
 
 const roots: string[] = [];
@@ -114,7 +115,6 @@ echo https://github.com/acme/repo/pull/1
     ghBinary: gh,
     featureBranch: 'feature/test',
     targetBranch: 'main',
-    originUrl: 'https://github.com/acme/repo.git',
   });
   const run = (command: string, args: string[]) =>
     promisify(execFile)(process.execPath, [join(root, 'beeline-github-bin', command), ...args], {
@@ -253,6 +253,78 @@ it('local repository URL inspection and CLI help make no credential request', as
   expect(await readFile(calls, 'utf8')).toBe('request\n');
 });
 
+it('allows a thread to push to a local fixture selected by -C and guards real or unknown remotes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'beeline-push-fixture-'));
+  roots.push(root);
+  const bare = join(root, 'bare.git');
+  const clone = join(root, 'clone');
+  const checkout = join(root, 'checkout');
+  const github = 'https://github.com/acme/repo.git';
+  const run = promisify(execFile);
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' };
+  const git = (...args: string[]) => run('/usr/bin/git', args, { env });
+  await git('init', '--bare', '--initial-branch=main', bare);
+  await git('clone', bare, clone);
+  await git(
+    '-C',
+    clone,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.test',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'Fixture',
+  );
+  await git('init', '--initial-branch=main', checkout);
+  await git('-C', checkout, 'remote', 'add', 'origin', github);
+  await installCornerGitHubWrappers({
+    root,
+    runtimeConfigPath: join(root, 'runtime.json'),
+    roomId: 'chat',
+    cornerId: 'thread',
+    cliEntrypoint: join(root, 'unexpected-cli.mjs'),
+    gitBinary: '/usr/bin/git',
+    featureBranch: 'feature/test',
+    targetBranch: 'main',
+  });
+  const wrapped = (cwd: string, ...args: string[]) =>
+    run(process.execPath, [join(root, 'beeline-github-bin/git'), ...args], { cwd, env });
+
+  await wrapped(checkout, '-C', clone, 'push', 'origin', 'main');
+  expect((await git(`--git-dir=${bare}`, 'rev-parse', 'refs/heads/main')).stdout).toBe(
+    (await git('-C', clone, 'rev-parse', 'HEAD')).stdout,
+  );
+  for (const target of ['../bare.git', pathToFileURL(bare).href])
+    await wrapped(checkout, '-C', clone, 'push', target, 'main');
+
+  const refusal = { code: 1, stderr: 'beeline: this thread may push only feature/test\n' };
+  await expect(wrapped(clone, '-C', checkout, 'push', 'origin', 'main')).rejects.toMatchObject(
+    refusal,
+  );
+  await expect(wrapped(checkout, '-C', clone, 'push', 'missing', 'main')).rejects.toMatchObject(
+    refusal,
+  );
+  await expect(
+    wrapped(checkout, '-C', clone, 'push', `--repo=${bare}`, github, 'main'),
+  ).rejects.toMatchObject(refusal);
+  await expect(
+    wrapped(
+      checkout,
+      '-C',
+      clone,
+      '-c',
+      `remote.origin.pushurl=${bare}`,
+      '-c',
+      'remote.origin.pushurl=example.invalid:repo.git',
+      'push',
+      'origin',
+      'main',
+    ),
+  ).rejects.toMatchObject(refusal);
+});
+
 it('reports a GitHub CLI refusal once without replaying the request through REST', async () => {
   const root = await mkdtemp(join(tmpdir(), 'beeline-github-refusal-'));
   roots.push(root);
@@ -371,7 +443,14 @@ it('routes launcher credentials through the real CLI command parser', async () =
   );
   await writeFile(
     binary,
-    '#!/bin/sh\ncase "$*" in *show-ref*) exit 1;; *symbolic-ref*) echo feature/test;; *) printf "%s" "$GH_TOKEN";; esac\n',
+    `#!/bin/sh
+case "$*" in
+  *"get-url --push"*) echo https://github.com/acme/repo.git;;
+  *show-ref*) exit 1;;
+  *symbolic-ref*) echo feature/test;;
+  *) printf "%s" "$GH_TOKEN";;
+esac
+`,
   );
   await chmod(binary, 0o755);
   await installCornerGitHubWrappers({
@@ -417,7 +496,14 @@ it('surfaces both named-implementer and unclaimed 409 claim refusals cleanly thr
   );
   await writeFile(
     binary,
-    '#!/bin/sh\ncase "$*" in *show-ref*) exit 1;; *symbolic-ref*) echo feature/test;; *) echo unexpected-exec;; esac\n',
+    `#!/bin/sh
+case "$*" in
+  *"get-url --push"*) echo https://github.com/acme/repo.git;;
+  *show-ref*) exit 1;;
+  *symbolic-ref*) echo feature/test;;
+  *) echo unexpected-exec;;
+esac
+`,
   );
   await chmod(binary, 0o755);
   await installCornerGitHubWrappers({

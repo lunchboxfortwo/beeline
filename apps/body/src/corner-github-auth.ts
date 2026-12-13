@@ -39,13 +39,6 @@ export async function installCornerGitHubWrappers(input: {
   ghBinary?: string;
   featureBranch: string;
   targetBranch: string;
-  /**
-   * The corner repository's real origin URL. The push guard enforces its
-   * feature-branch rule only on pushes that resolve to this remote; a push to
-   * a temporary fixture remote in a test suite is not that remote and is
-   * allowed. Omitted keeps the legacy behavior of enforcing every push.
-   */
-  originUrl?: string;
   inheritedPath?: string;
 }): Promise<CornerGitHubLaunchers> {
   const bin = resolve(input.root, 'beeline-github-bin');
@@ -64,7 +57,6 @@ export async function installCornerGitHubWrappers(input: {
     targetBranch: input.targetBranch,
     gitCommand: input.gitBinary,
     credentialPath: resolve(bin, 'repository-credential.json'),
-    originUrl: input.originUrl ?? '',
   };
   await writeLauncher(resolve(bin, 'git'), {
     ...common,
@@ -91,8 +83,8 @@ export async function installCornerGitHubWrappers(input: {
  * `pushesOrigin` reports whether the branch restriction applies to a git push.
  * Only a remote whose effective push URL is a local path or `file://` is a
  * fixture a test suite owns, and only that returns `false`; every other remote
- * - including one whose URL cannot be resolved - keeps the restriction. With
- * no origin knowledge the default enforces everywhere.
+ * - including one whose URL cannot be resolved - keeps the restriction. The
+ * default enforces every push when no classifier is supplied.
  */
 export async function cornerGitHubCommandRefusal(
   launcher: 'git' | 'gh',
@@ -189,16 +181,11 @@ export async function cornerGitHubCommandRefusal(
     }
     positionals.push(arg);
   }
-  const remoteName =
-    repositoryOption !== undefined
-      ? repositoryOption
-      : positionals.length > 0
-        ? positionals[0]
-        : undefined;
+  // Git uses --repo only when there is no positional repository.
+  const [remoteName = repositoryOption, ...refspecs] = positionals;
   if (!(await pushesOrigin(remoteName))) return undefined;
   onWrite();
   if (dangerous) return refusal;
-  const refspecs = repositoryOption !== undefined ? positionals : positionals.slice(1);
   const destinations = refspecs.length
     ? await Promise.all(
         refspecs.map(async (raw) => {
@@ -279,45 +266,22 @@ async function resolvePushBranch(source) {
   const current = await git(['symbolic-ref', '--short', 'HEAD']);
   return current.status === 0 ? { branch: current.stdout.trim() } : {};
 }
-const looksLikeUrl = (value) => /^[a-z][a-z0-9+.-]*:\\/\\//i.test(value) || value.startsWith('/') || value.startsWith('.') || value.startsWith('~') || value.includes('@');
 const isLocalPushUrl = (value) => {
-  if (!value) return false;
-  // SCP-like syntax (git@host:path) always names a host, never a local path.
-  if (/^[^/@]+@[^:]+:/.test(value)) return false;
-  const scheme = value.match(/^([a-z][a-z0-9+.-]*):/i);
-  if (scheme && value.slice(scheme[0].length).startsWith('//'))
-    return scheme[1].toLowerCase() === 'file';
-  // A bare path - absolute or relative - is the only other local form.
-  return true;
+  // A colon before any slash can select a scheme, remote helper or SSH host.
+  return value.startsWith('file://') || (value.length > 0 && !/^[^/]*:/.test(value));
 };
 async function pushesOrigin(remote) {
-  if (!config.originUrl) return true;
-  let name = remote;
-  if (!name) {
-    const status = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']);
-    const full = status.status === 0 ? status.stdout.trim() : '';
-    if (full) name = full.includes('/') ? full.slice(0, full.indexOf('/')) : full;
-    if (!name) name = 'origin';
-  }
-  let url;
-  if (looksLikeUrl(name)) {
-    // A raw path or URL is rewritten by url.<base>.insteadOf before git pushes
-    // to it. ls-remote --get-url applies those rewrites but not pushInsteadOf,
-    // so a raw target is proven local only when no url insteadOf rule exists.
-    const resolved = await git(['ls-remote', '--get-url', name]);
-    url = resolved.status === 0 ? resolved.stdout.trim() : undefined;
-    if (url && (await git(['config', '--get-regexp', '^url[.].*insteadof$'])).status === 0)
-      url = undefined;
-  } else {
-    // '--push' is the URL git will actually use, so it follows pushurl and
-    // insteadOf rewrites that a raw remote.<name>.url read would miss.
-    const resolved = await git(['remote', 'get-url', '--push', name]);
-    url = resolved.status === 0 ? resolved.stdout.trim() : undefined;
-  }
-  // Only a push whose effective URL is a local path or file:// is exempt.
-  // Everything else, including an unresolved remote, keeps the branch rule.
-  if (!url) return true;
-  return !isLocalPushUrl(url);
+  if (!remote) return true;
+  // Use the push's repository context and check every configured destination.
+  const resolved = await git(['remote', 'get-url', '--push', '--all', '--', remote]);
+  if (resolved.status === 0)
+    return !resolved.stdout.replace(/\\n$/, '').split('\\n').every(isLocalPushUrl);
+
+  // A direct path is eligible only if Git has no URL rewrite rules. In
+  // particular, ls-remote --get-url cannot resolve pushInsteadOf.
+  if (!remote.includes('/') || !isLocalPushUrl(remote)) return true;
+  const rewrites = await git(['config', '--get-regexp', '^url[.].*insteadof$']);
+  return rewrites.status !== 1;
 }
 let threadWrite = false;
 const refusal = await cornerGitHubCommandRefusal(config.launcher, argv, config.featureBranch, config.targetBranch, resolvePushBranch, pushesOrigin, () => { threadWrite = true; });
@@ -378,8 +342,12 @@ async function token() {
   process.exitCode = result.status || 1;
   return undefined;
 }
-function runCommand(command, args, value, quiet) {
+function runCommand(command, args, value, quiet, localPush = false) {
   const env = { ...process.env, GH_TOKEN: value, GITHUB_TOKEN: value, GIT_TERMINAL_PROMPT: '0' };
+  // Keep an exempt push on the file transport, including when Git selects a
+  // remote helper through its configuration. Preserve any inherited ban.
+  if (localPush)
+    env.GIT_ALLOW_PROTOCOL = (env.GIT_ALLOW_PROTOCOL ?? 'file').split(':').includes('file') ? 'file' : '';
   return runOwned({ step: command, file: command, args, env, interactive: !quiet, machineRead: true }).then(result => ({ status: result.code }));
 }
 function isPushCommand(args) {
@@ -620,19 +588,21 @@ function isPullRequestBodyEdit(args) {
   }
   return edits;
 }
-async function execute(args, value) {
+async function execute(args, value, localPush) {
   // Host gh fetches retired classic Projects on every edit, including a body
   // change, and GitHub rejects that query. Title and body edits skip it.
   if (isPullRequestBodyEdit(args)) return runRest(args, value);
   if (!config.command) return runRest(args, value);
-  return runCommand(config.command, args, value);
+  return runCommand(config.command, args, value, false, localPush);
 }
 if (!refusal) {
-  const authenticated = needsToken(argv);
+  const gitPush = config.launcher === 'git' && isPushCommand(argv);
+  const localPush = gitPush && !threadWrite;
+  const authenticated = !localPush && needsToken(argv);
   const value = authenticated ? await token() : '';
   if (value !== undefined) {
-    const result = await execute(argv, value);
-    if (config.launcher === 'git' && isPushCommand(argv)) {
+    const result = await execute(argv, value, localPush);
+    if (gitPush && !localPush) {
       if (result.status === 0) await publishTrackingRef(value);
       else
         await runCommand(
