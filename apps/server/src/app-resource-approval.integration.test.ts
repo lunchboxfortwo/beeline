@@ -6,6 +6,19 @@ describe('connected app resource-owner approval', () => {
   const scope = fixtureScope2();
   const phone = () => new PhoneService(scope.database, 'http://placeholder');
 
+  it('connect-ensure-legacy-operate-drive: hands Lulu setup to Squire repl', async () => {
+    await scope.connectSquire();
+    const daemon = scope.daemonWith(fakeRegistry([]).client);
+    const result = await daemon.execute('connect', {
+      ...turn, service: 'developers.lulu.com', reason: 'Connect Lulu', squireAvailable: true,
+    }, HELPER);
+    expect(result).toMatchObject({
+      status: 'needs_squire', squire: { url: expect.stringContaining('lulu.com'), goal: expect.any(String) },
+      next: expect.stringContaining('Squire repl'),
+    });
+    expect(result.next).not.toContain('operate_');
+  });
+
   it.each(['registry-mcp', 'squire-api', 'squire-browser'])(
     'asks and authorizes an active %s app through its resolved resource gate', async transport => {
       const appId = randomUUID();

@@ -14,7 +14,7 @@ export type PromptCasePlace = (typeof PROMPT_CASE_PLACES)[number];
  * Tools outside Beeline's own surface that a case may add: the harness shell
  * and Trusty Squire's browser tools. The runner stubs their descriptions.
  */
-export const NATIVE_TOOL_NAMES = ['Bash', 'operate_drive', 'operate_click', 'operate_navigate'] as const;
+export const NATIVE_TOOL_NAMES = ['Bash', 'repl'] as const;
 
 export type Matcher =
   | string

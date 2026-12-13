@@ -236,7 +236,7 @@ it('refreshes the shared machine observation through local Squire activity witho
   const requestMcp = vi.fn(async () => ({ content: [{ type: 'text', text: '{"credentials":[]}' }] }));
   const relay = new SquireTaskRelay(agents[0]!.agentId, 'room', async () => true, '',
     () => ({ requestMcp, close: () => {} }) as unknown as StdioSquireMcpClient,
-    undefined, undefined, undefined, undefined, undefined, () => machine.refreshVault());
+    undefined, undefined, undefined, undefined, () => machine.refreshVault());
   cleanups.push(() => relay.close());
   relay.activate({ agentId: agents[0]!.agentId, roomId: 'room', turnRequestId: 'request',
     rootCommandId: 'task' } as AgentCommand, 'generation');

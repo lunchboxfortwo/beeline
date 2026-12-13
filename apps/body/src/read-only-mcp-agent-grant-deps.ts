@@ -8,9 +8,10 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { sandboxDevicePath } from "./bwrap-sandbox.js";
 import { findChromiumPage } from "./browser-share.js";
+import { squireShareEndpoint } from './squire-browser-share.js';
 import { startHostedBrowserShare } from "./browser-share-host.js";
 import { isOfferableConnectorKind, OFFERABLE_CONNECTOR_KINDS, CONNECTOR_OFFER_REASON_MAX_LENGTH } from "@beeline/api-contract/connector-offers";
-import { JsonObject, daemonExecute, stringArg, asObject, activeCommandContext, squireShareEndpoint, requiredEnv, connectorOfferDepsFromEnv } from './read-only-mcp.js';
+import { JsonObject, daemonExecute, stringArg, asObject, activeCommandContext, requiredEnv, connectorOfferDepsFromEnv } from './read-only-mcp.js';
 import { agentScheduleRoomId, resolveAttachPath } from './read-only-mcp-download-attachment.js';
 import { sessionToolRequest } from './session-tool-connection.js';
 
@@ -366,55 +367,6 @@ export interface ConnectorOfferDeps {
 
 
 
-/**
- * Squire error codes with a known recovery. Codes come from Squire's
- * `errorContent` ({ error: { code, message } }): `stale_lease` and
- * `unknown_session` mean the session is gone or not this connection's, and the
- * Beeline task relay reuses `stale_lease` for the same case.
- */
-export const SQUIRE_SHARE_CAUSES: Record<string, string> = {
-  stale_lease: 'the Squire browser session is gone or no longer owned by this conversation; call operate_start for a fresh session, then share it',
-  unknown_session: 'the Squire browser session is gone; call operate_start for a fresh session, then share it',
-  session_busy: 'cancelled work still holds this Squire session; wait for it to settle or call operate_finish',
-  server_unavailable: 'the Squire browser service is unavailable; do not restart it, try again later',
-};
-
-
-
-
-/** Messages the Beeline task relay writes itself, so they hold no provider text. */
-export const SQUIRE_RELAY_REFUSALS = new Set([
-  'Squire MCP connection died and its browser session is gone; call operate_start',
-  'Squire browser session is no longer owned by this conversation; call operate_start',
-  'Squire MCP connection died; call operate_start for a fresh browser session',
-  'Squire call is not authorized for this task',
-  'Squire requires the current active task',
-  'Squire task ended while the call was running',
-]);
-
-
-
-
-/** Only known causes reach the agent; provider payloads may hold secrets. */
-export function squireShareFailure(status: number, body: unknown): Error {
-  const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-  if (typeof record.error === 'string' && SQUIRE_RELAY_REFUSALS.has(record.error))
-    return new Error(`Squire could not share this browser session: ${record.error}`);
-  const result = record.result as { content?: Array<{ type?: string; text?: unknown }> } | undefined;
-  const text = Array.isArray(result?.content)
-    ? result.content.find((entry) => entry?.type === 'text')?.text : undefined;
-  let code: unknown;
-  try { code = (JSON.parse(typeof text === 'string' ? text : '') as { error?: { code?: unknown } }).error?.code; }
-  catch { /* Unstructured text stays private. */ }
-  if (typeof code === 'string' && Object.hasOwn(SQUIRE_SHARE_CAUSES, code))
-    return new Error(`Squire could not share this browser session: ${SQUIRE_SHARE_CAUSES[code]} (${code})`);
-  const safeCode = typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? `, code ${code}` : '';
-  return new Error(`Squire share failed (HTTP ${status}${safeCode})`);
-}
-
-
-
-
 export async function shareBrowser(args: JsonObject): Promise<string> {
   const startedAt = Date.now();
   console.error(`[computer-share] tool started source=${String(args.source ?? 'unknown')} at=${new Date(startedAt).toISOString()}`);
@@ -422,9 +374,9 @@ export async function shareBrowser(args: JsonObject): Promise<string> {
   const title = typeof args.title === 'string' ? args.title : 'Browser';
   if (args.source === 'squire') {
     if (typeof args.sessionId !== 'string' || !args.sessionId.trim())
-      throw new Error('An existing Squire operate session id is required');
+      throw new Error('An existing Squire session id is required');
     const { url: upstreamUrl, expiresAt } = await squireShareEndpoint(args.sessionId);
-    console.error(`[computer-share] Squire operate_share completed ms=${Date.now() - startedAt}`);
+    console.error(`[computer-share] Squire page.share completed ms=${Date.now() - startedAt}`);
     const result = await daemonExecute('postComputerSession', {
       roomId: context.roomId, sessionId: args.sessionId, upstreamUrl, title, expiresAt,
     });

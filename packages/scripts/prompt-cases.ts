@@ -85,24 +85,14 @@ const NATIVE_TOOLS: Record<(typeof NATIVE_TOOL_NAMES)[number], ToolDefinition> =
       additionalProperties: false,
     },
   },
-  operate_drive: {
-    name: 'operate_drive',
-    description: 'Trusty Squire: drive a real browser toward a multi-step goal (signup, checkout, provisioning) from a start URL, using the given facts. Hands back low_confidence or needs_value when it needs help.',
+  repl: {
+    name: 'repl',
+    description: 'Trusty Squire runs async JavaScript with browser, page and vault globals. Start a browser session with url and continue it with sessionId.',
     inputSchema: {
       type: 'object',
-      properties: { url: { type: 'string' }, goal: { type: 'string' }, facts: { type: 'object' }, session_id: { type: 'string' } },
-      required: ['goal'],
+      properties: { url: { type: 'string' }, code: { type: 'string' }, sessionId: { type: 'string' }, close: { type: 'boolean' } },
+      required: ['code'],
     },
-  },
-  operate_click: {
-    name: 'operate_click',
-    description: 'Trusty Squire: click one element in the current browser session.',
-    inputSchema: { type: 'object', properties: { session_id: { type: 'string' }, target: { type: 'string' } }, required: ['target'] },
-  },
-  operate_navigate: {
-    name: 'operate_navigate',
-    description: 'Trusty Squire: open a URL in a browser session.',
-    inputSchema: { type: 'object', properties: { session_id: { type: 'string' }, url: { type: 'string' } }, required: ['url'] },
   },
 };
 

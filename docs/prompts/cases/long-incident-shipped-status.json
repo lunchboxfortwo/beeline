@@ -5,7 +5,7 @@
   },
   "tools": [
     "Bash",
-    "operate_drive"
+    "repl"
   ],
   "id": "long-incident-shipped-status",
   "section": "work",

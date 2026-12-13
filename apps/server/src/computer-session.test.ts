@@ -3,6 +3,22 @@ import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, d
 describe('computer session handoff', () => {
 const scope1 = fixtureScope1();
 
+  it('returns only the owned browser source when ending or retrying a card', async () => {
+    const sessionId = 'squire-repl-browser';
+    const upstreamUrl = `https://share.trycloudflare.com/s/${'a'.repeat(43)}/`;
+    const share = await createComputerSession(scope1.database, scope1.live, {
+      roomId: ROOM, agentId: AGENT, sessionId, upstreamUrl,
+    });
+    const daemon = new DaemonService(scope1.database, scope1.live);
+    const end = (id: string) => daemon.execute('endComputerSession', { roomId: ROOM, sessionId: id }, AGENT);
+    expect((await end('unmatched-session')).receipt).toBeUndefined();
+    const ended = await end(sessionId);
+    expect(ended).toMatchObject({ receipt: 'squire' });
+    expect(JSON.stringify(ended)).not.toContain(upstreamUrl);
+    expect(await getComputerSession(scope1.database, share.id)).toMatchObject({ status: 'ended' });
+    expect(await end(sessionId)).toMatchObject({ receipt: 'squire' });
+  });
+
 
   it('Reproduction 2026-10-20: public links open Beeline and token failures explain access', async () => {
     const share = await createComputerSession(scope1.database, scope1.live, {

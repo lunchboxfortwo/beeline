@@ -12,7 +12,7 @@ import { replyNeeded, vaultSaveRequest, type VaultSaveCard } from '@beeline/api-
 import { FIRST_PARTY_INTEGRATIONS } from '../first-party-integrations.js';
 import { setCornerHold } from '../corner-holds.js';
 import { authorizeCommandOutput } from '../agent-command-route-agent-result.js';
-import { endComputerSession, getComputerSession } from '../computer-session.js';
+import { endComputerSession, type ComputerSessionRow } from '../computer-session.js';
 import type { DaemonOperationMap } from '@beeline/api-contract/daemon';
 import { advanceCorner, lockCornerLifecycle } from '../corner-lifecycle.js';
 import { systemLine } from '../system-line.js';
@@ -290,19 +290,14 @@ export async function postBackgroundToolCompletionOperation<Name extends keyof D
 
 }
 
-export async function endComputerSessionOperation<Name extends keyof DaemonOperationMap>(ctx: DaemonContext, name: Name, input: Input<Name>, authenticatedAgentId: string, candidate: Record<string, unknown>, scopedRoom: string | undefined): Promise<Output<Name>> {
-
-        const ending = input as Input<'endComputerSession'>;
-        const session = (await ctx.database.query<{ id: string }>(
-          `SELECT id FROM computer_sessions WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3 AND status='live'`,
-          [ending.roomId, authenticatedAgentId, ending.sessionId],
-        )).rows;
-        for (const found of session) {
-          const row = await getComputerSession(ctx.database, found.id);
-          if (row) await endComputerSession(ctx.database, ctx.live, row);
-        }
-        return daemonWriteResult(ctx) as Output<Name>;
-
+export async function endComputerSessionOperation(ctx: DaemonContext, input: Input<'endComputerSession'>, agentId: string) {
+  // Include ended cards so an upstream stop can be retried.
+  const { rows } = await ctx.database.query<ComputerSessionRow>(
+    'SELECT * FROM computer_sessions WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3',
+    [input.roomId, agentId, input.sessionId],
+  );
+  for (const row of rows) await endComputerSession(ctx.database, ctx.live, row);
+  return daemonWriteResult(ctx, { receipt: rows.some(row => row.upstream_url !== 'body:') ? 'squire' : undefined });
 }
 
 export async function createLinkSpendRequestOperation<Name extends keyof DaemonOperationMap>(ctx: DaemonContext, name: Name, input: Input<Name>, authenticatedAgentId: string, candidate: Record<string, unknown>, scopedRoom: string | undefined): Promise<Output<Name>> {

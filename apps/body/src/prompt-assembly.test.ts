@@ -292,8 +292,8 @@ describe('prompt assembly guards', () => {
 
 
   it('includes browser driving guidance only with a mounted Squire route', () => {
-    expect(assembleSessionPrompt({ surface: 'room', agentName: 'Bee' }).systemPrompt).not.toContain('operate_drive');
-    expect(assembleSessionPrompt({ surface: 'room', squireAvailable: true }).systemPrompt).toContain('operate_drive');
+    expect(assembleSessionPrompt({ surface: 'room', agentName: 'Bee' }).systemPrompt).not.toContain('Trusty Squire repl');
+    expect(assembleSessionPrompt({ surface: 'room', squireAvailable: true }).systemPrompt).toContain('Trusty Squire repl');
   });
 
 
@@ -302,10 +302,10 @@ describe('prompt assembly guards', () => {
       for (const squireAvailable of [true, false, undefined]) {
         const { systemPrompt } = assembleSessionPrompt({ surface, squireAvailable });
         for (const rule of [
-          'If sign-in/human action (2FA, captcha, passkey) cannot be completed or Squire refuses it',
-          'app_tool(app:beeline:browser_share, tool:start) for that session',
-          'ask the person to take over',
-          'On handback, resume drive in that session',
+          'If Squire needs human action for sign-in, 2FA, a captcha, or a passkey',
+          'app_tool(app:beeline:browser_share, tool:start, args:{source:squire, sessionId})',
+          'point the person to the card',
+          'On handback, resume with repl in the same session',
         ]) {
           expect(systemPrompt.includes(rule), `${surface}: ${squireAvailable}: ${rule}`).toBe(squireAvailable === true);
         }
@@ -559,8 +559,8 @@ describe('prompt assembly guards', () => {
     const content = (freeAgent: boolean) => beelineManagedSkills('test', { isReviewer: false, freeAgent })
       .find(skill => skill.name === 'beeline-connecting-services')!.content;
     expect(content(true)).toContain('Lightpanda');
-    expect(content(true)).not.toContain('operate_drive');
-    expect(content(false)).toContain('operate_drive');
+    expect(content(true)).not.toContain('Trusty Squire repl');
+    expect(content(false)).toContain('Trusty Squire repl');
     for (const free of [true, false]) expect(content(free)).toContain('For adding agents, call connect');
   });
 

@@ -2,7 +2,7 @@ import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA } from '@beeline/api-co
 
 const APPROVAL_TOOLS = new Set([
   'connect', 'fetch_credential', 'inject_card', 'edit_credential', 'delete_credential',
-  'edit_payment_card', 'operate_login', 'operate_fill_credential', 'operate',
+  'edit_payment_card', 'repl', 'operate_login', 'operate_fill_credential', 'operate',
   'operate_start', 'operate_navigate', 'operate_drive',
 ]);
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
