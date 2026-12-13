@@ -67,12 +67,11 @@ export function cornerIdleSql(cornerId: string): string {
         WHERE turn.room_id=c.id AND turn.agent_id=${cornerImplementerSql('f', 'c')}
         ORDER BY turn.ended_at DESC NULLS LAST,turn.created_at DESC LIMIT 1) ended ON true
       CROSS JOIN LATERAL (SELECT GREATEST(c.created_at,
-        (SELECT max(latest.created_at) FROM identities author CROSS JOIN LATERAL (
-          SELECT message.created_at FROM messages message
-          WHERE message.room_id=c.id AND message.author_id=author.id
+        (SELECT message.created_at FROM messages message
+          JOIN identities author ON author.id=message.author_id
+          WHERE message.room_id=c.id AND author.kind='human' AND author.id<>'${SYSTEM_IDENTITY_ID}'
             AND message.presentation='message' AND message.system_event IS NULL
-          ORDER BY message.created_at DESC LIMIT 1
-        ) latest WHERE author.kind='human' AND author.id<>'${SYSTEM_IDENTITY_ID}'),
+          ORDER BY message.created_at DESC LIMIT 1),
         (SELECT max(released_at) FROM corner_merge_holds WHERE corner_id=c.id),
         (SELECT max(expires_at) FROM corner_owed WHERE corner_id=c.id AND expires_at<=now()),
         person_epoch.at

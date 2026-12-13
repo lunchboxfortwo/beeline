@@ -2,12 +2,14 @@ import { randomUUID, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
+import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { migrate, PostgresDatabase, type SqlDatabase } from './database.js';
 import { cornerIdleSql, currentIdleReportSql } from './corner-idle.js';
 import { needsYouItems } from './needs-you.js';
 import { CornerAccessDatabase } from './corner-access-database.js';
 import { LiveHub } from './live.js';
 import { announceAgentLifecycle } from './connection-presence.js';
+import { ensureSystemIdentity } from './system-line.js';
 
 const url = process.env.BEELINE_COMMAND_TEST_POSTGRES_URL;
 if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
@@ -20,7 +22,8 @@ const human = '1'.repeat(64), agent = '2'.repeat(64);
 
 type Plan = { 'Execution Time': number; 'Planning Time': number; Plan: PlanNode;
   Triggers?: { 'Trigger Name': string; Time: number }[] };
-type PlanNode = { 'Relation Name'?: string; 'CTE Name'?: string; 'Node Type': string; 'Actual Loops': number;
+type PlanNode = { 'Relation Name'?: string; 'CTE Name'?: string; 'Index Cond'?: string; Filter?: string;
+  'Node Type': string; 'Actual Loops': number;
   'Actual Rows': number; 'Temp Read Blocks': number; Plans?: PlanNode[] };
 function executed(node: PlanNode): PlanNode[] {
   return [node, ...(node.Plans ?? []).flatMap(executed)].filter(item => item['Actual Loops'] > 0);
@@ -51,6 +54,9 @@ describe.skipIf(!url)('production-shaped slow-query regression', () => {
         INSERT INTO memberships(workspace_id,room_id,identity_id,role)
           SELECT '${workspace}','88888888-8888-4888-8888-888888888888',md5('member-'||n)||md5('identity-'||n),'member'
           FROM generate_series(1,525) n;
+        INSERT INTO identities(id,kind,name)
+          SELECT md5('idle-human-'||n)||md5('identity-'||n),'human','Unrelated person '||n
+          FROM generate_series(1,10000) n;
         INSERT INTO messages(id,room_id,author_id,text,created_at)
           SELECT md5('busy-'||n)||md5('history-'||n),'${corner}','${agent}',
             repeat('Ordinary corner history. ',80),now()-interval '5 days'+n*interval '1 second'
@@ -72,6 +78,37 @@ describe.skipIf(!url)('production-shaped slow-query regression', () => {
         'idle history must not expand local messages across unrelated memberships').toBeLessThan(50_000);
       expect(executed(idle.Plan).filter(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'agent_commands'),
         'the idle notice budget reads its own index, not every command row').toEqual([]);
+      expect(executed(idle.Plan).some(node => node['Node Type'] === 'Index Scan' && node['Relation Name'] === 'messages'
+        && node['Index Cond']?.includes('room_id = c.id') && node.Filter?.includes('system_event IS NULL')),
+        'the latest human message starts with an ordered scan of the corner history').toBe(true);
+
+      await ensureSystemIdentity(database);
+      await writer.query('BEGIN');
+      const boundaryCorner = randomUUID();
+      const opened = '2026-01-01T00:00:00Z';
+      const oldReply = '2026-01-01T01:00:00Z';
+      const recentReply = '2026-01-01T02:00:00Z';
+      await writer.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,created_by,created_at)
+        VALUES($1,$2,$3,'Idle boundary',$4,$5)`, [boundaryCorner, workspace, room, agent, opened]);
+      await writer.query('INSERT INTO corner_facts(corner_id) VALUES($1) ON CONFLICT DO NOTHING', [boundaryCorner]);
+      const post = (id: string, author: string, at: string, deletedAt?: string) => writer.query(
+        'INSERT INTO messages(id,room_id,author_id,text,created_at,deleted_at) VALUES($1,$2,$3,$1,$4,$5)',
+        [id, boundaryCorner, author, at, deletedAt ?? null]);
+      const expectIdleSince = async (at: string) => {
+        const {rows: [snapshot]} = await writer.query(cornerIdleSql('$1'), [boundaryCorner]);
+        expect(Number(snapshot.idle_since)).toBe(Date.parse(at) / 1000);
+      };
+      await post('idle-agent', agent, '2026-01-01T03:00:00Z');
+      await expectIdleSince(opened);
+      await post('idle-system', SYSTEM_IDENTITY_ID, '2026-01-01T04:00:00Z');
+      await expectIdleSince(opened);
+      // A deleted reply contributes to idle_since but is excluded from person_since.
+      await post('idle-old-reply', human, oldReply, recentReply);
+      await expectIdleSince(oldReply);
+      await post('idle-recent-reply', human, recentReply);
+      await expectIdleSince(recentReply);
+      await writer.query('ROLLBACK');
+
       const closed = await explain('archived idle', cornerIdleSql('$1'), [archived]);
       expect(executed(closed.Plan).filter(node => ['messages', 'agent_turns'].includes(node['Relation Name'] ?? ''))).toEqual([]);
       await explain('idle report fence', `SELECT ${currentIdleReportSql('command')}
