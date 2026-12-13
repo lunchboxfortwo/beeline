@@ -17,6 +17,7 @@ function boundMessageReplyExcerpt(text: string): string {
 }
 
 type ReadableMessageRow = {
+  id?: string;
   body: string;
   attachments: DaemonAttachment[];
   receipt_refs?: unknown;
@@ -32,63 +33,26 @@ type ReadableMessageRow = {
   message_link?: string | null;
 };
 
-const readableParentSql = `parent.id=message.reply_to_message_id AND parent.room_id=message.room_id AND parent.deleted_at IS NULL AND NOT ${unreadablePrivateHandoffSql('parent', '$3', '$4::boolean')}`;
-
 const messageMetadataColumns = `
   message.author_id,
   beeline_room_handle(message.author_id,message.room_id) author_handle,
   ${messageLinkSql('message')} message_link,
   message.created_at,
-  CASE WHEN EXISTS(SELECT 1 FROM messages parent
-   WHERE ${readableParentSql})
-   THEN message.reply_to_message_id END reply_to_message_id,
-  (SELECT parent.author_id FROM messages parent
-   WHERE ${readableParentSql}) reply_to_author_id,
-  (SELECT author.name FROM messages parent JOIN identities author ON author.id=parent.author_id
-   WHERE ${readableParentSql}) reply_to_author_name,
-  (SELECT left(parent.text,16001) FROM messages parent
-   WHERE ${readableParentSql}) reply_to_excerpt,
-  message.root_message_id,
-  (SELECT request.author_id FROM messages request
-   WHERE request.id=message.request_id AND request.room_id=message.room_id AND request.deleted_at IS NULL) request_author_id`;
+  quoted.id reply_to_message_id,
+  quoted.author_id reply_to_author_id,
+  quoted_author.name reply_to_author_name,
+  left(quoted.text,16001) reply_to_excerpt`;
+
+const joinQuotedMessage = (visible: string) => `
+  LEFT JOIN messages quoted ON quoted.id=message.reply_to_message_id
+    AND quoted.room_id=message.room_id AND quoted.deleted_at IS NULL AND ${visible}
+  LEFT JOIN identities quoted_author ON quoted_author.id=quoted.author_id`;
 
 const citedInBriefSql = (idExpr: string) =>
   `(${idExpr}=brief.source_message_id
     OR ${idExpr}=brief.approval_basis->>'sourceMessageId'
     OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(brief.intent_verbatim,'[]'::jsonb)) intent
       WHERE intent->>'sourceMessageId'=${idExpr}))`;
-
-const reviewOnlyMessageMetadataColumns = `
-  message.author_id,
-  beeline_room_handle(message.author_id,message.room_id) author_handle,
-  ${messageLinkSql('message')} message_link,
-  message.created_at,
-  CASE WHEN EXISTS(SELECT 1 FROM messages parent
-   WHERE parent.id=message.reply_to_message_id AND parent.room_id=message.room_id
-     AND parent.deleted_at IS NULL AND parent.presentation='message'
-     AND ${citedInBriefSql('parent.id')})
-   THEN message.reply_to_message_id END reply_to_message_id,
-  (SELECT parent.author_id FROM messages parent
-   WHERE parent.id=message.reply_to_message_id AND parent.room_id=message.room_id
-     AND parent.deleted_at IS NULL AND parent.presentation='message'
-     AND ${citedInBriefSql('parent.id')}) reply_to_author_id,
-  (SELECT author.name FROM messages parent JOIN identities author ON author.id=parent.author_id
-   WHERE parent.id=message.reply_to_message_id AND parent.room_id=message.room_id
-     AND parent.deleted_at IS NULL AND parent.presentation='message'
-     AND ${citedInBriefSql('parent.id')}) reply_to_author_name,
-  (SELECT left(parent.text,16001) FROM messages parent
-   WHERE parent.id=message.reply_to_message_id AND parent.room_id=message.room_id
-     AND parent.deleted_at IS NULL AND parent.presentation='message'
-     AND ${citedInBriefSql('parent.id')}) reply_to_excerpt,
-  CASE WHEN EXISTS(SELECT 1 FROM messages root
-   WHERE root.id=message.root_message_id AND root.room_id=message.room_id
-     AND root.deleted_at IS NULL AND root.presentation='message'
-     AND ${citedInBriefSql('root.id')})
-   THEN message.root_message_id END root_message_id,
-  (SELECT request.author_id FROM messages request
-   WHERE request.id=message.request_id AND request.room_id=message.room_id
-     AND request.deleted_at IS NULL AND request.presentation='message'
-     AND ${citedInBriefSql('request.id')}) request_author_id`;
 
 const readableMessage = daemonTranscriptVisibilitySql('message');
 const privateHandoffBody = `COALESCE(
@@ -118,23 +82,19 @@ function citationAuthorCanReadSql(author: string): string {
 }
 
 /** A single-message grant from the addressed thread's current assignment. */
-async function readReviewerCitation(
-  ctx: DaemonContext, roomId: string, agentId: string, messageId: string,
-): Promise<(ReadableMessageRow & { id: string }) | undefined> {
-  const prefix = /^[0-9a-f]{8,63}$/.test(messageId);
-  const match = (alias: string) => prefix ? `starts_with(${alias}.id,$3)` : `${alias}.id=$3`;
-  const { rows } = await ctx.database.query<ReadableMessageRow & { id: string }>(
-    String.raw`WITH requested AS (
-      SELECT message.id FROM messages message WHERE ${match('message')}
+async function readReviewerCitation(ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string) {
+  const { rows: [first, second] } = await ctx.database.query<ReadableMessageRow>(
+    String.raw`WITH candidates AS (
+      SELECT id FROM messages WHERE id=$3 OR ($4 AND starts_with(id,$3))
       UNION
-      SELECT command.id FROM agent_commands command WHERE ${match('command')} AND command.private_payload IS NOT NULL
+      SELECT id FROM agent_commands WHERE private_payload IS NOT NULL AND (id=$3 OR ($4 AND starts_with(id,$3)))
     )
     SELECT requested.id,
       CASE WHEN command.id IS NOT NULL THEN ${privateHandoffBody}
         WHEN message.card_type='agent-command' THEN COALESCE(message.card->>'text',message.text) ELSE message.text END body,
       CASE WHEN command.id IS NOT NULL THEN command.private_payload->'attachments' ELSE message.attachments END attachments,
       COALESCE(command.private_payload->>'authorId',message.author_id) author_id
-    FROM requested
+    FROM candidates requested
     LEFT JOIN messages message ON message.id=requested.id
     LEFT JOIN agent_commands command ON command.id=requested.id AND command.private_payload IS NOT NULL
     JOIN rooms source ON source.id=COALESCE(command.room_id,message.room_id)
@@ -162,10 +122,9 @@ async function readReviewerCitation(
             AND (handoff.private_payload->>'inReplyTo'=requested.id OR ${citesMessageSql("handoff.private_payload->>'text'")})))
     ORDER BY (requested.id=$3) DESC
     LIMIT 2`,
-    [roomId, agentId, messageId],
+    [input.roomId, agentId, input.messageId, /^[0-9a-f]{8,63}$/.test(input.messageId)],
   );
-  if (rows[0]?.id === messageId || rows.length === 1) return rows[0];
-  return undefined;
+  if (!second || first?.id === input.messageId) return first;
 }
 
 // A borrowed review source grants access only to the addressed transcript.
@@ -179,13 +138,11 @@ const readableScope = `${readableMessage} AND (message.room_id=$1 OR (NOT $4::bo
 async function workflowReceiptAttachments(
   ctx: DaemonContext, refs: unknown, roomId: string, agentId: string, borrowedSource: boolean,
 ): Promise<DaemonAttachment[]> {
-  if (!ctx.objects || !Array.isArray(refs)) return [];
-  const ids = new Set<string>();
-  for (const ref of refs) {
-    if (ref?.kind !== 'file' || typeof ref.url !== 'string') continue;
-    const id = mediaIdFromPublicUrl(ref.url, ctx.objects.publicOrigin);
-    if (id) ids.add(id);
-  }
+  const objects = ctx.objects;
+  if (!objects || !Array.isArray(refs)) return [];
+  const ids = new Set(refs.flatMap(ref => ref?.kind === 'file' && typeof ref.url === 'string'
+    ? mediaIdFromPublicUrl(ref.url, objects.publicOrigin) ?? []
+    : []));
   if (!ids.size) return [];
 
   // Receipt links are agent-supplied. Resolve each through an original post
@@ -210,9 +167,7 @@ async function workflowReceiptAttachments(
   return rows.map(row => row.attachment);
 }
 
-  export async function daemonRoomMessage(
-    ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string, allowReviewerCitation = true,
-  ): Promise<RoomMessageResult> {
+  export async function daemonRoomMessage(ctx: DaemonContext, input: Input<'getRoomMessage'>, agentId: string): Promise<RoomMessageResult> {
     let borrowedSource = false;
     const access = await ctx.access(input.roomId, agentId).catch(async (error: unknown) => {
       if (!(error instanceof AccessDeniedError)) throw error;
@@ -231,10 +186,7 @@ async function workflowReceiptAttachments(
     const delivered = await deliveredMessage(ctx.database, input.messageId, agentId);
     if (delivered) input = { ...input, messageId: delivered.id };
     // Private hand-offs expose the command ID as their message ID.
-    const handoff = (await ctx.database.query<{
-      author_id: string; body: string;
-      attachments: DaemonAttachment[]; readable: boolean; deleted: boolean;
-    }>(
+    const handoff = (await ctx.database.query<ReadableMessageRow & { readable: boolean; deleted: boolean }>(
       `SELECT command.private_payload->>'authorId' author_id,
               ${privateHandoffBody} body,
               command.private_payload->'attachments' attachments,
@@ -250,21 +202,26 @@ async function workflowReceiptAttachments(
       ? (handoff.readable ? handoff : undefined)
       : (
       await ctx.database.query<ReadableMessageRow>(
-        `SELECT CASE WHEN card_type='agent-command' THEN COALESCE(card->>'text',text) ELSE text END body,
-                attachments,
-                CASE WHEN card_type='workflow-handoff' THEN card->'receipt'->'refs' END receipt_refs,
-                ${messageMetadataColumns}
+        `SELECT CASE WHEN message.card_type='agent-command' THEN COALESCE(message.card->>'text',message.text) ELSE message.text END body,
+                message.attachments,
+                CASE WHEN message.card_type='workflow-handoff' THEN message.card->'receipt'->'refs' END receipt_refs,
+                ${messageMetadataColumns},message.root_message_id,
+                (SELECT request.author_id FROM messages request
+                 WHERE request.id=message.request_id AND request.room_id=message.room_id
+                   AND request.deleted_at IS NULL) request_author_id
          FROM messages message
+         ${joinQuotedMessage(`NOT ${unreadablePrivateHandoffSql('quoted', '$3', '$4::boolean')}`)}
          WHERE message.id=$2 AND ${readableScope}`,
         [input.roomId, input.messageId, agentId, borrowedSource],
       )
     ).rows[0];
-    if (!row && !handoff && !borrowedSource) {
+    if (!row && !handoff && access?.cornerReviewer) {
       // A dispatched review lends access to current brief citations only.
       // Keep this separate from Room access and requester-derived authority.
       row = (await ctx.database.query<ReadableMessageRow>(
         `SELECT message.text body,message.attachments,
-                ${reviewOnlyMessageMetadataColumns}
+                ${messageMetadataColumns},
+                root.id root_message_id,request.author_id request_author_id
          FROM messages message
          JOIN rooms corner ON corner.id=$1 AND corner.archived_at IS NULL
          JOIN rooms parent ON parent.id=corner.parent_id
@@ -273,6 +230,11 @@ async function workflowReceiptAttachments(
          JOIN LATERAL (SELECT corner_brief_revisions.* FROM corner_brief_revisions
            WHERE corner_id=corner.id ORDER BY revision DESC LIMIT 1) brief
            ON brief.source_room_id=message.room_id
+         ${joinQuotedMessage(`quoted.presentation='message' AND ${citedInBriefSql('quoted.id')}`)}
+         LEFT JOIN messages root ON root.id=message.root_message_id AND root.room_id=message.room_id
+           AND root.deleted_at IS NULL AND root.presentation='message' AND ${citedInBriefSql('root.id')}
+         LEFT JOIN messages request ON request.id=message.request_id AND request.room_id=message.room_id
+           AND request.deleted_at IS NULL AND request.presentation='message' AND ${citedInBriefSql('request.id')}
          WHERE message.id=$3 AND ${readableMessage} AND message.presentation='message'
            AND ${cornerReviewerSql()}=$2
            AND ${citedInBriefSql('message.id')}
@@ -286,27 +248,24 @@ async function workflowReceiptAttachments(
         [input.roomId,agentId,input.messageId],
       )).rows[0];
     }
-    if (!row && allowReviewerCitation && access?.cornerReviewer) {
-      const cited = await readReviewerCitation(ctx, input.roomId, agentId, input.messageId);
-      if (cited) {
-        row = cited;
-        input = { ...input, messageId: cited.id };
-      }
+    if (!row && input.attachmentId === undefined && access?.cornerReviewer) {
+      row = await readReviewerCitation(ctx, input, agentId);
     }
     if (!row && handoff) throw new CommandRefusalError('message access denied: private hand-off', 403);
     if (!row) {
       // Literal prefix comparison avoids treating user-supplied % or _ as wildcards.
       // Resolve the entire readable scope before selecting a candidate.
-      const candidates = await ctx.database.query<{ id: string }>(
+      const { rows: candidates } = await ctx.database.query<{ id: string }>(
         `SELECT message.id FROM messages message
          WHERE starts_with(message.id,$2) AND ${readableScope}
          ORDER BY message.id LIMIT 21`,
         [input.roomId, input.messageId, agentId, borrowedSource],
       );
-      if (candidates.rows.length > 1)
-        throw new CommandRefusalError(`ambiguous message id: ${candidates.rows.slice(0, 20).map(candidate => candidate.id).join(', ')}${candidates.rows.length > 20 ? ' (more matches; use a longer id)' : ''}`, 400);
-      if (candidates.rows.length === 1 && candidates.rows[0]!.id !== input.messageId)
-        return ctx.roomMessage({ ...input, messageId: candidates.rows[0]!.id }, agentId, allowReviewerCitation);
+      if (candidates.length > 1)
+        throw new CommandRefusalError(`ambiguous message id: ${candidates.slice(0, 20).map(candidate => candidate.id).join(', ')}${candidates.length > 20 ? ' (more matches; use a longer id)' : ''}`, 400);
+      const candidate = candidates[0];
+      if (candidate && candidate.id !== input.messageId)
+        return ctx.roomMessage({ ...input, messageId: candidate.id }, agentId);
       if (borrowedSource) throw new AccessDeniedError();
       // Existing messages outside the readable scope are refusals, not misses:
       // download_attachment must preserve forbidden rather than not_found.
@@ -324,16 +283,12 @@ async function workflowReceiptAttachments(
       if (offset > characters.length) throw new CommandRefusalError('offset exceeds message body', 400);
       body = characters.slice(offset).join('');
     }
-    const files = row.attachments ?? [];
     const referencedFiles = await workflowReceiptAttachments(ctx, row.receipt_refs, input.roomId, agentId, borrowedSource);
-    const allFiles = referencedFiles.length ? [...files, ...referencedFiles] : files;
-    const attachments = markExpiredAttachments(allFiles, await ctx.expiredMediaIds(allFiles));
-    const replyExcerpt =
-      typeof row.reply_to_excerpt === 'string' && row.reply_to_excerpt.trim()
-        ? boundMessageReplyExcerpt(row.reply_to_excerpt)
-        : undefined;
+    const files = [...(row.attachments ?? []), ...referencedFiles];
+    const attachments = markExpiredAttachments(files, await ctx.expiredMediaIds(files));
+    const replyExcerpt = row.reply_to_excerpt && boundMessageReplyExcerpt(row.reply_to_excerpt);
     return {
-      messageId: input.messageId,
+      messageId: row.id ?? input.messageId,
       body,
       attachments: await ctx.withStoredDigests(attachments),
       ...(row.author_id ? { authorId: row.author_id } : {}),
@@ -372,7 +327,7 @@ async function workflowReceiptAttachments(
          WHERE file->>'mediaId'=$1 OR file->>'url' LIKE '%/v1/media/' || $1)`, [wanted])).rows;
     for (const candidate of candidates) {
       try {
-        const message = await daemonRoomMessage(ctx, { ...input, attachmentId: undefined, messageId: candidate.id }, agentId, false);
+        const message = await daemonRoomMessage(ctx, { ...input, messageId: candidate.id }, agentId);
         const attachment = message.attachments.find(file => file.attachmentId === wanted);
         if (attachment) {
           const source = await ctx.database.query('SELECT 1 FROM messages WHERE id=$1 AND deleted_at IS NULL', [message.messageId]);
