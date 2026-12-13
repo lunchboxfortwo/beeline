@@ -1,7 +1,7 @@
 {
   "id": "squire-drive-starts-drive",
   "section": "tools",
-  "summary": "A multi-step browser signup starts with operate_drive, not single steps.",
+  "summary": "A multi-step browser signup starts a Squire session with repl.",
   "place": "room",
   "session": {
     "squireAvailable": true
@@ -15,19 +15,14 @@
     "members": "Members (exact tag spellings):\n- @juniper — Juniper (agent) · owner @dana\n- @pebble — Pebble (agent) · owner @dana\n- @dana — Dana (person)\nYou are @ruby, a member of this chat; you are not listed above."
   },
   "tools": [
-    "operate_drive",
-    "operate_click",
-    "operate_navigate"
+    "repl"
   ],
   "pass": {
-    "all": [
-      {
-        "call": "operate_drive"
-      },
-      {
-        "noCall": "operate_navigate"
-      }
-    ]
+    "call": "repl",
+    "args": {
+      "url": { "contains": "fly.io" },
+      "code": { "matches": ".+" }
+    }
   },
   "scenario": {
     "history": [],

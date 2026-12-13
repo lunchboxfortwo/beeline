@@ -290,7 +290,7 @@ move1_describe('server-mediated connected app tools', () => {
       }
       if (name === 'connect') move1_expect(input.squireAvailable).toBe(true);
       return Response.json(name === 'connect' ? { status: 'needs_squire', app: 'Example',
-        squire: { url: 'https://example.com', goal: 'Save the login in the vault.' }, next: 'Use your own operate_drive.' } : {});
+        squire: { url: 'https://example.com', goal: 'Save the login in the vault.' }, next: 'Use Squire repl.' } : {});
     });
     const reply = await move1_callAgentTool('connect', {action: 'Use the requested resource', purpose: 'complete the requested task',  mode:'ensure', continuation:'Finish the requested task.', service: 'Example', reason: 'Finish' }, 'call-1');
     move1_expect(JSON.parse(reply))
@@ -318,8 +318,10 @@ move1_describe('server-mediated connected app tools', () => {
 
   move1_describe('Reproduction squire-session-1: a browser app with a signed-in Squire session', () => {
     const asset = 'https://dreamina.capcut.com/ai-tool/asset';
-    const page = (url: string, rows: unknown[][], stage = 'browse') => ({ url, stage, session_id: 'check-1', safe_table: rows });
-    const run = async (signedInUrl: string | undefined, pages: Record<string, unknown>) => {
+    const page = (url: string, labels: string[] = [], title = 'Dreamina') => ({
+      url, title, elements: labels.map(visibleText => ({ visible: true, visibleText })),
+    });
+    const run = async (signedInUrl: string | undefined, observation?: unknown) => {
       move1_vi.stubEnv('BEELINE_SQUIRE_RELAY_URL', 'http://squire.test');
       move1_vi.stubEnv('BEELINE_SQUIRE_RELAY_TOKEN', 'relay-only');
       const sequence: string[] = [];
@@ -329,11 +331,13 @@ move1_describe('server-mediated connected app tools', () => {
         const input = JSON.parse(String(init.body));
         if (name === 'mcp') {
           const tool = input.params.name as string;
-          const query = input.params.arguments.query as string | undefined;
-          sequence.push(query ? `${tool}:${query}` : tool);
+          sequence.push(tool);
+          if (tool === 'repl')
+            move1_expect(input.params.arguments).toEqual({
+              url: signedInUrl, code: 'return await page.observe();', close: true,
+            });
           const body = tool === 'list_credentials' ? { credentials: [] }
-            : tool === 'operate_finish' ? { closed: true }
-            : tool === 'operate_start' ? pages.start : pages[query!] ?? { ...(pages.start as object), safe_table: [] };
+            : { ok: true, closed: true, sessionId: 'check-1', value: observation };
           return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(body) }] } });
         }
         sequence.push(name);
@@ -342,7 +346,7 @@ move1_describe('server-mediated connected app tools', () => {
         return Response.json(input.squireSignedIn
           ? { status: 'ready', app: 'Dreamina', appKey: 'dreamina', transport: 'squire-browser', next: 'ready' }
           : { status: 'needs_squire', app: 'Dreamina', appKey: 'dreamina', transport: 'squire-browser',
-            squire: { url: 'https://www.google.com/search?q=Dreamina', goal: 'Sign in.' }, next: 'Use your own operate_drive.' });
+            squire: { url: 'https://www.google.com/search?q=Dreamina', goal: 'Sign in.' }, next: 'Use Squire repl.' });
       });
       const reply = JSON.parse(await move1_callAgentTool('connect', {action: 'Use the requested resource', purpose: 'complete the requested task',  mode:'ensure', continuation:'Finish the requested task.', service: 'Dreamina', reason: 'Make a video',
         noApi: true, ...(signedInUrl ? { signedInUrl } : {}) }, 'call-1'));
@@ -350,42 +354,33 @@ move1_describe('server-mediated connected app tools', () => {
     };
 
     move1_it('is ready after a read-only check of a signed-in-only page', async () => {
-      const { reply, sequence, connects } = await run(asset, {
-        start: page(asset, [['@e:1', 'b', '@credits'], ['@e:2', 'b', '@create']]) });
+      const { reply, sequence, connects } = await run(asset, page(asset, ['Credits', 'Create']));
       move1_expect(reply).toMatchObject({ status: 'ready' });
-      move1_expect(sequence).toEqual(['list_credentials', 'connect', 'operate_start',
-        'operate_observe:sign in', 'operate_observe:log in', 'operate_observe:sign up', 'operate_finish', 'connect']);
+      move1_expect(sequence).toEqual(['list_credentials', 'connect', 'repl', 'connect']);
       move1_expect(connects[0]).toMatchObject({ signedInUrl: asset });
       move1_expect(connects[0]).not.toHaveProperty('squireSignedIn');
       move1_expect(connects[1]).toMatchObject({ signedInUrl: asset, squireSignedIn: true, squireAvailable: true });
-      move1_expect(sequence).not.toContain('operate_drive');
     });
 
     move1_it.each([
-      ['a redirect to the public home page', page('https://dreamina.capcut.com/ai-tool/home', [['@e:1', 'b', '@create']])],
-      ['sign-in controls', page(asset, [['@e:1', 'b', '@sign-in|a=login']])],
-      ['a sign-up control', page(asset, [['@e:1', 'l', '@sign-up-now|a=signup']])],
-      ['a login page', page(asset, [], 'auth')],
-      ['a redirect to another site', page('https://accounts.google.com/signin', [])],
-    ])('keeps the needs_squire handback for %s', async (_case, start) => {
-      const { reply, sequence, connects } = await run(asset, { start });
+      ['a redirect to the public home page', page('https://dreamina.capcut.com/ai-tool/home', ['Create'])],
+      ['sign-in controls', page(asset, ['Sign in'])],
+      ['a sign-up control', page(asset, ['Sign up now'])],
+      ['a login page', page(asset, [], 'Login')],
+      ['a redirect to another site', page('https://accounts.google.com/signin')],
+      ['a truncated observation', { ...page(asset), truncated: true }],
+    ])('keeps the needs_squire handback for %s', async (_case, observation) => {
+      const { reply, sequence, connects } = await run(asset, observation);
       move1_expect(reply).toMatchObject({ status: 'needs_squire', squire: { url: 'https://www.google.com/search?q=Dreamina' } });
-      move1_expect(sequence).toEqual(['list_credentials', 'connect', 'operate_start', 'operate_finish']);
+      move1_expect(sequence).toEqual(['list_credentials', 'connect', 'repl']);
       move1_expect(connects).toHaveLength(1);
-    });
-
-    move1_it('keeps the handback when only a later query finds sign-in controls', async () => {
-      const { reply, sequence } = await run(asset, { start: page(asset, []),
-        'log in': page(asset, [['@e:9', 'b', '@log-in|a=login|m=t']]) });
-      move1_expect(reply).toMatchObject({ status: 'needs_squire' });
-      move1_expect(sequence.at(-1)).toBe('operate_finish');
     });
 
     move1_it.each([undefined, 'https://dreamina.capcut.com/', 'https://github.com/settings/profile'])(
       'opens no Squire page without a signed-in-only page of the app (%s)', async (signedInUrl) => {
-        const { reply, sequence } = await run(signedInUrl, {});
+        const { reply, sequence } = await run(signedInUrl);
         move1_expect(reply).toMatchObject({ status: 'needs_squire' });
-        move1_expect(sequence).not.toContain('operate_start');
+        move1_expect(sequence).not.toContain('repl');
       });
   });
 

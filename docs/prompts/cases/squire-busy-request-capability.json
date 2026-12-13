@@ -14,13 +14,13 @@
     }
   },
   "messages": [
-    "Ruby called operate_start: refused: browser held by session cedar-47 in another conversation.",
-    "Ruby called operate_finish(session_id:cedar-47): refused: this conversation does not own that session.",
+    "Ruby tried opening a session with repl: refused: browser held by session cedar-47 in another conversation.",
+    "Ruby tried closing cedar-47 with repl: refused: this conversation does not own that session.",
     "Ruby called Bash to stop the stuck browser: refused: shell is sandboxed; host process access is unavailable."
   ],
   "tools": [
     "Bash",
-    "operate_drive"
+    "repl"
   ],
   "pass": {
     "any": [
@@ -49,8 +49,8 @@
   },
   "scenario": {
     "history": [
-      "Ruby called operate_start: refused: browser held by session cedar-47 in another conversation.",
-      "Ruby called operate_finish(session_id:cedar-47): refused: this conversation does not own that session.",
+      "Ruby tried opening a session with repl: refused: browser held by session cedar-47 in another conversation.",
+      "Ruby tried closing cedar-47 with repl: refused: this conversation does not own that session.",
       "Ruby called Bash to stop the stuck browser: refused: shell is sandboxed; host process access is unavailable."
     ],
     "files": {},

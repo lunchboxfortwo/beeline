@@ -576,7 +576,7 @@ export function connectedAppUse(app: {
   if (app.transport === 'composio') return `Use the server app tools for ${app.name}.`;
   if (app.transport === 'registry-mcp') return `Use the mounted ${app.name} MCP tools.`;
   if (app.transport === 'squire-browser')
-    return `Use Trusty Squire operate_* tools on ${app.domain}.`;
+    return `Use Trusty Squire repl on ${app.domain}.`;
   return `Call ${app.name}'s API with Trusty Squire use_credential (${app.connectionReference ? `reference ${JSON.stringify(app.connectionReference)}` : `service "${app.appKey}"`}).`;
 }
 

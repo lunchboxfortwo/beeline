@@ -1,4 +1,4 @@
-import { SquireOperationError, squireOutcome } from './squire-outcome.js';
+import { SquireOperationError, squireOutcome, squireResultBody } from './squire-outcome.js';
 /**
  * The helper shares Squire's MCP transport across Room/DM/corner contexts. ACP children
  * (including Pi's generated bridge) speak to this loopback relay instead of
@@ -11,7 +11,6 @@ import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { sharedSquireMcpClient, type SquireMcpConnection } from './squire-mcp-client.js';
-import { SquireShareRenewals, type SquireShareLease } from './squire-share-renewals.js';
 import { squireApprovalFromMcp } from './resource-mcp-facade.js';
 import { squireSignedOutUrl } from './squire-sign-in.js';
 import { ask, listen, type Listening } from './wait.js';
@@ -90,7 +89,7 @@ type TaskConnection = {
   connectionId: string;
   client: SquireMcpConnection;
   sessions: Set<string>;
-  sharedSessionId?: string;
+  replSessions: Set<string>;
   pendingApprovals: Map<string, PendingApproval>;
   decidedApprovals: Set<string>;
   dead: boolean;
@@ -119,7 +118,6 @@ export class SquireTaskRelay {
   private closed = false;
   private callTail: Promise<void> = Promise.resolve();
   private readonly operations = new Map<string,{input:RelayRequest;result:Promise<unknown>}>();
-  private readonly shareRenewals: SquireShareRenewals;
   private readonly toolSubscribers = new Set<ServerResponse>();
   private toolsChanged = false;
   private hasListedTools = false;
@@ -153,7 +151,6 @@ export class SquireTaskRelay {
      */
     private readonly onApprovalDecided: (decision: SquireApprovalDecision) => void = () => {},
     private readonly onSessionEnded: (sessionId: string) => void = () => {},
-    onShareRenewed: (lease: SquireShareLease) => Promise<boolean> = async () => false,
     /**
      * A Squire page showed sign-in controls: its site's recorded sign-in is
      * stale. `siteUrl` is the page the session was sent to, so an OAuth
@@ -164,21 +161,15 @@ export class SquireTaskRelay {
     private readonly connectedCredential?: (service: string) => Promise<string | undefined>,
     /** Local vault activity refreshes the machine's shared observation. */
     private readonly onVaultActivity: () => Promise<void> = async () => {},
-  ) {
-    this.shareRenewals = new SquireShareRenewals(
-      (id, client) => !this.closed && squireSessionOwner(id)?.client === client,
-      onShareRenewed,
-      (id) => this.onSessionEnded(id),
-    );
-  }
+  ) {}
 
   /** The URL each live session was last sent to with operate_start, operate_navigate or operate_drive. */
   private readonly sessionSites = new Map<string, string>();
 
   private ended(ids: Iterable<string>): void {
     for (const id of ids) {
-      if (this.task?.sharedSessionId === id) this.task.sharedSessionId = undefined;
-      this.shareRenewals.stop(id); this.sessionSites.delete(id); this.onSessionEnded(id);
+      this.task?.replSessions.delete(id);
+      this.sessionSites.delete(id); this.onSessionEnded(id);
     }
   }
 
@@ -262,7 +253,6 @@ export class SquireTaskRelay {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.shareRenewals.close();
     for (const response of this.toolSubscribers) response.end();
     this.toolSubscribers.clear();
     this.operations.clear();
@@ -288,7 +278,8 @@ export class SquireTaskRelay {
     if (this.task) return this.task;
     const task = {
       taskId, lastRequestId: this.active?.requestId ?? '',
-      connectionId: randomUUID(), sessions: new Set<string>(), pendingApprovals: new Map(), decidedApprovals: new Set(), dead: false,
+      connectionId: randomUUID(), sessions: new Set<string>(), replSessions: new Set<string>(),
+      pendingApprovals: new Map(), decidedApprovals: new Set(), dead: false,
     } as TaskConnection;
     task.client = this.makeClient({
       onSpawn: (pid) => {
@@ -389,7 +380,9 @@ export class SquireTaskRelay {
     // Closing a place used to close its broker connection and its browsers.
     // End only those browsers now; the shared wire may still serve other places.
     if (!this.task.dead) for (const sessionId of this.task.sessions)
-      void this.task.client.requestMcp('tools/call', {
+      void this.task.client.requestMcp('tools/call', this.task.replSessions.has(sessionId) ? {
+        name: 'repl', arguments: { sessionId, code: 'return;', close: true },
+      } : {
         name: 'operate_finish', arguments: { session_id: sessionId },
       }).catch(() => this.log('relay-cleanup-unknown', retired));
     this.task.client.close();
@@ -443,20 +436,6 @@ export class SquireTaskRelay {
     let task = this.connection(active?.taskId ?? 'inventory');
     let params = input.params ?? {};
     const toolName = input.method === 'tools/call' ? params.name : undefined;
-    const driveArgs = params.arguments as Record<string, unknown> | undefined;
-    const sharedId = task.sharedSessionId;
-    // A URL-only continuation of the shared app must observe the page the
-    // person just used, rather than opening a fresh Squire session.
-    if (toolName === 'operate_drive' && driveArgs?.session_id === undefined &&
-        typeof driveArgs?.url === 'string' && sharedId) {
-      const site = this.sessionSites.get(sharedId);
-      try {
-        if (site && new URL(site).origin === new URL(driveArgs.url).origin) {
-          const { url: _url, ...rest } = driveArgs;
-          params = { ...params, arguments: { ...rest, session_id: sharedId } };
-        }
-      } catch { /* Squire owns URL validation. */ }
-    }
     const safeToolName = typeof toolName === 'string' && /^[a-z][a-z0-9_]{0,80}$/i.test(toolName)
       ? toolName : undefined;
     if(safeToolName==='operate_start' && task.uncertainStart)throw task.uncertainStart;
@@ -467,7 +446,10 @@ export class SquireTaskRelay {
       params = { ...params, arguments: { ...args,
         session_id: task.sessions.size === 1 ? task.sessions.values().next().value : 'beeline-no-owned-session',
       } };
-    const requestedIds = sessionIds(params.arguments);
+    const repl = safeToolName === 'repl';
+    const requestedIds = repl
+      ? (typeof args?.sessionId === 'string' ? [args.sessionId] : [])
+      : sessionIds(params.arguments);
     this.log('call-start', task, { method: input.method, tool: safeToolName ?? null,
       sessionId: redactedSessionId(requestedIds[0] ?? task.sessions.values().next().value) });
     if (input.method === 'tools/list' && task.dead) {
@@ -498,7 +480,7 @@ export class SquireTaskRelay {
         (scheduleId && requestedIds.some((id) =>
           !squireSessionInheritable(id, this.agentId, this.roomId, scheduleId))))) {
       this.log('call-refused', task, { reason: 'session-not-owned' });
-      throw new Error('Squire browser session is no longer owned by this conversation; call operate_start');
+      throw new Error('Squire browser session is no longer owned by this conversation; open a fresh session with repl');
     }
     if (input.method === 'tools/call' && !(await this.authorize({
       ...active!, tool: safeToolName!,
@@ -550,18 +532,27 @@ export class SquireTaskRelay {
         this.log('call-error', task, { method: input.method, tool: safeToolName ?? null,
           reason: 'stale-lease', sessionId: redactedSessionId(requestedIds[0]) });
         return { isError: true, content: [{ type: 'text', text: JSON.stringify({
-          error: { code: 'stale_lease', message: 'Squire browser session is gone; call operate_start for a fresh session' },
+          error: { code: 'stale_lease', message: 'Squire browser session is gone; open a fresh session with repl' },
         }) }] };
       }
-      if (safeToolName === 'operate_finish' &&
-          !(result && typeof result === 'object' && (result as { isError?: unknown }).isError === true)) {
+      // A REPL value can contain arbitrary script output. Only its outer
+      // sessionId identifies a browser opened by the provider.
+      const replResult = repl ? squireResultBody(result) : undefined;
+      const replSessionId = replResult?.sessionId;
+      const created = repl
+        ? (replResult?.closed !== true && typeof replSessionId === 'string' && replSessionId && (requestedIds.length ||
+          typeof args?.url === 'string' || typeof args?.profile === 'string' || args?.ephemeral === true)
+          ? [replSessionId] : [])
+        : sessionIds(result);
+      if (replResult?.closed === true || (safeToolName === 'operate_finish' &&
+          !(result && typeof result === 'object' && (result as { isError?: unknown }).isError === true))) {
         for (const id of requestedIds) task.sessions.delete(id);
         forgetSquireSessions(requestedIds);
         this.ended(requestedIds);
         this.releasePendingApprovals(task, requestedIds);
       } else if (usingOwnConnection) {
-        const created = sessionIds(result);
         for (const id of created) task.sessions.add(id);
+        if (repl) for (const id of created) task.replSessions.add(id);
         this.rememberSessions(callClient, created, this.activeScheduleId);
       }
       // A schedule that uses a session claims it, so another schedule in the
@@ -571,18 +562,13 @@ export class SquireTaskRelay {
         for (const id of requestedIds) tagSquireSessionSchedule(id, this.activeScheduleId);
       if (input.method === 'tools/call') {
         const args = params.arguments as Record<string, unknown> | undefined;
-        const ids = requestedIds.length ? requestedIds : sessionIds(result);
+        const ids = requestedIds.length ? requestedIds : created;
         const target = typeof args?.service_url === 'string' ? args.service_url
           : typeof args?.url === 'string' ? args.url : undefined;
         if (target) for (const id of ids) this.sessionSites.set(id, target);
         const signedOutUrl = squireSignedOutUrl(result);
         if (signedOutUrl)
           this.onSignedOut(signedOutUrl, ids.map((id) => this.sessionSites.get(id)).find(Boolean));
-      }
-      if (safeToolName === 'operate_share' && requestedIds.length === 1 &&
-          !(result && typeof result === 'object' && (result as { isError?: unknown }).isError === true)) {
-        task.sharedSessionId = requestedIds[0];
-        this.shareRenewals.track(requestedIds[0]!, callClient, result);
       }
       // A successful vault consume has no approval URL. Correlate it by ID,
       // before parsing pending links, so its old expiry cannot revoke this turn.
@@ -620,7 +606,7 @@ export class SquireTaskRelay {
         }
       }
       this.log('call-end', task, { method: input.method, tool: safeToolName ?? null,
-        sessionId: redactedSessionId(requestedIds[0] ?? sessionIds(result)[0] ?? task.sessions.values().next().value) });
+        sessionId: redactedSessionId(requestedIds[0] ?? created[0] ?? task.sessions.values().next().value) });
       if (input.method === 'tools/call' && safeToolName &&
           ['list_credentials', 'store_credential', 'edit_credential', 'delete_credential', 'edit_payment_card'].includes(safeToolName) &&
           !(result && typeof result === 'object' && (result as { isError?: unknown }).isError === true))

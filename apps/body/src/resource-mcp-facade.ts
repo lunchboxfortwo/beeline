@@ -221,7 +221,7 @@ function stringArg(args: Record<string, unknown>, name: string): string | undefi
 }
 
 /** The Squire verbs that point the shared browser at a page. */
-const SQUIRE_NAVIGATION_TOOLS = new Set(['operate_start', 'operate_navigate', 'operate_login']);
+const SQUIRE_NAVIGATION_TOOLS = new Set(['repl', 'operate_start', 'operate_navigate', 'operate_login']);
 
 /**
  * The page a Squire NAVIGATION call was pointed at — its own `url` argument,

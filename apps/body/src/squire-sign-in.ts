@@ -1,21 +1,36 @@
 /**
  * Whether the agent's own Squire browser session is signed in to an app.
- * Squire marks sign-in and sign-up controls with the `a=login` and
- * `a=signup` facts in its compact control map, and names a login page's
- * stage `auth`. Nothing here reads or keeps a cookie or token.
+ * Check the URL and the controls reported by Squire's browser observation.
  */
 import { urlBelongsToApp } from '@beeline/api-contract/app-connections';
 
 type SquireCall = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
 type Page = {
   url?: unknown;
-  session_id?: unknown;
+  elements?: ReadonlyArray<{
+    visible?: boolean;
+    inputType?: string;
+    ariaLabel?: string;
+    labelText?: string;
+    visibleText?: string;
+  }>;
+  title?: unknown;
+  truncated?: boolean;
+  restricted?: boolean;
   stage?: unknown;
   safe_table?: unknown;
-  semantic?: { blockers?: ReadonlyArray<{ kind?: unknown }> };
 };
 
 function showsSignIn(page: Page): boolean {
+  const signIn = /\b(?:sign[\s-]+(?:in|up)|log[\s-]+in|login)\b/i;
+  if (Array.isArray(page.elements)) {
+    return (typeof page.title === 'string' && signIn.test(page.title)) ||
+      page.elements.some(element => element?.visible !== false &&
+        (element?.inputType === 'password' ||
+          [element?.ariaLabel, element?.labelText, element?.visibleText]
+            .some(label => typeof label === 'string' && signIn.test(label))));
+  }
+  // Older observations can still arrive from a mounted legacy tool.
   return page.stage === 'auth' || Array.isArray(page.safe_table) && page.safe_table.some((row) =>
     Array.isArray(row) && typeof row[2] === 'string' &&
     row[2].split('|').some((fact) => fact === 'a=login' || fact === 'a=signup'));
@@ -27,9 +42,10 @@ export function squireSignedOutUrl(result: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined;
   const text = content.find((entry) => entry?.type === 'text' && typeof entry.text === 'string')?.text as string | undefined;
   if (!text || text.length > 2_000_000 || !text.trimStart().startsWith('{')) return undefined;
-  let page: Page;
-  try { page = JSON.parse(text) as Page; } catch { return undefined; }
-  return typeof page.url === 'string' && showsSignIn(page) ? page.url : undefined;
+  let payload: (Page & { value?: Page }) | null;
+  try { payload = JSON.parse(text); } catch { return undefined; }
+  const page = payload?.value ?? payload;
+  return typeof page?.url === 'string' && showsSignIn(page) ? page.url : undefined;
 }
 
 /**
@@ -42,22 +58,17 @@ export async function squireSessionSignedIn(call: SquireCall, signedInUrl: strin
   // A home page is public; only a deeper page proves a signed-in session.
   const path = new URL(signedInUrl).pathname.replace(/\/+$/, '');
   if (!path) return false;
-  let sessionId: string | undefined;
   try {
-    const start = await call('operate_start', { service_url: signedInUrl }) as Page;
-    if (typeof start.session_id !== 'string') return false;
-    sessionId = start.session_id;
-    const signedIn = (page: Page) => typeof page.url === 'string' && urlBelongsToApp(page.url, appKey)
+    const result = await call('repl', {
+      url: signedInUrl, code: 'return await page.observe();', close: true,
+    }) as { ok?: boolean; closed?: boolean; needsOwnerAction?: unknown; value?: Page };
+    const page = result?.value;
+    return result?.ok === true && result.closed === true && !result.needsOwnerAction &&
+      typeof page?.url === 'string' && Array.isArray(page.elements) && !page.restricted &&
+      !page.truncated && urlBelongsToApp(page.url, appKey)
       && `${new URL(page.url).pathname.replace(/\/+$/, '')}/`.startsWith(`${path}/`)
-      && !showsSignIn(page) && !(page.semantic?.blockers ?? []).some((blocker) => blocker.kind !== 'dialog');
-    if (!signedIn(start)) return false;
-    // The first observation pages only part of the control map; a query reaches the rest.
-    for (const query of ['sign in', 'log in', 'sign up'])
-      if (!signedIn(await call('operate_observe', { session_id: sessionId, query }) as Page)) return false;
-    return true;
+      && !showsSignIn(page);
   } catch {
     return false;
-  } finally {
-    if (sessionId) await call('operate_finish', { session_id: sessionId }).catch(() => {});
   }
 }

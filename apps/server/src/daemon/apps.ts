@@ -208,7 +208,7 @@ import { daemonRequestAgentGrant, daemonGrantRequester, daemonConsumeAgentGrant 
       else if (input.reconnect) await forgetSquireSignIn(ctx.database, agentId, { appKey: outcome.appKey });
       if (await squireSignedIn(ctx.database, agentId, outcome.appKey))
         return { ...result, status: 'ready',
-          next: `${outcome.app} is ready: your Squire session is signed in. Use your own operate_* tools on it.` };
+          next: `${outcome.app} is ready: your Squire session is signed in. Use Squire repl to continue.` };
     }
     const target = `connection-install:${outcome.appKey}`;
     const appOwner = (await ctx.database.query<{ owner_identity_id: string }>(
@@ -255,7 +255,7 @@ import { daemonRequestAgentGrant, daemonGrantRequester, daemonConsumeAgentGrant 
         ? `Repair the existing ${outcome.app} connection using the owner's account. Reauthorize or replace its existing API credential in the vault as service ${outcome.appKey}; do not select an alternative credential or another person's account. Never reveal a secret in the response.`
         : `Sign up or sign in to ${outcome.app} using the owner's account. Create an API key and capture it securely into the vault as service ${outcome.appKey}. Never reveal a secret in the response.`;
     return { ...result, status: 'needs_squire', squire: { url, goal },
-      next: 'Use your own Squire operate_drive with the returned URL and goal. On low_confidence or needs_value, take a flat operate_* step, then resume operate_drive on the same session. Keep saved-login approval in Squire. Once a credential for this service is in the vault, call connect again.'
+      next: 'Use Squire repl with the returned URL as url and code to work toward the goal. Pass the returned sessionId to continue in the same session. Keep saved-login approval in Squire. Once a credential for this service is in the vault, call connect again.'
         + (outcome.transport === 'squire-browser' ? ' If your Squire session is already signed in, for example through Google, call connect again with signedInUrl set to a page only a signed-in user can open.' : '') };
   }
 

@@ -531,7 +531,7 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
         })) as Output<Name>;
       }
       case 'endComputerSession':
-        return endComputerSessionOperation(ctx, name, input, authenticatedAgentId, candidate, scopedRoom);
+        return await endComputerSessionOperation(ctx, input as Input<'endComputerSession'>, authenticatedAgentId) as Output<Name>;
       case 'refreshComputerSession':
         return (await refreshComputerSession(ctx.database, {
           ...input as Input<'refreshComputerSession'>, agentId: authenticatedAgentId,

@@ -538,7 +538,7 @@ const scope2 = fixtureScope2();
       transport: noApi ? 'squire-browser' : 'squire-api', squire: { url: 'https://resend.com' } });
     expect(result.squire?.goal).toContain('vault as service resend');
     expect(result.next).toContain('same session');
-    expect(result.next).toContain('low_confidence');
+    expect(result.next).toContain('Squire repl');
     const assigned = await daemon.execute('getConnectorAssignments', { agentId: HELPER }, HELPER);
     expect(assigned.assignments).not.toContainEqual(expect.objectContaining({ kind: 'connect-app' }));
     const work = (await scope2.database.query<{ squire_work: Record<string, unknown> }>(

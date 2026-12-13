@@ -21,7 +21,7 @@ import { readVault } from './connector-squire.js';
 import { describeTailscaleReach } from './connector-tailscale.js';
 import { agentToolsFor, REPOSITORY_ROUTES, repositoryTools } from './minimal-tool-surface.js';
 import { isNetworkFailure } from './network-failure.js';
-import { ConnectorOfferDeps, squireShareFailure } from './read-only-mcp-agent-grant-deps.js';
+import { ConnectorOfferDeps } from './read-only-mcp-agent-grant-deps.js';
 import {
   agentScheduleRoomId,
   DaemonArtifactUploadResult,
@@ -556,7 +556,7 @@ export async function downloadAttachment(
 }
 
 /** The live session owns Squire even before optional Registry routes load. */
-function sessionSquireCall(tool: string, args: Record<string, unknown>): Promise<unknown> {
+export function sessionSquireCall(tool: string, args: Record<string, unknown>): Promise<unknown> {
   return sessionToolRequest('/session', {
     placeId: process.env.BEELINE_DAEMON_CORNER_ID || requiredEnv('BEELINE_DAEMON_ROOM_ID'),
     action: 'mcp',
@@ -567,7 +567,7 @@ function sessionSquireCall(tool: string, args: Record<string, unknown>): Promise
 }
 
 /** The Squire relay binds a call to its active command. */
-async function squireRelayCall(
+export async function squireRelayCall(
   relayUrl: string,
   relayToken: string,
   tool: string,
@@ -643,61 +643,6 @@ export function connectorOfferDepsFromEnv(): ConnectorOfferDeps {
         }
       : undefined,
   };
-}
-
-export async function squireShareEndpoint(
-  sessionId: string,
-): Promise<{ url: string; expiresAt: number }> {
-  const relayUrl = process.env.BEELINE_SQUIRE_RELAY_URL;
-  const relayToken = process.env.BEELINE_SQUIRE_RELAY_TOKEN;
-  let response: Pick<Response, 'ok' | 'status'>;
-  let body: unknown;
-  try {
-    if (!relayUrl || !relayToken) {
-      body = { result: await sessionSquireCall('operate_share', { session_id: sessionId }) };
-      response = { ok: true, status: 200 };
-    } else {
-      const upstream = await squireRelayCall(relayUrl, relayToken, 'operate_share', {
-        session_id: sessionId,
-      });
-      // Only an unparseable body is tolerated; a failed read of it is not.
-      response = upstream;
-      body = await upstream.json().catch((error: unknown) => {
-        if (error instanceof SyntaxError) return undefined;
-        throw error;
-      });
-    }
-  } catch (error) {
-    if (isDaemonNetworkFailure(error))
-      throw new Error(`Squire share ended without an answer (${transportCause(error)})`);
-    throw error;
-  }
-  if (response.status === 403 && body === undefined)
-    throw new Error('Squire relay refused authorization (HTTP 403); this turn may have ended');
-  if (!response.ok) throw squireShareFailure(response.status, body);
-  const result = (body as { result?: { isError?: unknown; content?: unknown } } | undefined)
-    ?.result;
-  if (result?.isError) throw squireShareFailure(response.status, body);
-  const text = Array.isArray(result?.content)
-    ? (result.content as Array<{ type?: unknown; text?: unknown }>).find(
-        (entry) => entry?.type === 'text',
-      )?.text
-    : undefined;
-  let shared: Record<string, unknown> | undefined;
-  try {
-    shared = typeof text === 'string' ? (JSON.parse(text) as Record<string, unknown>) : undefined;
-  } catch {
-    /* Reported below. */
-  }
-  if (!shared || typeof shared !== 'object')
-    throw new Error('Squire share returned a malformed response');
-  const endpoint = shared.url;
-  if (typeof endpoint !== 'string' || !/^https?:\/\/[^/]+\/s\/[A-Za-z0-9_-]{43}\/$/.test(endpoint))
-    throw new Error('Squire share returned no valid live page URL');
-  const expiresAt = typeof shared.expires_at === 'string' ? Date.parse(shared.expires_at) : NaN;
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
-    throw new Error('Squire share returned no valid expiry');
-  return { url: endpoint, expiresAt };
 }
 
 export function grantRunDepsFromEnv(): GrantRunDeps {

@@ -326,7 +326,7 @@ export type DaemonOperationMap = {
   /** Relay a Squire-owned approval page into the agent owner's private
    * Trusty Squire DM. Beeline never settles the approval itself. */
   postSquireApproval: Operation<PostSquireApprovalInput, WriteResult>;
-  /** Publish or end an existing Squire operate browser in this Room. */
+  /** Publish a live share for an existing browser session in this Room. */
   postComputerSession: Operation<TurnOutputAuthority & RoomInput & {
     readonly sessionId: string;
     readonly upstreamUrl: string;

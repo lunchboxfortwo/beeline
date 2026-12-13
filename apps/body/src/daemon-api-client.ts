@@ -23,7 +23,6 @@ import {
   writeRuntimeRecord,
   type AgentRuntimeRecord,
 } from './runtime.js';
-import { renewSquireShareOnViewerActivity } from './squire-share-renewals.js';
 import { unknownServerEventLogger } from './unknown-server-event.js';
 import { ask } from './wait.js';
 import { AGENT_REMOVED_CODE, DaemonApiError, responseError } from './daemon-api-error.js';
@@ -448,10 +447,6 @@ export class DaemonApiClient {
   }
 
   private liveMessage(event: Record<string, unknown>): void {
-    if (event.type === 'share-viewer-activity' && typeof event.sessionId === 'string') {
-      renewSquireShareOnViewerActivity(event.sessionId);
-      return;
-    }
     if (event.type === 'vault-save') {
       this.vaultSaveListener?.(event);
       return;

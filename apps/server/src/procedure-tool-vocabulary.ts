@@ -60,7 +60,7 @@ export function procedureToolVocabulary(markdown: string): string {
   return [
     'Do assigned work yourself unless told to delegate or a verified capability gap requires it.',
     'Current tool schemas govern every call. Discover first-party operations with app_tool(app). Supply address for every addressed mutation; use headSha, app and args. Reply to the task message with reply(id,text,ask?); product feedback uses report_feedback(category,summary).',
-    'For browser work drive one session; on an explicit saved-login handback inspect the mounted login schema and supply every required load_saved field. Repair refused arguments instead of repeating them. Follow actual approval responses. Recheck connect after needs_squire.',
+    'For browser work use Squire repl and continue with the same sessionId. Use vault.login for saved logins and follow Squire approval responses. Repair refused arguments before retrying. Recheck connect after needs_squire.',
     ...lines,
   ].join('\n');
 }

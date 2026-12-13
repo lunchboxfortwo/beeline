@@ -62,7 +62,6 @@ export function createPlaceSquireRelay(
     undefined,
     (decision) => void api.execute('postSquireApprovalDecision', { roomId, ...decision }).catch(logged('Squire approval decision not published')),
     (sessionId) => void api.execute('endComputerSession', { roomId, sessionId }).catch(logged('Squire session end not published')),
-    async (lease) => (await api.execute('refreshComputerSession', { roomId, ...lease })).live,
     (url, siteUrl) => void api.execute('forgetSquireSignIn', { url, ...(siteUrl ? { siteUrl } : {}) }).catch(logged('Squire sign-in removal failed')),
     async (service) =>
       (await api.execute('readAgentWorkbench', { roomId })).apps?.find(

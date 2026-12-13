@@ -13,6 +13,7 @@ import { runGrantedCommand } from './read-only-mcp-open-poll.js';
 import { activeCommandContext,asObject,connectorOfferDepsFromEnv,daemonExecute,downloadAttachment,fetchImage,JsonObject,memorySources,requiredEnv,stringArg } from './read-only-mcp.js';
 import { allocatedDirectoryBytes,scratchBudgetMessage } from "./scratch-lifecycle.js";
 import { sessionToolRequest } from './session-tool-connection.js';
+import { stopSquireShare } from './squire-browser-share.js';
 import { squireSessionSignedIn } from "./squire-sign-in.js";
 
 
@@ -405,7 +406,8 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
     case 'end_browser_share': {
       if (typeof args.sessionId !== 'string' || !args.sessionId.trim())
         throw new Error('A shared browser sessionId is required');
-      await daemonExecute('endComputerSession', { roomId: agentScheduleRoomId(), sessionId: args.sessionId });
+      const ended = await daemonExecute('endComputerSession', { roomId: agentScheduleRoomId(), sessionId: args.sessionId });
+      if (ended.receipt === 'squire') await stopSquireShare(args.sessionId);
       return 'Browser share ended';
     }
     case 'rename_thread': {
