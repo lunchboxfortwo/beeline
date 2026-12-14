@@ -124,6 +124,14 @@ it('mounts the Android monotonic tail anchor only while pinned, advances only on
   act(() => notifyGrowth(-103));
   expect((scroll().children[0] as any).props.top).toBe(1_000_064);
 
+  // Repeated pinned=true notifications (e.g. toNewest() during a send while
+  // already at the tail) must preserve the mounted sentinel's top instead of
+  // resetting it backward to origin; subsequent send growth advances from it.
+  act(() => notifyPinned(true));
+  expect((scroll().children[0] as any).props.top).toBe(1_000_064);
+  act(() => notifyGrowth(80));
+  expect((scroll().children[0] as any).props.top).toBe(1_000_144);
+
   // Pure content height growth with keyboard closed does not churn fadingEdgeLength.
   act(() => scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
   const beforeGrow = reanimated.animatedPropsGetter!().fadingEdgeLength;

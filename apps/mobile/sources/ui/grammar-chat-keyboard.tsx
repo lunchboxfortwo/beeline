@@ -84,19 +84,25 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
         },
         ref,
     ) {
-        const [tailPinned, setTailPinned] = useState(initialTailPinned ?? false);
-        const [anchorTop, setAnchorTop] = useState(TAIL_ANCHOR_ORIGIN);
+        const [tailAnchor, setTailAnchor] = useState(() => ({
+            pinned: initialTailPinned ?? false,
+            top: TAIL_ANCHOR_ORIGIN,
+        }));
         useEffect(() => {
             if (!subscribeTailPinned) return;
             return subscribeTailPinned((pinned) => {
-                setTailPinned(pinned);
-                if (pinned) setAnchorTop(TAIL_ANCHOR_ORIGIN);
+                // Only reset the sentinel when mounting/unmounting it; a
+                // repeated pinned=true notification (e.g. toNewest() on send)
+                // must never move an already-mounted anchor backward.
+                setTailAnchor((prev) => (prev.pinned === pinned ? prev : { pinned, top: TAIL_ANCHOR_ORIGIN }));
             });
         }, [subscribeTailPinned]);
         useEffect(() => {
             if (!subscribeTailGrowth) return;
             return subscribeTailGrowth((delta) => {
-                if (delta > 0) setAnchorTop((prev) => prev + delta);
+                if (delta > 0) {
+                    setTailAnchor((prev) => (prev.pinned ? { ...prev, top: prev.top + delta } : prev));
+                }
             });
         }, [subscribeTailGrowth]);
         const { height } = useReanimatedKeyboardAnimation();
@@ -163,7 +169,7 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                     else onContentSizeChange?.value?.(width, height);
                 }}
             >
-                {tailPinned ? <YStack {...TAIL_ANCHOR_PROPS} top={anchorTop} /> : null}
+                {tailAnchor.pinned ? <YStack {...TAIL_ANCHOR_PROPS} top={tailAnchor.top} /> : null}
                 {children}
             </Animated.ScrollView>
         );

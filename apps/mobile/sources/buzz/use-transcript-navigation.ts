@@ -83,10 +83,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [opts.decodedId, notifyTailPinned]);
 
   const setPinned = useCallback((pinned: boolean, caughtUp = false) => {
+    const wasPinned = pinnedRef.current;
     pinnedRef.current = pinned;
-    lastAndroidContentHeightRef.current = pinned
-      ? (listRef.current?.getChildContainerDimensions?.().height ?? null)
-      : null;
+    if (!pinned) lastAndroidContentHeightRef.current = null;
+    else if (!wasPinned) lastAndroidContentHeightRef.current = listRef.current?.getChildContainerDimensions?.().height ?? null;
     notifyTailPinned(pinned);
     latest.current.observeTailPinned(pinned, caughtUp);
   }, [notifyTailPinned]);

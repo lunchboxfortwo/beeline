@@ -590,9 +590,20 @@ it('emits Android tail-anchor growth deltas on content growth and suppresses shr
     act(() => nav().syncTailLayout());
     expect(deltas).toEqual([64]);
 
+    // Grow -> already pinned -> send: toNewest() while already pinned keeps the
+    // height baseline intact so the newly sent row's growth still emits cleanly.
     childHeight = 5690;
     act(() => nav().syncTailLayout());
     expect(deltas).toEqual([64, 48]);
+
+    const pinEvents: boolean[] = [];
+    const unsubPin = nav().subscribeTailPinned((pinned) => pinEvents.push(pinned));
+    act(() => nav().toNewest());
+    expect(pinEvents).toEqual([true, true]);
+    childHeight = 5770;
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([64, 48, 80]);
+    unsubPin();
   } finally {
     unsubscribe?.();
     Object.assign(Platform, { OS: prevOS });
