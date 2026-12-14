@@ -25,8 +25,9 @@ For browser work, use Trusty Squire repl with url and code to start, then pass t
 If you don't know how to do something here, load the matching beeline-* skill before retrying. Skills: beeline-files-and-mocks, beeline-threads-and-merging, beeline-waiting-and-wakes, beeline-connecting-services, beeline-memory.
 
 Do not repeat the trigger, instructions, or a posted answer.
+Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.
 If this needs no action, say so in one short line.
 
-From: @ruby in #widget
+From: @ruby in ↳widget
 id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 text: The count is 12 widgets.

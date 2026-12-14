@@ -238,7 +238,7 @@ export async function recordMcpMemberWebhook(
 type WebhookRow = WebhookCommand & {
   call_id: string; message_id: string; owner_id: string | null; callback_url: string | null; callback_secret: string | null;
   deliverable: boolean; answered: boolean; author_id: string | null; author_handle: string | null; author_name: string | null;
-  author_kind: string | null; cursor: string | null; room_name: string | null; probe: object | null;
+  author_kind: string | null; cursor: string | null; room_name: string | null; room_is_thread: boolean | null; probe: object | null;
   delivery_generation: string | null; attachments: DaemonAttachment[]; mention_command_id: string | null;
 };
 
@@ -269,7 +269,7 @@ export async function deliverMcpMemberWebhooks(
          SELECT claimed.call_id,claimed.member_id,claimed.room_id,claimed.message_id,claimed.body,member.owner_id,
            COALESCE(member.callback_url,client.callback_url) callback_url,
            CASE WHEN member.callback_url IS NOT NULL THEN member.callback_secret END callback_secret,
-           message.author_id,${currentRoomHandleSql('author.id','message.room_id')} author_handle,author.name author_name,room.name room_name,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
+           message.author_id,${currentRoomHandleSql('author.id','message.room_id')} author_handle,author.name author_name,room.name room_name,room.parent_id IS NOT NULL room_is_thread,author.kind author_kind,mention.seq::text cursor,mention.cleared_at IS NOT NULL answered,
            message.attachments,COALESCE(command.message->'attachments',command.private_payload->'attachments',source.attachments,'[]'::jsonb) command_attachments,
            COALESCE(${queuedContextSql('command')},queued.context) institutional_context,
            COALESCE(command.message->'route'->'from',command.private_payload->'route'->'from',
@@ -332,19 +332,19 @@ export async function deliverMcpMemberWebhooks(
     let httpStatus: number | null = null;
     const deliveryStarted=Date.now();
     const place = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.command_from?.place ?? '') ? row.command_from.place : null;
-    const names = row.command_id ? (await db.query<{ from: string | null; place: string | null }>(
-      `SELECT COALESCE('@' || ${currentRoomHandleSql('$1','$3')},(SELECT name FROM identities WHERE id=$1)) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place`,
+    const names = row.command_id ? (await db.query<{ from: string | null; place: string | null; placeIsThread: boolean }>(
+      `SELECT COALESCE('@' || ${currentRoomHandleSql('$1','$3')},(SELECT name FROM identities WHERE id=$1)) "from",(SELECT name FROM rooms WHERE id=$2::uuid) place,COALESCE((SELECT parent_id IS NOT NULL FROM rooms WHERE id=$2::uuid), false) "placeIsThread"`,
       [row.command_from.agent, place, row.room_id])).rows[0]! : { from: null, place: null };
     try {
       if (!row.callback_url) throw new Error('no callback url');
       const response = await transport(row.callback_url, {
         headers: { 'content-type': 'application/json',
-          ...(row.callback_secret ? { authorization: `Bearer ${openSecrets<string>(webhookKey(), row.callback_secret)}` } : {}) },
+          ...(row.callback_secret && { authorization: `Bearer ${openSecrets<string>(webhookKey(), row.callback_secret)}` }) },
         body: JSON.stringify(row.probe ?? (row.command_id ? wakeBody(row,names) : { ...mentionRouting(row.member_id, row.room_id, row.message_id, row.author_handle),
-          ...(row.mention_command_id ? {commandId:row.mention_command_id} : {}),
+          ...(row.mention_command_id && {commandId:row.mention_command_id}),
           author: row.author_id ? { id: row.author_id, handle: row.author_handle, name: row.author_name } : null,
-          text: row.body, ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}), attachments: row.attachments, cursor: row.cursor,
-          instruction: agentMessageText({from:row.author_handle ? `@${row.author_handle}` : row.author_name ?? 'Someone',place:row.room_name ?? row.room_id,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
+          text: row.body, ...(row.institutional_context && {institutionalContext:row.institutional_context}), attachments: row.attachments, cursor: row.cursor,
+          instruction: agentMessageText({from:row.author_handle ? `@${row.author_handle}` : row.author_name ?? 'Someone',place:row.room_name ?? row.room_id,placeIsThread:!!row.room_is_thread,id:row.message_id,messageId:row.message_id,commandId:row.mention_command_id,replyNeeded:true,
             text:row.body,attachments:(row.attachments ?? []).map(file=>file.name ?? 'attachment')}) })),
       });
       accepted = response.ok;
@@ -354,7 +354,7 @@ export async function deliverMcpMemberWebhooks(
       delivery_state=$2,http_status=$3,failure_category=$4,duration_ms=$5 WHERE call_id=$1`,
     [row.call_id,accepted?'delivered':'failed',httpStatus,accepted?null:httpStatus?'http_error':'network_error',Date.now()-deliveryStarted]);
     await recordDiagnostic(db,{name:'mcp_delivery',deliveryState:accepted?'delivered':'failed',outcome:accepted?'success':'failed',
-      code:accepted?'host_execution_unknown':httpStatus?'http_error':'network_error',...(row.command_id?{commandId:row.command_id}:{}),
+      code:accepted?'host_execution_unknown':httpStatus?'http_error':'network_error',...(row.command_id && {commandId:row.command_id}),
       ...(httpStatus?{httpStatus}:{}),durationMs:Date.now()-deliveryStarted},row.owner_id??undefined).catch(()=>undefined);
     if (!accepted) await db.query("UPDATE rooms_mcp_delivery SET failure='webhook_delivery_failed' WHERE member_id=$1 AND generation=$2 AND mechanism='webhook'",[row.member_id,row.delivery_generation]);
     if (!accepted)await connectorDeliveryChanged(db,row.member_id);

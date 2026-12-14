@@ -71,12 +71,12 @@ it.each(['create', 'update'] as const)('Reproduction scheduled-wake-place: succe
     const { run, command, invocation, reply } = await fire(scheduleId);
     expect(run).toMatchObject({ roomId: THREAD, returnRoomId: THREAD, parentRoomId: CHAT });
     const here = await reply();
-    expect(here.receipt).toBe('Posted in #Widget');
+    expect(here.receipt).toBe('Posted in ↳Widget');
     expect((await phone.readRoom(THREAD, H))?.messages.find(message => message.id === here.id))
       .toMatchObject({ reply: { eventId: command.source_message_id, channelId: THREAD } });
     expect((await phone.readRoom(CHAT, H))?.messages.some(message => message.id === here.id)).toBe(false);
     const rendered = itemPrompt(run, { names: new Map([[A, 'Ruby']]) });
-    expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in #Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
+    expect(rendered).toContain(`From: ${SCHEDULE_SCHEDULER_NAME} in ↳Widget\nid: ${command.source_message_id}\ntext: ${prompt}`);
     expect(rendered).toContain('A reply with no quoteMsgId answers this schedule run in this place.');
     // Another message is answered to its author without answering the run.
     expect((await reply(unrelated.id)).destination?.agent).toBe(A);
@@ -86,7 +86,7 @@ it.each(['create', 'update'] as const)('Reproduction scheduled-wake-place: succe
       FROM messages WHERE id=$1`, [id])).rows;
     // An explicit quote of the occurrence also stays in the thread.
     const card = await reply(run.source.id);
-    expect(card.receipt).toBe('Posted in #Widget');
+    expect(card.receipt).toBe('Posted in ↳Widget');
     expect(await stored(card.id)).toEqual([{ room_id: THREAD, reply_to_message_id: run.source.id, card_type: null, recipient: null }]);
     // An explicit quote of the saved request still goes to its sender.
     const saved = await reply(ask.id);
@@ -156,7 +156,7 @@ it('an unbound schedule posts its reply in its own chat, or to the author of a q
   const stored = async (id?: string) =>
     (await db.query('SELECT room_id,reply_to_message_id FROM messages WHERE id=$1', [id])).rows;
   const here = await reply();
-  expect(here.receipt).toBe('Posted in #Widget');
+  expect(here.receipt).toBe('Posted in ↳Widget');
   expect(await stored(here.id)).toEqual([{ room_id: THREAD, reply_to_message_id: run.source.id }]);
   // An explicit quote of the scheduler's message is kept.
   expect(await stored((await reply(run.source.id)).id)).toEqual([{ room_id: THREAD, reply_to_message_id: run.source.id }]);

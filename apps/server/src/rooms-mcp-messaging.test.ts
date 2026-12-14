@@ -481,7 +481,7 @@ describe('connected agent message protocol',()=>{
       address: opened.address,
       commandId: task.id,
     });
-    expect(closed).toMatchObject({ receipt: expect.stringContaining('#mcp-self-close') });
+    expect(closed).toMatchObject({ receipt: expect.stringContaining('↳mcp-self-close') });
     expect(
       (await scope.db.query<{ archived: boolean }>('SELECT archived_at IS NOT NULL archived FROM rooms WHERE id=$1', [opened.address]))
         .rows[0]?.archived,

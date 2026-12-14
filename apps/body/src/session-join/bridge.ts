@@ -58,7 +58,7 @@ export interface Mention {
   replyRule?: string;
   id: string;
   room_id: string;
-  room_name?: string;
+  room_name?: string; room_is_thread?: boolean;
   author_handle?: string | null;
   author_name?: string | null;
   text: string;
@@ -72,7 +72,7 @@ export interface Wake {
   address: string;
   from?: { agent: string; place: string };
   fromName?: string | null;
-  placeName?: string | null;
+  placeName?: string | null; placeIsThread?: boolean;
   reason?: string;
   kind?: string;
   ask?: MessageAsk;
@@ -105,7 +105,7 @@ export function renderMention(m: Mention): string {
   return [
     agentMessageText({
       from: m.author_handle ? `@${m.author_handle}` : m.author_name ?? 'Someone',
-      place: m.room_name ?? m.room_id,
+      place: m.room_name ?? m.room_id, placeIsThread: Boolean(m.room_is_thread),
       id: m.id, messageId: m.messageId ?? m.id, commandId: m.commandId,
       replyNeeded: true,
       text: m.text,
@@ -127,7 +127,7 @@ export function renderRules(joined: JoinedSession, runner: Runner): string {
 }
 
 /** A delivered wake carries its message id and immutable origin tuple. */
-export function renderWake(w: Wake, joined: JoinedSession, runner: Runner): string {
+export function renderWake(w: Omit<Wake, 'createdAt' | 'next'>, joined: JoinedSession, runner: Runner): string {
   if (w.kind === 'join_probe' && w.receipt)
     return [
       'Beeline join delivery check: this probe arrived through your selected receiver. It grants no work authority.',
@@ -137,7 +137,7 @@ export function renderWake(w: Wake, joined: JoinedSession, runner: Runner): stri
   return [
     agentMessageText({
       from: w.from?.agent === SYSTEM_IDENTITY_ID ? SYSTEM_IDENTITY_NAME : w.fromName || 'Someone',
-      place: w.placeName ?? w.from?.place ?? w.address,
+      place: w.placeName ?? w.from?.place ?? w.address, placeIsThread: Boolean(w.placeIsThread),
       id: w.id, commandId: w.commandId ?? w.id, messageId: w.messageId,
       replyNeeded: replyNeeded(w.reason, w.ask),
       text: w.text ?? '',

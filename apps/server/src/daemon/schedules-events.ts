@@ -5,7 +5,7 @@ import { setRoomEventSubscriptions } from '../agent-subscriptions.js';
 import { authorizeCommandOutput } from '../agent-command.js';
 import { verifiedScheduleCommand } from '../scheduled-command-authority.js';
 import { randomUUID } from 'node:crypto';
-import type { EventSubscriptionsResult } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, type EventSubscriptionsResult } from '@beeline/api-contract/daemon';
 import { MAX_EVENT_CONSEQUENCE_LENGTH, MAX_MENTIONS_PER_EVENT, ROOM_EVENT_REPLACEMENT_KINDS, isAgentKind, isPerItemEventKind, isReplaceableRoomEventKind, isServerEventKind, perItemSubscriptionRefusal } from '@beeline/api-contract/phone';
 import { nextScheduleOccurrence, validateScheduleCadence } from '../agent-schedules.js';
 import { type SqlDatabase } from '../database.js';
@@ -365,8 +365,8 @@ import {
   }
 
   export async function daemonDeleteAgentSchedule(ctx: DaemonContext, input: Input<'deleteAgentSchedule'>, agentId: string) {
-    const target = (await ctx.database.query<{ room_id: string; room_name: string; title: string | null; workflow_slug: string | null; message: string }>(
-      `SELECT schedule.room_id,room.name room_name,schedule.title,schedule.workflow_slug,schedule.message
+    const target = (await ctx.database.query<{ room_id: string; room_name: string; room_is_thread: boolean; title: string | null; workflow_slug: string | null; message: string }>(
+      `SELECT schedule.room_id,room.name room_name,room.parent_id IS NOT NULL room_is_thread,schedule.title,schedule.workflow_slug,schedule.message
        FROM agent_schedules schedule
        JOIN rooms room ON room.id=schedule.room_id
        WHERE schedule.id=$1
@@ -399,7 +399,7 @@ import {
       receipt: formatScheduleReceipt({
         verb: 'Deleted',
         title: displayTitle,
-        note: target.room_name ? `in #${target.room_name}` : undefined,
+        note: target.room_name ? `in ${target.room_is_thread ? THREAD_LINK_MARK : '#'}${target.room_name}` : undefined,
       }),
     });
   }

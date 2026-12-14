@@ -12,6 +12,20 @@ it('renders the owner’s message format, with the reply line only when a reply 
     'From: Ruby in #beeline\nid: h374774\nReply needed: false\ntext: Are you still working?');
   expect(agentMessageText({ ...message, replyNeeded: false, attachments: ['plan.pdf', 'mock.png'] })).toBe(
     'From: Ruby in #beeline\nid: h374774\nReply needed: false\ntext: Are you still working?\nattachment: plan.pdf, mock.png');
+  expect(agentMessageText({ ...message, place: 'fix-real-browser', placeIsThread: true })).toContain(
+    'From: Ruby in ↳fix-real-browser');
+  expect(agentMessageText({ ...message, place: '↳fix-real-browser', placeIsThread: true })).toContain(
+    'From: Ruby in ↳fix-real-browser');
+  expect(agentMessageText({ ...message, place: '#fix-real-browser', placeIsThread: true })).toContain(
+    'From: Ruby in ↳fix-real-browser');
+  expect(agentMessageText({ ...message, place: '#beeline', placeIsThread: false })).toContain(
+    'From: Ruby in #beeline');
+  expect(agentMessageText({ ...message, place: '↳beeline', placeIsThread: false })).toContain(
+    'From: Ruby in #beeline');
+  expect(agentMessageText({ ...message, place: '#beeline' })).toContain(
+    'From: Ruby in #beeline');
+  expect(agentMessageText({ ...message, place: '↳fix-real-browser' })).toContain(
+    'From: Ruby in ↳fix-real-browser');
 });
 
 it('needs a reply for a person’s tag or message, an agent message, and a reply that asks', () => {

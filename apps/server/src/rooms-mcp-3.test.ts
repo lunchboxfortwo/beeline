@@ -290,6 +290,16 @@ const scope1 = fixtureScope1();
       expect(posts[0]).toMatchObject({ url: 'https://hooks.example/muse', authorization: 'Bearer tag-secret',
         body: { memberId: member, roomId: ROOM, messageId: sent.messageId, text: `@${handle} please answer` } });
       expect(String(posts[0]!.body.instruction)).toMatch(new RegExp(`^From: .+ in #.+\nmessageId: ${sent.messageId}\ncommandId: [0-9a-f]{64}\nReply needed: true\ntext: @${handle} please answer\nReply\\(id: ${sent.messageId}, text: \\.\\.\\.\\) with your reply$`));
+      // A thread mention webhook renders the ↳ thread glyph instead of #.
+      const threadId = randomUUID();
+      await scope1.db.query(`INSERT INTO rooms(id,workspace_id,parent_id,name) VALUES($1,$2,$3,'fix-real-browser')`, [threadId, WORKSPACE, ROOM]);
+      const threadSent = await scope1.phone.execute('sendRoomMessage', { roomId: threadId, text: `@${handle} check thread` }, USER);
+      await routeHumanMessage(scope1.db, threadSent.messageId);
+      await deliverMcpMemberWebhooks(scope1.db, async (url, init) => {
+        posts.push({ url: String(url), authorization: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) });
+        return new Response('', { status: 200 });
+      });
+      expect(String(posts[1]!.body.instruction)).toMatch(new RegExp(`^From: .+ in ↳fix-real-browser\nmessageId: ${threadSent.messageId}\n`));
       // Removing the webhook stops the push.
       await client.callTool({ name: 'set_webhook', arguments: { url: '' } });
       const quiet = await scope1.phone.execute('sendRoomMessage', { roomId: ROOM, text: `@${handle} again` }, USER);

@@ -430,6 +430,7 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
     topic: 'replying',
     why: {
       'core.reply': 'Agents echoed their instructions, the trigger, or their own answer back as a second reply.',
+      'core.thread-links': 'Agents wrote backticked `#chat` → `#thread` references instead of live ↳thread-name links because no session rule taught the thread glyph.',
       'room.replying': 'Several agents share a chat; replies with nothing to act on, and echoed nudges, are noise.',
       'corner.repo-less-reply': 'Every turn was told to end with a one-line summary of files it posted, so answers were followed by a restatement of themselves.',
     },
@@ -439,11 +440,10 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
     render: ({ surface }) =>
       paragraphs(
         'Do not repeat the trigger, instructions, or a posted answer.',
-        surface === 'room' &&
-          'If this needs no action, say so in one short line.',
+        'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
+        surface === 'room' && 'If this needs no action, say so in one short line.',
         surface === 'repo-less-corner' && CORNER_CLAIM_RULE,
-        surface === 'repo-less-corner' &&
-          'Close the thread when requested.',
+        surface === 'repo-less-corner' && 'Close the thread when requested.',
       ),
   },
   {

@@ -67,7 +67,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
         WHERE mention.member_id=item.agent_id AND mention.room_id=item.room_id
           AND mention.message_id=item.source_message_id))` : '';
   return db.query<QueueSource & { parent_room_id: string | null; room_name: string | null;
-    return_room_name: string | null; offline_seconds: number | null; operator_agent:boolean;
+    return_room_name: string | null; from_place_name: string | null; from_place_is_thread: boolean | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: AgentCommand['threadRole'] | null }>(
@@ -115,7 +115,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        WHERE locked.reason IS DISTINCT FROM 'stale_review_head' OR ended.id IS NOT NULL
      ) SELECT item.*,beeline_render_agent_labels(item.message,item.room_id) AS message,
        ${deliveredTranscriptIdSql('item')} delivered_message_id,
-       room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,
+       room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,NULLIF(from_room.name,'') from_place_name,from_room.parent_id IS NOT NULL from_place_is_thread,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
        sender.name sender_name,
        agent.owner_id='${OPERATOR_OWNER_ID}' operator_agent,
@@ -144,6 +144,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN identities sender ON sender.id=COALESCE(item.private_payload->>'authorId',item.message->>'authorId')
        AND sender.id<>'${SYSTEM_IDENTITY_ID}'
      LEFT JOIN rooms return_room ON return_room.id=COALESCE(item.return_room_id,item.room_id)
+     LEFT JOIN rooms from_room ON from_room.id::text=COALESCE(item.message->'route'->'from'->>'place',item.private_payload->'route'->'from'->>'place',item.private_payload->>'fromRoomId',item.room_id::text)
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
      LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
@@ -198,14 +199,15 @@ async function readBatchedActiveThreads(
   for (const row of rows.rows) {
     const entry = result.get(row.place_id);
     if (!entry) continue;
+    const pr = row.lifecycle?.pr;
     (entry.corners as Array<CornerListResult['corners'][number]>).push({
       cornerId: row.id,
       parentRoomId: row.parent_id,
       createdBy: row.created_by ?? agentId,
       archived: row.archived,
-      ...(row.closed_at ? { closedAt: Math.floor(new Date(row.closed_at).getTime() / 1_000) } : {}),
-      ...(row.lifecycle?.pr?.number ? { pullRequestNumber: row.lifecycle.pr.number } : {}),
-      ...(row.lifecycle?.pr?.mergeCommitSha ? { mergeCommitSha: row.lifecycle.pr.mergeCommitSha } : {}),
+      ...(row.closed_at && { closedAt: Math.floor(new Date(row.closed_at).getTime() / 1_000) }),
+      ...(pr?.number ? { pullRequestNumber: pr.number } : {}),
+      ...(pr?.mergeCommitSha && { mergeCommitSha: pr.mergeCommitSha }),
       name: row.name,
       objective: row.objective,
     });
@@ -266,17 +268,20 @@ async function readBatchedOpenBacklogTasks(
     result.get(row.place_id)?.push({
       id: row.id,
       title: cornerShortTitle(row.chat_name, row.name, row.id),
-      ...(row.objective ? { objective: row.objective } : {}),
-      ...(row.assignee_handle ? { assigneeHandle: row.assignee_handle } : {}),
-      ...(row.assignee_name ? { assigneeName: row.assignee_name } : {}),
+      ...(row.objective && { objective: row.objective }),
+      ...(row.assignee_handle && { assigneeHandle: row.assignee_handle }),
+      ...(row.assignee_name && { assigneeName: row.assignee_name }),
     });
   }
   return result;
 }
 
 /** This agent's role in the thread and, on a reviewer's review wake, its exact review target. */
-const threadRoleCommand = ({ thread_role }: { thread_role: AgentCommand['threadRole'] | null }) =>
-  thread_role ? { threadRole: thread_role } : {};
+const threadRoleCommand = ({ thread_role, from_place_name, from_place_is_thread }: { thread_role: AgentCommand['threadRole'] | null; from_place_name: string | null; from_place_is_thread: boolean | null }) => ({
+  ...(thread_role && { threadRole: thread_role }),
+  ...(from_place_name && { fromPlaceName: from_place_name }),
+  ...(from_place_is_thread && { fromPlaceIsThread: true }),
+});
 
 function commandSource(
   { message, private_payload: payload, source_message_id, id, reason, sender_handle, sender_name }: QueueSource,
@@ -315,7 +320,7 @@ export async function readAgentCommands(
       const blockGuidance = 'If you cannot resolve this block, escalate with message(type:blocked).';
       const wakeContext = item.private_payload?.reportStatus === 'blocked' ? {
         conversationContext: [blockGuidance, source.conversationContext].filter(Boolean).join('\n\n'),
-        ...(source.conversationWindow ? { conversationWindow: `${blockGuidance}\n\n${source.conversationWindow}` } : {}),
+        ...(source.conversationWindow && { conversationWindow: `${blockGuidance}\n\n${source.conversationWindow}` }),
       } : {};
       const requiresAuthoritativeFetch = Boolean(
         item.parent_room_id && (
@@ -325,32 +330,32 @@ export async function readAgentCommands(
         ),
       );
       return {
-        ...(item.offline_seconds != null ? { offlineSeconds: Math.max(0, item.offline_seconds) } : {}),
-        ...(item.selected_model || item.selected_effort || item.fast_mode != null ? { modelSelection: {
-          ...(item.selected_model ? { model: item.selected_model } : {}),
-          ...(item.selected_effort ? { effort: item.selected_effort } : {}),
-          ...(item.fast_mode != null ? { fastMode: item.fast_mode } : {}),
-        } } : {}),
+        ...(item.offline_seconds != null && { offlineSeconds: Math.max(0, item.offline_seconds) }),
+        ...((item.selected_model || item.selected_effort || item.fast_mode != null) && { modelSelection: {
+          ...(item.selected_model && { model: item.selected_model }),
+          ...(item.selected_effort && { effort: item.selected_effort }),
+          ...(item.fast_mode != null && { fastMode: item.fast_mode }),
+        } }),
         threads: threads.get(item.parent_room_id ?? item.room_id),
         ...(tasks.get(item.parent_room_id ?? item.room_id)?.length ? { tasks: tasks.get(item.parent_room_id ?? item.room_id) } : {}),
         id: item.id, roomId: item.room_id, returnRoomId: item.return_room_id ?? item.room_id,
-        ...(item.room_name ? { roomName: item.room_name } : {}),
-        ...(item.return_room_name ? { returnRoomName: item.return_room_name } : {}),
-        ...(item.parent_room_id ? {parentRoomId:item.parent_room_id} : {}),
-        ...(item.observed_head_sha ? { observedHeadSha: item.observed_head_sha } : {}),
+        ...(item.room_name && { roomName: item.room_name }),
+        ...(item.return_room_name && { returnRoomName: item.return_room_name }),
+        ...(item.parent_room_id && { parentRoomId: item.parent_room_id }),
+        ...(item.observed_head_sha && { observedHeadSha: item.observed_head_sha }),
         ...threadRoleCommand(item),
-        ...(requiresAuthoritativeFetch ? { requiresAuthoritativeFetch: true } : {}),
+        ...(requiresAuthoritativeFetch && { requiresAuthoritativeFetch: true }),
         agentId: item.agent_id, createdAt, sourceMessageId: source.id,
         from: source.route?.from ?? item.private_payload?.route?.from ?? {agent:source.authorId,
           place:item.private_payload?.fromRoomId ?? item.room_id},
-        ...(item.operator_agent ? {operatorAgent:true} : {}),
+        ...(item.operator_agent && { operatorAgent: true }),
         turnRequestId: item.turn_request_id, action: item.action,
         reason: item.reason === 'report' && item.private_payload?.automatic ? 'attention_report' : item.reason,
-        ...(item.private_payload?.messageAsk ? {ask:item.private_payload.messageAsk} : {}),
+        ...(item.private_payload?.messageAsk && { ask: item.private_payload.messageAsk }),
         rootCommandId: item.root_command_id, rootSourceMessageId: item.root_source_message_id,
-        ...(item.parent_command_id ? {parentCommandId:item.parent_command_id} : {}),
-        agentDepth: item.agent_depth, ...(source.type === 'private' ? {private:true} : {}),
-        ...(source.systemEvent?.scheduleId ? {scheduleId:source.systemEvent.scheduleId} : {}),
+        ...(item.parent_command_id && { parentCommandId: item.parent_command_id }),
+        agentDepth: item.agent_depth, ...(source.type === 'private' && { private: true }),
+        ...(source.systemEvent?.scheduleId && { scheduleId: source.systemEvent.scheduleId }),
         source: { ...source, ...wakeContext, createdAt, body: queuedWakeBody(item, source.body) + (item.review_rollup ? '' : checkFailureLogBody(source.systemEvent ?? null)) + reportedHeadBody(source.systemEvent ?? null) },
       };
     }),

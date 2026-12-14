@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { itemPrompt } from '../../body/src/place-prompt.js';
 import type { GitHubAppClient, GitHubOAuthClient } from './auth/github.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -139,7 +140,7 @@ async function openThread(options: {
     commanderId,
   );
   await db.query(`UPDATE agent_commands SET state='complete' WHERE id=$1`, [requestId]);
-  return { cornerId: opened.cornerId, requestId, sourceMessageId };
+  return { cornerId: opened.cornerId, name: opened.name, requestId, sourceMessageId };
 }
 
 async function attachPr(cornerId: string, prNumber = 42) {
@@ -254,7 +255,13 @@ describe('corner_closed commander wake', () => {
     expect(wake.roomId).toBe(CHAT);
     expect(wake.returnRoomId).toBe(CHAT);
     expect(wake.from).toEqual({ agent: SYSTEM_IDENTITY_ID, place: cornerId });
-    expect(wake.source.body).toContain('#merge-wake');
+    expect(wake.fromPlaceName).toBe('merge-wake');
+    expect(wake.fromPlaceIsThread).toBe(true);
+    expect(wake.source.body).toContain('↳merge-wake');
+    expect(wake.source.body).not.toContain('#merge-wake');
+    const rendered = itemPrompt(wake, {});
+    expect(rendered).toMatch(/^From: .+ in ↳merge-wake\n/);
+    expect(rendered).not.toContain(`#${cornerId}`);
     expect(wake.source.body).toContain(cornerId);
     expect(wake.source.body).toContain('PR #42');
     expect(wake.source.body).toContain(MERGE_SHA);
@@ -292,7 +299,7 @@ describe('corner_closed commander wake', () => {
   it.each(['human-ui', 'other-agent', 'pr-closed-unmerged', 'idle-auto-close'] as const)(
     'wakes the agent commander when closed without merging via %s',
     async (mode) => {
-      const { cornerId } = await openThread({ name: `close-${mode}` });
+      const { cornerId, name } = await openThread({ name: `close-${mode}` });
       const branch = await attachPr(cornerId, 55);
 
       if (mode === 'human-ui') {
@@ -328,6 +335,11 @@ describe('corner_closed commander wake', () => {
 
       const wakes = await closeWakes(CMD, CHAT);
       expect(wakes).toHaveLength(1);
+      expect(wakes[0]!.source.body).toContain(`↳${name}`);
+      expect(wakes[0]!.source.body).not.toContain(`#${name}`);
+      const rendered = itemPrompt(wakes[0]!, {});
+      expect(rendered).toMatch(new RegExp(`^From: .+ in ↳${name}\\n`));
+      expect(rendered).not.toContain(`#${cornerId}`);
       expect(wakes[0]!.source.body).toContain(cornerId);
       expect(wakes[0]!.source.body).toContain('closed without merging');
       expect(wakes[0]!.source.body).toContain(NO_MESSAGE_DIRECTIVE);
@@ -507,7 +519,9 @@ describe('corner_closed commander wake', () => {
     await phone.execute('requestCornerClose', { roomId: externallyClosed.cornerId }, H);
     const extWakes = await closeWakes(CMD, CHAT);
     expect(extWakes).toHaveLength(1);
-    expect(extWakes[0]!.source.body).toContain('#repoless-human-close');
+    expect(extWakes[0]!.source.body).toContain('↳repoless-human-close');
+    expect(extWakes[0]!.source.body).not.toContain('#repoless-human-close');
+    expect(itemPrompt(extWakes[0]!, {})).toMatch(/^From: .+ in ↳repoless-human-close\n/);
     expect(extWakes[0]!.source.body).toContain(NO_MESSAGE_DIRECTIVE);
   });
 });

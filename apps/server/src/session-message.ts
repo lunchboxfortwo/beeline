@@ -246,7 +246,7 @@ async function saveSessionMessage(database: SqlDatabase, agent: string, input: S
         const saved = await queueMessage(db, { kind: 'post', roomId: place, authorId: agent, text: modelText(input.text),
           agentIds: [], id, replyTo, requestId: local?.turn_request_id, commandRoomId: local?.room_id, attachments });
         if (local && saved.stored) await recordSessionReply(db, local, place, saved.id, attachments);
-        const { chat } = (await db.query("SELECT COALESCE('#'||NULLIF(name,''),left(id::text,8)) chat FROM rooms WHERE id=$1", [place])).rows[0]!;
+        const { chat } = (await db.query("SELECT COALESCE(CASE WHEN parent_id IS NOT NULL THEN '↳' ELSE '#' END || NULLIF(name,''), left(id::text,8)) chat FROM rooms WHERE id=$1", [place])).rows[0]!;
         return saved.stored ? { id: saved.id, messageId: saved.id, receipt: `Posted in ${chat}` } : { receipt: saved.receipt };
       }
       quote = replyTo;

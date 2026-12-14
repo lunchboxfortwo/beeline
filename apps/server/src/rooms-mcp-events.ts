@@ -263,7 +263,7 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
       SELECT s.*,d.event_id,CASE
         WHEN d.command_id IS NOT NULL THEN jsonb_set(event.body,'{data,next}',to_jsonb(concat(
           'From: ',COALESCE('@' || author.handle,CASE WHEN sender.name !~* '^([a-f0-9]{12}|[a-f0-9]{64})$' THEN sender.name END,'Someone'),
-          ' in #',COALESCE(source_place.name,event.body#>>'{data,from,place}'),
+          CASE WHEN source_place.parent_id IS NOT NULL THEN ' in ↳' ELSE ' in #' END,COALESCE(source_place.name,event.body#>>'{data,from,place}'),
           substr(event.body#>>'{data,next}',strpos(event.body#>>'{data,next}',chr(10))))))::text
         WHEN d.message_id IS NOT NULL THEN jsonb_set(jsonb_set(event.body,'{data,author}',
           jsonb_build_object('id',m.author_id,'handle',author.handle,'name',sender.name)),
@@ -333,16 +333,16 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
     }
     if(state==='failed' && status!==404 && status!==410) await db.query("UPDATE rooms_mcp_delivery SET failure='event_delivery_failed' WHERE member_id=$1 AND generation=$2 AND mechanism='events'",[row.member_id,row.delivery_generation]);
     if(state==='failed')await connectorDeliveryChanged(db,row.member_id);
-    await recordDiagnostic(db,{ name: 'mcp_delivery',...(row.command_id ? { commandId:row.command_id } : {}),deliveryState: state,outcome: state==='delivered' ? 'success' : state==='failed' ? 'failed' : 'unknown',
+    await recordDiagnostic(db,{ name: 'mcp_delivery',...(row.command_id && { commandId:row.command_id }),deliveryState: state,outcome: state==='delivered' ? 'success' : state==='failed' ? 'failed' : 'unknown',
       ...(status ? { httpStatus: status } : {}),code: category ?? 'host_execution_unknown',durationMs: Date.now()-startedAt },row.owner_id).catch(()=>undefined);
   }
   return delivered;
 }
 
 /** list_mentions and legacy webhooks render the same next as the event SQL above. */
-export function mcpWakeText(wake: { id: string; commandId?: string | null; messageId?: string | null; fromName?: string | null; placeName?: string | null; from: { agent: string; place: string };
+export function mcpWakeText(wake: { id: string; commandId?: string | null; messageId?: string | null; fromName?: string | null; placeName?: string | null; placeIsThread?: boolean; from: { agent: string; place: string };
   reason: string | null; ask?: unknown; text: string | null; attachments?: readonly { name?: string }[] }): string {
-  return agentMessageText({ from: wake.fromName || 'Someone', place: wake.placeName ?? wake.from.place, id: wake.id, commandId: wake.commandId ?? wake.id, messageId: wake.messageId,
+  return agentMessageText({ from: wake.fromName || 'Someone', place: wake.placeName ?? wake.from.place, placeIsThread: wake.placeIsThread, id: wake.id, commandId: wake.commandId ?? wake.id, messageId: wake.messageId,
     replyNeeded: replyNeeded(wake.reason, wake.ask), text: wake.text ?? '', attachments: wake.attachments?.map(file => file.name ?? 'attachment') });
 }
 
@@ -357,12 +357,12 @@ export type WebhookCommand = {
  * to: its outbox row names the command. The body is the MCP Events `wake`
  * payload (`rooms-mcp-events.ts`), so a webhook, an event and list_mentions agree.
  */
-export function wakeBody(row: WebhookCommand, names: { from: string | null; place: string | null }) {
+export function wakeBody(row: WebhookCommand, names: { from: string | null; place: string | null; placeIsThread?: boolean }) {
   const text = legacyMessageBody({reason:row.command_reason ?? ''},row.command_text ?? row.body,row.command_from.agent);
   const wake = {id:row.command_id!,commandId:row.command_id,messageId:row.source_message_id,from:row.command_from,
-    fromName:names.from,placeName:names.place,text,attachments:row.command_attachments};
+    fromName:names.from,placeName:names.place,...(names.placeIsThread && { placeIsThread: true }),text,attachments:row.command_attachments};
   const next = mcpWakeText({...wake,reason:row.command_reason,ask:row.command_ask});
   return { ...wake, memberId:row.member_id, roomId:row.room_id, address:row.room_id, next, cursor:null,
-    ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}),
+    ...(row.institutional_context && {institutionalContext:row.institutional_context}),
     instruction:next };
 }

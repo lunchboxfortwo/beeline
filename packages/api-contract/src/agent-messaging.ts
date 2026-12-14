@@ -1,3 +1,5 @@
+import { THREAD_LINK_MARK } from './chat-links.js';
+
 /** An identity in one place. The same agent in two places has two addresses. */
 export type MessageAddress = { readonly agent: string; readonly place: string };
 /** Existing immutable operator owner; shared so delivery can select its tool set. */
@@ -68,20 +70,27 @@ export function replyNeeded(reason: string | null | undefined, ask: unknown): bo
 }
 
 /** The one message format every agent surface shows. */
-export function agentMessageText(message: {
-  readonly from: string; readonly place: string; readonly id: string; readonly replyNeeded?: boolean;
+export function agentMessageText({
+  from: rawFrom, place: rawPlace, placeIsThread, id, replyNeeded: needed, messageId, commandId, text, attachments,
+}: {
+  readonly from: string; readonly place: string; readonly placeIsThread?: boolean; readonly id: string; readonly replyNeeded?: boolean;
   readonly messageId?: string | null; readonly commandId?: string | null;
   readonly text: string; readonly attachments?: readonly string[];
 }): string {
-  const ids = [
-    ...(message.messageId ? [`messageId: ${message.messageId}`] : []),
-    ...(message.commandId ? [`commandId: ${message.commandId}`] : []),
-  ];
-  const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(message.from.trim()) ? 'Someone' : message.from;
-  return [`From: ${from} in #${message.place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
-    ...(message.replyNeeded === undefined ? [] : [`Reply needed: ${message.replyNeeded}`]),
-    `text: ${message.text}`, ...(message.attachments?.length ? [`attachment: ${message.attachments.join(', ')}`] : []),
-    ...(message.replyNeeded ? [`Reply(id: ${message.messageId ?? message.commandId ?? message.id}, text: ...) with your reply`] : [])].join('\n');
+  const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(rawFrom.trim()) ? 'Someone' : rawFrom;
+  const place = placeIsThread === undefined && /^[#↳]/.test(rawPlace)
+    ? rawPlace
+    : `${placeIsThread ? THREAD_LINK_MARK : '#'}${rawPlace.replace(/^[#↳]/, '')}`;
+  return [
+    `From: ${from} in ${place}`,
+    messageId && `messageId: ${messageId}`,
+    commandId && `commandId: ${commandId}`,
+    !messageId && !commandId && `id: ${id}`,
+    needed !== undefined && `Reply needed: ${needed}`,
+    `text: ${text}`,
+    attachments?.length && `attachment: ${attachments.join(', ')}`,
+    needed && `Reply(id: ${messageId ?? commandId ?? id}, text: ...) with your reply`,
+  ].filter(Boolean).join('\n');
 }
 
 /** The plain shortening error is shared by the tool validator and server. */
@@ -108,9 +117,10 @@ export function validateMessageAsk(ask: MessageAsk): void {
 /** Report digests use the same persisted choices as asks, never a text-only card. */
 export function reportMessageAsk(input: MessageDigest & { readonly options?: readonly string[] }): MessageAsk | undefined {
   validateMessageDigest(input);
-  if (input.question === undefined && input.brief === undefined && input.options === undefined) return undefined;
-  if (!input.question) throw new Error('Report digests require a question and 2–4 options; use ask or supply question, brief and options.');
-  const ask = { question: input.question, brief: input.brief, options: input.options! };
+  const { question, brief, options } = input;
+  if (question === undefined && brief === undefined && options === undefined) return;
+  if (!question) throw new Error('Report digests require a question and 2–4 options; use ask or supply question, brief and options.');
+  const ask = { question, brief, options: options! };
   validateMessageAsk(ask);
   return ask;
 }

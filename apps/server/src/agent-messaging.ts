@@ -1,7 +1,7 @@
 import { normalizeAgentTranscriptText } from './message-mentions.js';
 import { lockAgentInvocation } from './agent-invocation.js';
 import { Check, Errors } from 'typebox/value';
-import { isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
 import { answerQueuedMessage, queueMessage, refuseMessageMembership, selectMcpMessage, type CommandRow } from './agent-command.js';
 import { CommandRefusalError, cancelledTurnMessage } from './command-refusal.js';
@@ -87,16 +87,18 @@ export async function sendMessage(db: SqlDatabase, input: {
     // Its recipient still belongs there; the responder belongs at its own origin.
     const route = { from, to };
     const id = input.id ?? randomBytes(32).toString('hex');
-    const { kind, name, handle, placeName } = (
+    const { kind, name, handle, placeName, placeIsThread } = (
       await tx.query<{
         kind: string;
         name: string | null;
         handle: string | null;
         placeName: string | null;
+        placeIsThread: boolean;
       }>(
         `SELECT recipient.kind,NULLIF(recipient.name,'') name,
                 beeline_room_handle(recipient.id,$2) handle,
-                NULLIF(place.name,'') "placeName"
+                NULLIF(place.name,'') "placeName",
+                place.parent_id IS NOT NULL "placeIsThread"
          FROM identities recipient
          LEFT JOIN rooms place ON place.id=$2
          WHERE recipient.id=$1`,
@@ -105,7 +107,7 @@ export async function sendMessage(db: SqlDatabase, input: {
     ).rows[0] ?? {};
     const human = kind === 'human';
     const recipientTag = handle ? `@${handle.replace(/^@/, '')}` : name ?? to.agent.slice(0, 8);
-    const placeTag = placeName ? `#${placeName}` : to.place.slice(0, 8);
+    const placeTag = placeName ? `${placeIsThread ? THREAD_LINK_MARK : '#'}${placeName}` : to.place.slice(0, 8);
     const delivery = {
       destination: to,
       to: { identityId: to.agent, place: to.place, ...(handle && { handle }), ...(name && { name }), ...(placeName && { placeName }) },
@@ -151,7 +153,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         reason:reportStatus ? 'message' : kind,parent,
         privatePayload:{kind,route,reportStatus,messageAsk:ask,inReplyTo:replyTo ?? undefined,
           text:modelText(text),authorId:sender,fromRoomId:originRoom,
-          returnIdentityId:sender,attachments,...(selfWake ? {selfWake:true} : {})},
+          returnIdentityId:sender,attachments,...(selfWake && {selfWake:true})},
       });
       if (reviewRequest && command?.review_context?.headSha) {
         await tx.query('SELECT answer_implementer_blocks($1,$2,$3)', [originRoom, command.created_at, sender]);
@@ -259,7 +261,7 @@ export async function replyToMessage(db: SqlDatabase, agentId: string, input: {
         return {rows:[]};
       })).rows.length === owed.length
     : false;
-  return { receipt:{...saved,...(completed ? {_meta:{beeline:{turnComplete:true}}} : {})},
+  return { receipt:{...saved,...(completed && {_meta:{beeline:{turnComplete:true}}})},
     answeredRoom:saved.completed && saved.published ? item.room_id : undefined };
   });
   if (result.answeredRoom) onAnswered?.(result.answeredRoom);

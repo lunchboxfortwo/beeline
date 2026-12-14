@@ -333,7 +333,7 @@ it('Reproduction B1: accepts prose host paths with a non-blocking hint while sti
       'call-b1-install',
     ),
   );
-  expect(installed).toMatchObject({ cornerId: 'corner-b1', name: 'prose-paths' });
+  expect(installed).toMatchObject({ cornerId: 'corner-b1', name: 'prose-paths', receipt: 'Renamed thread to ↳prose-paths' });
   expect(installed.notes).toEqual([expect.stringContaining('brief.attachments')]);
 
   // Attaching the named file suppresses the redundant prose hint.

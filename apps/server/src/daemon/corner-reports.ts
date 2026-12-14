@@ -1,4 +1,4 @@
-import { fixCornerText, type ThreadApproverLink } from '@beeline/api-contract/daemon';
+import { fixCornerText, threadLinkToken, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { authorizeCommandOutput,type CommandRow } from '../agent-command.js';
 import { CommandRefusalError } from '../commander.js';
@@ -191,17 +191,18 @@ import { id,Input,Output } from './values.js';
       if (name !== undefined) await writeCornerTitle(db, input.cornerId, name);
     });
     const reviewerTag = reviewerHandle ? `@${reviewerHandle}` : undefined;
+    const threadTag = threadLinkToken(name!);
     const receipt = installedBrief
-      ? `Installed brief on #${name!} (r1)${approvedBy ? ` · approved by ${approvedBy.name || approvedBy.identityId.slice(0, 8)}` : ''}`
+      ? `Installed brief on ${threadTag} (r1)${approvedBy ? ` · approved by ${approvedBy.name || approvedBy.identityId.slice(0, 8)}` : ''}`
       : input.name === undefined && reviewerTag
-        ? `Updated thread #${name!} reviewer to ${reviewerTag}`
+        ? `Updated thread ${threadTag} reviewer to ${reviewerTag}`
         : reviewerTag
-          ? `Updated thread #${name!} · reviewer ${reviewerTag}`
-          : `Renamed thread to #${name!}`;
+          ? `Updated thread ${threadTag} · reviewer ${reviewerTag}`
+          : `Renamed thread to ${threadTag}`;
     return {
       cornerId: input.cornerId,
       name: name!,
-      ...(approvedBy ? { approvedBy } : {}),
+      ...(approvedBy && { approvedBy }),
       receipt,
     };
   }
@@ -223,7 +224,7 @@ import { id,Input,Output } from './values.js';
       requestId: input.requestId,
       cardType: 'target-branch',
       card: {
-        ...(input.purpose ? { purpose: input.purpose.trim().slice(0, 240) } : {}),
+        ...(input.purpose && { purpose: input.purpose.trim().slice(0, 240) }),
         proposalId: messageId,
         from: input.from,
         to: input.to,

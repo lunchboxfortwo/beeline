@@ -797,10 +797,10 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
       ...(item.private_payload?.messageAsk ? {ask:item.private_payload.messageAsk} : {})};
   }));
   if (!wakes.length) return [];
-  const names = new Map((await db.query<{id:string;name:string|null}>(`SELECT id::text,name FROM rooms WHERE id=ANY($1::uuid[])`,
-  [wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row.name]));
+  const places = new Map((await db.query<{id:string;name:string|null;isThread:boolean}>(`SELECT id::text,name,parent_id IS NOT NULL "isThread" FROM rooms WHERE id=ANY($1::uuid[])`,
+  [wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row]));
   return wakes.map(wake=>{
-    const named={...wake,placeName:names.get(wake.from.place) ?? null};
+    const named={...wake,placeName:places.get(wake.from.place)?.name ?? null,...(places.get(wake.from.place)?.isThread && { placeIsThread: true })};
     return {...named,next:mcpWakeText(named)};
   });
 }

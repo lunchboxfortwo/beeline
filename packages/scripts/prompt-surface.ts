@@ -138,7 +138,9 @@ export async function renderAuditPrompts() {
     ].join('\n\n');
     const command: AgentCommand = { id, roomId: situation.place, parentRoomId: situation.place === thread ? room : undefined, roomName: situation.place === thread ? 'widget' : 'Inventory',
       returnRoomId: situation.returnPlace ?? situation.from,
-      returnRoomName: (situation.returnPlace ?? situation.from) === thread ? 'widget' : 'Inventory', agentId: 'jellybean',
+      returnRoomName: (situation.returnPlace ?? situation.from) === thread ? 'widget' : 'Inventory',
+      fromPlaceName: situation.from === thread ? 'widget' : 'Inventory',
+      ...(situation.from === thread ? { fromPlaceIsThread: true } : {}), agentId: 'jellybean',
       sourceMessageId: 'a'.repeat(64), from: { agent: situation.author, place: situation.from }, turnRequestId: id,
       action: 'input', reason: situation.reason, ask: situation.ask, rootCommandId: id, rootSourceMessageId: 'a'.repeat(64),
       agentDepth: situation.author === 'owner' ? 0 : 1, createdAt: 0,
@@ -151,9 +153,10 @@ export async function renderAuditPrompts() {
     } as Parameters<typeof source.assembly.assembleSessionPrompt>[0]);
     const mention = { ...mentionRouting(command.agentId, situation.place, command.sourceMessageId, situation.author),
       id: command.sourceMessageId, commandId:command.id, room_id: situation.place, room_name: command.roomName,
+      ...(situation.place === thread ? { room_is_thread: true } : {}),
       author_handle: situation.author, author_name: names.get(situation.author), text: situation.text,
       institutionalContext: context, attachments: [], created_at: joined.joinedAt, deliveryCursor: '1', truncated: false };
-    const named = { fromName: situation.author === 'system' ? 'System' : `@${situation.author}`, placeName: situation.from === thread ? 'widget' : 'Inventory' };
+    const named = { fromName: situation.author === 'system' ? 'System' : `@${situation.author}`, placeName: situation.from === thread ? 'widget' : 'Inventory', ...(situation.from === thread ? { placeIsThread: true } : {}) };
     const next = mcpWakeText({ id, from: command.from!, ...named, reason: situation.reason, ask: situation.ask, text: situation.text });
     const wake = { id, commandId:id, messageId:null, address: situation.place, from: command.from!, ...named, reason: situation.reason,
       ...(situation.kind ? { kind: situation.kind } : {}), ...(situation.ask ? { ask: situation.ask } : {}),

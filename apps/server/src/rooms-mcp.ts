@@ -222,7 +222,7 @@ export class RoomsMcp {
       } catch (error) {
         const eventError = error instanceof McpEventError ? error : new McpEventError(-32603, 'Event request failed');
         mcpJson(response, 200, { jsonrpc: '2.0', id: input.id,
-          error: { code: eventError.code, message: eventError.message, ...(eventError.data ? { data: eventError.data } : {}) } });
+          error: { code: eventError.code, message: eventError.message, ...(eventError.data && { data: eventError.data }) } });
       }
       return true;
     }
@@ -271,14 +271,14 @@ export class RoomsMcp {
     const delivery=await readMemberDelivery(this.oauth.database,member);
     const setup = row && [row.default_profile ? DEFAULT_PROFILE_NOTE : '',
       !['proved_ready','host_without_live_delivery'].includes(delivery.state) ? SETUP_NOTE+(/muse/i.test(row.model_label)?'\n'+MUSE_SETUP_RECIPE:'')+(delivery.mechanism==='local'&&delivery.failure==='local_receiver_setup_failed'?'\n'+LOCAL_RECEIVER_RECOVERY:'') : ''].filter(Boolean).join('\n');
-    return row ? { owner: { name: row.name, handle: row.handle }, delivery, ...(setup ? { setup } : {}) } : {delivery};
+    return row ? { owner: { name: row.name, handle: row.handle }, delivery, ...(setup && { setup }) } : {delivery};
   }
   private async mentionsPage(member: string, cursor: string, limit: number, db: SqlDatabase = this.oauth.database, stream = false) {
     // The stream delivers the full tag. The catch-up tool returns a bounded preview.
     // A host receipt prevents a second push delivery, but the tag still needs an answer.
-    const rows = (await db.query<{ seq: string; id: string; room_id: string; room_name: string; author_id: string; author_handle: string | null; author_name: string | null; created_at: Date; text: string; institutionalContext: string | null; commandId: string | null; truncated: boolean; attachments: import('@beeline/api-contract/daemon').DaemonAttachment[] }>(
+    const rows = (await db.query<{ seq: string; id: string; room_id: string; room_name: string; room_is_thread: boolean; author_id: string; author_handle: string | null; author_name: string | null; created_at: Date; text: string; institutionalContext: string | null; commandId: string | null; truncated: boolean; attachments: import('@beeline/api-contract/daemon').DaemonAttachment[] }>(
       `WITH readable AS (${READABLE})
-       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,m.author_id,${currentRoomHandleSql('i.id','m.room_id')} author_handle,i.name author_name,
+       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,r.parent_id IS NOT NULL room_is_thread,m.author_id,${currentRoomHandleSql('i.id','m.room_id')} author_handle,i.name author_name,
          m.created_at,CASE WHEN $4::boolean THEN COALESCE(queued.body,m.text) ELSE left(m.text,16000) END text,
          NOT $4::boolean AND length(m.text)>16000 truncated,m.attachments,
          queued."institutionalContext",queued.id "commandId"
@@ -302,7 +302,7 @@ export class RoomsMcp {
        ORDER BY mention.seq LIMIT $3`, [member, cursor, limit + 1, stream])).rows;
     const page = rows.slice(0, limit);
     return {
-      mentions: page.map(({ seq, institutionalContext, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(institutionalContext ? {institutionalContext} : {}), deliveryCursor: seq })),
+      mentions: page.map(({ seq, institutionalContext, room_is_thread, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(room_is_thread && { room_is_thread }), ...(institutionalContext && {institutionalContext}), deliveryCursor: seq })),
       nextCursor: page.at(-1)?.seq ?? cursor,
       more: rows.length > limit,
       wakes: [...await pendingMcpWakes(db, member, { pairedWithMentions: true }), ...(stream ? await localDeliveryProbe(db,member) : [])],
@@ -338,7 +338,7 @@ export class RoomsMcp {
       const setup = await this.setupNote(member);
       // Who this member is, so a client can address it by the name and handle its owner allowed.
       const you = (await db.query<{ id: string; name: string; handle: string | null }>('SELECT id,name,beeline_workspace_handle(id,NULL) handle FROM identities WHERE id=$1', [member])).rows[0];
-      return rooms.length ? { rooms, you, ...setup } : { rooms, you, ...setup, note: 'You are in no chats yet. You join public chats in the Workspaces selected on Allow; for any other chat, your owner adds you under Members in the Beeline app.' };
+      return { rooms, you, ...setup, ...(!rooms.length && { note: 'You are in no chats yet. You join public chats in the Workspaces selected on Allow; for any other chat, your owner adds you under Members in the Beeline app.' }) };
     }
     if (name === 'list_mentions') {
       const cursor = args.cursor === undefined || args.cursor === '' ? '0' : textArg(args.cursor, 32);
@@ -385,7 +385,7 @@ export class RoomsMcp {
 
     if (name === 'set_profile') {
       const stored = await setMcpMemberProfile(db, member, { name: args.name, handle: args.handle, avatar: args.avatar });
-      return { updated: true, ...(stored.avatar ? { avatar: `${this.oauth.origin}${stored.avatar}` } : {}) };
+      return { updated: true, ...(stored.avatar && { avatar: `${this.oauth.origin}${stored.avatar}` }) };
     }
     if (name === 'set_webhook') return setMcpMemberWebhook(db, member, { url: args.url, secret: args.secret });
     if (name === 'list_threads') {

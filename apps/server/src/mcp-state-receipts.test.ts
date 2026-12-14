@@ -300,7 +300,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         AGENT,
       );
       expect(sent.to).toMatchObject({ identityId: WORKER, handle: 'crayon', place: ROOM });
-      expect(sent.receipt).toContain('Sent message to @crayon');
+      expect(sent.receipt).toBe('Sent message to @crayon in #beeline');
 
       // Worker replies to that pending message via RoomsMcpAgentTools.
       const replied = (await new RoomsMcpAgentTools(database, daemon).call(WORKER, 'reply', {
@@ -345,6 +345,34 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
 
       const cornerId = opened.cornerId;
 
+      // Messaging a thread prints the ↳ thread glyph, while unnamed rooms fall back to the 8-char id with no sigil.
+      const threadMsg = await daemon.execute(
+        'message',
+        {
+          roomId: ROOM,
+          requestId: turn.requestId,
+          type: 'normal',
+          address: `${WORKER}@${cornerId}`,
+          text: 'Follow up in the thread.',
+        },
+        AGENT,
+      );
+      expect(threadMsg.receipt).toBe('Sent message to @crayon in ↳receipt-proof');
+      await database.query(`UPDATE rooms SET name='' WHERE id=$1`, [cornerId]);
+      const unnamedMsg = await daemon.execute(
+        'message',
+        {
+          roomId: ROOM,
+          requestId: turn.requestId,
+          type: 'normal',
+          address: `${WORKER}@${cornerId}`,
+          text: 'Follow up in unnamed thread.',
+        },
+        AGENT,
+      );
+      expect(unnamedMsg.receipt).toBe(`Sent message to @crayon in ${cornerId.slice(0, 8)}`);
+      await database.query(`UPDATE rooms SET name='receipt-proof' WHERE id=$1`, [cornerId]);
+
       // Worker claims the thread and gets an explicit receipt.
       const workerCommands = (await daemon.execute('getAgentCommands', { roomId: cornerId }, WORKER)).commands;
       expect(workerCommands.length).toBeGreaterThan(0);
@@ -356,7 +384,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         { roomId: cornerId, requestId: workerCmd.turnRequestId, cornerId },
         WORKER,
       );
-      expect(claimed.receipt).toContain('Claimed thread #receipt-proof');
+      expect(claimed.receipt).toContain('Claimed thread ↳receipt-proof');
 
       // Commander revises thread brief and metadata.
       const revised = await daemon.execute(
@@ -388,7 +416,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         },
         AGENT,
       );
-      expect(renamed.receipt).toContain('Renamed thread to #receipt-proof-v2');
+      expect(renamed.receipt).toContain('Renamed thread to ↳receipt-proof-v2');
 
       // Hold set + release.
       const held = await daemon.execute(
@@ -403,7 +431,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
       );
       expect(held.holdId).toBeTruthy();
       expect(held.approvedBy).toMatchObject({ identityId: OWNER, sourceMessageId: turn.messageId });
-      expect(held.receipt).toContain('Set merge hold on #receipt-proof-v2');
+      expect(held.receipt).toContain('Set merge hold on ↳receipt-proof-v2');
 
       const released = await daemon.execute(
         'setCornerHold',
@@ -416,7 +444,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         AGENT,
       );
       expect(released.released).toBe(true);
-      expect(released.receipt).toContain('Released merge hold on #receipt-proof-v2');
+      expect(released.receipt).toContain('Released merge hold on ↳receipt-proof-v2');
 
       // Work item create & update.
       const taskId = randomUUID();
@@ -486,7 +514,7 @@ describe('mcp-state-receipts server provenance and post-condition receipts', () 
         },
         AGENT,
       );
-      expect(archived.receipt).toContain('Closed thread #receipt-proof-v2');
+      expect(archived.receipt).toContain('Closed thread ↳receipt-proof-v2');
     } finally {
       await database.close();
     }

@@ -724,7 +724,7 @@ it('prepares the first brief of a human-opened corner from a member DM', async (
   await expect(rootFixture.daemon.execute('renameCorner', { ...authority(rootFixture.order), cornerId: opened.id,
     name: 'Prepared', objective: 'Build the widget',
     brief: { spec: ' Build the widget ', repositoryWork: false, approval: { sourceMessageId } } }, RUBY))
-    .resolves.toEqual({ cornerId: opened.id, name: 'Prepared', receipt: 'Installed brief on #Prepared (r1) · approved by Captain',
+    .resolves.toEqual({ cornerId: opened.id, name: 'Prepared', receipt: 'Installed brief on ↳Prepared (r1) · approved by Captain',
       approvedBy: { identityId: HUMAN, name: 'Captain', sourceMessageId, kind: 'initiating-command' } });
   const saved = await rootFixture.db.query(`SELECT revision,spec,approval_basis,revision_hash,change,author_id,
     source_room_id,source_message_id,attachments,objective FROM corner_brief_revisions WHERE corner_id=$1`, [opened.id]);

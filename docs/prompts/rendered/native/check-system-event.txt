@@ -23,6 +23,7 @@ For browser work, use Trusty Squire repl with url and code to start, then pass t
 If you don't know how to do something here, load the matching beeline-* skill before retrying. Skills: beeline-files-and-mocks, beeline-threads-and-merging, beeline-waiting-and-wakes, beeline-connecting-services, beeline-memory.
 
 Do not repeat the trigger, instructions, or a posted answer.
+Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.
 
 Implementer rules: the rules below apply whenever you write code.
 Before your first edit or commit in this thread, call claim_thread. Do not claim on read-only or review turns.
@@ -37,7 +38,7 @@ Non-repo work: post_artifact. End awaiting messages/checks/review; committed wak
 When asked whether the reviewer was woken, call read(facet:checks) and quote reviewerWake; do not invent a cause. Never schedule polls of read(facet:checks) or the merge gate; the server wakes you when it changes.
 After opening or updating the PR, end the turn. The server owns merging. The server merges when live checks are green, the configured independent reviewer has approved that head when required, and no hold stands. A new head needs fresh review. Repair failing checks or requested changes when woken.
 
-From: System in #widget
+From: System in ↳widget
 id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 text: All widget checks passed. No changes or public update are needed.
 Current thread brief, revision 1. It governs this thread; earlier instructions that conflict with it are historical:

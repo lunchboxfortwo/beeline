@@ -1,4 +1,4 @@
-import { ACP_SESSION_MEMORY_MAX_BYTES, describe, expect, it, PROMPT_SURFACES, assembleSessionPrompt, assembleTurnPrompt, renderAssignedCornerBrief, m23_describe, m23_expect, m23_it, m23_assembleTurnPrompt, m23_renderMention, mergedDescribe23, SESSION_VARIANTS, TURN_VARIANTS, fixtureScope10, fixtureScope12, fixtureScope13, fixtureScope14, fixtureScope16, type CornerBrief } from './test-support-prompt-assembly.test-support.js';
+import { ACP_SESSION_MEMORY_MAX_BYTES, describe, expect, it, PROMPT_SURFACES, assembleSessionPrompt, assembleTurnPrompt, renderAssignedCornerBrief, beelineManagedSkills, soul, m23_describe, m23_expect, m23_it, m23_assembleTurnPrompt, m23_renderMention, mergedDescribe23, SESSION_VARIANTS, TURN_VARIANTS, fixtureScope10, fixtureScope12, fixtureScope13, fixtureScope14, fixtureScope16, type CornerBrief } from './test-support-prompt-assembly.test-support.js';
 
 describe('assigned thread brief', () => {
 const scope10 = fixtureScope10();
@@ -195,4 +195,13 @@ const scope16 = fixtureScope16();
     m23_expect(routing).not.toContain(scope16.routing.memberId);
   });
 });
+});
+
+it.each(PROMPT_SURFACES)('Reproduction thread-glyph-1: teaches plain ↳thread-name links on %s without duplicating the files guide', (surface) => {
+  const { systemPrompt } = assembleSessionPrompt({ surface, soul, agentCommand: 'claude-agent-acp' });
+  const rule = 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.';
+  expect(systemPrompt).toContain(rule);
+  const filesSkill = beelineManagedSkills('test', { isReviewer: false }).find((skill) => skill.name === 'beeline-files-and-mocks')!.content;
+  expect(filesSkill).not.toContain(rule);
+  expect(filesSkill).toContain('Beeline resolves ↳thread-name and ¶author-N');
 });

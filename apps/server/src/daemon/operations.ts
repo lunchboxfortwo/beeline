@@ -8,7 +8,7 @@ import { setAgentWakePaused } from '../agent-wake-pause.js';
 import { attachUsageAccount, helperUsageEnabled, publishUsageAccount } from '../helper-usage.js';
 import { owedMentions } from '../owed-mentions.js';
 import { postStarterGame } from '../starter-onboarding.js';
-import { readUsageRefreshOutcome } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, readUsageRefreshOutcome, threadLinkToken } from '@beeline/api-contract/daemon';
 import { postStarterInviteOffer } from '../starter-invite.js';
 import { sendOperatorSystemDm, readOperatorSystemDm } from '../operator-system-dm.js';
 import { productionReleaseDispatch } from '../production-release-dispatch.js';
@@ -86,11 +86,11 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
         const saved = (await ctx.database.query<{
           title: string | null;
           state: string | null;
-          room_name: string | null;
+          room_name: string | null; room_is_thread: boolean;
           assignee_handle: string | null;
           assignee_name: string | null;
         }>(
-          `SELECT w.title,w.state,r.name room_name,
+          `SELECT w.title,w.state,r.name room_name,r.parent_id IS NOT NULL room_is_thread,
                   CASE WHEN w.assignee_id IS NOT NULL THEN beeline_room_handle(w.assignee_id,w.room_id) END assignee_handle,
                   a.name assignee_name
            FROM work_items w
@@ -100,7 +100,7 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
           [itemId],
         )).rows[0];
         const verb = !existed && update.id && update.id !== update.roomId ? 'Created' : 'Updated';
-        const label = saved?.title?.trim() || update.title?.trim() || (saved?.room_name ? `#${saved.room_name}` : itemId.slice(0, 8));
+        const label = saved?.title?.trim() || update.title?.trim() || (saved?.room_name ? `${saved.room_is_thread ? THREAD_LINK_MARK : '#'}${saved.room_name}` : itemId.slice(0, 8));
         const parts = [`${verb} task "${label}"`];
         const stateText = update.state ?? saved?.state ?? undefined;
         if (stateText) parts.push(stateText);
@@ -442,7 +442,7 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
         if (thread.reviewer) throw new CommandRefusalError('The thread reviewer cannot claim the implementer role.', 403);
         await becomeThreadImplementer(ctx.database, cornerId, authenticatedAgentId);
         return daemonWriteResult(ctx, {
-          receipt: `Claimed thread #${thread.name}${thread.handle ? ` as @${thread.handle.replace(/^@/, '')}` : ''}`,
+          receipt: `Claimed thread ${threadLinkToken(thread.name)}${thread.handle ? ` as @${thread.handle.replace(/^@/, '')}` : ''}`,
         }) as Output<Name>;
       }
       case 'getRoomGitHubToken':

@@ -5,7 +5,7 @@ import { CommandRefusalError } from './command-refusal.js';
 import { systemLine, restateSystemLine, ensureSystemIdentity } from './system-line.js';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import type { CornerHoldInput, CornerMergeHold } from '@beeline/api-contract/phone';
-import type { ThreadApproverLink } from '@beeline/api-contract/daemon';
+import { threadLinkToken, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import type { SqlDatabase } from './database.js';
 import { advanceCorner, lockCornerLifecycle } from './corner-lifecycle.js';
 
@@ -92,7 +92,7 @@ export async function setCornerHold(db: SqlDatabase, input: CornerHoldInput, act
       holdId: input.releaseHoldId,
       roomId: input.cornerId,
       released: true,
-      receipt: `Released merge hold on #${actor.corner_name}`,
+      receipt: `Released merge hold on ${threadLinkToken(actor.corner_name)}`,
     };
   }
   const row = (
@@ -112,16 +112,16 @@ export async function setCornerHold(db: SqlDatabase, input: CornerHoldInput, act
   const approvedBy: ThreadApproverLink | undefined = citation
     ? {
         identityId: citation.approvedBy,
-        ...(citedName ? { name: citedName } : {}),
-        ...(citation.sourceMessageId ? { sourceMessageId: citation.sourceMessageId } : {}),
-        ...(citation.kind ? { kind: citation.kind } : {}),
+        ...(citedName && { name: citedName }),
+        ...(citation.sourceMessageId && { sourceMessageId: citation.sourceMessageId }),
+        ...(citation.kind && { kind: citation.kind }),
       }
     : undefined;
   return {
     holdId: row.id,
     roomId: input.cornerId,
-    ...(approvedBy ? { approvedBy } : {}),
-    receipt: `Set merge hold on #${actor.corner_name}${citation ? ` · cited ${citedName ?? citation.approvedBy.slice(0, 8)}` : ''}`,
+    ...(approvedBy && { approvedBy }),
+    receipt: `Set merge hold on ${threadLinkToken(actor.corner_name)}${citation ? ` · cited ${citedName ?? citation.approvedBy.slice(0, 8)}` : ''}`,
   };
 }
 

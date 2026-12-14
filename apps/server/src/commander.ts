@@ -1,3 +1,4 @@
+import { threadLinkToken } from '@beeline/api-contract/daemon';
 import { SYSTEM_IDENTITY_ID } from '@beeline/api-contract/system-identity';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash,randomBytes } from 'node:crypto';
@@ -375,21 +376,13 @@ export async function notifyCommanderCornerClosed(
       ))
       ? candidateReply
       : undefined;
-  const prNumber = options.merge?.prNumber ?? target.pr_number ?? undefined;
-  const mergeCommitSha = options.merge?.mergeCommitSha ?? target.merge_commit_sha ?? undefined;
-  const label = target.corner_name ? `#${target.corner_name} (${cornerId})` : cornerId;
-  let summary: string;
-  if (options.outcome === 'merged') {
-    const details = [
-      prNumber ? `PR #${prNumber}` : '',
-      mergeCommitSha ? `merge commit ${mergeCommitSha}` : '',
-    ]
-      .filter(Boolean)
-      .join(', ');
-    summary = `Thread ${label} merged${details ? ` (${details})` : ''} and closed.`;
-  } else {
-    summary = `Thread ${label} closed without merging.`;
-  }
+  const prNumber = options.merge?.prNumber ?? target.pr_number;
+  const mergeCommitSha = options.merge?.mergeCommitSha ?? target.merge_commit_sha;
+  const label = target.corner_name ? `${threadLinkToken(target.corner_name)} (${cornerId})` : cornerId;
+  const details = [prNumber && `PR #${prNumber}`, mergeCommitSha && `merge commit ${mergeCommitSha}`].filter(Boolean).join(', ');
+  const summary = options.outcome === 'merged'
+    ? `Thread ${label} merged${details ? ` (${details})` : ''} and closed.`
+    : `Thread ${label} closed without merging.`;
   const text = systemText(
     `${summary} If this needs no action, say so in one short line.`,
   );
@@ -412,7 +405,7 @@ export async function notifyCommanderCornerClosed(
         to: { agent: route.recipient, place: route.returnRoom },
       },
       automatic: true,
-      ...(replyAddress ? { replyAddress } : {}),
+      ...(replyAddress && { replyAddress }),
     },
   });
 }
