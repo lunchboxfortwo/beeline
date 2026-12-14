@@ -6,13 +6,11 @@ export const CORNER_IDLE_REPORT_BUDGET = 1;
 /** Both serving instances derive the budget from committed sources under the corner lock. */
 export function cornerIdleBudgetSql(corner: string): string {
   return `CROSS JOIN LATERAL (WITH person_messages AS MATERIALIZED (
-    SELECT message.created_at,message.author_id,message.presentation,message.system_event,message.deleted_at
-      FROM identities local_person CROSS JOIN LATERAL (
-        SELECT message.created_at,message.author_id,message.presentation,message.system_event,message.deleted_at
-          FROM messages message WHERE message.room_id=${corner}.id AND message.author_id=local_person.id
-            AND message.presentation='message' AND message.system_event IS NULL AND message.deleted_at IS NULL
-          ORDER BY message.created_at DESC LIMIT 1
-      ) message WHERE local_person.kind='human' AND local_person.id<>'${SYSTEM_IDENTITY_ID}'
+    (SELECT message.created_at,message.author_id,message.presentation,message.system_event,message.deleted_at
+      FROM messages message JOIN identities local_person ON local_person.id=message.author_id
+      WHERE message.room_id=${corner}.id AND local_person.kind='human' AND local_person.id<>'${SYSTEM_IDENTITY_ID}'
+        AND message.presentation='message' AND message.system_event IS NULL AND message.deleted_at IS NULL
+      ORDER BY message.created_at DESC,message.id DESC LIMIT 1)
     UNION ALL
     SELECT message.created_at,message.author_id,message.presentation,message.system_event,message.deleted_at FROM messages message WHERE message.card->>'sourceRoomId'=${corner}.id::text
     UNION ALL
