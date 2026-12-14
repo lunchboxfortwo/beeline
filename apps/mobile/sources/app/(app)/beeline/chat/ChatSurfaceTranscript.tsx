@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import type { ViewToken } from 'react-native';
 import { YStack } from 'tamagui';
 import { type ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -44,6 +44,8 @@ const COLUMN = { width: '100%', maxWidth: 720 - 2 * STEP['4'], alignSelf: 'cente
 
 /** Older history loads within half a screen of the top. */
 const START_THRESHOLD = 0.5;
+/** Idle window after web wheel/touch/key/scroll activity before reader scrolling settles. */
+const WEB_SCROLL_SETTLE_MS = 150;
 
 type TranscriptListProps = Omit<
   Props,
@@ -87,9 +89,29 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
     if (asked) retryOlderTranscriptMessages();
     else loadOlderTranscriptMessages();
   }, [allowOlderHistoryRef, loadOlderTranscriptMessages, retryOlderTranscriptMessages, transcriptStore]);
+  const webScrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearWebScrollSettle = useCallback(() => {
+    if (webScrollSettleTimerRef.current !== null) {
+      clearTimeout(webScrollSettleTimerRef.current);
+      webScrollSettleTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearWebScrollSettle, [clearWebScrollSettle]);
+  const scheduleWebScrollSettle = useCallback(() => {
+    if (native) return;
+    clearWebScrollSettle();
+    webScrollSettleTimerRef.current = setTimeout(() => {
+      webScrollSettleTimerRef.current = null;
+      if (!navigation.isReaderScrolling()) return;
+      navigation.readerScrolled(false);
+      // Catch up any tail growth that landed while the gesture was still settling.
+      navigation.syncTailLayout?.();
+    }, WEB_SCROLL_SETTLE_MS);
+  }, [native, clearWebScrollSettle, navigation]);
   const readerScrolling = () => {
     allowOlderHistoryRef.current = true;
     navigation.readerScrolled(true);
+    scheduleWebScrollSettle();
   };
   const starCard = !desktopExperience && (starPrompt.prompt || starPrompt.starred) ? (
     <YStack paddingTop="4">
@@ -141,6 +163,7 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
         const previous = size.current.offset;
         size.current.viewport = nativeEvent.layoutMeasurement.height;
         size.current.offset = nativeEvent.contentOffset.y;
+        if (!native && navigation.isReaderScrolling()) scheduleWebScrollSettle();
         // FlashList asks for the start only when the list crosses into it. A
         // reader already inside it when the list opened asks by scrolling up.
         if (allowOlderHistoryRef.current && nativeEvent.contentOffset.y < previous &&
@@ -210,7 +233,12 @@ export const ChatSurfaceTranscript = memo(function ChatSurfaceTranscript({
 
   return (
     <YStack flex={1} position="relative"
-      {...(!native && { onScrollEndCapture: () => listProps.navigation.readerScrolled(false) })}>
+      {...(!native && {
+        onScrollEndCapture: () => {
+          listProps.navigation.readerScrolled(false);
+          listProps.navigation.syncTailLayout?.();
+        },
+      })}>
       <ChatSurfaceTranscriptList {...listProps} />
       {/* Older-history loading floats over the transcript top, outside the
           list, so rows never move when it appears or goes away. */}

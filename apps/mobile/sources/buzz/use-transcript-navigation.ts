@@ -59,7 +59,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
   const lastViewport = useRef<ScrollShape | null>(null);
-  const lastSyncedChildHeightRef = useRef(0);
   const tailPinnedListenersRef = useRef(new Set<(pinned: boolean) => void>());
   const latest = useRef(opts);
   latest.current = opts;
@@ -77,7 +76,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingFlash.current = null;
     loadedRef.current = false;
     lastViewport.current = null;
-    lastSyncedChildHeightRef.current = 0;
     jumpRef.current += 1;
   }, [opts.decodedId, notifyTailPinned]);
 
@@ -184,7 +182,6 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   if (rows.length === 0) {
     loadedRef.current = false;
     lastViewport.current = null;
-    lastSyncedChildHeightRef.current = 0;
   }
 
   useLayoutEffect(() => {
@@ -289,30 +286,13 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     return true;
   };
 
-  /** Keep a pinned reader aligned to the tail on the same commit as a growing cell. */
+  /** Keep a pinned web reader aligned to the tail on the same commit as a growing cell. */
   const syncTailLayout = useCallback(() => {
+    if (Platform.OS !== 'web') return;
     const list = listRef.current;
-    if (!list) return;
-    const childHeight = list.getChildContainerDimensions?.()?.height;
-    const previousChildHeight = lastSyncedChildHeightRef.current;
-    if (typeof childHeight === 'number' && childHeight > 0) {
-      lastSyncedChildHeightRef.current = childHeight;
-    }
-    if (!loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+    if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
     if (latest.current.rowsRef.current.length === 0) return;
-    if (Platform.OS === 'web') {
-      syncWebScrollToBottom(list);
-      return;
-    }
-    // Android keeps the tail anchored on the UI thread via AndroidChatScrollView's
-    // bottom sentinel inside MaintainVisibleScrollPositionHelper.
-    if (Platform.OS === 'android') return;
-    if (typeof childHeight === 'number' && previousChildHeight > 0 && childHeight > previousChildHeight + 0.5) {
-      const nativeScroll = list.getNativeScrollRef?.() as {
-        scrollToEnd?: (options: { animated?: boolean }) => void;
-      } | null | undefined;
-      nativeScroll?.scrollToEnd?.({ animated: false });
-    }
+    syncWebScrollToBottom(list);
   }, []);
 
   const followTail = useCallback(() => {

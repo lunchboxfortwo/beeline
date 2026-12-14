@@ -4,7 +4,9 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { TurnProgressLine, TurnSettledLine } from './TurnProgressLine';
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack', ListItem: 'ListItem', ScrollView: 'ScrollView' }));
-vi.mock('@/ui/grammar', () => ({ useStep: () => () => 8, T: (props: any) => React.createElement('T', props), Spinner: 'Spinner', Glyph: 'Glyph' }));
+const textSizeState = vi.hoisted(() => ({ value: 'medium' as 'small' | 'medium' | 'large', fontScale: 1 }));
+vi.mock('@/ui/grammar', () => ({ useStep: () => () => 8, useTextSize: () => textSizeState.value, T: (props: any) => React.createElement('T', props), Spinner: 'Spinner', Glyph: 'Glyph' }));
+vi.mock('@/ui/window-dimensions', () => ({ useWindowDimensions: () => ({ width: 390, height: 844, fontScale: textSizeState.fontScale }) }));
 vi.mock('lucide-react-native', () => ({ AudioLines: 'AudioLines' }));
 vi.mock('./TurnLineFrame', () => ({ TurnLineBar: (props: any) => React.createElement('Bar', props) }));
 
@@ -111,6 +113,7 @@ it.each([1, 2, 3, 4])('keeps full-size avatar wrappers and the compact footprint
     expect(stack.children).toEqual(marks.map((mark: any) => mark.parent));
     if (count > 3) {
       expect(stack.parent.children[1].props).toMatchObject({ children: ['+', 1], marginLeft: '1' });
+      expect(stack.parent.children[1].props.fontVariant).toBeUndefined();
     }
   } finally {
     act(() => tree.unmount());
@@ -201,9 +204,16 @@ it('shows a still voice glyph and "· working" while the agent speaks during wor
   } finally { act(() => renderer?.unmount()); vi.useRealTimers(); }
 });
 
-it('keeps elapsed counters single-line, non-shrinking, tabular, and live-region label stable across ticks', () => {
+it.each([
+  ['small', 1, 52, 112],
+  ['medium', 1, 56, 120],
+  ['large', 1, 66, 142],
+  ['large', 1.3, 86, 185],
+] as const)('keeps %s (fontScale=%s) elapsed counters single-line, fixed min-width, tabular, and live-region stable across ticks', (size, fontScale, minWidth, speakingMinWidth) => {
   vi.useFakeTimers();
   vi.setSystemTime(100_000);
+  textSizeState.value = size;
+  textSizeState.fontScale = fontScale;
   let renderer: any;
   try {
     act(() => {
@@ -225,6 +235,7 @@ it('keeps elapsed counters single-line, non-shrinking, tabular, and live-region 
     expect(elapsed().props).toMatchObject({
       numberOfLines: 1,
       flexShrink: 0,
+      minWidth,
       fontVariant: ['tabular-nums'],
       children: '59s',
     });
@@ -233,9 +244,28 @@ it('keeps elapsed counters single-line, non-shrinking, tabular, and live-region 
     expect(bar().props.accessibilityLabel).toBe('ArchitectureReviewerLongName thinking… (received)');
 
     act(() => { vi.advanceTimersByTime(1_000); });
-    expect(elapsed().props.children).toBe('1m 0s');
+    expect(elapsed().props).toMatchObject({ minWidth, children: '1m 0s' });
     expect(bar().props.accessibilityLabel).toBe('ArchitectureReviewerLongName thinking… (received)');
+
+    act(() => {
+      renderer.update(
+        <TurnProgressLine
+          label="ArchitectureReviewerLongName speaking"
+          speaking
+          startedAt={41}
+          onStop={() => undefined}
+          testID="turn"
+        />,
+      );
+    });
+    expect(elapsed().props).toMatchObject({
+      minWidth: speakingMinWidth,
+      fontVariant: ['tabular-nums'],
+      children: '· working 1m 0s',
+    });
   } finally {
+    textSizeState.value = 'medium';
+    textSizeState.fontScale = 1;
     act(() => renderer?.unmount());
     vi.useRealTimers();
   }

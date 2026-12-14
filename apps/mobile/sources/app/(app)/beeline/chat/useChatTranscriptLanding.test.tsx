@@ -532,6 +532,22 @@ it('synchronously aligns web scrollTop in syncTailLayout when pinned and never p
     domNode.scrollHeight = 2200;
     act(() => nav().syncTailLayout());
     expect(domNode.scrollTop).toBe(800);
+
+    // Returning to the tail re-pins; once reader scrolling settles, draft growth follows again.
+    act(() => nav().readerScrolled(true));
+    domNode.scrollTop = 1600;
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 1600 },
+      contentSize: { width: 390, height: 2200 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    expect(nav().isPinnedToTail()).toBe(true);
+    domNode.scrollHeight = 2260;
+    act(() => nav().syncTailLayout());
+    expect(domNode.scrollTop).toBe(1600);
+    act(() => nav().readerScrolled(false));
+    act(() => nav().syncTailLayout());
+    expect(domNode.scrollTop).toBe(1660);
   } finally {
     Object.assign(Platform, { OS: prevOS });
     if (renderer) await act(async () => renderer.unmount());
