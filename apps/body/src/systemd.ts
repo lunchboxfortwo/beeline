@@ -1,17 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdir,readFile,writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname,resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertLifecycleTestIsolation } from './lifecycle-test-guard.js';
 import { convergeNativeHelper } from './native-helper.js';
-import {
-  TRUSTY_SQUIRE_BROKER_UNIT_NAME,
-  prepareSquireBrokerService,
-  trustySquireBrokerUnit,
-  type SquireBrokerPreparationOptions,
-} from './squire-host.js';
-
 const execFileAsync = promisify(execFile);
 
 /** One helper process per machine hosts every paired agent. */
@@ -56,54 +48,6 @@ function assertCanonicalInstalledLauncher(env: NodeJS.ProcessEnv, invocationPath
   throw new Error(
     'refusing to modify the shared Beeline systemd unit outside the canonical ~/.local/bin/beeline launcher',
   );
-}
-
-export function systemdBrokerUnitPath(env: NodeJS.ProcessEnv = process.env): string {
-  const configRoot = env.XDG_CONFIG_HOME?.trim() || resolve(homedir(), '.config');
-  return resolve(configRoot, 'systemd', 'user', TRUSTY_SQUIRE_BROKER_UNIT_NAME);
-}
-
-/**
- * One host elector outside every agent sandbox: no PrivateTmp, shared socket.
- * Idempotent; enable --now keeps the daemon up for every façade.
- */
-export async function installTrustySquireBrokerService(
-  options: SquireBrokerPreparationOptions & {
-    env?: NodeJS.ProcessEnv;
-    run?: SystemdRunner;
-    invocationPath?: string;
-    /**
-     * Restart the elector even when the unit content is unchanged. The managed
-     * self-update path passes this after activating a new bundle: the unit's
-     * ExecStart still names the launcher, but the running elector predates the
-     * activation and must be re-executed onto the new bundle.
-     */
-    restart?: boolean;
-  } = {},
-): Promise<void> {
-  const env = options.env ?? process.env;
-  assertLifecycleTestIsolation(env, Boolean(options.run));
-  assertCanonicalInstalledLauncher(env, options.invocationPath);
-  const { changed: brokerChanged } = await prepareSquireBrokerService(env, options);
-  const path = systemdBrokerUnitPath(env);
-  const content = trustySquireBrokerUnit();
-  const existing = await readFile(path, 'utf8').catch(() => '');
-  const changed = existing !== content;
-  if (changed) {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await writeFile(path, content, { mode: 0o600 });
-  }
-  const run = options.run ?? runSystemctl;
-  await run(['daemon-reload']);
-  await run(['enable', TRUSTY_SQUIRE_BROKER_UNIT_NAME]);
-  // A rewritten unit (or an explicit update) must be re-executed: the running
-  // elector keeps the old PATH until systemd restarts it. An unchanged,
-  // already-running elector is left alone.
-  if (changed || brokerChanged || options.restart) {
-    await run(['restart', '--no-block', TRUSTY_SQUIRE_BROKER_UNIT_NAME]);
-  } else {
-    await run(['start', TRUSTY_SQUIRE_BROKER_UNIT_NAME]);
-  }
 }
 
 export interface SystemdRunner {

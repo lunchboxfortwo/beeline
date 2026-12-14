@@ -1,15 +1,10 @@
 import { nativeSupervisor } from './native-helper.js';
 import {
   installLaunchdHelperService,
-  installLaunchdTrustySquireBrokerService,
   launchdAgentLabel,
   reloadLaunchdHelperService,
 } from './launchd.js';
-import {
-  installHelperService,
-  installTrustySquireBrokerService,
-  reloadHelperService,
-} from './systemd.js';
+import { installHelperService, reloadHelperService } from './systemd.js';
 
 export type Supervisor = 'systemd' | 'launchd';
 
@@ -26,22 +21,13 @@ export function supervisor(env: NodeJS.ProcessEnv = process.env): Supervisor {
 export async function ensureMachineHelper(
   options: {
     env?: NodeJS.ProcessEnv;
-    report?: (line: string) => void;
     /** The legacy per-agent job this process runs in, retired last. */
     selfAgent?: string;
   } = {},
 ): Promise<{ pid: number; supervisor: Supervisor }> {
   const env = options.env ?? process.env;
-  const report = options.report ?? ((line: string) => console.warn(line));
   const kind = supervisor(env);
   if (kind === 'systemd') {
-    await installTrustySquireBrokerService({ env }).catch((error) =>
-      report(
-        `[beeline] trusty-squire host broker not installed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      ),
-    );
     return {
       pid: await installHelperService({
         env,
@@ -51,13 +37,6 @@ export async function ensureMachineHelper(
     };
   }
   if (kind === 'launchd') {
-    await installLaunchdTrustySquireBrokerService({ env }).catch((error) =>
-      report(
-        `[beeline] trusty-squire host broker not installed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      ),
-    );
     return {
       pid: await installLaunchdHelperService({
         env,
