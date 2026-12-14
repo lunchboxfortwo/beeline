@@ -48,7 +48,7 @@ import { installPiMcpBridge } from './pi-mcp-bridge.js';
 import {
   cornerFeatureBranch,
   createPlaceSquireRelay,
-  placeHomeOptions,
+  placeHomeMaskOptions, placeHomeOptions,
   placeHostRouteWires,
   prepareGitHubLaunchers as installGitHubLaunchers,
   prepareOptionalHome,
@@ -411,15 +411,10 @@ export class PlaceSession {
     this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
     const homeOverlay = config.agentHomeRoot
-      ? await prepareRoomAgentCredentials(
-          {
-            ...placeHomeOptions(this.homeInput(), config.agentHomeRoot),
-            onDiagnostic: (message) => this.notes.push(message),
-          },
-          config.sandboxMaskPaths?.length
-            ? { sandboxMaskPaths: config.sandboxMaskPaths }
-            : undefined,
-        )
+      ? await prepareRoomAgentCredentials({
+          ...placeHomeOptions(this.homeInput(), config.agentHomeRoot),
+          onDiagnostic: (message) => this.notes.push(message),
+        }, placeHomeMaskOptions(config))
       : {};
     const privateHomeRoot = (this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined);
     const command = bodyAgentCommand(config);

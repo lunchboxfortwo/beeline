@@ -99,6 +99,12 @@ export function placeHomeOptions(input: PlaceHomeInput, root: string) {
   };
 }
 
+export function placeHomeMaskOptions(
+  config: Pick<BodyConfig, 'sandboxMaskPaths'>,
+): { sandboxMaskPaths: readonly string[] } | undefined {
+  return config.sandboxMaskPaths?.length ? { sandboxMaskPaths: config.sandboxMaskPaths } : undefined;
+}
+
 /** Prepare the agent home once optional configuration has loaded. */
 export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> {
   const { config } = input;
@@ -114,11 +120,9 @@ export async function prepareOptionalHome(input: PlaceHomeInput): Promise<void> 
         {},
       ),
     };
-    if (config.sandboxMaskPaths?.length) {
-      await prepareRoomAgentHome(homeInput, { sandboxMaskPaths: config.sandboxMaskPaths });
-    } else {
-      await prepareRoomAgentHome(homeInput);
-    }
+    const maskOptions = placeHomeMaskOptions(config);
+    if (maskOptions) await prepareRoomAgentHome(homeInput, maskOptions);
+    else await prepareRoomAgentHome(homeInput);
   }
   await prepareGitHubLaunchers(input);
 }

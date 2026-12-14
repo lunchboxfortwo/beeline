@@ -125,20 +125,22 @@ export async function provisionAgentSkills(
   isCorner: boolean,
   sharedSkills: string[] = [],
   maskPaths?: readonly string[],
+  bestEffort = true,
 ): Promise<void> {
   const parent = resolve(root, skillDir);
   await ensureRealContainedDirectory(root, parent);
-  let shared: Array<{ name: string; source: string }> = [];
-  try {
-    shared = await resolveSharedSkillSources(operatorHome, sharedSkills, maskPaths);
-  } catch (error) {
-    console.warn(`[body] skipping operator skills at startup under ${root}:`, error);
-  }
+  const shared = await resolveSharedSkillSources(operatorHome, sharedSkills, maskPaths).catch(
+    (error) => {
+      if (!bestEffort) throw error;
+      console.warn(`[body] skipping operator skills at startup under ${root}:`, error);
+      return [];
+    },
+  );
   await provisionManagedSkillsDir(
     resolve(parent, 'skills'),
     releaseSkills(skillReleaseId, isReviewer, isCorner),
     shared,
-    true,
+    bestEffort || sharedSkills.length === 0,
   );
 }
 
@@ -165,14 +167,9 @@ export async function provisionAgentSkillsAndMcp(
   agentEnv: Record<string, string> = {},
   maskPaths?: readonly string[],
 ): Promise<void> {
-  const parent = resolve(root, skillDir);
-  await ensureRealContainedDirectory(root, parent);
-  const shared = await resolveSharedSkillSources(operatorHome, sharedSkills, maskPaths);
-  await provisionManagedSkillsDir(
-    resolve(parent, 'skills'),
-    releaseSkills(skillReleaseId, isReviewer, agentEnv.BEELINE_THREAD_SKILLS === '1'),
-    shared,
-    sharedSkills.length === 0,
+  await provisionAgentSkills(
+    root, operatorHome, skillReleaseId, skillDir, isReviewer,
+    agentEnv.BEELINE_THREAD_SKILLS === '1', sharedSkills, maskPaths, false,
   );
 
   for (const config of HARNESS_MCP_CONFIGS) {
