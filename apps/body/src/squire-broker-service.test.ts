@@ -1,148 +1,145 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  installLaunchdTrustySquireBrokerService,
-  LAUNCHD_BROKER_LABEL,
-  launchdBrokerPlist,
-  launchdBrokerPlistPath,
-} from './launchd.js';
-import {
-  SQUIRE_BROKER_UNIT_MARKER_FILE,
-  SQUIRE_COMPUTER_USE_MIN_VERSION,
-  TRUSTY_SQUIRE_BROKER_UNIT_NAME,
-  squireBrokerInstallEntry,
-  squireBrokerInstalledVersion,
-  squireHostPaths,
-  trustySquireBrokerUnit,
-  type SquireInstallRunner,
-} from './squire-host.js';
-import { installTrustySquireBrokerService, systemdBrokerUnitPath } from './systemd.js';
-
-async function writeBrokerPackage(entry: string, version: string): Promise<void> {
-  await mkdir(dirname(entry), { recursive: true });
-  await writeFile(entry, '');
-  await writeFile(join(dirname(entry), '..', 'package.json'), JSON.stringify({ version }));
-}
+import { installSquireBroker } from './squire-broker-service.js';
+import { squireHostPaths, TRUSTY_SQUIRE_BROKER_UNIT_NAME } from './squire-host.js';
+import { runOwned } from './wait.js';
 
 const unit = TRUSTY_SQUIRE_BROKER_UNIT_NAME;
-const domain = `gui/${process.getuid?.()}`;
-const target = `${domain}/${LAUNCHD_BROKER_LABEL}`;
+const label = 'app.usebeeline.trusty-squire-broker';
+const target = `gui/${process.getuid?.()}/${label}`;
 
-const installers = [
-  {
-    platform: 'systemd',
-    install: installTrustySquireBrokerService,
-    definitionPath: systemdBrokerUnitPath,
-    definition: () => trustySquireBrokerUnit(),
-    changed: () => [['daemon-reload'], ['enable', unit], ['restart', '--no-block', unit]],
-    unchanged: [['daemon-reload'], ['enable', unit], ['start', unit]],
-  },
-  {
-    platform: 'launchd',
-    install: installLaunchdTrustySquireBrokerService,
-    definitionPath: launchdBrokerPlistPath,
-    definition: launchdBrokerPlist,
-    changed: (path: string) => [
-      ['print', target],
-      ['bootout', target],
-      ['enable', target],
-      ['print', target],
-      ['bootstrap', domain, path],
-    ],
-    unchanged: [['enable', target], ['print', target], ['kickstart', target]],
-  },
-];
-
-describe.skipIf(process.platform === 'win32').each(installers)('$platform broker installation', (installer) => {
-  const { install, definitionPath, definition, changed, unchanged } = installer;
+describe.skipIf(process.platform === 'win32')('Squire broker installation', () => {
   let home: string;
   let env: NodeJS.ProcessEnv;
+  let bin: string;
+  let installModule: string;
+  let run: ReturnType<typeof vi.fn<typeof runOwned>>;
 
   beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), 'squire-broker-service-'));
+    home = await realpath(await mkdtemp(join(tmpdir(), 'squire-service-')));
     env = {
       HOME: home,
-      XDG_CONFIG_HOME: join(home, '.config'),
-      XDG_STATE_HOME: join(home, '.local', 'state'),
-      BEELINE_LIB_DIR: join(home, '.local', 'lib', 'beeline'),
+      XDG_CONFIG_HOME: join(home, 'config'),
+      XDG_STATE_HOME: join(home, 'state'),
     };
+    bin = join(home, '_npx/pkg/node_modules/@trusty-squire/mcp/dist/bin.js');
+    installModule = join(dirname(bin), 'install/broker-service.js');
+    await mkdir(dirname(installModule), { recursive: true });
+    await writeFile(bin, '');
+    await writeFile(installModule, '');
+    run = vi.fn<typeof runOwned>(async ({ file }) => ({
+      code: 0,
+      signal: null,
+      stdout: file === 'npx' ? `${bin}\n` : '',
+      stderr: '',
+    }));
   });
 
   afterEach(async () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  function installerOptions(expectedVersion = SQUIRE_COMPUTER_USE_MIN_VERSION) {
-    let loaded = true;
-    const run = vi.fn(async (args: string[]) => {
-      expect(squireBrokerInstalledVersion(home)).toBe(expectedVersion);
-      if (args[0] === 'bootout') loaded = false;
-      if (args[0] === 'print' && !loaded) throw new Error('job unloaded');
-      return { stdout: 'state = running' };
-    });
-    return { env, run, invocationPath: join(env.BEELINE_LIB_DIR!, 'beeline.js') };
-  }
+  const unitPath = (env: NodeJS.ProcessEnv) => join(env.XDG_CONFIG_HOME!, 'systemd/user', unit);
+  const plistPath = (home: string) => join(home, 'Library/LaunchAgents', `${label}.plist`);
+  const commands = () => run.mock.calls.map(([{ file, args }]) => [file, ...args]);
 
-  async function seedUnchangedDefinition() {
-    const path = definitionPath(env);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, definition(env));
-    await writeBrokerPackage(squireBrokerInstallEntry(home), SQUIRE_COMPUTER_USE_MIN_VERSION);
-  }
-
-  it('writes the profile marker before npm and restarts after a package change', async () => {
-    await seedUnchangedDefinition();
-    const nextVersion = '9.9.9';
-    const options = installerOptions(nextVersion);
-    const squireInstallRun = vi.fn<SquireInstallRunner>(async (_command, args, { cwd }) => {
-      expect(options.run).not.toHaveBeenCalled();
-      const paths = squireHostPaths(home);
-      const markerPath = join(paths.dir, SQUIRE_BROKER_UNIT_MARKER_FILE);
-      const marker = JSON.parse(await readFile(markerPath, 'utf8'));
-      expect(marker).toMatchObject({ socket: paths.brokerSocket, accountBinding: null });
-      if (args[0] === 'view') return { code: 0, stdout: nextVersion, stderr: '' };
-      await writeBrokerPackage(join(cwd, 'node_modules/@trusty-squire/mcp/dist/bin.js'), nextVersion);
-      return { code: 0, stderr: '' };
-    });
-
-    await install({ ...options, squireInstallRun, squireUpdateMode: 'latest' });
-
-    expect(squireInstallRun.mock.calls.map(([, args]) => args[0])).toEqual(['view', 'install']);
-    expect(options.run.mock.calls.map(([args]) => args)).toEqual(changed(definitionPath(env)));
-  });
-
-  it('keeps the existing job for an unchanged package and forwards minimum mode', async () => {
-    await seedUnchangedDefinition();
-    const options = installerOptions();
-    const squireInstallRun = vi.fn<SquireInstallRunner>(async () => ({
-      code: 0,
-      stdout: SQUIRE_COMPUTER_USE_MIN_VERSION,
-      stderr: '',
-    }));
-
-    await install({ ...options, squireInstallRun, squireUpdateMode: 'minimum' });
-    expect(squireInstallRun).not.toHaveBeenCalled();
-    expect(options.run.mock.calls.map(([args]) => args)).toEqual(unchanged);
-
-    options.run.mockClear();
-    await install({ ...options, squireInstallRun });
-    expect(squireInstallRun.mock.calls.map(([, args]) => args[0])).toEqual(['view']);
-    expect(options.run.mock.calls.map(([args]) => args)).toEqual(unchanged);
-  });
-
-  it('leaves the supervisor and its definition untouched when npm install fails', async () => {
-    const options = installerOptions();
-    const squireInstallRun: SquireInstallRunner = async (_command, args) =>
-      args[0] === 'view'
-        ? { code: 0, stdout: SQUIRE_COMPUTER_USE_MIN_VERSION, stderr: '' }
-        : { code: 1, stderr: 'install refused' };
-
-    await expect(install({ ...options, squireInstallRun })).rejects.toThrow(
-      'Trusty Squire broker install failed: install refused',
+  it('runs the latest package installer for the host profile without configuring an agent', async () => {
+    await writeFile(join(dirname(bin), 'package.json'), '{"type":"module"}');
+    await writeFile(
+      installModule,
+      `
+      import { writeFile } from 'node:fs/promises';
+      export function installBrokerService(profile) {
+        return writeFile(process.env.HOME + '/installed-profile', profile);
+      }
+    `,
     );
-    expect(options.run).not.toHaveBeenCalled();
-    await expect(readFile(definitionPath(env))).rejects.toMatchObject({ code: 'ENOENT' });
+    const lookup = run.getMockImplementation()!;
+    run.mockImplementation((input) => (input.file === 'npx' ? lookup(input) : runOwned(input)));
+
+    await installSquireBroker('systemd', { env, run });
+
+    expect(commands()[0]).toEqual([
+      'npx',
+      '--yes',
+      '--prefer-online',
+      '--package=@trusty-squire/mcp@latest',
+      '--',
+      'sh',
+      '-c',
+      'command -v mcp',
+    ]);
+    expect(commands()[1]).toContain(pathToFileURL(installModule).href);
+    expect(await readFile(join(home, 'installed-profile'), 'utf8')).toBe(
+      squireHostPaths(home).profileDir,
+    );
+  });
+
+  it.each([
+    {
+      manager: 'systemd' as const,
+      registration: () => unitPath(env),
+      legacy: '[Service]\nExecStart=%h/.local/bin/beeline --squire-broker\n',
+      replacement: '[Service]\nExecStart=/usr/bin/node /squire/dist/bin.js broker\n',
+      retirement: [
+        ['systemctl', '--user', 'disable', '--now', unit],
+        ['systemctl', '--user', 'daemon-reload'],
+      ],
+    },
+    {
+      manager: 'launchd' as const,
+      registration: () => plistPath(home),
+      legacy:
+        '<array><string>/home/example/.local/bin/beeline</string><string>--squire-broker</string></array>',
+      replacement: '',
+      retirement: [
+        ['launchctl', 'disable', target],
+        ['launchctl', 'bootout', target],
+      ],
+    },
+  ])(
+    'retires the old $manager registration before invoking Squire',
+    async ({ manager, registration, legacy, replacement, retirement }) => {
+      const path = registration();
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, legacy);
+      const runCommand = run.getMockImplementation()!;
+      run.mockImplementation(async (input) => {
+        if (input.args.includes(pathToFileURL(installModule).href)) {
+          await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+          if (replacement) await writeFile(path, replacement);
+        }
+        return runCommand(input);
+      });
+      await installSquireBroker(manager, { env, run });
+      expect(commands().slice(1, -1)).toEqual(retirement);
+
+      run.mockClear().mockImplementation(runCommand);
+      await installSquireBroker(manager, { env, run });
+      expect(commands()).toHaveLength(2);
+      if (replacement) expect(await readFile(path, 'utf8')).toBe(replacement);
+    },
+  );
+
+  it('preserves the running service if npm cannot retrieve the installer', async () => {
+    const path = unitPath(env);
+    const legacy = '[Service]\nExecStart=%h/.local/bin/beeline --squire-broker\n';
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, legacy);
+    run.mockResolvedValueOnce({
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: 'registry unavailable',
+    });
+
+    await expect(installSquireBroker('systemd', { env, run })).rejects.toThrow(
+      'registry unavailable',
+    );
+    expect(run).toHaveBeenCalledOnce();
+    expect(await readFile(path, 'utf8')).toBe(legacy);
   });
 });

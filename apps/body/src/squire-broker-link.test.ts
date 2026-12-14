@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { runSquireBrokerLink } from './squire-broker-link.js';
@@ -192,6 +192,20 @@ function body(result: unknown): { session_id: string; title: string } {
 }
 
 describe('helper connection across Squire broker restarts', () => {
+  it('starts the façade with only the shared MCP socket available', async () => {
+    const broker = await brokerFixture();
+    const client = new StdioSquireMcpClient({
+      scope: { agentId: 'agent', roomId: 'room' },
+      command: process.execPath,
+      args: ['--import', 'tsx', 'src/squire-facade.ts'],
+      env: { ...process.env, TRUSTY_SQUIRE_BROKER_SOCKET: join(dirname(broker.path), 'broker.sock') },
+    });
+    cleanups.push(() => client.close());
+    await expect(client.requestMcp('tools/list', {})).resolves.toEqual({
+      tools: [{ name: 'operate_start' }],
+    });
+  });
+
   it('recovers from two broker restarts without repair, helper restart or another facade', async () => {
     const broker = await brokerFixture();
     const helper = await helperFixture(broker.path);

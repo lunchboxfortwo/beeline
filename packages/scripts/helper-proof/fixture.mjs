@@ -160,13 +160,6 @@ server.on('upgrade', (request, socket, head) => backend.emit('upgrade', request,
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 export const origin = `http://127.0.0.1:${server.address().port}`;
 backendOptions.legacyMigrationOrigin = origin;
-await mkdir(`${home}/.trusty-squire/mcp-broker-install/node_modules/@trusty-squire/mcp`, {
-  recursive: true,
-});
-await writeFile(
-  `${home}/.trusty-squire/mcp-broker-install/node_modules/@trusty-squire/mcp/package.json`,
-  JSON.stringify({ version: '1.1.32' }),
-);
 const harness = `${home}/fixture-acp.mjs`;
 await writeFile(
   harness,

@@ -28,7 +28,6 @@ import {
   type HelperExitReason,
 } from './helper-lifecycle.js';
 import { supervisor } from './helper-service.js';
-import { installLaunchdTrustySquireBrokerService } from './launchd.js';
 import { MachineLink } from './machine-link.js';
 import { ReleaseTransaction, withInstallLock } from './managed-update.js';
 import {
@@ -48,12 +47,9 @@ import {
   runningReleaseId,
 } from './self-update.js';
 import type { InstalledBundleIdentity } from './self-update-manifest.js';
-import { installTrustySquireBrokerService, SystemdNotifier } from './systemd.js';
-import {
-  squireBrokerMeetsComputerUseMinimum,
-  squireBrokerInstallEntry,
-  squireHostPaths,
-} from './squire-host.js';
+import { SystemdNotifier } from './systemd.js';
+import { installSquireBroker } from './squire-broker-service.js';
+import { SQUIRE_BROKER_UNIT_MARKER_FILE, squireHostPaths } from './squire-host.js';
 import { readVault } from './connector-squire.js';
 import { readPersonalGitHubRepositories } from './github-account-repositories.js';
 import {
@@ -246,32 +242,12 @@ async function serveMachineHelper(
     loadedReleaseIdentity = await readInstalledBundleIdentity(
       loadedRelease ? { ...layout, libDir: resolve(layout.releasesRoot, loadedRelease) } : layout,
     );
-    if (!squireBrokerMeetsComputerUseMinimum(env.HOME?.trim() || homedir())) {
-      // Converge the elector only when the durable install is below
-      // the computer-use floor. Activation already converges new bundles.
-      // A broker crash restart never reaches this path.
-      const squireUpdateMode = 'minimum';
-      if (managedBy === 'systemd')
-        void installTrustySquireBrokerService({
-          env,
-          squireUpdateMode,
-          invocationPath: resolve(layout.libDir, 'lib/beeline/beeline-cli.mjs'),
-        }).catch((error) =>
-          console.error(
-            `[beeline] host Squire broker unit not converged: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
-      else if (managedBy === 'launchd')
-        void installLaunchdTrustySquireBrokerService({
-          env,
-          squireUpdateMode,
-          invocationPath: resolve(layout.libDir, 'lib/beeline/beeline-cli.mjs'),
-        }).catch((error) =>
-          console.error(
-            `[beeline] host Squire broker launchd job not converged: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
-    }
+  }
+  // Installation and automatic release activation both start the native helper.
+  if (layout && managedBy !== 'lab' && !options.freeAgent) {
+    void installSquireBroker(managedBy, { env, signal: controller.signal }).catch((error) =>
+      console.error('[helper] Trusty Squire broker install failed:', error),
+    );
   }
   const initial = await hostedRuntimes();
 
@@ -415,10 +391,8 @@ async function serveMachineHelper(
               }
             : {}),
           readVault: async (agentId, githubReference) => {
-            if (
-              !existsSync(squireBrokerInstallEntry(home)) &&
-              !existsSync(squireHostPaths(home).mcpSocket)
-            )
+            const { dir, mcpSocket } = squireHostPaths(home);
+            if (!existsSync(mcpSocket) && !existsSync(resolve(dir, SQUIRE_BROKER_UNIT_MARKER_FILE)))
               return { connections: [], notAdded: true };
             vaultClient ??= sharedSquireMcpClient({
               home,

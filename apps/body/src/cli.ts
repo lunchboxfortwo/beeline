@@ -23,12 +23,7 @@ import { stdin, stdout } from 'node:process';
 import * as clack from '@clack/prompts';
 import pc from 'picocolors';
 import { CURSOR_ACP_BRIDGE_FLAG, runCursorAcpStdioServer } from './cursor-acp-bridge.js';
-import {
-  runSquireBroker,
-  runSquireFacade,
-  SQUIRE_BROKER_FLAG,
-  SQUIRE_FACADE_FLAG,
-} from './squire-host.js';
+import { runSquireFacade, SQUIRE_FACADE_FLAG } from './squire-host.js';
 import { runSquireTaskProxy } from './squire-task-relay.js';
 import { AGENT_ACCESS_POLICIES, isAgentAccessPolicy } from './access-policy.js';
 import { REGISTRY_MCP_BROKER_FLAG, runRegistryMcpBroker } from './registry-mcp.js';
@@ -161,10 +156,6 @@ async function main(): Promise<void> {
     else await runSquireFacade();
     return;
   }
-  if (command === SQUIRE_BROKER_FLAG) {
-    await runSquireBroker();
-    return;
-  }
   if (command === '--help' || command === '-h') usage(0);
 
   if (command === 'native-converge-worker' || command === 'managed-update-worker') exitWithOwner();
@@ -191,20 +182,6 @@ async function main(): Promise<void> {
     await installLatestCliProxy().catch((error) =>
       console.error(`[beeline] CLIProxyAPI not updated: ${String(error)}`),
     );
-    const layout = beelineInstallLayout(process.env);
-    if (!layout) throw new Error('dependency convergence requires an installed layout');
-    const invocationPath = resolve(layout.libDir, 'lib/beeline/beeline-cli.mjs');
-    try {
-      if (process.platform === 'linux') {
-        const { installTrustySquireBrokerService } = await import('./systemd.js');
-        await installTrustySquireBrokerService({ invocationPath });
-      } else if (process.platform === 'darwin') {
-        const { installLaunchdTrustySquireBrokerService } = await import('./launchd.js');
-        await installLaunchdTrustySquireBrokerService({ invocationPath });
-      }
-    } catch (error) {
-      console.error(`[beeline] host Squire dependency not converged: ${String(error)}`);
-    }
     return;
   }
 

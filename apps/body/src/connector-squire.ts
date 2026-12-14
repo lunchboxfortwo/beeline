@@ -1,4 +1,4 @@
-import { squireHostPaths, squireHostRewriteEnv } from './squire-host.js';
+import { squireHostPaths } from './squire-host.js';
 import { homedir } from 'node:os';
 import type { ChildProcess } from 'node:child_process';
 import { answer, ask, runOwned } from './wait.js';
@@ -133,15 +133,12 @@ export type StreamedCommandResult = {
   readonly abort: () => void;
 };
 
-/** Env for every helper-spawned Squire process. The three host rewrite
- *  variables point at one broker inode and one Chrome; `--target=codex`
- *  otherwise reads that agent's config and can steal a foreign profile. */
+/** Use the host profile and let Squire discover its own broker socket. */
 export function squireConnectProcessEnv(
   profileDir: string = squireChromeProfileDir(),
 ): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    ...squireHostRewriteEnv(homedir()),
     TRUSTY_SQUIRE_PROFILE_DIR: profileDir,
   };
 }

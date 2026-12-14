@@ -1,47 +1,22 @@
 /**
  * Trusty Squire's host rewrite: one Chrome, one broker socket, many façades.
  *
- * Every ACP child is bwrapped with --tmpfs /tmp, so Squire's default /tmp
- * socket is a different inode inside each agent. That is the
- * eight-brokers-at-100-percent-CPU incident. The host rewrite points every
- * façade at <host home>/.trusty-squire/broker.sock, bind-mounts that directory
- * read-write, and elects the daemon from a host user unit outside that mount
- * namespace. A sandboxed façade never elects.
+ * Each granted sandbox bind-mounts the host's ~/.trusty-squire read-write.
+ * The façade connects to mcp.sock there. Squire runs the broker outside
+ * those sandboxes through its own user service.
  */
-import {
-  accessSync,
-  existsSync,
-  constants as fsConstants,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSquireBrokerLink } from './squire-broker-link.js';
-import { reclaimSquireBrokerSockets } from './squire-broker-squatter.js';
-import { connect, runOwned } from './wait.js';
+import { connect } from './wait.js';
 
 export const SQUIRE_BROKER_UNAVAILABLE = 'broker unavailable';
 export const TRUSTY_SQUIRE_BROKER_UNIT_NAME = 'trusty-squire-broker.service';
 /** Hidden CLI flag so a bundled `beeline` process can be the façade child. */
 export const SQUIRE_FACADE_FLAG = '--squire-facade';
-/** Hidden CLI flag so the host user unit can elect through the installed launcher. */
-export const SQUIRE_BROKER_FLAG = '--squire-broker';
-export const SQUIRE_MCP_PACKAGE_NAME = '@trusty-squire/mcp';
-export const SQUIRE_COMPUTER_USE_MIN_VERSION = '1.1.32';
-/** Bounds a crash-restart storm (RestartSec=5s) to this many attempts per window. */
-export const SQUIRE_BROKER_START_LIMIT_INTERVAL_SEC = 60;
-export const SQUIRE_BROKER_START_LIMIT_BURST = 6;
 
 export type SquireHostPaths = {
   readonly dir: string;
@@ -90,30 +65,6 @@ export function ensureSquireHostDir(home: string): SquireHostPaths {
 export const SQUIRE_BROKER_UNIT_MARKER_FILE = '.trusty-squire-broker-unit.json';
 
 /**
- * Declare the host unit as the owner of the shared Chrome profile. Squire
- * clients (1.1.24+) that find this marker beside the profile wait for its
- * socket and never spawn a broker, even inside a bwrap sandbox where the
- * `systemctl --user` probe cannot reach the bus and would otherwise fall
- * through to "spawn". `profile` is Squire's device anchor: the canonical
- * parent's dev/ino plus the profile directory's resolved name. A null
- * `accountBinding` is "unclaimed", which every client may join.
- */
-function writeSquireBrokerUnitMarker(home: string): void {
-  const paths = ensureSquireHostDir(home);
-  const profile = realpathSync.native(paths.profileDir);
-  const parent = dirname(profile);
-  const { dev, ino } = statSync(parent);
-  const path = join(parent, SQUIRE_BROKER_UNIT_MARKER_FILE);
-  const marker = {
-    version: 1,
-    socket: paths.brokerSocket,
-    profile: { dev, ino, name: basename(profile) },
-    accountBinding: null,
-  };
-  writeFileSync(path, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
-}
-
-/**
  * Whether this process can write into the broker's own directory — the bind
  * `squireHostBindPaths` grants only to a façade whose Squire route was
  * actually rewritten. A read-only bind mount does not stop a process from
@@ -133,17 +84,7 @@ export function squireHostDirWritable(socketPath: string): boolean {
   }
 }
 
-/**
- * A façade may spawn the relay only when the host daemon is actually
- * listening — never on a stale socket inode a crashed/restart-looping
- * broker left behind. A dead `trusty-squire-broker.service` leaves its
- * `broker.sock` file on disk (only a graceful close unlinks it), so an
- * `lstat` type check alone reports "ready" while nothing answers; this is
- * exactly what let a façade fall through to `npx @trusty-squire/mcp server`,
- * whose own on-demand-launch fallback then elected a second, agent-owned
- * broker while the host unit was mid-restart-loop. A real connect attempt is
- * the only way to tell a live listener from an orphaned file.
- */
+/** Probe the MCP listener itself so a stale socket file never reports ready. */
 export async function squireBrokerSocketReady(socketPath: string): Promise<boolean> {
   const probe = await connect(socketPath, { peer: 'Trusty Squire broker' }).catch(() => undefined);
   probe?.destroy();
@@ -193,305 +134,6 @@ export function squireFacadeLaunch(
 }
 
 /**
- * A durable local copy of Squire the broker (re)starts from directly — never
- * `npx`, never the registry, on every restart. A crash-restart storm used to
- * mean hundreds of `npx …@latest broker` round trips (each one a registry
- * resolution AND a full npm package load); after this copy exists, a restart
- * costs one `existsSync`.
- */
-export const SQUIRE_BROKER_INSTALL_DIRNAME = 'mcp-broker-install';
-
-export function squireBrokerInstallDir(home: string): string {
-  return join(squireHostPaths(home).dir, SQUIRE_BROKER_INSTALL_DIRNAME);
-}
-
-/** The installed package's own `bin.mcp` entry (`dist/bin.js`), resolved without touching npm. */
-export function squireBrokerInstallEntry(home: string): string {
-  return join(
-    squireBrokerInstallDir(home),
-    'node_modules',
-    '@trusty-squire',
-    'mcp',
-    'dist',
-    'bin.js',
-  );
-}
-
-export type SquireInstallRunner = (
-  command: string,
-  args: readonly string[],
-  options: { cwd: string },
-) => Promise<{ code: number | null; stderr: string; stdout?: string }>;
-
-/** Settles on npm's exit (its group is then killed); npm's stderr streams as it runs. */
-const defaultSquireInstallRunner: SquireInstallRunner = (command, args, options) =>
-  runOwned({
-    step: `Trusty Squire ${command} ${args[0] ?? ''}`.trim(),
-    file: command,
-    args,
-    cwd: options.cwd,
-  }).then(
-    ({ code, stderr, stdout }) => ({ code, stderr, stdout }),
-    (error: unknown) => ({
-      code: 1,
-      stderr: error instanceof Error ? error.message : String(error),
-    }),
-  );
-
-const squirePackagePath = (dir: string) =>
-  join(dir, 'node_modules', '@trusty-squire', 'mcp', 'package.json');
-const squireEntryPath = (dir: string) =>
-  join(dir, 'node_modules', '@trusty-squire', 'mcp', 'dist', 'bin.js');
-
-function versionParts(version: string): number[] | undefined {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) return undefined;
-  return version.split('.').map(Number);
-}
-
-function compareSquireVersions(left: string, right: string): number {
-  const a = versionParts(left);
-  const b = versionParts(right);
-  if (!a || !b) throw new Error(`Invalid Trusty Squire version: ${!a ? left : right}`);
-  for (let i = 0; i < 3; i++) {
-    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
-  }
-  return 0;
-}
-
-export function squireBrokerInstalledVersion(home: string): string | undefined {
-  if (!existsSync(squireBrokerInstallEntry(home))) return undefined;
-  try {
-    const version = (
-      JSON.parse(readFileSync(squirePackagePath(squireBrokerInstallDir(home)), 'utf8')) as {
-        version?: unknown;
-      }
-    ).version;
-    return typeof version === 'string' && versionParts(version) ? version : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function squireBrokerMeetsComputerUseMinimum(home: string): boolean {
-  const version = squireBrokerInstalledVersion(home);
-  return (
-    version !== undefined && compareSquireVersions(version, SQUIRE_COMPUTER_USE_MIN_VERSION) >= 0
-  );
-}
-
-export type SquireBrokerPreparationOptions = {
-  /** Injectable package runner for tests. */
-  squireInstallRun?: SquireInstallRunner;
-  squireUpdateMode?: 'latest' | 'minimum';
-};
-
-/** Claim the profile and pin the broker package before the supervisor starts it. */
-export async function prepareSquireBrokerService(
-  env: NodeJS.ProcessEnv,
-  { squireInstallRun, squireUpdateMode }: SquireBrokerPreparationOptions,
-): Promise<{ home: string; changed: boolean }> {
-  const home = env.HOME?.trim() || homedir();
-  writeSquireBrokerUnitMarker(home);
-  const { changed } = await updateSquireBrokerInstall(home, {
-    ...(squireInstallRun ? { run: squireInstallRun } : {}),
-    mode: squireUpdateMode ?? 'latest',
-  });
-  return { home, changed };
-}
-
-/**
- * Network work belongs to install/update convergence, never the broker's
- * crash-restart path. A complete candidate is installed in a sibling directory
- * before the stable entry is switched to it. The former target is retained.
- */
-export async function updateSquireBrokerInstall(
-  home: string,
-  options: { run?: SquireInstallRunner; mode?: 'latest' | 'minimum' } = {},
-): Promise<{ entry: string; changed: boolean }> {
-  const entry = squireBrokerInstallEntry(home);
-  const installed = squireBrokerInstalledVersion(home);
-  if (
-    options.mode === 'minimum' &&
-    installed &&
-    compareSquireVersions(installed, SQUIRE_COMPUTER_USE_MIN_VERSION) >= 0
-  )
-    return { entry, changed: false };
-  const dir = squireBrokerInstallDir(home);
-  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-  const run = options.run ?? defaultSquireInstallRunner;
-  const view = await run('npm', ['view', `${SQUIRE_MCP_PACKAGE_NAME}@latest`, 'version'], {
-    cwd: dirname(dir),
-  });
-  const latest = view.stdout?.trim() ?? '';
-  if (view.code !== 0 || !versionParts(latest))
-    throw new Error(
-      `Trusty Squire version lookup failed: ${view.stderr.trim() || latest || 'no version returned'}`,
-    );
-  if (compareSquireVersions(latest, SQUIRE_COMPUTER_USE_MIN_VERSION) < 0)
-    throw new Error(
-      `Trusty Squire ${latest} is older than required ${SQUIRE_COMPUTER_USE_MIN_VERSION}`,
-    );
-  if (installed && compareSquireVersions(installed, latest) >= 0) return { entry, changed: false };
-
-  const candidate = mkdtempSync(join(dirname(dir), `${SQUIRE_BROKER_INSTALL_DIRNAME}-next-`));
-  const link = join(dirname(dir), `${SQUIRE_BROKER_INSTALL_DIRNAME}-link-${basename(candidate)}`);
-  let activated = false;
-  try {
-    const install = await run(
-      'npm',
-      [
-        'install',
-        '--prefix',
-        candidate,
-        `${SQUIRE_MCP_PACKAGE_NAME}@${latest}`,
-        '--no-save',
-        '--no-audit',
-        '--no-fund',
-        '--no-package-lock',
-      ],
-      { cwd: candidate },
-    );
-    let candidateVersion: string | undefined;
-    try {
-      candidateVersion = (
-        JSON.parse(readFileSync(squirePackagePath(candidate), 'utf8')) as { version?: string }
-      ).version;
-    } catch {
-      /* incomplete install */
-    }
-    if (
-      install.code !== 0 ||
-      !existsSync(squireEntryPath(candidate)) ||
-      candidateVersion !== latest
-    )
-      throw new Error(
-        `Trusty Squire broker install failed: ${install.stderr.trim() || 'candidate entry or version is missing'}`,
-      );
-
-    symlinkSync(basename(candidate), link);
-    if (existsSync(dir)) {
-      const previous = realpathSync(dir);
-      const backup = join(
-        dirname(dir),
-        `${SQUIRE_BROKER_INSTALL_DIRNAME}.bak-${installed ?? 'unknown'}-${basename(candidate)}`,
-      );
-      if (!lstatSync(dir).isSymbolicLink()) {
-        // One-time migration from the original directory layout. A failed
-        // activation puts the original directory back.
-        renameSync(dir, backup);
-        try {
-          renameSync(link, dir);
-        } catch (error) {
-          renameSync(backup, dir);
-          throw error;
-        }
-      } else {
-        symlinkSync(previous, backup);
-        renameSync(link, dir); // replacing a symlink is atomic
-      }
-    } else {
-      renameSync(link, dir);
-    }
-    activated = true;
-    return { entry, changed: true };
-  } finally {
-    if (!activated) rmSync(candidate, { recursive: true, force: true });
-    rmSync(link, { force: true });
-  }
-}
-
-/** The host elector: one user unit, no PrivateTmp, same socket every façade sees. */
-export function trustySquireBrokerUnit(nodeExecPath = process.execPath): string {
-  return `[Unit]
-Description=Trusty Squire host broker
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=${SQUIRE_BROKER_START_LIMIT_INTERVAL_SEC}
-StartLimitBurst=${SQUIRE_BROKER_START_LIMIT_BURST}
-
-[Service]
-Type=simple
-WorkingDirectory=%h
-Environment=PATH=${dirname(nodeExecPath)}:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-Environment=TRUSTY_SQUIRE_PROFILE_DIR=%h/.trusty-squire/chrome-profile
-Environment=XDG_CONFIG_HOME=%h/.config
-Environment=TRUSTY_SQUIRE_BROKER_SOCKET=%h/.trusty-squire/broker.sock
-ExecStartPre=/bin/mkdir -p %h/.trusty-squire
-ExecStart=%h/.local/bin/beeline ${SQUIRE_BROKER_FLAG}
-Restart=on-failure
-RestartSec=5s
-UMask=0077
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=default.target
-`;
-}
-
-/**
- * The unit's main process mirrors the broker it owns: its exit code, or 1 for
- * a signal. The broker shares the unit's signals, so a stop reaches it
- * directly and it closes its sockets itself.
- */
-async function runSquireBrokerProcess(entry: string, env: NodeJS.ProcessEnv): Promise<void> {
-  const result = await runOwned({
-    step: 'Trusty Squire broker',
-    file: process.execPath,
-    args: [entry, 'broker'],
-    env,
-    interactive: true,
-    sharedSignals: true,
-  }).catch((error: unknown) => {
-    process.stderr.write(`[beeline] Trusty Squire broker not started: ${String(error)}\n`);
-    return undefined;
-  });
-  process.exit(!result || result.signal ? 1 : (result.code ?? 1));
-}
-
-/**
- * Host elector: spawn Squire's broker even when no socket exists yet. A live
- * same-profile broker the unit did not start is stopped first; any other
- * holder of the unit's sockets fails the start with a reason naming it.
- * Never `npx`: the durable install pinned by `updateSquireBrokerInstall` is
- * the only thing this ever launches, so a restart never resolves `@latest`
- * from the registry or reloads the whole npm package.
- */
-export async function runSquireBroker(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const home = env.HOME?.trim() || homedir();
-  const paths = ensureSquireHostDir(home);
-  const reclaimed = await reclaimSquireBrokerSockets({
-    sockets: [paths.mcpSocket, paths.brokerSocket],
-    profileDir: paths.profileDir,
-  });
-  if (!reclaimed.ok) {
-    process.stderr.write(`[beeline] Trusty Squire broker not started: ${reclaimed.reason}\n`);
-    process.exit(1);
-    return;
-  }
-  let entry: string;
-  try {
-    entry = squireBrokerInstallEntry(home);
-    if (!existsSync(entry)) throw new Error('durable broker entry is missing');
-  } catch (error) {
-    process.stderr.write(
-      `[beeline] Trusty Squire broker not started: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`,
-    );
-    process.exit(1);
-    return;
-  }
-  await runSquireBrokerProcess(entry, {
-    ...env,
-    ...squireHostRewriteEnv(home),
-    TRUSTY_SQUIRE_BROKER_SOCKET: paths.brokerSocket,
-    // Squire's daemon refuses to start under the managed marker unless the
-    // unit started it; launchd sets no INVOCATION_ID, so say so explicitly.
-    TRUSTY_SQUIRE_BROKER_UNIT: '1',
-  });
-}
-
-/**
  * The façade's whole session, connect-only. `squireHostDirWritable` +
  * `squireBrokerSocketReady` are the fast pre-check (near-instant refusal
  * when this façade has no Squire grant, or the broker is plainly absent);
@@ -501,23 +143,19 @@ export async function runSquireBroker(env: NodeJS.ProcessEnv = process.env): Pro
  * there is nothing left that can fall through to an on-demand broker launch.
  */
 export async function runSquireFacade(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const socket =
-    env.TRUSTY_SQUIRE_BROKER_SOCKET ?? squireHostPaths(env.HOME?.trim() || homedir()).brokerSocket;
-  if (!squireHostDirWritable(socket) || !(await squireBrokerSocketReady(socket))) {
+  // The route carries the host directory even when the sandbox has its own HOME.
+  // Squire can put its control socket elsewhere, but its canonical MCP listener
+  // is always in this directory.
+  const mcpSocket = env.TRUSTY_SQUIRE_BROKER_SOCKET
+    ? join(dirname(env.TRUSTY_SQUIRE_BROKER_SOCKET), 'mcp.sock')
+    : squireHostPaths(env.HOME?.trim() || homedir()).mcpSocket;
+  if (!squireHostDirWritable(mcpSocket) || !(await squireBrokerSocketReady(mcpSocket))) {
     process.stderr.write(
-      `${SQUIRE_BROKER_UNAVAILABLE}: ${TRUSTY_SQUIRE_BROKER_UNIT_NAME} is not reachable at ${socket}\n`,
+      `${SQUIRE_BROKER_UNAVAILABLE}: ${TRUSTY_SQUIRE_BROKER_UNIT_NAME} is not reachable at ${mcpSocket}\n`,
     );
     process.exitCode = 1;
     return;
   }
-  // Squire's own `sharedMcpSocketPath()` is `<privateDir>/mcp.sock`
-  // alongside `<privateDir>/broker.sock` (bot/broker/mcp-socket-path.js,
-  // for the canonical profile dir Beeline always configures); deriving it
-  // from the broker socket that was actually resolved above — rather than
-  // re-deriving `home` from `env.HOME` — stays correct even when this
-  // process's own $HOME has been rewritten for sandboxing, since
-  // TRUSTY_SQUIRE_BROKER_SOCKET is always set to the real host path.
-  const mcpSocket = join(dirname(socket), 'mcp.sock');
   // The broker's wire protocol requires an identity line (`listenSharedMcp`),
   // but #1790's per-agent value never affected a session (browser sessions
   // are owned by the MCP connection, not this string) and its generator is
