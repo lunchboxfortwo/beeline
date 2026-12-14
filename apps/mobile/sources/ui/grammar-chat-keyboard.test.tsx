@@ -10,7 +10,9 @@ const reanimated = vi.hoisted(() => ({
 }));
 vi.mock('react-native', () => ({
   Platform: platform,
-  View: 'View',
+}));
+vi.mock('tamagui', () => ({
+  YStack: 'YStack',
 }));
 vi.mock('react-native-reanimated', () => ({
   default: {
@@ -95,10 +97,9 @@ it('mounts the Android bottom tail anchor only while pinned and ignores pure con
   const childTypes = () => scroll().children.map((child: any) => child.type);
 
   // Child 0 is the collapsable={false} bottom sentinel while pinned.
-  expect(childTypes()).toEqual(['View', 'ListBody']);
+  expect(childTypes()).toEqual(['YStack', 'ListBody']);
   const sentinel = scroll().children[0] as any;
-  expect(sentinel.props.collapsable).toBe(false);
-  expect(sentinel.props.style).toMatchObject({ position: 'absolute', bottom: 0, height: 1 });
+  expect(sentinel.props).toMatchObject({ collapsable: false, position: 'absolute', bottom: 0, height: 1, width: 1, pointerEvents: 'none' });
 
   // Pure content height growth with keyboard closed does not churn fadingEdgeLength.
   act(() => scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));

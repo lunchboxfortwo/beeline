@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode } from 'react';
-import { Platform, View, type ScrollView, type ViewStyle } from 'react-native';
+import { Platform, type ScrollView } from 'react-native';
+import { YStack } from 'tamagui';
 import Animated, {
     scrollTo,
     useAnimatedProps,
@@ -41,13 +42,15 @@ type AndroidScrollProps = Omit<ComponentProps<typeof Animated.ScrollView>, 'chil
  * message grows by +Δh, this sentinel shifts by +Δh and Android advances
  * scrollY by +Δh in the same UI-thread mount frame before draw.
  */
-const TAIL_ANCHOR_STYLE: ViewStyle = {
+const TAIL_ANCHOR_PROPS = {
     position: 'absolute',
     left: 0,
     bottom: 0,
     width: 1,
     height: 1,
-};
+    collapsable: false,
+    pointerEvents: 'none',
+} as const;
 
 /**
  * Android's scroll view for the transcript. When a send lands while the
@@ -133,7 +136,7 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                     else onContentSizeChange?.value?.(width, height);
                 }}
             >
-                {tailPinned ? <View collapsable={false} pointerEvents="none" style={TAIL_ANCHOR_STYLE} /> : null}
+                {tailPinned ? <YStack {...TAIL_ANCHOR_PROPS} /> : null}
                 {children}
             </Animated.ScrollView>
         );
