@@ -596,30 +596,6 @@ export function storageOperation<T extends WholeStorageOptions>(
   return { ...options, inUse: storageProcessUse(options) };
 }
 
-/** A repository cache can expire only when its linked checkouts are gone
- * and every local branch is covered by fetched origin refs. */
-export async function repositoryCacheIsPublished(
-  path: string,
-  gitOutput: (args: string[]) => Promise<string | undefined>,
-): Promise<boolean> {
-  const listing = await gitOutput(['worktree', 'list', '--porcelain']);
-  if (listing === undefined) return false;
-  const cache = canonicalStoragePath(path);
-  for (const line of listing.split('\n')) {
-    if (!line.startsWith('worktree ')) continue;
-    const worktree = line.slice(9);
-    if (canonicalStoragePath(worktree) === cache) continue;
-    const exists = await lstat(worktree).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    });
-    if (exists) return false;
-  }
-  // A remote tip advancing does not make its older local ancestor unpushed.
-  const unpublished = await gitOutput(['rev-list', '--branches', '--not', '--remotes=origin']);
-  return unpublished !== undefined && !unpublished.trim();
-}
-
 /** An ended owner removes all non-Squire bytes. An idle object is atomic:
  * any recent descendant, process, mount or Squire descendant preserves it. */
 export async function reclaimWholeStorageObject(

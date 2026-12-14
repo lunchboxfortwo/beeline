@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
-import { repositoryCacheIsPublished } from './helper-storage.js';
-import { pruneDeletedRuntimes, pruneRepositoryCaches } from './host-disk-retention.js';
+import { pruneDeletedRuntimes, pruneRepositoryCaches, repositoryCacheIsPublished } from './host-disk-retention.js';
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
@@ -33,11 +32,12 @@ it('immediately removes confirmed retired runtimes including homes', async () =>
 it('expires an old bare clone only if git has no linked checkout', async () => {
   const { root, bare, checkout } = await repositoryCacheFixture();
   const now = Date.now();
+  const options = { inUse: async () => false };
   await ageTree(bare, now);
-  expect(await pruneRepositoryCaches(root, now)).toEqual([]);
+  expect(await pruneRepositoryCaches(root, now, options)).toEqual([]);
   await execFileAsync('git', [`--git-dir=${bare}`, 'worktree', 'remove', checkout]);
   await ageTree(bare, now);
-  expect(await pruneRepositoryCaches(root, now)).toEqual([bare]);
+  expect(await pruneRepositoryCaches(root, now, options)).toEqual([bare]);
   await expect(access(bare)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 

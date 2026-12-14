@@ -9,7 +9,6 @@ import {
   storageChild,
   storageOperation,
   reclaimWholeStorageObject,
-  repositoryCacheIsPublished,
   ordinaryDirectory,
   storageTree,
   isSquirePath,
@@ -17,6 +16,7 @@ import {
   type StorageRoomState,
   type WholeStorageOptions,
 } from './helper-storage.js';
+import { repositoryCacheIsPublished } from './host-disk-retention.js';
 import { canonicalStoragePath } from './storage-filesystem.js';
 import { removeArchivedCornerData, removeArchivedRoomData } from './archived-corner-cleanup.js';
 import { agentCornerCheckoutPaths } from './agent-corner-checkout.js';

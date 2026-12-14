@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import {
   storageOperation,
   reclaimWholeStorageObject,
-  repositoryCacheIsPublished,
   type WholeStorageOptions,
 } from './helper-storage.js';
+import { canonicalStoragePath } from './storage-filesystem.js';
 
 export function isDeletedRuntimeName(name: string): boolean {
   return /^(?:[a-f0-9]{64}-\d{13}|orphan-\d{8}-[a-f0-9]{64}|husk-[a-f0-9]{64})$/.test(name);
@@ -31,6 +31,30 @@ export async function pruneDeletedRuntimes(
     );
   }
   return removed;
+}
+
+/** A repository cache can expire only when its linked checkouts are gone
+ * and every local branch is covered by fetched origin refs. */
+export async function repositoryCacheIsPublished(
+  path: string,
+  gitOutput: (args: string[]) => Promise<string | undefined>,
+): Promise<boolean> {
+  const listing = await gitOutput(['worktree', 'list', '--porcelain']);
+  if (listing === undefined) return false;
+  const cache = canonicalStoragePath(path);
+  for (const line of listing.split('\n')) {
+    if (!line.startsWith('worktree ')) continue;
+    const worktree = line.slice(9);
+    if (canonicalStoragePath(worktree) === cache) continue;
+    const exists = await lstat(worktree).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (exists) return false;
+  }
+  // A remote tip advancing does not make its older local ancestor unpushed.
+  const unpublished = await gitOutput(['rev-list', '--branches', '--not', '--remotes=origin']);
+  return unpublished !== undefined && !unpublished.trim();
 }
 
 /** Expire an unused bare clone only after git confirms it has no linked worktrees. */
