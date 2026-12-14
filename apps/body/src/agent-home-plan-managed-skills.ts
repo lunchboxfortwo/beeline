@@ -3,10 +3,13 @@ import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm,
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { SHARED_CREDENTIALS } from './agent-command.js';
 import { AgentHomeSecurityError } from './agent-home.js';
-import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName } from './beeline-skill.js';
 import { KNOWN_CREDENTIAL_MASK_PATHS } from './bwrap-argv.js';
 import { roomSessionTmpDir } from './local-socket.js';
-import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
+import {
+  AGENT_PRIVATE_STATE_ENV,
+  OPERATOR_SKILL_SOURCE_DIRS,
+  isSharedSkillName,
+} from './agent-private-state-env.js';
 
 type PlannedSkill =
   | { kind: 'managed'; name: string; content: string }
