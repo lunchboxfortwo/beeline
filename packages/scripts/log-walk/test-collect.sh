@@ -105,18 +105,24 @@ class Broker(socketserver.StreamRequestHandler):
         mode = (root / "mode").read_text().strip()
         status = 200
         headers = {}
-        if http["url"] == "https://api.machines.dev/v1/apps/test-app/machines":
+        url = http["url"]
+        app = url.split("/")[-2]
+        assert app in {"test-app", "beeline-server", "beeline-free-agents", "beeline-voice-livekit"}
+        if url == f"https://api.machines.dev/v1/apps/{app}/machines":
             assert http["headers"]["Authorization"] == "Bearer ${SECRET}"
             state = (root / "machine-state").read_text().strip()
+            health = (root / "machine-health").read_text().strip()
             if state == "retire":
                 target = Path((root / "retire-target").read_text().strip())
                 target.rename(target.with_suffix(".retired"))
                 state = "started"
             body = [{"state": state}] if state else []
+            if body and health:
+                body[0]["checks"] = [{"name": "health", "status": health}]
             if state == "invalid":
                 body = {"state": "stopped"}
         else:
-            assert http["url"] == "https://api.fly.io/api/v1/apps/test-app/logs"
+            assert url == f"https://api.fly.io/api/v1/apps/{app}/logs"
             assert http["headers"]["Authorization"] == "${SECRET}"
             cursor = http["query"].get("next_token", "")
             with (root / "calls").open("a") as calls:
@@ -175,6 +181,7 @@ for ((try = 0; try < 30; try++)); do
 done
 test -S "$LOG_COLLECT_SQUIRE_SOCKET"
 printf 'started\n' >"$scratch/machine-state"
+: >"$scratch/machine-health"
 
 # RS-1: the collector follows the host account's socket with a private HOME.
 printf '403\n' >"$scratch/mode"
@@ -226,10 +233,26 @@ test "$(head -n1 "$scratch/calls")" = "$cursor"
 test "$(wc -l <"$scratch/replay/$app/$day")" -eq 2
 
 printf 'empty\n' >"$scratch/mode"
-seed_log "$scratch/stale" "$old"
-expect_exit 1 3 "$scratch/stale"
-expect_error "$scratch/stale" "while Fly Machines are running (limit 900 seconds, last timestamp: $old)"
-test "$(wc -l <"$scratch/stale/$app/${old:0:10}.log")" -eq 2
+printf 'passing\n' >"$scratch/machine-health"
+for app in beeline-server beeline-free-agents; do
+  seed_log "$scratch/stale" "$old"
+  expect_exit 1 3 "$scratch/stale"
+  expect_error "$scratch/stale" "while Fly Machines are running (limit 900 seconds, last timestamp: $old)"
+  test "$(wc -l <"$scratch/stale/$app/${old:0:10}.log")" -eq 2
+done
+
+# VOICE-IDLE: a healthy voice machine keeps collecting when the log page is empty.
+app=beeline-voice-livekit
+seed_log "$scratch/voice-healthy" "$old"
+expect_exit 124 1 "$scratch/voice-healthy"
+test ! -s "$scratch/stderr"
+for health in critical ''; do
+  printf '%s\n' "$health" >"$scratch/machine-health"
+  seed_log "$scratch/voice-stale" "$old"
+  expect_exit 1 3 "$scratch/voice-stale"
+  expect_error "$scratch/voice-stale" 'while Fly Machines are running'
+done
+app=test-app
 
 printf 'retire\n' >"$scratch/machine-state"
 seed_log "$scratch/retention" "$old"
@@ -253,6 +276,11 @@ for state in '' stopped; do
   expect_exit 124 0.7 "$scratch/idle"
   test ! -s "$scratch/stderr"
 done
+app=beeline-voice-livekit
+seed_log "$scratch/idle" "$old"
+expect_exit 124 0.7 "$scratch/idle"
+test ! -s "$scratch/stderr"
+app=test-app
 printf 'invalid\n' >"$scratch/machine-state"
 expect_exit 124 0.7 "$scratch/idle"
 expect_error "$scratch/idle" 'could not check whether Fly Machines are running'

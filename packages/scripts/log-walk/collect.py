@@ -218,7 +218,14 @@ def running_machines(path, app):
         not isinstance(item, dict) or not isinstance(item.get("state"), str) for item in body
     ):
         return None
-    return any(item["state"] == "started" for item in body)
+    return [item for item in body if item["state"] == "started"]
+
+
+def machine_checks_pass(machine):
+    checks = machine.get("checks")
+    return isinstance(checks, list) and bool(checks) and all(
+        isinstance(check, dict) and check.get("status") == "passing" for check in checks
+    )
 
 
 def report(directory, message):
@@ -473,6 +480,10 @@ def collect(path, app, directory, archive):
                 freshness_at = now + machine_interval
             elif not running:
                 idle = True
+                freshness_at = now + machine_interval
+            elif app == "beeline-voice-livekit" and all(machine_checks_pass(machine) for machine in running):
+                # Idle LiveKit may stay quiet. Recheck health without advancing the log watermark.
+                idle = False
                 freshness_at = now + machine_interval
             elif idle:
                 idle = False
