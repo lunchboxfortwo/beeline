@@ -59,7 +59,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
   const lastViewport = useRef<ScrollShape | null>(null);
+  const lastAndroidContentHeightRef = useRef<number | null>(null);
   const tailPinnedListenersRef = useRef(new Set<(pinned: boolean) => void>());
+  const tailGrowthListenersRef = useRef(new Set<(delta: number) => void>());
   const latest = useRef(opts);
   latest.current = opts;
 
@@ -76,11 +78,15 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     pendingFlash.current = null;
     loadedRef.current = false;
     lastViewport.current = null;
+    lastAndroidContentHeightRef.current = null;
     jumpRef.current += 1;
   }, [opts.decodedId, notifyTailPinned]);
 
   const setPinned = useCallback((pinned: boolean, caughtUp = false) => {
     pinnedRef.current = pinned;
+    lastAndroidContentHeightRef.current = pinned
+      ? (listRef.current?.getChildContainerDimensions?.().height ?? null)
+      : null;
     notifyTailPinned(pinned);
     latest.current.observeTailPinned(pinned, caughtUp);
   }, [notifyTailPinned]);
@@ -90,6 +96,13 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     listener(pinnedRef.current);
     return () => {
       tailPinnedListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const subscribeTailGrowth = useCallback((listener: (delta: number) => void) => {
+    tailGrowthListenersRef.current.add(listener);
+    return () => {
+      tailGrowthListenersRef.current.delete(listener);
     };
   }, []);
 
@@ -286,11 +299,24 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     return true;
   };
 
-  /** Keep a pinned web reader aligned to the tail on the same commit as a growing cell. */
+  /** Keep a pinned reader aligned to the tail on the same layout commit as a growing cell. */
   const syncTailLayout = useCallback(() => {
-    if (Platform.OS !== 'web') return;
     const list = listRef.current;
-    if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+    if (!list) return;
+    if (Platform.OS === 'android') {
+      const nextHeight = list.getChildContainerDimensions?.().height;
+      if (typeof nextHeight !== 'number' || nextHeight <= 0) return;
+      const prevHeight = lastAndroidContentHeightRef.current;
+      lastAndroidContentHeightRef.current = nextHeight;
+      if (prevHeight === null || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+      const delta = nextHeight - prevHeight;
+      if (delta > 0.5) {
+        for (const listener of tailGrowthListenersRef.current) listener(delta);
+      }
+      return;
+    }
+    if (Platform.OS !== 'web') return;
+    if (!loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
     if (latest.current.rowsRef.current.length === 0) return;
     syncWebScrollToBottom(list);
   }, []);
@@ -304,9 +330,9 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
 
   // One object per opening row, so the list and its callers keep stable inputs.
   return useMemo(() => ({
-    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned,
+    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned, subscribeTailGrowth,
     isPinnedToTail: () => pinnedRef.current,
     isJumping: () => jumpingRef.current,
     isReaderScrolling: () => draggingRef.current,
-  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned]);
+  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned, subscribeTailGrowth]);
 }

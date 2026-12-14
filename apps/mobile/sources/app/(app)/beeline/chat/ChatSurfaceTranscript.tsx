@@ -148,6 +148,7 @@ const ChatSurfaceTranscriptList = memo(function ChatSurfaceTranscriptList({
       }}
       onCommitLayoutEffect={navigation.syncTailLayout}
       subscribeTailPinned={navigation.subscribeTailPinned}
+      subscribeTailGrowth={navigation.subscribeTailGrowth}
       initialTailPinned={!navigation.initialRowId}
       onLayout={(event) => {
         const shrank = event.nativeEvent.layout.height < size.current.layout;

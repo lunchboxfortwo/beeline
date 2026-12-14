@@ -33,19 +33,27 @@ type AndroidScrollProps = Omit<ComponentProps<typeof Animated.ScrollView>, 'chil
     children?: ReactNode;
     initialTailPinned?: boolean;
     subscribeTailPinned?: (listener: (pinned: boolean) => void) => () => void;
+    subscribeTailGrowth?: (listener: (delta: number) => void) => () => void;
 };
 
 /**
- * Invisible bottom-pinned sentinel placed as child 0 of Android's ScrollView
+ * Initial vertical offset for Android's tail-anchor sentinel, matching
+ * FlashList's ScrollAnchor so `child.y + child.height > scrollY` always holds
+ * regardless of transcript length.
+ */
+const TAIL_ANCHOR_ORIGIN = 1_000_000;
+
+/**
+ * Invisible monotonic tail sentinel placed as child 0 of Android's ScrollView
  * while the reader is at the tail. Fabric's MaintainVisibleScrollPositionHelper
- * tracks child 0 across mount transactions: when a cell above the newest
- * message grows by +Δh, this sentinel shifts by +Δh and Android advances
- * scrollY by +Δh in the same UI-thread mount frame before draw.
+ * tracks child 0 across mount transactions: advancing `top` by +Δh when a row
+ * grows moves `scrollY` by +Δh before draw, while leaving `top` unchanged when
+ * content shrinks avoids ReactScrollView.onLayoutChange + didMountItems
+ * subtracting the shrink twice on Fabric.
  */
 const TAIL_ANCHOR_PROPS = {
     position: 'absolute',
     left: 0,
-    bottom: 0,
     width: 1,
     height: 1,
     collapsable: false,
@@ -64,14 +72,33 @@ const TAIL_ANCHOR_PROPS = {
  */
 export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
     function AndroidChatScrollView(
-        { animatedProps, onContentSizeChange, onLayout, initialTailPinned, subscribeTailPinned, children, ...props },
+        {
+            animatedProps,
+            onContentSizeChange,
+            onLayout,
+            initialTailPinned,
+            subscribeTailPinned,
+            subscribeTailGrowth,
+            children,
+            ...props
+        },
         ref,
     ) {
         const [tailPinned, setTailPinned] = useState(initialTailPinned ?? false);
+        const [anchorTop, setAnchorTop] = useState(TAIL_ANCHOR_ORIGIN);
         useEffect(() => {
             if (!subscribeTailPinned) return;
-            return subscribeTailPinned(setTailPinned);
+            return subscribeTailPinned((pinned) => {
+                setTailPinned(pinned);
+                if (pinned) setAnchorTop(TAIL_ANCHOR_ORIGIN);
+            });
         }, [subscribeTailPinned]);
+        useEffect(() => {
+            if (!subscribeTailGrowth) return;
+            return subscribeTailGrowth((delta) => {
+                if (delta > 0) setAnchorTop((prev) => prev + delta);
+            });
+        }, [subscribeTailGrowth]);
         const { height } = useReanimatedKeyboardAnimation();
         const scroll = useAnimatedRef<Animated.ScrollView>();
         useImperativeHandle(ref, () => scroll.current as unknown as ScrollView, [scroll]);
@@ -136,7 +163,7 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                     else onContentSizeChange?.value?.(width, height);
                 }}
             >
-                {tailPinned ? <YStack {...TAIL_ANCHOR_PROPS} /> : null}
+                {tailPinned ? <YStack {...TAIL_ANCHOR_PROPS} top={anchorTop} /> : null}
                 {children}
             </Animated.ScrollView>
         );

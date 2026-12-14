@@ -78,17 +78,26 @@ it('keeps native dismissal gestures and preserves web composer focus when the li
   platform.Version = 36;
 });
 
-it('mounts the Android bottom tail anchor only while pinned and ignores pure content growth in fadingEdgeLength redraw', () => {
+it('mounts the Android monotonic tail anchor only while pinned, advances only on growth, and ignores pure content growth in fadingEdgeLength redraw', () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  let notify!: (pinned: boolean) => void;
-  const subscribe = vi.fn((listener: (pinned: boolean) => void) => {
-    notify = listener;
+  let notifyPinned!: (pinned: boolean) => void;
+  let notifyGrowth!: (delta: number) => void;
+  const subscribePinned = vi.fn((listener: (pinned: boolean) => void) => {
+    notifyPinned = listener;
     listener(true);
+    return () => undefined;
+  });
+  const subscribeGrowth = vi.fn((listener: (delta: number) => void) => {
+    notifyGrowth = listener;
     return () => undefined;
   });
   act(() => {
     renderer = create(
-      <AndroidChatScrollView initialTailPinned subscribeTailPinned={subscribe}>
+      <AndroidChatScrollView
+        initialTailPinned
+        subscribeTailPinned={subscribePinned}
+        subscribeTailGrowth={subscribeGrowth}
+      >
         {React.createElement('ListBody')}
       </AndroidChatScrollView>,
     );
@@ -96,10 +105,24 @@ it('mounts the Android bottom tail anchor only while pinned and ignores pure con
   const scroll = () => renderer!.root.findByType('AnimatedScrollView' as never);
   const childTypes = () => scroll().children.map((child: any) => child.type);
 
-  // Child 0 is the collapsable={false} bottom sentinel while pinned.
+  // Child 0 is the collapsable={false} monotonic sentinel while pinned.
   expect(childTypes()).toEqual(['YStack', 'ListBody']);
-  const sentinel = scroll().children[0] as any;
-  expect(sentinel.props).toMatchObject({ collapsable: false, position: 'absolute', bottom: 0, height: 1, width: 1, pointerEvents: 'none' });
+  expect((scroll().children[0] as any).props).toMatchObject({
+    collapsable: false,
+    position: 'absolute',
+    left: 0,
+    top: 1_000_000,
+    height: 1,
+    width: 1,
+    pointerEvents: 'none',
+  });
+
+  // Positive growth advances the sentinel; shrink deltas leave it stationary so
+  // ReactScrollView.onLayoutChange + didMountItems cannot double-subtract a shrink.
+  act(() => notifyGrowth(64));
+  expect((scroll().children[0] as any).props.top).toBe(1_000_064);
+  act(() => notifyGrowth(-103));
+  expect((scroll().children[0] as any).props.top).toBe(1_000_064);
 
   // Pure content height growth with keyboard closed does not churn fadingEdgeLength.
   act(() => scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } }));
@@ -112,7 +135,9 @@ it('mounts the Android bottom tail anchor only while pinned and ignores pure con
   reanimated.height.value = -300;
   expect(reanimated.animatedPropsGetter!().fadingEdgeLength).not.toBe(beforeGrow);
 
-  // Scrolling away from the tail removes the sentinel so FlashList's own anchor owns history.
-  act(() => notify(false));
+  // Scrolling away from the tail removes the sentinel; returning resets its origin.
+  act(() => notifyPinned(false));
   expect(childTypes()).toEqual(['ListBody']);
+  act(() => notifyPinned(true));
+  expect((scroll().children[0] as any).props.top).toBe(1_000_000);
 });

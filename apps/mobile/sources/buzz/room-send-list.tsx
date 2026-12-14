@@ -51,6 +51,8 @@ type Props = Omit<FlashListProps<string>, 'data' | 'renderItem' | 'onViewableIte
   initialTailPinned?: boolean;
   /** Subscribes native scroll chrome to tail-pin transitions without re-rendering cells. */
   subscribeTailPinned?: (listener: (pinned: boolean) => void) => () => void;
+  /** Subscribes Android's monotonic tail anchor to positive content-height growth deltas. */
+  subscribeTailGrowth?: (listener: (delta: number) => void) => () => void;
   /** The scroll event, with the keyboard-covered height taken off the viewport. */
   onScroll?: (event: ListScrollEvent) => void;
   onViewableItemsChanged?: (info: { viewableItems: ViewToken<ChatDisplayMessage>[] }) => void;
@@ -69,7 +71,7 @@ export const TranscriptCell = memo(function TranscriptCell({ store, rowId, rende
 /** The transcript: one plain FlashList that owns landing, tail follow and older-page anchoring. */
 export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSendList({
   store, renderItem, initialRowId, tailPadding = STEP['4'], keyboardOffset, followThreshold,
-  initialTailPinned, subscribeTailPinned,
+  initialTailPinned, subscribeTailPinned, subscribeTailGrowth,
   onScroll, onViewableItemsChanged, ...props
 }, ref) {
   const { roomId } = store;
@@ -192,6 +194,7 @@ export const RoomSendList = forwardRef<RoomSendListRef, Props>(function RoomSend
         ScrollViewComponent: AndroidChatScrollView,
         initialTailPinned,
         subscribeTailPinned,
+        subscribeTailGrowth,
       }),
       keyboardLiftBehavior: 'whenAtEnd',
       offset: keyboardOffset,

@@ -553,3 +553,49 @@ it('synchronously aligns web scrollTop in syncTailLayout when pinned and never p
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+it('emits Android tail-anchor growth deltas on content growth and suppresses shrink deltas', async () => {
+  const prevOS = Platform.OS;
+  Object.assign(Platform, { OS: 'android' });
+  let childHeight = 5681;
+  const list = {
+    ...fakeList(),
+    getChildContainerDimensions: () => ({ width: 390, height: childHeight }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room-android-growth',
+    rows: [{ id: 'draft', text: 'draft', timestamp: 1, isUser: false }, { id: 'reply', text: 'reply', timestamp: 2, isUser: false }],
+    hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true, messageAnchorId: '',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 8, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  const deltas: number[] = [];
+  let unsubscribe: (() => void) | undefined;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    unsubscribe = nav().subscribeTailGrowth((delta) => deltas.push(delta));
+    act(() => nav().onLoad());
+    // First layout commit seeds the baseline height without emitting a delta.
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([]);
+
+    // Streaming draft growth emits the exact positive delta.
+    childHeight = 5745;
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([64]);
+
+    // Draft-to-settled shrink does not emit a negative delta, and updates the
+    // baseline so subsequent growth emits from the new height.
+    childHeight = 5642;
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([64]);
+
+    childHeight = 5690;
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([64, 48]);
+  } finally {
+    unsubscribe?.();
+    Object.assign(Platform, { OS: prevOS });
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
