@@ -22,19 +22,20 @@ jobs:
   nightly:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The script watches for up to 90 minutes, then publishes its verdict.
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ inputs.release_sha || github.sha }}
+          # The released commit is an input to Checks. Run the watcher from this workflow revision.
+          ref: ${{ github.workflow_sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Dispatch every Checks suite
+      - name: Run Checks and record the verdict
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           RELEASE_RUN_ID: ${{ inputs.release_run_id }}
           RELEASE_SHA: ${{ inputs.release_sha }}
         run: node packages/scripts/nightly-checks.mjs

@@ -224,7 +224,7 @@ test('Reproduction 20: the next release starts nightly checks and the nightly cr
   assert.equal(nightly.on.workflow_dispatch.inputs.release_run_id.required, false);
   assert.equal(nightly.on.workflow_dispatch.inputs.release_sha.required, false);
   const checkout = nightly.jobs.nightly.steps.find(step => step.uses === 'actions/checkout@v4');
-  assert.equal(checkout.with.ref, '${{ inputs.release_sha || github.sha }}');
+  assert.equal(checkout.with.ref, '${{ github.workflow_sha }}');
   const nightlyRun = nightly.jobs.nightly.steps.find(step => step.run?.includes('nightly-checks.mjs'));
   assert.equal(nightlyRun.env.RELEASE_SHA, '${{ inputs.release_sha }}');
   const job = release.jobs.nightly_checks;

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const bad = (job) => !['success', 'skipped', 'neutral'].includes(job.conclusion);
@@ -24,81 +25,125 @@ export function classify(attempts) {
     runnerMinutes: jobs.reduce((n, j) => n + Math.max(0, (Date.parse(j.completed_at) - Date.parse(j.started_at)) / 60000 || 0), 0) };
 }
 
-export async function runNightly({ api, save, requestId = String(Date.now()), releaseRunId = '', releaseSha = '' }) {
-  if (!/^\d+$/.test(requestId)) throw new Error('Invalid nightly request identity');
-  const pinned = String(releaseSha ?? '').trim();
-  if (pinned === 'main' || /[\s/]/.test(pinned)) throw new Error('Release SHA is not a commit');
-  const releases = await api('GET', 'actions/workflows/unified-release.yml/runs?branch=main&per_page=100');
-  // The release that starts this run stays in progress until its last job ends.
-  // That caller is not a release the nightly check still has to wait for.
-  const caller = String(releaseRunId ?? '').trim();
-  const active = releases.workflow_runs.filter(run => run.status !== 'completed' && !(caller && String(run.id) === caller));
-  if (active.length) {
-    const result = { schemaVersion: 1, skipped: true, reason: 'A unified-release run on main is active', releases: active.map(run => run.html_url) };
-    save(result); return result;
+const POLL_MS = 30_000;
+const WATCH_TIMEOUT_MS = 90 * 60_000;
+const CHECKS_WORKFLOW = 'actions/workflows/checks.yml';
+
+class WatchTimeout extends Error {}
+
+async function findChecksRun(api, title, createdAfter) {
+  const query = new URLSearchParams({
+    branch: 'main', event: 'workflow_dispatch', created: `>=${createdAfter}`, per_page: '100',
+  });
+  const matches = new Map();
+  for (let page = 1; ; page++) {
+    const { total_count, workflow_runs } = await api('GET', `${CHECKS_WORKFLOW}/runs?${query}&page=${page}`);
+    if (total_count > 1000) throw new Error('Checks run lookup exceeded GitHub’s search limit');
+    for (const run of workflow_runs) {
+      if (run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.display_title === title)
+        matches.set(run.id, run);
+    }
+    if (matches.size > 1) throw new Error(`${title} matched ${matches.size} Checks runs: ${[...matches.keys()].join(', ')}`);
+    if (page * 100 >= total_count) return matches.values().next().value;
   }
-  // A release pins its commit. Reading main here would follow commits that landed after initialize.
-  const sha = pinned || (await api('GET', 'commits/main')).sha;
-  const inputs = { suite: 'all', nightly_id: requestId };
-  if (pinned) inputs.pinned_sha = pinned;
-  // ref stays the main branch: GitHub rejects a commit SHA as a dispatch ref, and the
-  // completion workflow only hears Checks runs whose branch is main. pinned_sha is the checkout.
-  await api('POST', 'actions/workflows/checks.yml/dispatches', { ref: 'main', inputs });
-  // Completion is a workflow_run event. No run-discovery or status polling.
-  const result = { schemaVersion: 1, dispatched: true, requestedSha: sha, requestId };
-  save(result); return result;
 }
 
-export async function finishNightly({ api, run, save }) {
-  const titled = /^Nightly Checks \d+(?: (\S+))?$/.exec(run?.display_title ?? '');
-  if (run?.event !== 'workflow_dispatch' || run.head_branch !== 'main' || run.path !== '.github/workflows/checks.yml' ||
-      !titled || run.status !== 'completed') return;
-  // The run's head stays main's tip. The title carries the commit that was checked out.
-  const pinnedSha = titled[1] || '';
-  // One final observation also rejects a duplicate old completion after its
-  // rerun has started. The workflow serializes handlers for this run identity.
-  const state = await api('GET', `actions/runs/${run.id}`);
-  if (state.run_attempt !== run.run_attempt || state.status !== 'completed') {
-    const result = { schemaVersion: 1, skipped: true, reason: 'Superseded nightly completion' };
-    save(result); return result;
-  }
-  if (state.head_sha !== run.head_sha) throw new Error('Completion SHA changed');
-  if (![1, 2].includes(state.run_attempt)) throw new Error('Nightly attempt exceeds its one-rerun policy');
-  const attempts = [];
-  for (let attempt = 1; attempt <= state.run_attempt; attempt++) {
-    const completed = attempt === state.run_attempt ? state : await api('GET', `actions/runs/${run.id}/attempts/${attempt}`);
-    if (completed.head_sha !== state.head_sha || completed.status !== 'completed') throw new Error('Invalid completed attempt');
-    const jobs = await api('GET', `actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
-    if (jobs.total_count > jobs.jobs.length) throw new Error('Job list truncated');
-    for (const job of jobs.jobs.filter(bad)) {
-      try {
-        const log = await api('LOG', `actions/jobs/${job.id}/logs`);
-        job.failingTests = [...new Set(log.split('\n').filter(l => /(?:not ok \d+|FAIL\s|✕|×)/.test(l)).map(l => l.replace(/\u001b\[[0-9;]*m/g, '').slice(0, 1000)))].slice(0, 100);
-      } catch (error) { job.logError = error.message; }
+async function readAttempt(api, run, completed, sha) {
+  const attempt = completed.run_attempt;
+  const { jobs, total_count } = await api('GET', `actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
+  if (total_count > jobs.length) throw new Error('Job list truncated');
+  for (const job of jobs.filter(bad)) {
+    try {
+      const log = await api('LOG', `actions/jobs/${job.id}/logs`);
+      job.failingTests = [...new Set(log.split('\n').filter(l => /(?:not ok \d+|FAIL\s|✕|×)/.test(l)).map(l => l.replace(/\u001b\[[0-9;]*m/g, '').slice(0, 1000)))].slice(0, 100);
+    } catch (error) {
+      if (error instanceof WatchTimeout) throw error;
+      job.logError = error.message;
     }
-    attempts.push({ attempt, sha: pinnedSha || state.head_sha, url: `${run.html_url}/attempts/${attempt}`, conclusion: completed.conclusion, jobs: jobs.jobs });
+  }
+  return { attempt, sha, url: `${run.html_url}/attempts/${attempt}`, conclusion: completed.conclusion, jobs };
+}
+
+async function shouldRetry(api, { conclusion, jobs }) {
+  if (conclusion === 'failure' || conclusion === 'timed_out') return true;
+  if (conclusion !== 'cancelled') return false;
+  for (const job of jobs.filter(job => job.conclusion === 'cancelled')) {
+    // GitHub can report a job timeout as a cancellation with a failure annotation.
+    for (let page = 1; ; page++) {
+      const annotations = await api('GET', `check-runs/${job.id}/annotations?per_page=100&page=${page}`);
+      if (annotations.some(a => a.annotation_level === 'failure'
+        && /^The job has exceeded the maximum execution time of \d+(?:h\d+)?m\d+s$/.test(a.message))) return true;
+      if (annotations.length < 100) break;
+    }
+  }
+  return false;
+}
+
+async function runNightly({ api, requestId, releaseRunId = '', releaseSha = '', timeoutMs }) {
+  if (!/^\d+(?:-\d+)?$/.test(requestId)) throw new Error('Invalid nightly request identity');
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid nightly watch timeout');
+  const pinned = releaseSha.trim();
+  if (pinned === 'main' || /[\s/]/.test(pinned)) throw new Error('Release SHA is not a commit');
+  const releases = await api('GET', 'actions/workflows/unified-release.yml/runs?branch=main&per_page=100');
+  // A release can dispatch nightly before its last job completes.
+  const caller = releaseRunId.trim();
+  const active = releases.workflow_runs.filter(run => run.status !== 'completed' && !(caller && String(run.id) === caller));
+  if (active.length) {
+    return { schemaVersion: 1, skipped: true, reason: 'A unified-release run on main is active', releases: active.map(run => run.html_url) };
+  }
+
+  const sha = pinned || (await api('GET', 'commits/main')).sha;
+  const title = `Nightly Checks ${requestId} ${sha}`;
+  const createdAfter = new Date(Date.now() - 60_000).toISOString();
+  const deadline = performance.now() + timeoutMs;
+  const watchApi = async (method, endpoint, body) => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new WatchTimeout();
+    try {
+      return await api(method, endpoint, body, Math.ceil(remaining));
+    } finally {
+      if (performance.now() >= deadline) throw new WatchTimeout();
+    }
+  };
+  const waitFor = async read => {
+    for (;;) {
+      const found = await read();
+      if (found) return found;
+      await sleep(Math.min(POLL_MS, deadline - performance.now()));
+    }
+  };
+
+  let run;
+  const attempts = [];
+  try {
+    // The dispatch ref is a branch. The title carries the pinned checkout SHA
+    // even if main advances between resolving the commit and starting Checks.
+    await watchApi('POST', `${CHECKS_WORKFLOW}/dispatches`, {
+      ref: 'main', inputs: { suite: 'all', nightly_id: requestId, pinned_sha: sha },
+    });
+    run = await waitFor(() => findChecksRun(watchApi, title, createdAfter));
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const completed = await waitFor(async () => {
+        const state = await watchApi('GET', `actions/runs/${run.id}`);
+        if (state.head_sha !== run.head_sha || state.run_attempt > attempt)
+          throw new Error(`Checks run ${run.id} changed while waiting for attempt ${attempt}`);
+        if (state.run_attempt === attempt && state.status === 'completed') return state;
+      });
+      attempts.push(await readAttempt(watchApi, run, completed, sha));
+      if (attempt === 2 || !(await shouldRetry(watchApi, attempts[0]))) break;
+      await watchApi('POST', `actions/runs/${run.id}/rerun-failed-jobs`);
+    }
+  } catch (error) {
+    if (!(error instanceof WatchTimeout)) throw error;
+    const infrastructureError = run
+      ? `Deadline expired while watching Checks run ${run.id}`
+      : `Deadline expired without finding a Checks run titled ${title}`;
+    return { schemaVersion: 1, verdict: 'timeout', requestId, sha, runUrl: run?.html_url, attempts, infrastructureError };
   }
   const result = classify(attempts);
   if (attempts.at(-1).conclusion !== 'success' && result.failures.length === 0)
     result.failures.push({ name: 'Checks workflow', attempts: attempts.map(a => ({ url: a.url, conclusion: a.conclusion })) });
-  let timedOut = false;
-  if (state.run_attempt === 1 && state.conclusion === 'cancelled') {
-    for (const job of attempts.at(-1).jobs.filter(job => job.conclusion === 'cancelled')) {
-      // Preserve main's timeout classification without restoring its run polling.
-      // Read immutable annotation pages for this completed attempt only.
-      for (let page = 1; ; page++) {
-        const annotations = await api('GET', `check-runs/${job.id}/annotations?per_page=100&page=${page}`);
-        if (annotations.some(a => a.annotation_level === 'failure'
-          && /^The job has exceeded the maximum execution time of \d+(?:h\d+)?m\d+s$/.test(a.message))) timedOut = true;
-        if (annotations.length < 100) break;
-      }
-    }
-  }
-  if (state.run_attempt === 1 && (state.conclusion === 'failure' || timedOut)) {
-    await api('POST', `actions/runs/${run.id}/rerun-failed-jobs`);
-    result.rerunRequested = true;
-  }
-  save(result); return result;
+  return { ...result, verdict: result.failures.length ? 'failure' : 'pass', requestId, runUrl: run.html_url };
 }
 
 // The fix loop reads open `nightly-checks` issues the same way it reads
@@ -111,7 +156,7 @@ const failedTitle = (name, scope = 'Nightly Checks') => `${scope}: ${name} ${sco
 const flakyTitle = (name, scope = 'Nightly Checks') => `${scope}: ${name} is flaky`;
 const UNFINISHED = 'Nightly Checks: the nightly run did not finish';
 export async function publishIssues({ api, result, runUrl, scope = 'Nightly Checks' }) {
-  if (!result || result.skipped || result.dispatched || result.rerunRequested) return [];
+  if (!result || result.skipped) return [];
   const open = (await api('GET', `issues?labels=${NIGHTLY_LABEL}&state=open&per_page=100`)).filter(issue => !issue.pull_request);
   const actions = [];
   const note = async (title, body) => {
@@ -144,30 +189,47 @@ export async function publishIssues({ api, result, runUrl, scope = 'Nightly Chec
   return actions;
 }
 
+function summarize(result) {
+  if (result.skipped) return `${result.reason}\n`;
+  const verdict = `## Nightly Checks\nVerdict: ${result.verdict}\n`;
+  const commit = result.sha ? `Commit: ${result.sha}\n` : '';
+  const run = result.runUrl ? `[Checks run](${result.runUrl})\n` : '';
+  if (result.infrastructureError) return `${verdict}${commit}${run}\n${result.infrastructureError}\n`;
+  const attempts = result.attempts.map(a => `[Attempt ${a.attempt}](${a.url})`).join(' · ');
+  const jobs = [...result.failures, ...result.flakyJobs].map(j =>
+    `- ${j.name}: ${j.attempts.map(a => `[${a.conclusion}](${a.html_url || a.url})`).join(' → ')}`).join('\n');
+  return `${verdict}${commit}\nFailures: ${result.failures.length}; flaky jobs: ${result.flakyJobs.length}\n\n`
+    + `Wall clock: ${result.wallClockMinutes.toFixed(2)} minutes; runner time: ${result.runnerMinutes.toFixed(2)} minutes\n\n`
+    + `${attempts}\n\n${jobs}\n`;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = process.env.GITHUB_REPOSITORY;
-  const api = async (method, endpoint, body) => {
+  const api = async (method, endpoint, body, remainingMs = Infinity) => {
     const args = ['api', ...(method === 'LOG' ? [] : ['--method', method]), `repos/${repo}/${endpoint}`];
     if (body) args.push('--input', '-');
-    const output = execFileSync('gh', args, { input: body ? JSON.stringify(body) : undefined, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const output = execFileSync('gh', args, {
+      input: body ? JSON.stringify(body) : undefined, encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024, timeout: Math.min(30_000, remainingMs),
+    });
     return method === 'LOG' ? output : output.trim() ? JSON.parse(output) : null;
   };
-  const runLink = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  let latestResult;
-  const save = result => {
-    latestResult = result;
-    writeFileSync('nightly-checks.json', JSON.stringify(result, null, 2) + '\n');
-  };
+  const { GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SERVER_URL, GITHUB_STEP_SUMMARY } = process.env;
+  const requestId = Number(GITHUB_RUN_ATTEMPT) > 1 ? `${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}` : GITHUB_RUN_ID;
+  const runLink = `${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}`;
+
+  let result;
   try {
-    const result = process.env.EVENT_NAME === 'workflow_run'
-      ? await finishNightly({ api, save, run: JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).workflow_run })
-      : await runNightly({ api, save, requestId: process.env.GITHUB_RUN_ID, releaseRunId: process.env.RELEASE_RUN_ID ?? '', releaseSha: process.env.RELEASE_SHA ?? '' });
-    if (result && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, result.skipped ? `${result.reason}\n` : result.dispatched ? `Nightly Checks dispatched for ${result.requestedSha}; completion follows its workflow event.\n` : `## Nightly Checks\nCommit: ${result.sha}\n\nFailures: ${result.failures.length}; flaky jobs: ${result.flakyJobs.length}\n\nWall clock: ${result.wallClockMinutes.toFixed(2)} minutes; runner time: ${result.runnerMinutes.toFixed(2)} minutes\n\n${result.attempts.map(a => `[Attempt ${a.attempt}](${a.url})`).join(' · ')}\n\n${[...result.failures, ...result.flakyJobs].map(j => `- ${j.name}: ${j.attempts.map(a => `[${a.conclusion}](${a.html_url || a.url})`).join(' → ')}`).join('\n')}\n`);
-    await publishIssues({ api, result, runUrl: runLink });
-    if (result?.failures?.length) process.exitCode = 1;
+    result = await runNightly({
+      api, requestId, releaseRunId: process.env.RELEASE_RUN_ID, releaseSha: process.env.RELEASE_SHA,
+      timeoutMs: Number(process.env.NIGHTLY_CHECKS_TIMEOUT_MS ?? WATCH_TIMEOUT_MS),
+    });
   } catch (error) {
-    save({ ...latestResult, schemaVersion: 1, infrastructureError: error.message });
-    await publishIssues({ api, result: latestResult, runUrl: runLink }).catch(() => {});
-    throw error;
+    result = { schemaVersion: 1, verdict: 'error', requestId, infrastructureError: error.message };
   }
+  writeFileSync('nightly-checks.json', JSON.stringify(result, null, 2) + '\n');
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summarize(result));
+  if (result.infrastructureError) console.error(result.infrastructureError);
+  await publishIssues({ api, result, runUrl: result.runUrl ?? runLink });
+  if (!result.skipped && result.verdict !== 'pass') process.exitCode = 1;
 }
