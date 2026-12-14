@@ -12,7 +12,7 @@ import {
 } from './storage-filesystem.js';
 export { ordinaryDirectory, storageTree, isSquirePath } from './storage-filesystem.js';
 import { ownedExternalScratch } from './local-socket.js';
-import { SHARED_CREDENTIALS } from './agent-home.js';
+import { AGENT_SKILL_DIRS, SHARED_CREDENTIALS } from './agent-home.js';
 
 let reportChild: ((line: string) => void) | undefined;
 /** `beeline storage` names each local child before it waits on it; the helper's own passes stay quiet. */
@@ -275,14 +275,10 @@ const HOME_DISPOSABLE = [
   'user/.local/share/pnpm/store',
   'user/.yarn/cache',
   'user/.node-gyp',
-  // prepareRoomAgentHome -> provisionManagedSkillsDir rebuilds these exact
-  // managed trees on activation. Ambient/operator skill trees are untouched.
-  'claude/skills',
-  'codex/skills',
-  'grok/skills',
-  'pi/skills',
+  // prepareRoomAgentCredentials / prepareRoomAgentHome -> provisionManagedSkillsDir
+  // rebuilds these exact managed trees on activation. Ambient/operator skill trees are untouched.
+  ...AGENT_SKILL_DIRS.map((dir) => `${dir}/skills`),
   'cursor/skills',
-  'opencode/skills',
 ];
 const BUILD_OBJECTS = ['aab-build', 'apk', 'build', 'dist', 'target', 'build-logs'];
 const OPEN_SETTINGS = [

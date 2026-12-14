@@ -61,9 +61,9 @@ import {
 import {
   assertRealContainedDirectory,
   copySafeSkillTree,
+  ensureRealContainedDirectory,
   provisionManagedSkillsDir,
   resolveSharedSkillSources,
-  withSkillWrites,
   writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
 import {
@@ -118,29 +118,27 @@ function releaseSkills(skillReleaseId: string, isReviewer: boolean, isCorner: bo
 
 export async function provisionAgentSkills(
   root: string,
+  operatorHome: string,
   skillReleaseId: string,
   skillDir: AgentSkillDir,
   isReviewer: boolean,
   isCorner: boolean,
+  sharedSkills: string[] = [],
 ): Promise<void> {
   const parent = resolve(root, skillDir);
-  await assertRealContainedDirectory(parent, root);
-  const target = resolve(parent, 'skills');
-  await withSkillWrites(target, async () => {
-    const existing = await lstat(target).catch(() => undefined);
-    if (existing && !existing.isDirectory()) await rm(target, { force: true });
-    await mkdir(target, { recursive: true, mode: 0o700 });
-    await assertRealContainedDirectory(target, parent);
-    if (isCorner) {
-      for (const name of chatOnlySkills) await rm(resolve(target, name), { recursive: true, force: true });
-    }
-    for (const skill of releaseSkills(skillReleaseId, isReviewer, isCorner)) {
-      const entry = resolve(target, skill.name);
-      await rm(entry, { recursive: true, force: true });
-      await mkdir(entry, { mode: 0o700 });
-      await writeIsolatedHarnessFile(resolve(entry, 'SKILL.md'), skill.content);
-    }
-  });
+  await ensureRealContainedDirectory(root, parent);
+  let shared: Array<{ name: string; source: string }> = [];
+  try {
+    shared = await resolveSharedSkillSources(operatorHome, sharedSkills);
+  } catch (error) {
+    console.warn(`[body] skipping operator skills at startup under ${root}:`, error);
+  }
+  await provisionManagedSkillsDir(
+    resolve(parent, 'skills'),
+    releaseSkills(skillReleaseId, isReviewer, isCorner),
+    shared,
+    true,
+  );
 }
 
 /**
@@ -165,9 +163,11 @@ export async function provisionAgentSkillsAndMcp(
   cliProxy?: RoomAgentHomeInput['cliProxy'],
   agentEnv: Record<string, string> = {},
 ): Promise<void> {
+  const parent = resolve(root, skillDir);
+  await ensureRealContainedDirectory(root, parent);
   const shared = await resolveSharedSkillSources(operatorHome, sharedSkills);
   await provisionManagedSkillsDir(
-    resolve(root, skillDir, 'skills'),
+    resolve(parent, 'skills'),
     releaseSkills(skillReleaseId, isReviewer, agentEnv.BEELINE_THREAD_SKILLS === '1'),
     shared,
     sharedSkills.length === 0,

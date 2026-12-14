@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { SHARED_CREDENTIALS } from './agent-command.js';
 import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
+import { KNOWN_CREDENTIAL_MASK_PATHS } from './bwrap-sandbox.js';
 import { roomSessionTmpDir } from './local-socket.js';
 import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 
@@ -12,7 +14,7 @@ type PlannedSkill =
 const skillWriteQueues = new Map<string, Promise<void>>();
 
 /** Only changes to the live skills tree share this queue. */
-export async function withSkillWrites(target: string, write: () => Promise<void>): Promise<void> {
+async function withSkillWrites(target: string, write: () => Promise<void>): Promise<void> {
   const prior = skillWriteQueues.get(target) ?? Promise.resolve();
   const pending = prior.catch(() => undefined).then(write);
   skillWriteQueues.set(target, pending);
@@ -147,6 +149,101 @@ export function sha256(value: string | Buffer): string {
 }
 
 
+function isContainedPath(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && resolve(root, rel) === resolve(candidate))
+  );
+}
+
+const MASKED_SKILL_TARGET_PATHS = [
+  ...KNOWN_CREDENTIAL_MASK_PATHS,
+  '.trusty-squire',
+  ...SHARED_CREDENTIALS.map((credential) => credential.source),
+] as const;
+
+async function touchesMaskedCredentialPath(
+  realOperatorHome: string,
+  realTarget: string,
+): Promise<boolean> {
+  for (const relPath of MASKED_SKILL_TARGET_PATHS) {
+    const masked = resolve(realOperatorHome, relPath);
+    if (isContainedPath(masked, realTarget) || isContainedPath(realTarget, masked)) {
+      return true;
+    }
+    const realMasked = await realpath(masked).catch(() => undefined);
+    if (
+      realMasked &&
+      (isContainedPath(realMasked, realTarget) || isContainedPath(realTarget, realMasked))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+type ResolvedSkillEntry =
+  | { ok: true; source: string }
+  | { ok: false; reason: string };
+
+/**
+ * Resolve one operator skill entry (ordinary directory or symlink) into a
+ * validated real directory inside `realOperatorHome`, outside masked
+ * credential paths, with an ordinary `SKILL.md`.
+ */
+async function resolveSkillEntryDirectory(
+  realOperatorHome: string,
+  sourceRoot: string,
+  realSourceRoot: string,
+  entry: string,
+  candidate: string,
+): Promise<ResolvedSkillEntry> {
+  const candidateStats = await lstat(candidate);
+  let targetDir: string;
+  if (candidateStats.isSymbolicLink()) {
+    const realTarget = await realpath(candidate).catch((error: unknown) => {
+      if (isMissingPathError(error)) return undefined;
+      throw error;
+    });
+    if (!realTarget) return { ok: false, reason: 'dangling symlink' };
+    if (!isContainedPath(realOperatorHome, realTarget) || realTarget === realOperatorHome) {
+      return { ok: false, reason: 'symlink escapes operator home' };
+    }
+    if (await touchesMaskedCredentialPath(realOperatorHome, realTarget)) {
+      return { ok: false, reason: 'symlink targets masked credential path' };
+    }
+    const targetStats = await lstat(realTarget);
+    if (!targetStats.isDirectory() || targetStats.isSymbolicLink()) {
+      return { ok: false, reason: 'symlink target is not an ordinary directory' };
+    }
+    if (BLOCKED_SHARED_FILENAMES.test(basename(realTarget))) {
+      return { ok: false, reason: 'symlink targets credential or configuration material' };
+    }
+    targetDir = realTarget;
+  } else {
+    if (!candidateStats.isDirectory()) {
+      return { ok: false, reason: 'not an ordinary directory' };
+    }
+    assertContained(sourceRoot, candidate);
+    const realTarget = await realpath(candidate);
+    if (realTarget !== resolve(realSourceRoot, entry)) {
+      return { ok: false, reason: 'resolves through a link' };
+    }
+    targetDir = realTarget;
+  }
+  const skillMd = resolve(targetDir, 'SKILL.md');
+  const skillStats = await lstat(skillMd).catch((error: unknown) => {
+    if (isMissingPathError(error)) return undefined;
+    throw error;
+  });
+  if (!skillStats) return { ok: false, reason: 'missing SKILL.md' };
+  if (!skillStats.isFile() || skillStats.isSymbolicLink() || skillStats.nlink !== 1) {
+    return { ok: false, reason: 'SKILL.md is not an ordinary file' };
+  }
+  return { ok: true, source: targetDir };
+}
+
 /**
  * The skill shares for one activation. Non-empty explicit names narrow the
  * share per agent (the previous behavior, validated fail-closed). Otherwise
@@ -160,6 +257,8 @@ export async function resolveSharedSkillSources(
   names: string[],
 ): Promise<Array<{ name: string; source: string }>> {
   if (names.length > 0) return resolveExplicitSkillSources(operatorHome, names);
+  const realOperatorHome = await realpath(operatorHome).catch(() => undefined);
+  if (!realOperatorHome) return [];
   const seen = new Set<string>();
   const resolved: Array<{ name: string; source: string }> = [];
   const skipped: Array<{ path: string; reason: string }> = [];
@@ -167,43 +266,25 @@ export async function resolveSharedSkillSources(
     const sourceRoot = resolve(operatorHome, relativeRoot);
     const rootStats = await lstat(sourceRoot).catch(() => undefined);
     if (!rootStats?.isDirectory() || rootStats.isSymbolicLink()) continue;
+    const realSourceRoot = await realpath(sourceRoot).catch(() => undefined);
+    if (!realSourceRoot || !isContainedPath(realOperatorHome, realSourceRoot)) continue;
     for (const entry of await readdir(sourceRoot)) {
       if (!isSharedSkillName(entry) || seen.has(entry)) continue;
       const candidate = resolve(sourceRoot, entry);
       try {
-        const candidateStats = await lstat(candidate);
-        if (candidateStats.isSymbolicLink()) {
-          const reason = await realpath(candidate).then(
-            () => 'symlinked directory',
-            (error: unknown) =>
-              isMissingPathError(error) ? 'dangling symlink' : 'symlinked directory',
-          );
-          skipped.push({
-            path: candidate,
-            reason,
-          });
-          continue;
-        }
-        if (!candidateStats.isDirectory()) {
-          skipped.push({ path: candidate, reason: 'not an ordinary directory' });
-          continue;
-        }
-        assertContained(sourceRoot, candidate);
-        const skillMd = resolve(candidate, 'SKILL.md');
-        const skillStats = await lstat(skillMd).catch((error: unknown) => {
-          if (isMissingPathError(error)) {
-            skipped.push({ path: candidate, reason: 'missing SKILL.md' });
-            return undefined;
-          }
-          throw error;
-        });
-        if (!skillStats) continue;
-        if (!skillStats.isFile() || skillStats.isSymbolicLink() || skillStats.nlink !== 1) {
-          skipped.push({ path: candidate, reason: 'SKILL.md is not an ordinary file' });
+        const result = await resolveSkillEntryDirectory(
+          realOperatorHome,
+          sourceRoot,
+          realSourceRoot,
+          entry,
+          candidate,
+        );
+        if (!result.ok) {
+          skipped.push({ path: candidate, reason: result.reason });
           continue;
         }
         seen.add(entry);
-        resolved.push({ name: entry, source: candidate });
+        resolved.push({ name: entry, source: result.source });
       } catch (error) {
         if (isMissingPathError(error)) {
           skipped.push({ path: candidate, reason: 'missing during discovery' });
@@ -255,9 +336,11 @@ export async function resolveExplicitSkillSources(
   for (const name of unique) {
     if (!isSharedSkillName(name)) throw new Error(`invalid shared skill name: ${name}`);
   }
+  const realOperatorHome = await realpath(operatorHome).catch(() => undefined);
   const resolved: Array<{ name: string; source: string }> = [];
   for (const name of unique) {
-    const matches: string[] = [];
+    if (!realOperatorHome) throw new Error(`shared skill is unavailable: ${name}`);
+    const matches = new Set<string>();
     for (const relativeRoot of OPERATOR_SKILL_SOURCE_DIRS) {
       const sourceRoot = resolve(operatorHome, relativeRoot);
       const candidate = resolve(sourceRoot, name);
@@ -267,25 +350,30 @@ export async function resolveExplicitSkillSources(
       if (!rootStats?.isDirectory() || rootStats.isSymbolicLink()) {
         throw new Error(`shared skill source root is not an ordinary directory: ${sourceRoot}`);
       }
-      if (!candidateStats.isDirectory() || candidateStats.isSymbolicLink()) {
-        throw new Error(`shared skill source is not an ordinary directory: ${candidate}`);
+      const realSourceRoot = await realpath(sourceRoot);
+      if (!isContainedPath(realOperatorHome, realSourceRoot)) {
+        throw new Error(`shared skill source root escapes operator home: ${sourceRoot}`);
       }
-      assertContained(sourceRoot, candidate);
-      matches.push(candidate);
+      const result = await resolveSkillEntryDirectory(
+        realOperatorHome,
+        sourceRoot,
+        realSourceRoot,
+        name,
+        candidate,
+      );
+      if (!result.ok) {
+        throw new Error(`shared skill ${name} is invalid (${result.reason}): ${candidate}`);
+      }
+      matches.add(result.source);
     }
-    if (matches.length !== 1) {
+    if (matches.size !== 1) {
       throw new Error(
-        matches.length === 0
+        matches.size === 0
           ? `shared skill is unavailable: ${name}`
           : `shared skill source is ambiguous: ${name}`,
       );
     }
-    const skillMd = resolve(matches[0]!, 'SKILL.md');
-    const skillStats = await lstat(skillMd).catch(() => undefined);
-    if (!skillStats?.isFile() || skillStats.isSymbolicLink() || skillStats.nlink !== 1) {
-      throw new Error(`shared skill requires an ordinary SKILL.md: ${name}`);
-    }
-    resolved.push({ name, source: matches[0]! });
+    resolved.push({ name, source: [...matches][0]! });
   }
   return resolved;
 }
@@ -306,6 +394,28 @@ export async function assertRealContainedDirectory(path: string, root: string): 
     throw new AgentHomeSecurityError(
       `agent skill destination is not an ordinary directory: ${path}`,
     );
+  }
+}
+
+/**
+ * Create and validate every directory from `root` down to `directory` so
+ * nested harness skill parents (such as `goose/config`, `user/.cursor`, and
+ * `user/.gemini/config`) cannot traverse a session-planted symlink.
+ */
+export async function ensureRealContainedDirectory(root: string, directory: string): Promise<void> {
+  const resolvedRoot = resolve(root);
+  const resolvedDir = resolve(directory);
+  assertContained(resolvedRoot, resolvedDir);
+  await assertRealContainedDirectory(resolvedRoot, resolvedRoot);
+  const rel = relative(resolvedRoot, resolvedDir);
+  if (!rel) return;
+  let current = resolvedRoot;
+  for (const segment of rel.split(sep)) {
+    current = resolve(current, segment);
+    await mkdir(current, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    await assertRealContainedDirectory(current, resolvedRoot);
   }
 }
 

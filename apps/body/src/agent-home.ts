@@ -143,27 +143,53 @@ export const OPERATOR_SKILL_SOURCE_DIRS = [
   '.claude/skills',
   '.codex/skills',
   '.pi/agent/skills',
+  '.config/opencode/skills',
+  '.config/goose/skills',
+  '.cursor/skills',
+  '.grok/skills',
+  '.gemini/config/skills',
+  '.gemini/antigravity/skills',
+  '.gemini/antigravity-cli/skills',
 ] as const;
 
 /**
- * The harness homes that can carry a Beeline-managed skills directory.
+ * The harness parent directories under `agent-home` whose `skills/` subtree
+ * each harness actually discovers at process start.
  *
  * A session runs ONE harness, so only that harness's tree is provisioned
- * (C104): materializing all four cost three recursive copies nobody read on
- * every activation. `agentSkillDir` is the single mapping from the selected
+ * (C104): materializing every harness's tree on every activation wastes copies
+ * nobody reads. `agentSkillDir` is the single mapping from the selected
  * harness to its tree, and the read-only MCP surface resolves the skill root
  * through the same function so a session can never be pointed at a tree that
  * was not provisioned.
  */
-export const AGENT_SKILL_DIRS = ['claude', 'codex', 'grok', 'pi', 'cursor', 'opencode'] as const;
+export const AGENT_SKILL_DIRS = [
+  'claude',
+  'codex',
+  'goose/config',
+  'grok',
+  'pi',
+  'user/.cursor',
+  'opencode',
+  'user/.gemini/config',
+] as const;
 
 export type AgentSkillDir = (typeof AGENT_SKILL_DIRS)[number];
 
-/** The skills tree the selected harness reads. Anything else lands on codex's. */
+const HARNESS_SKILL_DIRS: Partial<Record<AgentKind, AgentSkillDir>> = {
+  claude: 'claude',
+  codex: 'codex',
+  goose: 'goose/config',
+  grok: 'grok',
+  pi: 'pi',
+  cursor: 'user/.cursor',
+  opencode: 'opencode',
+  antigravity: 'user/.gemini/config',
+};
+
+/** The parent directory whose `skills/` tree the selected harness reads. Anything else lands on codex's. */
 export function agentSkillDir(kind: AgentKind | undefined): AgentSkillDir {
-  return (AGENT_SKILL_DIRS as readonly string[]).includes(kind ?? '')
-    ? (kind as AgentSkillDir)
-    : 'codex';
+  return (kind && HARNESS_SKILL_DIRS[kind]) || 'codex';
 }
 
 export const SHARED_SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -422,17 +448,21 @@ async function retireNativeLogins(root: string): Promise<void> {
  */
 export async function prepareRoomAgentCredentials(
   input: RoomAgentHomeInput,
-  { seedLoginCopies = true } = {},
+  { seedLoginCopies = true, provisionSkills = true } = {},
 ): Promise<Record<string, string>> {
   const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
-  await provisionAgentSkills(
-    root,
-    input.skillReleaseId ?? runningBeelineReleaseId(),
-    agentSkillDir(input.agentKind),
-    input.isReviewer ?? false,
-    input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
-  ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
+  if (provisionSkills) {
+    await provisionAgentSkills(
+      root,
+      input.operatorHome ?? homedir(),
+      input.skillReleaseId ?? runningBeelineReleaseId(),
+      agentSkillDir(input.agentKind),
+      input.isReviewer ?? false,
+      input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
+      input.sharedSkills ?? [],
+    ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
+  }
   return env;
 }
 
@@ -552,7 +582,10 @@ async function provisionConfiguredRoomAgentCredentials(
 export async function prepareRoomAgentHome(
   input: RoomAgentHomeInput,
 ): Promise<Record<string, string>> {
-  const env = await prepareRoomAgentCredentials(input, { seedLoginCopies: false });
+  const env = await prepareRoomAgentCredentials(input, {
+    seedLoginCopies: false,
+    provisionSkills: false,
+  });
   if (!env.HOME) return env;
   const root = dirname(env.HOME);
   await retireNativeLogins(root);
