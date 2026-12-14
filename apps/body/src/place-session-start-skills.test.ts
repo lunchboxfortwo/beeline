@@ -19,7 +19,7 @@ vi.mock('./agent-home.js', async (original) => ({
 
 const roots: string[] = [];
 afterEach(async () => {
-  for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true });
+  for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true, maxRetries: 5 });
 });
 
 it.each(['pi', 'antigravity', 'goose', 'cursor'] as const)(

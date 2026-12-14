@@ -19,8 +19,13 @@ import { basename,dirname,isAbsolute,relative,resolve } from 'node:path';
 import type { SessionMode } from './config.js';
 import { CURSOR_HARNESS_COMMAND } from './cursor-acp-bridge.js';
 import { foreignLoginMaskPaths, type AgentKind } from './agent-command.js';
-import { buildBwrapArgv, normalize, type WrappedCommand } from './bwrap-argv.js';
-import { KNOWN_CREDENTIAL_MASK_PATHS, REQUIRED_CREDENTIAL_MASK_PATHS } from './credential-mask-paths.js';
+import {
+  buildBwrapArgv,
+  KNOWN_CREDENTIAL_MASK_PATHS,
+  normalize,
+  REQUIRED_CREDENTIAL_MASK_PATHS,
+  type WrappedCommand,
+} from './bwrap-argv.js';
 import { bridgeSocketPath } from './session-join/bridge-socket.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
 
@@ -111,7 +116,7 @@ export function harnessHomeStateDirs(
  * writable tmpfs (so tools that insist on writing e.g. `known_hosts` still
  * work against nothing), files by `/dev/null`.
  *
- * The canonical lists live in `credential-mask-paths.ts`.
+ * The canonical lists live in `bwrap-argv.ts`.
  */
 
 

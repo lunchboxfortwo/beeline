@@ -78,10 +78,9 @@ import {
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
 import { provisionPiSettings } from './pi-retry-settings.js';
-import { runningBeelineReleaseId } from './beeline-skill.js';
+import { agentSkillDir, runningBeelineReleaseId } from './beeline-skill.js';
 import { type OpenRouterRoutingHomeInput } from './openrouter-routing.js';
 import { prepareRoomTmpDir } from './local-socket.js';
-import { agentSkillDir } from './agent-skill-paths.js';
 export { roomSessionTmpDir } from './local-socket.js';
 export { SHARED_CREDENTIALS } from './agent-command.js';
 export {
@@ -89,7 +88,7 @@ export {
   OPERATOR_SKILL_SOURCE_DIRS,
   agentSkillDir,
   type AgentSkillDir,
-} from './agent-skill-paths.js';
+} from './beeline-skill.js';
 export {
   HOME_SUBDIRS,
   HARNESS_STATE_ENV_VARS,
