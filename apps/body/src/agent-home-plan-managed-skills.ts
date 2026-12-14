@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { SHARED_CREDENTIALS } from './agent-command.js';
-import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName, AgentHomeSecurityError } from './agent-home.js';
-import { KNOWN_CREDENTIAL_MASK_PATHS } from './bwrap-sandbox.js';
+import { AgentHomeSecurityError } from './agent-home.js';
+import { OPERATOR_SKILL_SOURCE_DIRS, isSharedSkillName } from './agent-skill-paths.js';
+import { KNOWN_CREDENTIAL_MASK_PATHS } from './credential-mask-paths.js';
 import { roomSessionTmpDir } from './local-socket.js';
 import { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 

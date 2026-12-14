@@ -20,10 +20,11 @@ import type { SessionMode } from './config.js';
 import { CURSOR_HARNESS_COMMAND } from './cursor-acp-bridge.js';
 import { foreignLoginMaskPaths, type AgentKind } from './agent-command.js';
 import { buildBwrapArgv, normalize, type WrappedCommand } from './bwrap-argv.js';
+import { KNOWN_CREDENTIAL_MASK_PATHS, REQUIRED_CREDENTIAL_MASK_PATHS } from './credential-mask-paths.js';
 import { bridgeSocketPath } from './session-join/bridge-socket.js';
 import { stateDir as joinedSessionStateDir } from './session-join/store.js';
 
-export { buildBwrapArgv };
+export { buildBwrapArgv, KNOWN_CREDENTIAL_MASK_PATHS };
 
 /** Operator switch, persisted on the runtime record and mirrored onto BodyConfig. */
 export type SandboxPolicy = 'bwrap' | 'off';
@@ -109,25 +110,9 @@ export function harnessHomeStateDirs(
  * read-only bind does not hide anything. Directories are replaced by an empty
  * writable tmpfs (so tools that insist on writing e.g. `known_hosts` still
  * work against nothing), files by `/dev/null`.
+ *
+ * The canonical lists live in `credential-mask-paths.ts`.
  */
-const REQUIRED_CREDENTIAL_MASK_PATHS = [
-  '.config/beeline',
-  '.claude/.credentials.json', '.codex/auth.json', '.grok/auth.json',
-  '.pi/agent/auth.json', '.local/share/opencode/auth.json',
-] as const;
-
-export const KNOWN_CREDENTIAL_MASK_PATHS = [
-  '.config/gh',
-  '.ssh',
-  '.netrc',
-  '.git-credentials',
-  '.secrets.env',
-  '.beeline/registry-mcp',
-  '.gnupg', '.aws', '.azure', '.kube', '.gcloud', '.docker',
-  '.config/gcloud', '.config/trusty-squire',
-  '.local/share/keyrings',
-  ...REQUIRED_CREDENTIAL_MASK_PATHS,
-] as const;
 
 
 /** One masked path plus whether it was seen as a directory or a file. */
