@@ -22,7 +22,7 @@ const human = '1'.repeat(64), agent = '2'.repeat(64);
 
 type Plan = { 'Execution Time': number; 'Planning Time': number; Plan: PlanNode;
   Triggers?: { 'Trigger Name': string; Time: number }[] };
-type PlanNode = { 'Relation Name'?: string; 'CTE Name'?: string; 'Index Cond'?: string; Filter?: string;
+type PlanNode = { 'Relation Name'?: string; 'CTE Name'?: string; 'Index Name'?: string; 'Index Cond'?: string; Filter?: string;
   'Node Type': string; 'Actual Loops': number;
   'Actual Rows': number; 'Temp Read Blocks': number; Plans?: PlanNode[] };
 function executed(node: PlanNode): PlanNode[] {
@@ -78,9 +78,14 @@ describe.skipIf(!url)('production-shaped slow-query regression', () => {
         'idle history must not expand local messages across unrelated memberships').toBeLessThan(50_000);
       expect(executed(idle.Plan).filter(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'agent_commands'),
         'the idle notice budget reads its own index, not every command row').toEqual([]);
-      expect(executed(idle.Plan).some(node => node['Node Type'] === 'Index Scan' && node['Relation Name'] === 'messages'
-        && node['Index Cond']?.includes('room_id = c.id') && node.Filter?.includes('system_event IS NULL')),
+      const orderedHistoryScans = executed(idle.Plan).filter(node => node['Node Type'] === 'Index Scan'
+        && node['Relation Name'] === 'messages' && node['Index Cond']?.includes('room_id = c.id')
+        && node.Filter?.includes('system_event IS NULL'));
+      expect(orderedHistoryScans.some(node => !node.Filter?.includes('deleted_at IS NULL')),
         'the latest human message starts with an ordered scan of the corner history').toBe(true);
+      expect(orderedHistoryScans.some(node => node['Index Name'] === 'messages_room_transcript_idx'
+        && node.Filter?.includes('deleted_at IS NULL')),
+        'the idle notice budget finds visible local messages through the transcript index').toBe(true);
 
       await ensureSystemIdentity(database);
       await writer.query('BEGIN');
@@ -88,25 +93,31 @@ describe.skipIf(!url)('production-shaped slow-query regression', () => {
       const opened = '2026-01-01T00:00:00Z';
       const oldReply = '2026-01-01T01:00:00Z';
       const recentReply = '2026-01-01T02:00:00Z';
+      const deletedReply = '2026-01-01T03:00:00Z';
       await writer.query(`INSERT INTO rooms(id,workspace_id,parent_id,name,created_by,created_at)
         VALUES($1,$2,$3,'Idle boundary',$4,$5)`, [boundaryCorner, workspace, room, agent, opened]);
       await writer.query('INSERT INTO corner_facts(corner_id) VALUES($1) ON CONFLICT DO NOTHING', [boundaryCorner]);
       const post = (id: string, author: string, at: string, deletedAt?: string) => writer.query(
         'INSERT INTO messages(id,room_id,author_id,text,created_at,deleted_at) VALUES($1,$2,$3,$1,$4,$5)',
         [id, boundaryCorner, author, at, deletedAt ?? null]);
-      const expectIdleSince = async (at: string) => {
+      const expectEpochs = async (idleSince: string, personSince = idleSince) => {
         const {rows: [snapshot]} = await writer.query(cornerIdleSql('$1'), [boundaryCorner]);
-        expect(Number(snapshot.idle_since)).toBe(Date.parse(at) / 1000);
+        expect(Number(snapshot.idle_since)).toBe(Date.parse(idleSince) / 1000);
+        expect(Number(snapshot.person_since)).toBe(Date.parse(personSince) / 1000);
       };
-      await post('idle-agent', agent, '2026-01-01T03:00:00Z');
-      await expectIdleSince(opened);
-      await post('idle-system', SYSTEM_IDENTITY_ID, '2026-01-01T04:00:00Z');
-      await expectIdleSince(opened);
+      await post('idle-agent', agent, '2026-01-01T04:00:00Z');
+      await expectEpochs(opened);
+      await post('idle-system', SYSTEM_IDENTITY_ID, '2026-01-01T05:00:00Z');
+      await expectEpochs(opened);
       // A deleted reply contributes to idle_since but is excluded from person_since.
       await post('idle-old-reply', human, oldReply, recentReply);
-      await expectIdleSince(oldReply);
+      await expectEpochs(oldReply, opened);
+      await writer.query("UPDATE messages SET deleted_at=NULL WHERE id='idle-old-reply'");
+      await expectEpochs(oldReply);
       await post('idle-recent-reply', human, recentReply);
-      await expectIdleSince(recentReply);
+      await expectEpochs(recentReply);
+      await post('idle-deleted-reply', human, deletedReply, '2026-01-01T04:00:00Z');
+      await expectEpochs(deletedReply, recentReply);
       await writer.query('ROLLBACK');
 
       const closed = await explain('archived idle', cornerIdleSql('$1'), [archived]);
