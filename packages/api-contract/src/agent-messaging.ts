@@ -1,3 +1,5 @@
+import { THREAD_LINK_MARK } from './chat-links.js';
+
 /** An identity in one place. The same agent in two places has two addresses. */
 export type MessageAddress = { readonly agent: string; readonly place: string };
 /** Existing immutable operator owner; shared so delivery can select its tool set. */
@@ -69,7 +71,7 @@ export function replyNeeded(reason: string | null | undefined, ask: unknown): bo
 
 /** The one message format every agent surface shows. */
 export function agentMessageText(message: {
-  readonly from: string; readonly place: string; readonly id: string; readonly replyNeeded?: boolean;
+  readonly from: string; readonly place: string; readonly placeIsThread?: boolean; readonly id: string; readonly replyNeeded?: boolean;
   readonly messageId?: string | null; readonly commandId?: string | null;
   readonly text: string; readonly attachments?: readonly string[];
 }): string {
@@ -78,7 +80,15 @@ export function agentMessageText(message: {
     ...(message.commandId ? [`commandId: ${message.commandId}`] : []),
   ];
   const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(message.from.trim()) ? 'Someone' : message.from;
-  return [`From: ${from} in #${message.place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
+  const place =
+    message.placeIsThread === true
+      ? `${THREAD_LINK_MARK}${message.place.replace(/^[#↳]/, '')}`
+      : message.placeIsThread === false
+        ? `#${message.place.replace(/^[#↳]/, '')}`
+        : message.place.startsWith(THREAD_LINK_MARK) || message.place.startsWith('#')
+          ? message.place
+          : `#${message.place}`;
+  return [`From: ${from} in ${place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
     ...(message.replyNeeded === undefined ? [] : [`Reply needed: ${message.replyNeeded}`]),
     `text: ${message.text}`, ...(message.attachments?.length ? [`attachment: ${message.attachments.join(', ')}`] : []),
     ...(message.replyNeeded ? [`Reply(id: ${message.messageId ?? message.commandId ?? message.id}, text: ...) with your reply`] : [])].join('\n');

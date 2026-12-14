@@ -1,3 +1,4 @@
+import { THREAD_LINK_MARK } from '@beeline/api-contract/chat-links';
 import { roomEventSubscriptions } from '../agent-subscriptions.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { scheduleDisplayTitle, validateScheduleTitle } from '../schedule-title.js';
@@ -365,8 +366,8 @@ import {
   }
 
   export async function daemonDeleteAgentSchedule(ctx: DaemonContext, input: Input<'deleteAgentSchedule'>, agentId: string) {
-    const target = (await ctx.database.query<{ room_id: string; room_name: string; title: string | null; workflow_slug: string | null; message: string }>(
-      `SELECT schedule.room_id,room.name room_name,schedule.title,schedule.workflow_slug,schedule.message
+    const target = (await ctx.database.query<{ room_id: string; room_name: string; room_is_thread: boolean; title: string | null; workflow_slug: string | null; message: string }>(
+      `SELECT schedule.room_id,room.name room_name,room.parent_id IS NOT NULL room_is_thread,schedule.title,schedule.workflow_slug,schedule.message
        FROM agent_schedules schedule
        JOIN rooms room ON room.id=schedule.room_id
        WHERE schedule.id=$1
@@ -399,7 +400,7 @@ import {
       receipt: formatScheduleReceipt({
         verb: 'Deleted',
         title: displayTitle,
-        note: target.room_name ? `in #${target.room_name}` : undefined,
+        note: target.room_name ? `in ${target.room_is_thread ? THREAD_LINK_MARK : '#'}${target.room_name}` : undefined,
       }),
     });
   }

@@ -1,3 +1,4 @@
+import { threadLinkToken } from '@beeline/api-contract/chat-links';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { createHash } from 'node:crypto';
 import { resolveCornerBriefApproval } from './corner-brief.js';
@@ -92,7 +93,7 @@ export async function setCornerHold(db: SqlDatabase, input: CornerHoldInput, act
       holdId: input.releaseHoldId,
       roomId: input.cornerId,
       released: true,
-      receipt: `Released merge hold on #${actor.corner_name}`,
+      receipt: `Released merge hold on ${threadLinkToken(actor.corner_name)}`,
     };
   }
   const row = (
@@ -121,7 +122,7 @@ export async function setCornerHold(db: SqlDatabase, input: CornerHoldInput, act
     holdId: row.id,
     roomId: input.cornerId,
     ...(approvedBy ? { approvedBy } : {}),
-    receipt: `Set merge hold on #${actor.corner_name}${citation ? ` · cited ${citedName ?? citation.approvedBy.slice(0, 8)}` : ''}`,
+    receipt: `Set merge hold on ${threadLinkToken(actor.corner_name)}${citation ? ` · cited ${citedName ?? citation.approvedBy.slice(0, 8)}` : ''}`,
   };
 }
 

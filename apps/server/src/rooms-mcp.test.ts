@@ -571,7 +571,7 @@ const scope1 = fixtureScope1();
     });
     const report = await createAgentCommand(scope1.db, {
       roomId: ROOM, agentId: member, sourceMessageId: null, reason: 'report',
-      privatePayload: { text: 'done: the report reached the commander', authorId: AGENT, fromRoomId: ROOM, kind: 'report' },
+      privatePayload: { text: 'done: the report reached the commander', authorId: AGENT, fromRoomId: opened.cornerId, kind: 'report' },
     });
     expect(await queued(report!.id)).toHaveLength(1);
     // Subscribed delivery must not make an unclaimed app appear to be running.
@@ -587,6 +587,9 @@ const scope1 = fixtureScope1();
     expect(received.map(item => item.event.data?.text)).toEqual(expect.arrayContaining([
       text, 'Private thread assignment for the subscribed implementer', 'done: the report reached the commander',
     ]));
+    expect(
+      received.find(item => item.event.data?.text === 'done: the report reached the commander')?.event.data,
+    ).toMatchObject({ next: expect.stringContaining('From: @renamed-sender in ↳Wake-corner') });
     const heard = await place('only the wake subscription hears this', other.member);
     const heardRows = await queued(heard.id);
     expect(heardRows).toHaveLength(1);

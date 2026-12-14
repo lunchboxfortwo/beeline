@@ -132,6 +132,9 @@ mergedDescribe40('member-stream.test.ts', () => {
     m40_it('renders a mention in the one message format with no fabricated handle', () => {
       m40_expect(m40_renderMention({ id: 'message', room_id: 'room', author_name: 'Jane',
         author_handle: 'jane-doe', text: 'Hello' })).toContain('From: @jane-doe in #room');
+      m40_expect(m40_renderMention({ id: 'message', room_id: 'thread-1', room_name: 'fix-real-browser',
+        room_is_thread: true, author_name: 'Jane', author_handle: 'jane-doe', text: 'Hello' })).toContain(
+        'From: @jane-doe in ↳fix-real-browser');
       m40_expect(
         m40_renderMention({
           id: 'message',
@@ -179,6 +182,24 @@ mergedDescribe40('member-stream.test.ts', () => {
           'Memory: none.',
         ].join('\n'),
       );
+      m40_expect(
+        m40_renderWake(
+          {
+            id: 'order',
+            address: 'corner',
+            from: { agent: 'ruby-id', place: 'thread-id' },
+            fromName: 'Ruby',
+            placeName: 'fix-real-browser',
+            placeIsThread: true,
+            reason: 'message',
+            kind: 'message',
+            text: 'Are you still working?',
+            createdAt: '',
+          },
+          joined,
+          runner,
+        ),
+      ).toContain('From: Ruby in ↳fix-real-browser');
     });
     m40_it.each(['reply', 'corner_check', 'system'])(
       'shows a %s wake as information with no reply prompt',

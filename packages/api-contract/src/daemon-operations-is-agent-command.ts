@@ -36,6 +36,7 @@ export function isAgentCommand(value: unknown): value is AgentCommand {
   }
   for (const key of ['roomName', 'returnRoomName', 'observedHeadSha'])
     if (c[key] !== undefined && typeof c[key] !== 'string') return false;
+  if (c.returnRoomIsThread !== undefined && typeof c.returnRoomIsThread !== 'boolean') return false;
   if (c.requiresAuthoritativeFetch !== undefined && typeof c.requiresAuthoritativeFetch !== 'boolean') return false;
   if (c.from !== undefined) {
     const from=c.from as Record<string,unknown> | null;

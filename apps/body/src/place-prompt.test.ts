@@ -576,6 +576,40 @@ describe('queue item reply audience', () => {
   it.each(['human_tag','direct_message','message','order'])('shows the waking message id for %s',reason=>{
     expect(itemPrompt({...report,reason},{names})).toMatch(/(?:^|\n)From: Jellybean in #Fix the bug\nid: message\ntext: The work is ready\.$/);
   });
+  it('Reproduction thread-glyph-1: uses ↳ for thread wakes and keeps # for cross-place parent chat wakes', () => {
+    // Same-place wake inside a thread uses ↳.
+    expect(itemPrompt({ ...report, parentRoomId: 'owner-room', reason: 'message' }, { names })).toContain(
+      'From: Jellybean in ↳Fix the bug',
+    );
+    // Cross-place wake from parent chat into a thread must NOT mislabel the parent chat with ↳.
+    expect(
+      itemPrompt(
+        {
+          ...report,
+          parentRoomId: 'owner-room',
+          from: { agent: 'worker', place: 'owner-room' },
+          reason: 'message',
+        },
+        { names },
+      ),
+    ).toContain('From: Jellybean in #Milo');
+    // Cross-place wake from a thread into its parent chat uses ↳ when returnRoomIsThread is true.
+    expect(
+      itemPrompt(
+        {
+          ...report,
+          roomId: 'owner-room',
+          roomName: 'Milo',
+          returnRoomId: 'worker-thread',
+          returnRoomName: 'fix-real-browser',
+          returnRoomIsThread: true,
+          from: { agent: 'worker', place: 'worker-thread' },
+          reason: 'message',
+        },
+        { names },
+      ),
+    ).toContain('From: Jellybean in ↳fix-real-browser');
+  });
   it.each(['human_tag','direct_message'])('keeps the reply owed on %s, live and offline, with no silence instruction',reason=>{
     const item={...report,reason};
     for(const prompt of [itemPrompt(item,{names}),offlineBatchPrompt([item],{names})]) {

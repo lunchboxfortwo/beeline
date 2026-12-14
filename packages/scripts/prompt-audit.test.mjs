@@ -40,7 +40,7 @@ test('audit covers every situation in all three runtimes, without replay-control
     }
   }
   const native = prompts.find(prompt => prompt.name === 'native/check-system-event.txt').text;
-  assert.match(native, /^From: System in #widget\nid: a{64}\ntext: All widget checks passed\./m);
+  assert.match(native, /^From: System in ↳widget\nid: a{64}\ntext: All widget checks passed\./m);
   assert.match(prompts.find(prompt => prompt.name === 'native/reply-with-ask.txt').text, /id: a{64}\ntext:/);
   for (const runtime of ['mcp', 'session-joined'])
     assert.match(prompts.find(prompt => prompt.name === `${runtime}/reply-with-ask.txt`).text, /Reply\(id: e{64}, text: \.\.\.\) with your reply/);

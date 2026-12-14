@@ -159,6 +159,8 @@ export type AgentCommand = {
   readonly returnRoomId: string;
   /** Current display name of the recorded answer destination. */
   readonly returnRoomName?: string;
+  /** True when `returnRoomId` is a thread (`rooms.parent_id IS NOT NULL`). */
+  readonly returnRoomIsThread?: boolean;
   /** Set when `roomId` is a corner: that corner's parent Room. */
   readonly parentRoomId?: string;
   /** Latest server-observed remote head SHA for this thread at queue read time. */

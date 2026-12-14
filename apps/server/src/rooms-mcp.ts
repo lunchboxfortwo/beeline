@@ -276,9 +276,9 @@ export class RoomsMcp {
   private async mentionsPage(member: string, cursor: string, limit: number, db: SqlDatabase = this.oauth.database, stream = false) {
     // The stream delivers the full tag. The catch-up tool returns a bounded preview.
     // A host receipt prevents a second push delivery, but the tag still needs an answer.
-    const rows = (await db.query<{ seq: string; id: string; room_id: string; room_name: string; author_id: string; author_handle: string | null; author_name: string | null; created_at: Date; text: string; institutionalContext: string | null; commandId: string | null; truncated: boolean; attachments: import('@beeline/api-contract/daemon').DaemonAttachment[] }>(
+    const rows = (await db.query<{ seq: string; id: string; room_id: string; room_name: string; room_is_thread: boolean; author_id: string; author_handle: string | null; author_name: string | null; created_at: Date; text: string; institutionalContext: string | null; commandId: string | null; truncated: boolean; attachments: import('@beeline/api-contract/daemon').DaemonAttachment[] }>(
       `WITH readable AS (${READABLE})
-       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,m.author_id,${currentRoomHandleSql('i.id','m.room_id')} author_handle,i.name author_name,
+       SELECT mention.seq::text seq,m.id,m.room_id,r.name room_name,r.parent_id IS NOT NULL room_is_thread,m.author_id,${currentRoomHandleSql('i.id','m.room_id')} author_handle,i.name author_name,
          m.created_at,CASE WHEN $4::boolean THEN COALESCE(queued.body,m.text) ELSE left(m.text,16000) END text,
          NOT $4::boolean AND length(m.text)>16000 truncated,m.attachments,
          queued."institutionalContext",queued.id "commandId"
@@ -302,7 +302,7 @@ export class RoomsMcp {
        ORDER BY mention.seq LIMIT $3`, [member, cursor, limit + 1, stream])).rows;
     const page = rows.slice(0, limit);
     return {
-      mentions: page.map(({ seq, institutionalContext, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(institutionalContext ? {institutionalContext} : {}), deliveryCursor: seq })),
+      mentions: page.map(({ seq, institutionalContext, room_is_thread, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(room_is_thread ? { room_is_thread: true } : {}), ...(institutionalContext ? {institutionalContext} : {}), deliveryCursor: seq })),
       nextCursor: page.at(-1)?.seq ?? cursor,
       more: rows.length > limit,
       wakes: [...await pendingMcpWakes(db, member, { pairedWithMentions: true }), ...(stream ? await localDeliveryProbe(db,member) : [])],

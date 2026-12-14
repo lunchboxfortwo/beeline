@@ -1,3 +1,4 @@
+import { threadLinkToken } from '@beeline/api-contract/chat-links';
 import { fixCornerText, type CornerBriefApproval, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { randomUUID } from 'node:crypto';
@@ -654,7 +655,7 @@ function briefApproverLink(approval?: CornerBriefApproval): ThreadApproverLink |
     await closeCornerPullRequestBestEffort(ctx.database, cornerId, ctx.closePullRequest);
     if (closed.archived) await deleteCornerBranchBestEffort(cornerId, ctx.github ? id => ctx.github!.deleteCornerBranch(id) : undefined);
     return daemonWriteResult(ctx, {
-      receipt: cornerName ? `Closed thread #${cornerName}` : `Closed thread ${cornerId.slice(0, 8)}`,
+      receipt: cornerName ? `Closed thread ${threadLinkToken(cornerName)}` : `Closed thread ${cornerId.slice(0, 8)}`,
     });
   }
 

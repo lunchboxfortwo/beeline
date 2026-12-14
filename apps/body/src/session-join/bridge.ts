@@ -59,6 +59,8 @@ export interface Mention {
   id: string;
   room_id: string;
   room_name?: string;
+  room_is_thread?: boolean;
+  parent_room_id?: string | null;
   author_handle?: string | null;
   author_name?: string | null;
   text: string;
@@ -73,6 +75,7 @@ export interface Wake {
   from?: { agent: string; place: string };
   fromName?: string | null;
   placeName?: string | null;
+  placeIsThread?: boolean;
   reason?: string;
   kind?: string;
   ask?: MessageAsk;
@@ -106,6 +109,7 @@ export function renderMention(m: Mention): string {
     agentMessageText({
       from: m.author_handle ? `@${m.author_handle}` : m.author_name ?? 'Someone',
       place: m.room_name ?? m.room_id,
+      placeIsThread: Boolean(m.room_is_thread || m.parent_room_id),
       id: m.id, messageId: m.messageId ?? m.id, commandId: m.commandId,
       replyNeeded: true,
       text: m.text,
@@ -138,6 +142,7 @@ export function renderWake(w: Wake, joined: JoinedSession, runner: Runner): stri
     agentMessageText({
       from: w.from?.agent === SYSTEM_IDENTITY_ID ? SYSTEM_IDENTITY_NAME : w.fromName || 'Someone',
       place: w.placeName ?? w.from?.place ?? w.address,
+      placeIsThread: Boolean(w.placeIsThread),
       id: w.id, commandId: w.commandId ?? w.id, messageId: w.messageId,
       replyNeeded: replyNeeded(w.reason, w.ask),
       text: w.text ?? '',

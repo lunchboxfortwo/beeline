@@ -1,3 +1,4 @@
+import { threadLinkToken } from '@beeline/api-contract/chat-links';
 import { readAgentMessagePage, readAgentMessageResult } from '@beeline/api-contract/daemon';
 import { normalizeApprovalIntent } from '@beeline/api-contract/phone';
 import { normalizeAppContinuation } from "@beeline/api-contract/app-connections";
@@ -428,7 +429,7 @@ async function executeResourceOperation(name:string,args:JsonObject,toolCallId:s
           ? result.receipt
           : args.name === undefined
             ? 'Updated thread reviewer'
-            : `Renamed thread to #${String(result.name)}`;
+            : `Renamed thread to ${threadLinkToken(String(result.name))}`;
       return JSON.stringify({
         cornerId,
         name: result.name,

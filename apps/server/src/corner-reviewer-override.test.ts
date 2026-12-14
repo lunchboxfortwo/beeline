@@ -134,7 +134,7 @@ it('retains the Room reviewer when the corner override is unset', async () => {
 it('skips the implementer and PR authors when revising a conflicting assignment', async () => {
   await phone.execute('updateRoom', { roomId: R, reviewerAgentId: REVIEWER_A }, H);
   authors.push(REVIEWER_A);
-  await expect(set('owner')).resolves.toMatchObject({ receipt: 'Updated thread #Corner reviewer to @reviewerb' });
+  await expect(set('owner')).resolves.toMatchObject({ receipt: 'Updated thread ↳Corner reviewer to @reviewerb' });
   expect(await isCornerReviewer(db, C, REVIEWER_B)).toBe(true);
 });
 

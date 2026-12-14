@@ -53,6 +53,11 @@ export const EXTERNAL_AGENT_RULES: readonly ExternalAgentRule[] = [
     session: 'Only a person’s tag of an exact @handle wakes an agent; an agent’s tag never does. To ask another agent, use message with an explicit agent and place. Never add a tag to route a reply.',
   },
   {
+    id: 'links',
+    mcp: 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
+    session: 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
+  },
+  {
     id: 'corners',
     mcp: 'Code work belongs in a thread. Open a thread with an agent as implementer. Its branch is feature/corner- followed by the first 12 hex characters of the thread id with hyphens removed. A push or PR on that branch in the same repository links to the thread automatically; fork heads do not link. Call claim_thread before pushing or opening a PR for this thread. Otherwise post the patch into that thread, not the chat, with the base commit and the test commands you ran.',
     session: 'Code work belongs in a thread. Open a thread with an agent as implementer (open_thread). Its branch is feature/corner- followed by the first 12 hex characters of the thread id with hyphens removed. A push or PR on that branch in the same repository links to the thread automatically; fork heads do not link. Call claim_thread before pushing or opening a PR for this thread. Otherwise post the patch into that thread, not the chat, with the base commit and the test commands you ran.',

@@ -252,7 +252,7 @@ it('Reproduction reviewer-equals-implementer: the chat reviewer can claim the th
     const assignment = commands.find(command => command.roomId === cornerId && command.reason === 'corner_objective')!;
     const { requestId } = await startQueuedCommand(daemon, { roomId: cornerId, commandId: assignment.id }, A);
     await expect(daemon.execute('becomeImplementer', { roomId: cornerId, requestId }, A))
-      .resolves.toMatchObject({ receipt: 'Claimed thread #Reviewer-opened as @alpha' });
+      .resolves.toMatchObject({ receipt: 'Claimed thread ↳Reviewer-opened as @alpha' });
     await expect(daemon.execute('getAgentConfiguration', { roomId: cornerId, agentId: B }, B))
       .resolves.toMatchObject({ isReviewer: true });
   } finally {
