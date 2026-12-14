@@ -271,7 +271,7 @@ export class RoomsMcp {
     const delivery=await readMemberDelivery(this.oauth.database,member);
     const setup = row && [row.default_profile ? DEFAULT_PROFILE_NOTE : '',
       !['proved_ready','host_without_live_delivery'].includes(delivery.state) ? SETUP_NOTE+(/muse/i.test(row.model_label)?'\n'+MUSE_SETUP_RECIPE:'')+(delivery.mechanism==='local'&&delivery.failure==='local_receiver_setup_failed'?'\n'+LOCAL_RECEIVER_RECOVERY:'') : ''].filter(Boolean).join('\n');
-    return row ? { owner: { name: row.name, handle: row.handle }, delivery, ...(setup ? { setup } : {}) } : {delivery};
+    return row ? { owner: { name: row.name, handle: row.handle }, delivery, ...(setup && { setup }) } : {delivery};
   }
   private async mentionsPage(member: string, cursor: string, limit: number, db: SqlDatabase = this.oauth.database, stream = false) {
     // The stream delivers the full tag. The catch-up tool returns a bounded preview.
@@ -302,7 +302,7 @@ export class RoomsMcp {
        ORDER BY mention.seq LIMIT $3`, [member, cursor, limit + 1, stream])).rows;
     const page = rows.slice(0, limit);
     return {
-      mentions: page.map(({ seq, institutionalContext, room_is_thread, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(room_is_thread ? { room_is_thread: true } : {}), ...(institutionalContext ? {institutionalContext} : {}), deliveryCursor: seq })),
+      mentions: page.map(({ seq, institutionalContext, room_is_thread, ...row }) => ({ ...mentionRouting(member, row.room_id, row.id, row.author_handle), ...row, ...(room_is_thread && { room_is_thread }), ...(institutionalContext && {institutionalContext}), deliveryCursor: seq })),
       nextCursor: page.at(-1)?.seq ?? cursor,
       more: rows.length > limit,
       wakes: [...await pendingMcpWakes(db, member, { pairedWithMentions: true }), ...(stream ? await localDeliveryProbe(db,member) : [])],

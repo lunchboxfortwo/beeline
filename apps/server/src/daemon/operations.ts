@@ -8,8 +8,7 @@ import { setAgentWakePaused } from '../agent-wake-pause.js';
 import { attachUsageAccount, helperUsageEnabled, publishUsageAccount } from '../helper-usage.js';
 import { owedMentions } from '../owed-mentions.js';
 import { postStarterGame } from '../starter-onboarding.js';
-import { THREAD_LINK_MARK, threadLinkToken } from '@beeline/api-contract/chat-links';
-import { readUsageRefreshOutcome } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, readUsageRefreshOutcome, threadLinkToken } from '@beeline/api-contract/daemon';
 import { postStarterInviteOffer } from '../starter-invite.js';
 import { sendOperatorSystemDm, readOperatorSystemDm } from '../operator-system-dm.js';
 import { productionReleaseDispatch } from '../production-release-dispatch.js';
@@ -87,8 +86,7 @@ export async function daemonExecuteOperation<Name extends keyof DaemonOperationM
         const saved = (await ctx.database.query<{
           title: string | null;
           state: string | null;
-          room_name: string | null;
-          room_is_thread: boolean;
+          room_name: string | null; room_is_thread: boolean;
           assignee_handle: string | null;
           assignee_name: string | null;
         }>(

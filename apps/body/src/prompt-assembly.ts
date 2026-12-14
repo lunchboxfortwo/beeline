@@ -441,11 +441,9 @@ export const SESSION_SECTIONS: readonly PromptSection<SessionPromptContext>[] = 
       paragraphs(
         'Do not repeat the trigger, instructions, or a posted answer.',
         'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
-        surface === 'room' &&
-          'If this needs no action, say so in one short line.',
+        surface === 'room' && 'If this needs no action, say so in one short line.',
         surface === 'repo-less-corner' && CORNER_CLAIM_RULE,
-        surface === 'repo-less-corner' &&
-          'Close the thread when requested.',
+        surface === 'repo-less-corner' && 'Close the thread when requested.',
       ),
   },
   {

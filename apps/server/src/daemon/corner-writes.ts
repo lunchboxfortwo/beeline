@@ -1,5 +1,4 @@
-import { threadLinkToken } from '@beeline/api-contract/chat-links';
-import { fixCornerText, type CornerBriefApproval, type ThreadApproverLink } from '@beeline/api-contract/daemon';
+import { fixCornerText, threadLinkToken, type CornerBriefApproval, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { randomUUID } from 'node:crypto';
 import { authorizeCommandOutput } from '../agent-command.js';

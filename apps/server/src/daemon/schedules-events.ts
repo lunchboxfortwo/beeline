@@ -1,4 +1,3 @@
-import { THREAD_LINK_MARK } from '@beeline/api-contract/chat-links';
 import { roomEventSubscriptions } from '../agent-subscriptions.js';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { scheduleDisplayTitle, validateScheduleTitle } from '../schedule-title.js';
@@ -6,7 +5,7 @@ import { setRoomEventSubscriptions } from '../agent-subscriptions.js';
 import { authorizeCommandOutput } from '../agent-command.js';
 import { verifiedScheduleCommand } from '../scheduled-command-authority.js';
 import { randomUUID } from 'node:crypto';
-import type { EventSubscriptionsResult } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, type EventSubscriptionsResult } from '@beeline/api-contract/daemon';
 import { MAX_EVENT_CONSEQUENCE_LENGTH, MAX_MENTIONS_PER_EVENT, ROOM_EVENT_REPLACEMENT_KINDS, isAgentKind, isPerItemEventKind, isReplaceableRoomEventKind, isServerEventKind, perItemSubscriptionRefusal } from '@beeline/api-contract/phone';
 import { nextScheduleOccurrence, validateScheduleCadence } from '../agent-schedules.js';
 import { type SqlDatabase } from '../database.js';

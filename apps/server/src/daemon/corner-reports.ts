@@ -1,5 +1,4 @@
-import { threadLinkToken } from '@beeline/api-contract/chat-links';
-import { fixCornerText, type ThreadApproverLink } from '@beeline/api-contract/daemon';
+import { fixCornerText, threadLinkToken, type ThreadApproverLink } from '@beeline/api-contract/daemon';
 import { systemMessage } from '@beeline/api-contract/system-message-catalog';
 import { authorizeCommandOutput,type CommandRow } from '../agent-command.js';
 import { CommandRefusalError } from '../commander.js';
@@ -203,7 +202,7 @@ import { id,Input,Output } from './values.js';
     return {
       cornerId: input.cornerId,
       name: name!,
-      ...(approvedBy ? { approvedBy } : {}),
+      ...(approvedBy && { approvedBy }),
       receipt,
     };
   }
@@ -225,7 +224,7 @@ import { id,Input,Output } from './values.js';
       requestId: input.requestId,
       cardType: 'target-branch',
       card: {
-        ...(input.purpose ? { purpose: input.purpose.trim().slice(0, 240) } : {}),
+        ...(input.purpose && { purpose: input.purpose.trim().slice(0, 240) }),
         proposalId: messageId,
         from: input.from,
         to: input.to,

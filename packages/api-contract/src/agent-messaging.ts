@@ -70,28 +70,27 @@ export function replyNeeded(reason: string | null | undefined, ask: unknown): bo
 }
 
 /** The one message format every agent surface shows. */
-export function agentMessageText(message: {
+export function agentMessageText({
+  from: rawFrom, place: rawPlace, placeIsThread, id, replyNeeded: needed, messageId, commandId, text, attachments,
+}: {
   readonly from: string; readonly place: string; readonly placeIsThread?: boolean; readonly id: string; readonly replyNeeded?: boolean;
   readonly messageId?: string | null; readonly commandId?: string | null;
   readonly text: string; readonly attachments?: readonly string[];
 }): string {
-  const ids = [
-    ...(message.messageId ? [`messageId: ${message.messageId}`] : []),
-    ...(message.commandId ? [`commandId: ${message.commandId}`] : []),
-  ];
-  const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(message.from.trim()) ? 'Someone' : message.from;
-  const place =
-    message.placeIsThread === true
-      ? `${THREAD_LINK_MARK}${message.place.replace(/^[#↳]/, '')}`
-      : message.placeIsThread === false
-        ? `#${message.place.replace(/^[#↳]/, '')}`
-        : message.place.startsWith(THREAD_LINK_MARK) || message.place.startsWith('#')
-          ? message.place
-          : `#${message.place}`;
-  return [`From: ${from} in ${place}`, ...(ids.length ? ids : [`id: ${message.id}`]),
-    ...(message.replyNeeded === undefined ? [] : [`Reply needed: ${message.replyNeeded}`]),
-    `text: ${message.text}`, ...(message.attachments?.length ? [`attachment: ${message.attachments.join(', ')}`] : []),
-    ...(message.replyNeeded ? [`Reply(id: ${message.messageId ?? message.commandId ?? message.id}, text: ...) with your reply`] : [])].join('\n');
+  const from = /^(?:[a-f0-9]{12}|[a-f0-9]{64})$/i.test(rawFrom.trim()) ? 'Someone' : rawFrom;
+  const place = placeIsThread === undefined && /^[#↳]/.test(rawPlace)
+    ? rawPlace
+    : `${placeIsThread ? THREAD_LINK_MARK : '#'}${rawPlace.replace(/^[#↳]/, '')}`;
+  return [
+    `From: ${from} in ${place}`,
+    messageId && `messageId: ${messageId}`,
+    commandId && `commandId: ${commandId}`,
+    !messageId && !commandId && `id: ${id}`,
+    needed !== undefined && `Reply needed: ${needed}`,
+    `text: ${text}`,
+    attachments?.length && `attachment: ${attachments.join(', ')}`,
+    needed && `Reply(id: ${messageId ?? commandId ?? id}, text: ...) with your reply`,
+  ].filter(Boolean).join('\n');
 }
 
 /** The plain shortening error is shared by the tool validator and server. */

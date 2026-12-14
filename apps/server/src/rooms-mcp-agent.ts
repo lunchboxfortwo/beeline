@@ -800,8 +800,7 @@ export async function pendingMcpWakes(db: SqlDatabase, member: string, options: 
   const places = new Map((await db.query<{id:string;name:string|null;isThread:boolean}>(`SELECT id::text,name,parent_id IS NOT NULL "isThread" FROM rooms WHERE id=ANY($1::uuid[])`,
   [wakes.map(wake=>wake.from.place).filter(place=>UUID.test(place))])).rows.map(row=>[row.id,row]));
   return wakes.map(wake=>{
-    const place = places.get(wake.from.place);
-    const named={...wake,placeName:place?.name ?? null,...(place?.isThread ? { placeIsThread: true } : {})};
+    const named={...wake,placeName:places.get(wake.from.place)?.name ?? null,...(places.get(wake.from.place)?.isThread && { placeIsThread: true })};
     return {...named,next:mcpWakeText(named)};
   });
 }

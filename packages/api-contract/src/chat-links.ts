@@ -103,7 +103,7 @@ function fold(value: string): string {
 
 /** Every thread and message link token in `text`, left to right. */
 export function findChatLinkTokens(text: string): ChatLinkToken[] {
-  if (!text || (text.indexOf(THREAD_LINK_MARK) < 0 && text.indexOf(MESSAGE_LINK_MARK) < 0)) return [];
+  if (!text || (!text.includes(THREAD_LINK_MARK) && !text.includes(MESSAGE_LINK_MARK))) return [];
   const tokens: ChatLinkToken[] = [];
   for (const match of text.matchAll(TOKEN_PATTERN)) {
     const start = match.index ?? 0;
@@ -115,9 +115,7 @@ export function findChatLinkTokens(text: string): ChatLinkToken[] {
     if (match[1] !== undefined) {
       tokens.push({ kind: 'thread', text: value, key: fold(value), name: match[1], start, end });
     } else {
-      const handle = match[2]!;
-      const seq = Number(match[3]);
-      tokens.push({ kind: 'message', text: value, key: fold(value), handle, seq, start, end });
+      tokens.push({ kind: 'message', text: value, key: fold(value), handle: match[2]!, seq: Number(match[3]), start, end });
     }
   }
   return tokens;
@@ -156,14 +154,14 @@ function readChatLinkView(value: unknown): ChatLinkView | null {
   if (!value || typeof value !== 'object') return null;
   const item = value as Record<string, unknown>;
   if (!text(item.key, CHAT_LINK_TOKEN_MAX_LENGTH)) return null;
-  const chatName = text(item.chatName, 400) ? { chatName: item.chatName } : {};
+  const chatName = text(item.chatName, 400) && { chatName: item.chatName };
   if (item.kind === 'private') return { key: item.key, kind: 'private' };
   if (item.kind === 'thread') {
     if (!text(item.roomId, 100) || !text(item.parentRoomId, 100) || !text(item.name, 400)) return null;
     const preview = readPreview(item.preview);
     return {
       key: item.key, kind: 'thread', roomId: item.roomId, parentRoomId: item.parentRoomId,
-      name: item.name, ...chatName, ...(preview ? { preview } : {}),
+      name: item.name, ...chatName, ...(preview && { preview }),
     };
   }
   if (item.kind === 'message') {
@@ -173,7 +171,7 @@ function readChatLinkView(value: unknown): ChatLinkView | null {
     return {
       key: item.key, kind: 'message', messageId: item.messageId, roomId: item.roomId,
       workspaceId: item.workspaceId, preview, ...chatName,
-      ...(text(item.threadName, 400) ? { threadName: item.threadName } : {}),
+      ...(text(item.threadName, 400) && { threadName: item.threadName }),
     };
   }
   return null;

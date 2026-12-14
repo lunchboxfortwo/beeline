@@ -1,5 +1,4 @@
-import { threadLinkToken } from '@beeline/api-contract/chat-links';
-import { readAgentMessagePage, readAgentMessageResult } from '@beeline/api-contract/daemon';
+import { readAgentMessagePage, readAgentMessageResult, threadLinkToken } from '@beeline/api-contract/daemon';
 import { normalizeApprovalIntent } from '@beeline/api-contract/phone';
 import { normalizeAppContinuation } from "@beeline/api-contract/app-connections";
 import { fixCornerText,readAgentUsage,usageIsOld,usageSummary,type ConnectResult,type CornerRestoreResult,type RoomConversationResult,type RoomMessageResult } from "@beeline/api-contract/daemon";

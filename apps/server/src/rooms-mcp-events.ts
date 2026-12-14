@@ -333,7 +333,7 @@ export async function deliverMcpEvents(db: SqlDatabase, transport: Transport, si
     }
     if(state==='failed' && status!==404 && status!==410) await db.query("UPDATE rooms_mcp_delivery SET failure='event_delivery_failed' WHERE member_id=$1 AND generation=$2 AND mechanism='events'",[row.member_id,row.delivery_generation]);
     if(state==='failed')await connectorDeliveryChanged(db,row.member_id);
-    await recordDiagnostic(db,{ name: 'mcp_delivery',...(row.command_id ? { commandId:row.command_id } : {}),deliveryState: state,outcome: state==='delivered' ? 'success' : state==='failed' ? 'failed' : 'unknown',
+    await recordDiagnostic(db,{ name: 'mcp_delivery',...(row.command_id && { commandId:row.command_id }),deliveryState: state,outcome: state==='delivered' ? 'success' : state==='failed' ? 'failed' : 'unknown',
       ...(status ? { httpStatus: status } : {}),code: category ?? 'host_execution_unknown',durationMs: Date.now()-startedAt },row.owner_id).catch(()=>undefined);
   }
   return delivered;
@@ -360,9 +360,9 @@ export type WebhookCommand = {
 export function wakeBody(row: WebhookCommand, names: { from: string | null; place: string | null; placeIsThread?: boolean }) {
   const text = legacyMessageBody({reason:row.command_reason ?? ''},row.command_text ?? row.body,row.command_from.agent);
   const wake = {id:row.command_id!,commandId:row.command_id,messageId:row.source_message_id,from:row.command_from,
-    fromName:names.from,placeName:names.place,...(names.placeIsThread ? { placeIsThread: true } : {}),text,attachments:row.command_attachments};
+    fromName:names.from,placeName:names.place,...(names.placeIsThread && { placeIsThread: true }),text,attachments:row.command_attachments};
   const next = mcpWakeText({...wake,reason:row.command_reason,ask:row.command_ask});
   return { ...wake, memberId:row.member_id, roomId:row.room_id, address:row.room_id, next, cursor:null,
-    ...(row.institutional_context ? {institutionalContext:row.institutional_context} : {}),
+    ...(row.institutional_context && {institutionalContext:row.institutional_context}),
     instruction:next };
 }

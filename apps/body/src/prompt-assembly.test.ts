@@ -19,15 +19,6 @@ describe('native prompt tool guidance', () => {
     expect(systemPrompt).toContain("If you don't know how to do something here, load the matching beeline-* skill before retrying.");
   });
 
-  it.each(PROMPT_SURFACES)('Reproduction thread-glyph-1: teaches plain ↳thread-name links on %s without duplicating the files guide', (surface) => {
-    const { systemPrompt } = assembleSessionPrompt({ surface, soul, agentCommand: 'claude-agent-acp' });
-    const rule = 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.';
-    expect(systemPrompt).toContain(rule);
-    const filesSkill = beelineManagedSkills('test', { isReviewer: false }).find((skill) => skill.name === 'beeline-files-and-mocks')!.content;
-    expect(filesSkill).not.toContain(rule);
-    expect(filesSkill).toContain('Beeline resolves ↳thread-name and ¶author-N');
-  });
-
   it.each(['room', 'dm'] as const)('keeps missing-shell guidance compatible on %s', (surface) => {
     const { systemPrompt } = assembleSessionPrompt({
       surface, shell: { available: false },

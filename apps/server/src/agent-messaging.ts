@@ -1,8 +1,7 @@
 import { normalizeAgentTranscriptText } from './message-mentions.js';
 import { lockAgentInvocation } from './agent-invocation.js';
 import { Check, Errors } from 'typebox/value';
-import { THREAD_LINK_MARK } from '@beeline/api-contract/chat-links';
-import { isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
+import { THREAD_LINK_MARK, isInformationalReply, MESSAGE_ASK_SCHEMA, validateMessageAsk, reportMessageAsk, type MessageAddress, type MessageAsk, type MessageRoute } from '@beeline/api-contract/daemon';
 import { randomBytes } from 'node:crypto';
 import { answerQueuedMessage, queueMessage, refuseMessageMembership, selectMcpMessage, type CommandRow } from './agent-command.js';
 import { CommandRefusalError, cancelledTurnMessage } from './command-refusal.js';
@@ -154,7 +153,7 @@ export async function sendMessage(db: SqlDatabase, input: {
         reason:reportStatus ? 'message' : kind,parent,
         privatePayload:{kind,route,reportStatus,messageAsk:ask,inReplyTo:replyTo ?? undefined,
           text:modelText(text),authorId:sender,fromRoomId:originRoom,
-          returnIdentityId:sender,attachments,...(selfWake ? {selfWake:true} : {})},
+          returnIdentityId:sender,attachments,...(selfWake && {selfWake:true})},
       });
       if (reviewRequest && command?.review_context?.headSha) {
         await tx.query('SELECT answer_implementer_blocks($1,$2,$3)', [originRoom, command.created_at, sender]);
@@ -262,7 +261,7 @@ export async function replyToMessage(db: SqlDatabase, agentId: string, input: {
         return {rows:[]};
       })).rows.length === owed.length
     : false;
-  return { receipt:{...saved,...(completed ? {_meta:{beeline:{turnComplete:true}}} : {})},
+  return { receipt:{...saved,...(completed && {_meta:{beeline:{turnComplete:true}}})},
     answeredRoom:saved.completed && saved.published ? item.room_id : undefined };
   });
   if (result.answeredRoom) onAnswered?.(result.answeredRoom);

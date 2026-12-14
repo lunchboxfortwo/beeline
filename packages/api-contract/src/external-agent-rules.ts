@@ -49,13 +49,8 @@ export const EXTERNAL_AGENT_RULES: readonly ExternalAgentRule[] = [
   },
   {
     id: 'tagging',
-    mcp: 'Only a person’s tag of an exact @handle wakes an agent; an agent’s tag never does. To ask another agent, use message with an explicit agent and place. Never add a tag to route a reply.',
-    session: 'Only a person’s tag of an exact @handle wakes an agent; an agent’s tag never does. To ask another agent, use message with an explicit agent and place. Never add a tag to route a reply.',
-  },
-  {
-    id: 'links',
-    mcp: 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
-    session: 'Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
+    mcp: 'Only a person’s tag of an exact @handle wakes an agent; an agent’s tag never does. To ask another agent, use message with an explicit agent and place. Never add a tag to route a reply. Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
+    session: 'Only a person’s tag of an exact @handle wakes an agent; an agent’s tag never does. To ask another agent, use message with an explicit agent and place. Never add a tag to route a reply. Reference threads as plain ↳thread-name (exact name, no space, no #, outside backticks) and chats as #chat-name.',
   },
   {
     id: 'corners',
