@@ -67,7 +67,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
         WHERE mention.member_id=item.agent_id AND mention.room_id=item.room_id
           AND mention.message_id=item.source_message_id))` : '';
   return db.query<QueueSource & { parent_room_id: string | null; room_name: string | null;
-    return_room_name: string | null; return_room_is_thread: boolean | null; offline_seconds: number | null; operator_agent:boolean;
+    return_room_name: string | null; from_place_name: string | null; from_place_is_thread: boolean | null; offline_seconds: number | null; operator_agent:boolean;
     selected_model: string | null; selected_effort: string | null; fast_mode: boolean | null;
     review_rollup: ReviewRollup | null; observed_head_sha: string | null; delivered_message_id: string | null;
     thread_role: AgentCommand['threadRole'] | null }>(
@@ -115,7 +115,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
        WHERE locked.reason IS DISTINCT FROM 'stale_review_head' OR ended.id IS NOT NULL
      ) SELECT item.*,beeline_render_agent_labels(item.message,item.room_id) AS message,
        ${deliveredTranscriptIdSql('item')} delivered_message_id,
-       room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,return_room.parent_id IS NOT NULL return_room_is_thread,
+       room.parent_id parent_room_id,room.name room_name,return_room.name return_room_name,NULLIF(from_room.name,'') from_place_name,from_room.parent_id IS NOT NULL from_place_is_thread,
        ${currentRoomHandleSql('sender.id','item.room_id')} sender_handle,
        sender.name sender_name,
        agent.owner_id='${OPERATOR_OWNER_ID}' operator_agent,
@@ -144,6 +144,7 @@ export async function readAgentQueueRows(db:SqlDatabase,agentId:string,options: 
      LEFT JOIN identities sender ON sender.id=COALESCE(item.private_payload->>'authorId',item.message->>'authorId')
        AND sender.id<>'${SYSTEM_IDENTITY_ID}'
      LEFT JOIN rooms return_room ON return_room.id=COALESCE(item.return_room_id,item.room_id)
+     LEFT JOIN rooms from_room ON from_room.id::text=COALESCE(item.message->'route'->'from'->>'place',item.private_payload->'route'->'from'->>'place',item.private_payload->>'fromRoomId',item.room_id::text)
      LEFT JOIN agent_connections connection ON connection.agent_id=item.agent_id
      LEFT JOIN agents agent ON agent.agent_id=item.agent_id
      LEFT JOIN corner_github_cache corner_cache ON room.parent_id IS NOT NULL AND corner_cache.corner_id=item.room_id
@@ -276,9 +277,10 @@ async function readBatchedOpenBacklogTasks(
 }
 
 /** This agent's role in the thread and, on a reviewer's review wake, its exact review target. */
-const threadRoleCommand = ({ thread_role, return_room_is_thread }: { thread_role: AgentCommand['threadRole'] | null; return_room_is_thread: boolean | null }) => ({
+const threadRoleCommand = ({ thread_role, from_place_name, from_place_is_thread }: { thread_role: AgentCommand['threadRole'] | null; from_place_name: string | null; from_place_is_thread: boolean | null }) => ({
   ...(thread_role && { threadRole: thread_role }),
-  ...(return_room_is_thread && { returnRoomIsThread: true }),
+  ...(from_place_name && { fromPlaceName: from_place_name }),
+  ...(from_place_is_thread && { fromPlaceIsThread: true }),
 });
 
 function commandSource(

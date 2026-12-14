@@ -117,9 +117,10 @@ export function validateMessageAsk(ask: MessageAsk): void {
 /** Report digests use the same persisted choices as asks, never a text-only card. */
 export function reportMessageAsk(input: MessageDigest & { readonly options?: readonly string[] }): MessageAsk | undefined {
   validateMessageDigest(input);
-  if (input.question === undefined && input.brief === undefined && input.options === undefined) return undefined;
-  if (!input.question) throw new Error('Report digests require a question and 2–4 options; use ask or supply question, brief and options.');
-  const ask = { question: input.question, brief: input.brief, options: input.options! };
+  const { question, brief, options } = input;
+  if (question === undefined && brief === undefined && options === undefined) return;
+  if (!question) throw new Error('Report digests require a question and 2–4 options; use ask or supply question, brief and options.');
+  const ask = { question, brief, options: options! };
   validateMessageAsk(ask);
   return ask;
 }

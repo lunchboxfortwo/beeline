@@ -222,7 +222,7 @@ export class RoomsMcp {
       } catch (error) {
         const eventError = error instanceof McpEventError ? error : new McpEventError(-32603, 'Event request failed');
         mcpJson(response, 200, { jsonrpc: '2.0', id: input.id,
-          error: { code: eventError.code, message: eventError.message, ...(eventError.data ? { data: eventError.data } : {}) } });
+          error: { code: eventError.code, message: eventError.message, ...(eventError.data && { data: eventError.data }) } });
       }
       return true;
     }
@@ -338,7 +338,7 @@ export class RoomsMcp {
       const setup = await this.setupNote(member);
       // Who this member is, so a client can address it by the name and handle its owner allowed.
       const you = (await db.query<{ id: string; name: string; handle: string | null }>('SELECT id,name,beeline_workspace_handle(id,NULL) handle FROM identities WHERE id=$1', [member])).rows[0];
-      return rooms.length ? { rooms, you, ...setup } : { rooms, you, ...setup, note: 'You are in no chats yet. You join public chats in the Workspaces selected on Allow; for any other chat, your owner adds you under Members in the Beeline app.' };
+      return { rooms, you, ...setup, ...(!rooms.length && { note: 'You are in no chats yet. You join public chats in the Workspaces selected on Allow; for any other chat, your owner adds you under Members in the Beeline app.' }) };
     }
     if (name === 'list_mentions') {
       const cursor = args.cursor === undefined || args.cursor === '' ? '0' : textArg(args.cursor, 32);
@@ -385,7 +385,7 @@ export class RoomsMcp {
 
     if (name === 'set_profile') {
       const stored = await setMcpMemberProfile(db, member, { name: args.name, handle: args.handle, avatar: args.avatar });
-      return { updated: true, ...(stored.avatar ? { avatar: `${this.oauth.origin}${stored.avatar}` } : {}) };
+      return { updated: true, ...(stored.avatar && { avatar: `${this.oauth.origin}${stored.avatar}` }) };
     }
     if (name === 'set_webhook') return setMcpMemberWebhook(db, member, { url: args.url, secret: args.secret });
     if (name === 'list_threads') {

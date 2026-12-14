@@ -159,8 +159,10 @@ export type AgentCommand = {
   readonly returnRoomId: string;
   /** Current display name of the recorded answer destination. */
   readonly returnRoomName?: string;
-  /** True when `returnRoomId` is a thread (`rooms.parent_id IS NOT NULL`). */
-  readonly returnRoomIsThread?: boolean;
+  /** Current display name of the recorded wake origin place (`from.place`), even when archived. */
+  readonly fromPlaceName?: string;
+  /** True when the recorded wake origin place (`from.place`) is a thread (`rooms.parent_id IS NOT NULL`). */
+  readonly fromPlaceIsThread?: boolean;
   /** Set when `roomId` is a corner: that corner's parent Room. */
   readonly parentRoomId?: string;
   /** Latest server-observed remote head SHA for this thread at queue read time. */

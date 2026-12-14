@@ -190,14 +190,14 @@ function itemPromptContext(item: AgentCommand, options: {
     source.type === 'message' && !source.agentAuthor && !source.systemEvent;
   const text = (humanMessage ? body.trim() : renderContext(body.trim())) || '(shared attachments)';
   const from = item.from ?? { agent: source.authorId, place: item.roomId };
-  const place = from.place === item.roomId ? item.roomName ?? options.names?.get(item.roomId) ?? item.roomId
-    : (from.place === item.returnRoomId ? item.returnRoomName : undefined) ?? options.names?.get(from.place) ?? from.place;
-  const placeIsThread =
+  const place = item.fromPlaceName
+    ?? (from.place === item.roomId ? item.roomName : from.place === item.returnRoomId ? item.returnRoomName : undefined)
+    ?? options.names?.get(from.place) ?? from.place;
+  const placeIsThread = item.fromPlaceIsThread ?? (
     from.place === item.roomId
       ? Boolean(item.parentRoomId)
-      : from.place === item.returnRoomId && item.returnRoomIsThread !== undefined
-        ? item.returnRoomIsThread
-        : Boolean(item.threads?.corners?.some((corner) => corner.cornerId === from.place));
+      : Boolean(item.threads?.corners?.some((corner) => corner.cornerId === from.place))
+  );
   const context = options.fresh ? source.conversationWindow ?? source.conversationContext : source.conversationContext;
   const wake = source.systemEvent?.kind === 'joined' && !source.attachments?.length && !source.replyToMessageId && !source.systemEvent.subscriptionId
     ? `text: ${text}`

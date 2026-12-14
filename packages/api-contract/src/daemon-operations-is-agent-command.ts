@@ -30,13 +30,12 @@ export function isAgentCommand(value: unknown): value is AgentCommand {
   if (c.modelSelection !== undefined) {
     const selection = c.modelSelection as Record<string, unknown> | null;
     if (!selection || typeof selection !== 'object' ||
-        (selection.model !== undefined && typeof selection.model !== 'string') ||
-        (selection.effort !== undefined && typeof selection.effort !== 'string') ||
+        ['model', 'effort'].some((key) => selection[key] !== undefined && typeof selection[key] !== 'string') ||
         (selection.fastMode !== undefined && typeof selection.fastMode !== 'boolean')) return false;
   }
-  for (const key of ['roomName', 'returnRoomName', 'observedHeadSha'])
+  for (const key of ['roomName', 'returnRoomName', 'fromPlaceName', 'observedHeadSha'])
     if (c[key] !== undefined && typeof c[key] !== 'string') return false;
-  for (const key of ['requiresAuthoritativeFetch', 'returnRoomIsThread'])
+  for (const key of ['requiresAuthoritativeFetch', 'fromPlaceIsThread'])
     if (c[key] !== undefined && typeof c[key] !== 'boolean') return false;
   if (c.from !== undefined) {
     const from=c.from as Record<string,unknown> | null;

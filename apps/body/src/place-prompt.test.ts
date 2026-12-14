@@ -593,18 +593,19 @@ describe('queue item reply audience', () => {
         { names },
       ),
     ).toContain('From: Jellybean in #Milo');
-    // Cross-place wake from a thread into its parent chat uses ↳ when returnRoomIsThread is true.
+    // Cross-place wake from a thread (including an archived thread where roomId and returnRoomId are both the parent chat) uses fromPlaceName + ↳.
     expect(
       itemPrompt(
         {
           ...report,
           roomId: 'owner-room',
           roomName: 'Milo',
-          returnRoomId: 'worker-thread',
-          returnRoomName: 'fix-real-browser',
-          returnRoomIsThread: true,
+          returnRoomId: 'owner-room',
+          returnRoomName: 'Milo',
+          fromPlaceName: 'fix-real-browser',
+          fromPlaceIsThread: true,
           from: { agent: 'worker', place: 'worker-thread' },
-          reason: 'message',
+          reason: 'corner_closed',
         },
         { names },
       ),
