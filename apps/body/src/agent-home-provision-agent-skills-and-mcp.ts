@@ -124,12 +124,13 @@ export async function provisionAgentSkills(
   isReviewer: boolean,
   isCorner: boolean,
   sharedSkills: string[] = [],
+  maskPaths?: readonly string[],
 ): Promise<void> {
   const parent = resolve(root, skillDir);
   await ensureRealContainedDirectory(root, parent);
   let shared: Array<{ name: string; source: string }> = [];
   try {
-    shared = await resolveSharedSkillSources(operatorHome, sharedSkills);
+    shared = await resolveSharedSkillSources(operatorHome, sharedSkills, maskPaths);
   } catch (error) {
     console.warn(`[body] skipping operator skills at startup under ${root}:`, error);
   }
@@ -156,16 +157,14 @@ export async function provisionAgentSkillsAndMcp(
   openRouterRouting: RoomAgentHomeInput['openRouterRouting'],
   isReviewer: boolean,
   grantedHostRoutes: readonly string[],
-  extraHostRoutes: Record<string, Record<string, unknown>>,
   agentKind: AgentKind | undefined,
-  resourceAuthFile?: string,
-  squireScope?: RoomAgentHomeInput['squireScope'],
   cliProxy?: RoomAgentHomeInput['cliProxy'],
   agentEnv: Record<string, string> = {},
+  maskPaths?: readonly string[],
 ): Promise<void> {
   const parent = resolve(root, skillDir);
   await ensureRealContainedDirectory(root, parent);
-  const shared = await resolveSharedSkillSources(operatorHome, sharedSkills);
+  const shared = await resolveSharedSkillSources(operatorHome, sharedSkills, maskPaths);
   await provisionManagedSkillsDir(
     resolve(parent, 'skills'),
     releaseSkills(skillReleaseId, isReviewer, agentEnv.BEELINE_THREAD_SKILLS === '1'),
@@ -285,9 +284,6 @@ export async function provisionAgentSkillsAndMcp(
     grantedHostRoutes,
     agentKind,
     failClosed,
-    resourceAuthFile,
-    extraHostRoutes,
-    squireScope,
   );
   await provisionPiCustomModelConfig(
     root,
@@ -394,9 +390,6 @@ export async function applyGrantedHostRoutes(
   granted: readonly string[],
   agentKind: AgentKind | undefined,
   failClosed: boolean,
-  resourceAuthFile?: string,
-  extraHostRoutes: Record<string, Record<string, unknown>> = {},
-  squireScope?: RoomAgentHomeInput['squireScope'],
 ): Promise<void> {
   if (granted.length === 0) return;
   try {
@@ -404,11 +397,9 @@ export async function applyGrantedHostRoutes(
       ensureSquireHostDir(operatorHome);
     const routesFor = (kind: AgentKind) =>
       rewriteGrantedHostRoutes(
-        { ...hostImportedMcpDeclarations({ operatorHome, agentKind: kind }), ...extraHostRoutes },
+        hostImportedMcpDeclarations({ operatorHome, agentKind: kind }),
         granted,
         operatorHome,
-        resourceAuthFile,
-        squireScope,
       );
     for (const config of HARNESS_MCP_CONFIGS) {
       if (!appliesToHarness(agentKind, config.dir)) continue;

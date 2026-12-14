@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import type { McpServerWire } from './acp.js';
 import { hostImportedMcpDeclarations, prepareRoomAgentHome } from './agent-home.js';
 import { writePrivateFileAtomically } from './atomic-private-file.js';
+import { effectiveSessionMaskPaths } from './bwrap-argv.js';
 import { machineCliProxyEndpoint } from './cliproxy.js';
 import type { BodyConfig } from './config.js';
 import { syncCornerBranch } from './corner-branch-sync.js';
@@ -86,13 +87,15 @@ export interface PlaceHomeInput {
 
 export function placeHomeOptions(input: PlaceHomeInput, root: string) {
   const { config } = input;
+  const operatorHome = config.operatorHome ?? homedir();
   return {
     root,
     roomStorage: input.roomStorage,
     failClosed: true,
-    operatorHome: config.operatorHome,
+    operatorHome,
     agentKind: config.agentKind,
     sharedSkills: config.sharedSkills,
+    sandboxMaskPaths: effectiveSessionMaskPaths(config, operatorHome, input.roomStorage.runtimeDir),
     agentEnv: config.agentEnv,
     cliProxy: machineCliProxyEndpoint(),
     isReviewer: input.isReviewer ?? input.resources.context.configuration?.isReviewer === true,

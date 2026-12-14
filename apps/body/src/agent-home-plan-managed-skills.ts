@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { SHARED_CREDENTIALS } from './agent-command.js';
 import { AgentHomeSecurityError } from './agent-home.js';
-import { KNOWN_CREDENTIAL_MASK_PATHS } from './bwrap-argv.js';
+import { effectiveSessionMaskPaths } from './bwrap-argv.js';
 import { roomSessionTmpDir } from './local-socket.js';
 import {
   AGENT_PRIVATE_STATE_ENV,
@@ -44,14 +43,23 @@ export async function provisionManagedSkillsDir(
   if ((await materializedSkillManifest(target)) === plan.manifest) return;
   const staged = resolve(parent, `.skills.${process.pid}.${randomUUID()}.tmp`);
   await mkdir(staged, { mode: 0o700 });
+  await chmod(staged, 0o700);
   try {
     for (const entry of plan.entries) {
       if (entry.kind === 'managed') {
         const skillDir = resolve(staged, entry.name);
-        await mkdir(skillDir, { recursive: true });
+        await mkdir(skillDir, { recursive: true, mode: 0o700 });
+        await chmod(skillDir, 0o700);
         await writeIsolatedHarnessFile(resolve(skillDir, 'SKILL.md'), entry.content);
       } else {
-        await copySafeSkillTree(entry.source, resolve(staged, entry.name), entry.source);
+        const destination = resolve(staged, entry.name);
+        try {
+          await copySafeSkillTree(entry.source, destination, entry.source);
+        } catch (error) {
+          if (!optionalShares) throw error;
+          await rm(destination, { recursive: true, force: true }).catch(() => undefined);
+          console.warn(`[body] skipping shared skill ${entry.name} during copy:`, error);
+        }
       }
     }
     await withSkillWrites(target, async () => {
@@ -84,7 +92,7 @@ export async function planManagedSkills(
   const names = new Set(managedSkills.map((skill) => skill.name));
   for (const skill of managedSkills) {
     entries.push({ kind: 'managed', name: skill.name, content: skill.content });
-    lines.push(`d ${skill.name}`, `f ${skill.name}/SKILL.md 600 ${sha256(skill.content)}`);
+    lines.push(`d ${skill.name} 700`, `f ${skill.name}/SKILL.md 600 ${sha256(skill.content)}`);
   }
   for (const shared of sharedSkills) {
     if (names.has(shared.name)) {
@@ -94,7 +102,7 @@ export async function planManagedSkills(
     try {
       const tree: string[] = [];
       await walkSafeSkillTree(shared.source, shared.source, {
-        directory: async (rel) => void tree.push(`d ${join(shared.name, rel)}`),
+        directory: async (rel) => void tree.push(`d ${join(shared.name, rel)} 700`),
         file: async (rel, realPath, mode) =>
           void tree.push(`f ${join(shared.name, rel)} ${mode.toString(8)} ${sha256(await readFile(realPath))}`),
       });
@@ -121,7 +129,9 @@ export async function planManagedSkills(
  */
 export async function materializedSkillManifest(target: string): Promise<string | undefined> {
   const stats = await lstat(target).catch(() => undefined);
-  if (!stats?.isDirectory() || stats.isSymbolicLink()) return undefined;
+  if (!stats?.isDirectory() || stats.isSymbolicLink() || (stats.mode & 0o7777) !== 0o700) {
+    return undefined;
+  }
   const lines: string[] = [];
   const visit = async (directory: string, prefix: string): Promise<boolean> => {
     for (const entry of await readdir(directory)) {
@@ -130,7 +140,7 @@ export async function materializedSkillManifest(target: string): Promise<string 
       const entryStats = await lstat(path);
       if (entryStats.isSymbolicLink()) return false;
       if (entryStats.isDirectory()) {
-        lines.push(`d ${rel}`);
+        lines.push(`d ${rel} ${(entryStats.mode & 0o7777).toString(8)}`);
         if (!(await visit(path, rel))) return false;
         continue;
       }
@@ -161,28 +171,23 @@ function isContainedPath(root: string, candidate: string): boolean {
   );
 }
 
-const MASKED_SKILL_TARGET_PATHS = [
-  ...KNOWN_CREDENTIAL_MASK_PATHS,
-  '.trusty-squire',
-  ...SHARED_CREDENTIALS.map((credential) => credential.source),
-] as const;
-
-async function touchesMaskedCredentialPath(
+async function matchMaskPath(
+  resolvedOperatorHome: string,
   realOperatorHome: string,
   realTarget: string,
+  maskPaths: readonly string[],
+  checkAncestors: boolean,
 ): Promise<boolean> {
-  for (const relPath of MASKED_SKILL_TARGET_PATHS) {
-    const masked = resolve(realOperatorHome, relPath);
-    if (isContainedPath(masked, realTarget) || isContainedPath(realTarget, masked)) {
-      return true;
+  const overlaps = (mask: string) =>
+    isContainedPath(mask, realTarget) || (checkAncestors && isContainedPath(realTarget, mask));
+  for (const rawMask of maskPaths) {
+    const mask = resolve(resolvedOperatorHome, rawMask);
+    if (overlaps(mask)) return true;
+    if (resolvedOperatorHome !== realOperatorHome && isContainedPath(resolvedOperatorHome, mask)) {
+      if (overlaps(resolve(realOperatorHome, relative(resolvedOperatorHome, mask)))) return true;
     }
-    const realMasked = await realpath(masked).catch(() => undefined);
-    if (
-      realMasked &&
-      (isContainedPath(realMasked, realTarget) || isContainedPath(realTarget, realMasked))
-    ) {
-      return true;
-    }
+    const realMask = await realpath(mask).catch(() => undefined);
+    if (realMask && overlaps(realMask)) return true;
   }
   return false;
 }
@@ -193,15 +198,17 @@ type ResolvedSkillEntry =
 
 /**
  * Resolve one operator skill entry (ordinary directory or symlink) into a
- * validated real directory inside `realOperatorHome`, outside masked
- * credential paths, with an ordinary `SKILL.md`.
+ * validated real directory inside `realOperatorHome`, outside effective
+ * session mask paths, with an ordinary `SKILL.md`.
  */
 async function resolveSkillEntryDirectory(
+  resolvedOperatorHome: string,
   realOperatorHome: string,
   sourceRoot: string,
   realSourceRoot: string,
   entry: string,
   candidate: string,
+  maskPaths: readonly string[],
 ): Promise<ResolvedSkillEntry> {
   const candidateStats = await lstat(candidate);
   let targetDir: string;
@@ -213,9 +220,6 @@ async function resolveSkillEntryDirectory(
     if (!realTarget) return { ok: false, reason: 'dangling symlink' };
     if (!isContainedPath(realOperatorHome, realTarget) || realTarget === realOperatorHome) {
       return { ok: false, reason: 'symlink escapes operator home' };
-    }
-    if (await touchesMaskedCredentialPath(realOperatorHome, realTarget)) {
-      return { ok: false, reason: 'symlink targets masked credential path' };
     }
     const targetStats = await lstat(realTarget);
     if (!targetStats.isDirectory() || targetStats.isSymbolicLink()) {
@@ -234,7 +238,13 @@ async function resolveSkillEntryDirectory(
     if (realTarget !== resolve(realSourceRoot, entry)) {
       return { ok: false, reason: 'resolves through a link' };
     }
+    if (!isContainedPath(realOperatorHome, realTarget) || realTarget === realOperatorHome) {
+      return { ok: false, reason: 'escapes operator home' };
+    }
     targetDir = realTarget;
+  }
+  if (await matchMaskPath(resolvedOperatorHome, realOperatorHome, targetDir, maskPaths, true)) {
+    return { ok: false, reason: 'targets masked path' };
   }
   const skillMd = resolve(targetDir, 'SKILL.md');
   const skillStats = await lstat(skillMd).catch((error: unknown) => {
@@ -248,19 +258,14 @@ async function resolveSkillEntryDirectory(
   return { ok: true, source: targetDir };
 }
 
-/**
- * The skill shares for one activation. Non-empty explicit names narrow the
- * share per agent (the previous behavior, validated fail-closed). Otherwise
- * EVERY entry across the operator's skill directories is shared by default:
- * each entry is validated with the same boundary as an explicit share, but an
- * entry that cannot be validated safely is skipped with a warning, and a name
- * present in several directories resolves first-dir-wins instead of failing.
- */
 export async function resolveSharedSkillSources(
   operatorHome: string,
   names: string[],
+  maskPaths?: readonly string[],
 ): Promise<Array<{ name: string; source: string }>> {
-  if (names.length > 0) return resolveExplicitSkillSources(operatorHome, names);
+  const effectiveMasks = maskPaths ?? effectiveSessionMaskPaths({}, operatorHome);
+  if (names.length > 0) return resolveExplicitSkillSources(operatorHome, names, effectiveMasks);
+  const resolvedOperatorHome = resolve(operatorHome);
   const realOperatorHome = await realpath(operatorHome).catch(() => undefined);
   if (!realOperatorHome) return [];
   const seen = new Set<string>();
@@ -272,16 +277,31 @@ export async function resolveSharedSkillSources(
     if (!rootStats?.isDirectory() || rootStats.isSymbolicLink()) continue;
     const realSourceRoot = await realpath(sourceRoot).catch(() => undefined);
     if (!realSourceRoot || !isContainedPath(realOperatorHome, realSourceRoot)) continue;
-    for (const entry of await readdir(sourceRoot)) {
+    if (await matchMaskPath(resolvedOperatorHome, realOperatorHome, realSourceRoot, effectiveMasks, false)) {
+      skipped.push({ path: sourceRoot, reason: 'targets masked path' });
+      continue;
+    }
+    let entries: string[];
+    try {
+      entries = await readdir(sourceRoot);
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        console.warn(`[body] skipping unreadable operator skill directory ${sourceRoot}:`, error);
+      }
+      continue;
+    }
+    for (const entry of entries) {
       if (!isSharedSkillName(entry) || seen.has(entry)) continue;
       const candidate = resolve(sourceRoot, entry);
       try {
         const result = await resolveSkillEntryDirectory(
+          resolvedOperatorHome,
           realOperatorHome,
           sourceRoot,
           realSourceRoot,
           entry,
           candidate,
+          effectiveMasks,
         );
         if (!result.ok) {
           skipped.push({ path: candidate, reason: result.reason });
@@ -294,8 +314,6 @@ export async function resolveSharedSkillSources(
           skipped.push({ path: candidate, reason: 'missing during discovery' });
           continue;
         }
-        // Unexpected filesystem errors remain loud: operators need their
-        // stack traces to distinguish a bad skill from a broken home volume.
         console.warn(`[body] skipping operator skill ${entry}:`, error);
       }
     }
@@ -335,11 +353,14 @@ export function logSkippedOperatorSkills(skipped: Array<{ path: string; reason: 
 export async function resolveExplicitSkillSources(
   operatorHome: string,
   names: string[],
+  maskPaths?: readonly string[],
 ): Promise<Array<{ name: string; source: string }>> {
+  const effectiveMasks = maskPaths ?? effectiveSessionMaskPaths({}, operatorHome);
   const unique = [...new Set(names)];
   for (const name of unique) {
     if (!isSharedSkillName(name)) throw new Error(`invalid shared skill name: ${name}`);
   }
+  const resolvedOperatorHome = resolve(operatorHome);
   const realOperatorHome = await realpath(operatorHome).catch(() => undefined);
   const resolved: Array<{ name: string; source: string }> = [];
   for (const name of unique) {
@@ -359,11 +380,13 @@ export async function resolveExplicitSkillSources(
         throw new Error(`shared skill source root escapes operator home: ${sourceRoot}`);
       }
       const result = await resolveSkillEntryDirectory(
+        resolvedOperatorHome,
         realOperatorHome,
         sourceRoot,
         realSourceRoot,
         name,
         candidate,
+        effectiveMasks,
       );
       if (!result.ok) {
         throw new Error(`shared skill ${name} is invalid (${result.reason}): ${candidate}`);
@@ -489,7 +512,9 @@ export async function copySafeSkillTree(
 ): Promise<void> {
   await walkSafeSkillTree(source, sourceRoot, {
     directory: async (rel) => {
-      await mkdir(resolve(target, rel), { mode: 0o700 });
+      const dir = resolve(target, rel);
+      await mkdir(dir, { mode: 0o700 });
+      await chmod(dir, 0o700);
     },
     file: async (rel, realPath, mode) => {
       const destination = resolve(target, rel);

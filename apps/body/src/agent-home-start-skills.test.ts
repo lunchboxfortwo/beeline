@@ -1,4 +1,5 @@
 import {
+  chmod,
   link,
   lstat,
   mkdtemp,
@@ -12,6 +13,29 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+
+const fsControl = vi.hoisted(() => ({ failCopyFor: undefined as string | undefined }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    copyFile: vi.fn(
+      async (
+        src: Parameters<typeof actual.copyFile>[0],
+        dest: Parameters<typeof actual.copyFile>[1],
+        mode?: number,
+      ) => {
+        if (fsControl.failCopyFor && String(src).includes(fsControl.failCopyFor)) {
+          throw Object.assign(new Error(`EACCES: permission denied, copy '${String(src)}'`), {
+            code: 'EACCES',
+          });
+        }
+        return actual.copyFile(src, dest, mode);
+      },
+    ),
+  };
+});
+
 import { AGENT_KINDS, type AgentKind } from './agent-command.js';
 import {
   OPERATOR_SKILL_SOURCE_DIRS,
@@ -27,6 +51,7 @@ import { readOnlyMcpServer } from './room-session.js';
 const roots: string[] = [];
 const links: string[] = [];
 afterEach(async () => {
+  fsControl.failCopyFor = undefined;
   await Promise.all(links.splice(0).map((path) => rm(path, { recursive: true, force: true })));
   await Promise.all(roots.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
@@ -301,17 +326,144 @@ it('honors explicit sharedSkills narrowing at startup and deduplicates canonical
 it('reuses the materialized skills manifest on repeated startup without recopying unchanged skills', async () => {
   const { home, operatorHome } = await newRoom();
   const hostSkill = join(operatorHome, '.agents/skills/trusty-squire');
-  await mkdir(hostSkill, { recursive: true });
+  await mkdir(join(hostSkill, 'refs'), { recursive: true });
   await writeFile(join(hostSkill, 'SKILL.md'), '---\nname: trusty-squire\n---\nv1\n');
+  await writeFile(join(hostSkill, 'refs', 'note.md'), 'ref\n');
 
   const first = await prepareRoomAgentCredentials({ root: home, operatorHome, agentKind: 'cursor' });
   links.push(first.TMPDIR!);
-  const skillFile = join(first.HOME!, '.cursor', 'skills', 'trusty-squire', 'SKILL.md');
+  const skillsRoot = join(first.HOME!, '.cursor', 'skills');
+  const skillFile = join(skillsRoot, 'trusty-squire', 'SKILL.md');
   const firstInode = (await lstat(skillFile)).ino;
+
+  // Root skills dir, managed skill dirs, and copied operator skill dirs are created private (0700).
+  for (const dir of [
+    skillsRoot,
+    join(skillsRoot, 'beeline-spec'),
+    join(skillsRoot, 'trusty-squire'),
+    join(skillsRoot, 'trusty-squire', 'refs'),
+  ]) {
+    expect((await lstat(dir)).mode & 0o777).toBe(0o700);
+  }
 
   const second = await prepareRoomAgentCredentials({ root: home, operatorHome, agentKind: 'cursor' });
   links.push(second.TMPDIR!);
   expect((await lstat(skillFile)).ino).toBe(firstInode);
+
+  // Widening directory permissions forces warm startup to repair the tree back to 0700.
+  for (const dirToWiden of [
+    join(skillsRoot, 'trusty-squire'),
+    join(skillsRoot, 'beeline-spec'),
+    skillsRoot,
+  ]) {
+    await chmod(dirToWiden, 0o755);
+    const repaired = await prepareRoomAgentCredentials({ root: home, operatorHome, agentKind: 'cursor' });
+    links.push(repaired.TMPDIR!);
+    expect((await lstat(dirToWiden)).mode & 0o777).toBe(0o700);
+  }
+});
+
+it('blocks ordinary skills reached through symlinked masked parents and owner-configured sandboxMaskPaths', async () => {
+  const { home, operatorHome } = await newRoom();
+  // Ordinary skill inside ~/.ssh reached via symlinked parent ~/.claude -> ~/.ssh.
+  await mkdir(join(operatorHome, '.ssh/skills/ssh-ordinary'), { recursive: true });
+  await writeFile(join(operatorHome, '.ssh/skills/ssh-ordinary/SKILL.md'), '---\nname: ssh-ordinary\n---\n');
+  await symlink(join(operatorHome, '.ssh'), join(operatorHome, '.claude'));
+
+  // Ordinary skill inside an owner-masked vault reached via symlinked parent ~/.cursor -> ~/owner-vault.
+  const ownerVault = join(operatorHome, 'owner-vault');
+  await mkdir(join(ownerVault, 'skills/vault-ordinary'), { recursive: true });
+  await writeFile(join(ownerVault, 'skills/vault-ordinary/SKILL.md'), '---\nname: vault-ordinary\n---\n');
+  await symlink(ownerVault, join(operatorHome, '.cursor'));
+
+  // Ordinary skill directly masked by owner-configured sandboxMaskPaths alongside an unmasked skill.
+  const maskedDirect = join(operatorHome, '.agents/skills/masked-direct');
+  await mkdir(maskedDirect, { recursive: true });
+  await writeFile(join(maskedDirect, 'SKILL.md'), '---\nname: masked-direct\n---\n');
+  const allowedSkill = join(operatorHome, '.agents/skills/public-skill');
+  await mkdir(allowedSkill, { recursive: true });
+  await writeFile(join(allowedSkill, 'SKILL.md'), '---\nname: public-skill\n---\n');
+
+  const sandboxMaskPaths = [ownerVault, maskedDirect];
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const startEnv = await prepareRoomAgentCredentials({
+      root: home,
+      operatorHome,
+      agentKind: 'codex',
+      sandboxMaskPaths,
+    });
+    links.push(startEnv.TMPDIR!);
+    const skillsDir = join(startEnv.CODEX_HOME!, 'skills');
+    expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'public-skill'].sort());
+
+    await prepareRoomAgentHome({
+      root: home,
+      operatorHome,
+      agentKind: 'codex',
+      sandboxMaskPaths,
+      failClosed: true,
+    });
+    expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'public-skill'].sort());
+
+    await expect(
+      prepareRoomAgentHome({
+        root: home,
+        operatorHome,
+        agentKind: 'codex',
+        sandboxMaskPaths,
+        sharedSkills: ['masked-direct'],
+        failClosed: true,
+      }),
+    ).rejects.toThrow('targets masked path');
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('isolates unreadable operator source dirs and copy-time failures at startup while staying strict for explicit prepare', async () => {
+  const { home, operatorHome } = await newRoom();
+  await mkdir(join(operatorHome, '.agents/skills/from-agents'), { recursive: true });
+  await writeFile(join(operatorHome, '.agents/skills/from-agents/SKILL.md'), '---\nname: from-agents\n---\n');
+  const unreadableSourceRoot = join(operatorHome, '.claude/skills');
+  await mkdir(join(unreadableSourceRoot, 'hidden-skill'), { recursive: true });
+  await writeFile(join(unreadableSourceRoot, 'hidden-skill/SKILL.md'), '---\nname: hidden-skill\n---\n');
+  await mkdir(join(operatorHome, '.codex/skills/from-codex'), { recursive: true });
+  await writeFile(join(operatorHome, '.codex/skills/from-codex/SKILL.md'), '---\nname: from-codex\n---\n');
+  await mkdir(join(operatorHome, '.codex/skills/flaky-copy'), { recursive: true });
+  await writeFile(join(operatorHome, '.codex/skills/flaky-copy/SKILL.md'), '---\nname: flaky-copy\n---\n');
+
+  await chmod(unreadableSourceRoot, 0o000);
+  fsControl.failCopyFor = 'flaky-copy';
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    // Cold startup must still deliver Beeline skills and unaffected operator skills from other source dirs.
+    const env = await prepareRoomAgentCredentials({
+      root: home,
+      operatorHome,
+      agentKind: 'antigravity',
+    });
+    links.push(env.TMPDIR!);
+    const target = join(env.HOME!, '.gemini', 'config', 'skills');
+    expect((await readdir(target)).sort()).toEqual(
+      [...managedNames(), 'from-agents', 'from-codex'].sort(),
+    );
+    expect(warn).toHaveBeenCalled();
+
+    // Explicit preparation still fails closed when a requested share cannot be copied.
+    await expect(
+      prepareRoomAgentHome({
+        root: home,
+        operatorHome,
+        agentKind: 'antigravity',
+        sharedSkills: ['from-codex', 'flaky-copy'],
+        failClosed: true,
+      }),
+    ).rejects.toThrow('EACCES');
+  } finally {
+    await chmod(unreadableSourceRoot, 0o700).catch(() => undefined);
+    warn.mockRestore();
+  }
 });
 
 it('an explicit share that cannot be resolved still leaves the Beeline skills in the private home at startup and fails closed during prepare', async () => {

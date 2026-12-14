@@ -61,6 +61,7 @@ import {
   type AgentKind,
 } from './agent-command.js';
 import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
+import { effectiveSessionMaskPaths } from './bwrap-argv.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
   HOME_SUBDIRS,
@@ -191,12 +192,6 @@ export interface RoomAgentHomeInput {
   root: string;
   roomStorage?: { runtimeDir: string; placeId: string };
   onDiagnostic?: (message: string) => void;
-  /** Server-provided identity of the agent and this Room. */
-  squireScope?: {
-    readonly agentId: string;
-    readonly roomId: string;
-    readonly relay?: { readonly url: string; readonly token: string; readonly contextFile: string };
-  };
   /** Operator's real home directory; defaults to the daemon's. */
   operatorHome?: string;
   failClosed?: boolean;
@@ -208,6 +203,8 @@ export interface RoomAgentHomeInput {
   skillReleaseId?: string;
   /** Narrow, runtime-owned names explicitly shared with this one agent. */
   sharedSkills?: string[];
+  /** Effective sandbox mask paths that skill discovery must never read from. */
+  sandboxMaskPaths?: readonly string[];
   /**
    * The harness this activation will spawn. Only ITS skills tree is
    * provisioned; omitting it provisions codex's, the same tree
@@ -233,9 +230,6 @@ export interface RoomAgentHomeInput {
    * next prepare so the session fingerprint changes.
    */
   grantedHostRoutes?: readonly string[];
-  /** Beeline-owned dynamic host routes (Registry MCP), already scoped by the server. */
-  extraHostRoutes?: Record<string, Record<string, unknown>>;
-  resourceAuthFile?: string;
   /** The machine's CLIProxyAPI; absent while it is down, so sessions start without a login. */
   cliProxy?: CliProxyEndpoint;
   /** The session's own env; a provider key there keeps that provider off the proxy. */
@@ -366,14 +360,16 @@ export async function prepareRoomAgentCredentials(
   const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
   if (provisionSkills) {
+    const operatorHome = input.operatorHome ?? homedir();
     await provisionAgentSkills(
       root,
-      input.operatorHome ?? homedir(),
+      operatorHome,
       input.skillReleaseId ?? runningBeelineReleaseId(),
       agentSkillDir(input.agentKind),
       input.isReviewer ?? false,
       input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
       input.sharedSkills ?? [],
+      effectiveSessionMaskPaths(input, operatorHome, input.roomStorage?.runtimeDir),
     ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
   }
   return env;
@@ -511,18 +507,16 @@ export async function prepareRoomAgentHome(
         root,
         operatorHome,
         input.skillReleaseId ?? runningBeelineReleaseId(),
-        input.failClosed === true || Boolean(input.resourceAuthFile),
+        input.failClosed === true,
         input.sharedSkills ?? [],
         agentSkillDir(input.agentKind),
         input.openRouterRouting,
         input.isReviewer ?? false,
         input.grantedHostRoutes ?? [],
-        input.extraHostRoutes ?? {},
         input.agentKind,
-        input.resourceAuthFile,
-        input.squireScope,
         input.cliProxy,
         input.agentEnv,
+        effectiveSessionMaskPaths(input, operatorHome, input.roomStorage?.runtimeDir),
       ),
     );
   agentHomeProvisionQueues.set(root, provision);

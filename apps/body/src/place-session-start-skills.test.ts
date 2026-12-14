@@ -34,6 +34,12 @@ it.each(['pi', 'antigravity', 'goose', 'cursor'] as const)(
       join(hostSkillDir, 'SKILL.md'),
       '---\nname: trusty-squire\ndescription: Browser automation\n---\n',
     );
+    const maskedSkillDir = join(root, '.agents', 'skills', 'masked-by-owner');
+    await mkdir(maskedSkillDir, { recursive: true });
+    await writeFile(
+      join(maskedSkillDir, 'SKILL.md'),
+      '---\nname: masked-by-owner\ndescription: Masked secret\n---\n',
+    );
     const expectedSkillsDir = join(agentHomeRoot, agentSkillDir(agentKind), 'skills');
     let atStart: string[] = [];
     const client = Object.assign(new EventEmitter(), {
@@ -66,6 +72,7 @@ it.each(['pi', 'antigravity', 'goose', 'cursor'] as const)(
         agentKind,
         agentBinary: 'fixture',
         agentEnv: {},
+        sandboxMaskPaths: [maskedSkillDir],
         readonlyMcpCommand: 'fixture',
         mcpBinary: 'fixture',
       } as BodyConfig,
@@ -97,6 +104,7 @@ it.each(['pi', 'antigravity', 'goose', 'cursor'] as const)(
         'trusty-squire',
       ]),
     );
+    expect(atStart).not.toContain('masked-by-owner');
     const item = {
       id: 'item',
       rootCommandId: 'task',
