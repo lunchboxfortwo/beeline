@@ -33,6 +33,30 @@ export async function pruneDeletedRuntimes(
   return removed;
 }
 
+/** A repository cache can expire only when its linked checkouts are gone
+ * and every local branch is covered by fetched origin refs. */
+export async function repositoryCacheIsPublished(
+  path: string,
+  gitOutput: (args: string[]) => Promise<string | undefined>,
+): Promise<boolean> {
+  const listing = await gitOutput(['worktree', 'list', '--porcelain']);
+  if (listing === undefined) return false;
+  const cache = canonicalStoragePath(path);
+  for (const line of listing.split('\n')) {
+    if (!line.startsWith('worktree ')) continue;
+    const worktree = line.slice(9);
+    if (canonicalStoragePath(worktree) === cache) continue;
+    const exists = await lstat(worktree).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (exists) return false;
+  }
+  // A remote tip advancing does not make its older local ancestor unpushed.
+  const unpublished = await gitOutput(['rev-list', '--branches', '--not', '--remotes=origin']);
+  return unpublished !== undefined && !unpublished.trim();
+}
+
 /** Expire an unused bare clone only after git confirms it has no linked worktrees. */
 export async function pruneRepositoryCaches(
   supervisorRoot: string,
@@ -47,42 +71,13 @@ export async function pruneRepositoryCaches(
     const path = join(root, entry.name);
     const info = await lstat(path);
     if (!info.isDirectory()) continue;
-    const published = async (): Promise<boolean> => {
-      const listing = await runOwnedFile('git', [
-        `--git-dir=${path}`,
-        'worktree',
-        'list',
-        '--porcelain',
-      ]).then(
-        (result) => result.stdout,
-        () => undefined,
+    const published = () =>
+      repositoryCacheIsPublished(path, (args) =>
+        runOwnedFile('git', [`--git-dir=${path}`, ...args]).then(
+          (result) => result.stdout,
+          () => undefined,
+        ),
       );
-      if (listing === undefined) return false;
-      for (const line of listing.split('\n')) {
-        if (
-          line.startsWith('worktree ') &&
-          canonicalStoragePath(line.slice(9)) !== canonicalStoragePath(path) &&
-          (await lstat(line.slice(9)).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return undefined;
-            throw error;
-          }))
-        )
-          return false;
-      }
-      // A remote tip advancing does not make its older local ancestor unpushed.
-      const unpublished = await runOwnedFile('git', [
-        `--git-dir=${path}`,
-        'rev-list',
-        '--branches',
-        '--not',
-        '--remotes=origin',
-      ]).then(
-        (result) => result.stdout,
-        () => undefined,
-      );
-      if (unpublished === undefined || unpublished.trim()) return false;
-      return true;
-    };
     removed.push(
       ...(
         await reclaimWholeStorageObject(path, false, { ...options, now, beforeRemove: published })

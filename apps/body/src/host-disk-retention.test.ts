@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { lstat, readdir, access, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { lstat, readdir, access, mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
-import { pruneDeletedRuntimes, pruneRepositoryCaches } from './host-disk-retention.js';
+import { pruneDeletedRuntimes, pruneRepositoryCaches, repositoryCacheIsPublished } from './host-disk-retention.js';
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
@@ -30,6 +30,36 @@ it('immediately removes confirmed retired runtimes including homes', async () =>
 });
 
 it('expires an old bare clone only if git has no linked checkout', async () => {
+  const { root, bare, checkout } = await repositoryCacheFixture();
+  const now = Date.now();
+  const options = { inUse: async () => false };
+  await ageTree(bare, now);
+  expect(await pruneRepositoryCaches(root, now, options)).toEqual([]);
+  await execFileAsync('git', [`--git-dir=${bare}`, 'worktree', 'remove', checkout]);
+  await ageTree(bare, now);
+  expect(await pruneRepositoryCaches(root, now, options)).toEqual([bare]);
+  await expect(access(bare)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('ignores a missing linked checkout and requires origin coverage of local branches', async () => {
+  const { bare, checkout } = await repositoryCacheFixture();
+  const git = async (args: string[]) =>
+    (await execFileAsync('git', [`--git-dir=${bare}`, ...args])).stdout;
+  await execFileAsync('git', ['-C', checkout, 'switch', '-c', 'local-only']);
+  await execFileAsync('git', ['-C', checkout, '-c', 'user.name=Bee', '-c', 'user.email=bee@example.test',
+    'commit', '--allow-empty', '-m', 'local work']);
+  await rename(checkout, `${checkout}-moved`);
+  expect(await git(['worktree', 'list', '--porcelain'])).toContain('prunable ');
+  expect(await repositoryCacheIsPublished(bare, git)).toBe(false);
+  await git(['update-ref', 'refs/remotes/origin/local-only', 'refs/heads/local-only']);
+  expect(await repositoryCacheIsPublished(bare, git)).toBe(true);
+  for (const failingCommand of ['worktree', 'rev-list']) {
+    const gitOutput = async (args: string[]) => args[0] === failingCommand ? undefined : git(args);
+    expect(await repositoryCacheIsPublished(bare, gitOutput)).toBe(false);
+  }
+});
+
+async function repositoryCacheFixture() {
   const root = await mkdtemp(join(tmpdir(), 'beeline-repo-retention-'));
   roots.push(root);
   const repositories = join(root, 'beeline', 'repositories');
@@ -46,14 +76,8 @@ it('expires an old bare clone only if git has no linked checkout', async () => {
     `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
   const checkout = join(root, 'checkout');
   await execFileAsync('git', [`--git-dir=${bare}`, 'worktree', 'add', '--detach', checkout]);
-  const now = Date.now();
-  await ageTree(bare, now);
-  expect(await pruneRepositoryCaches(root, now)).toEqual([]);
-  await execFileAsync('git', [`--git-dir=${bare}`, 'worktree', 'remove', checkout]);
-  await ageTree(bare, now);
-  expect(await pruneRepositoryCaches(root, now)).toEqual([bare]);
-  await expect(access(bare)).rejects.toMatchObject({ code: 'ENOENT' });
-});
+  return { root, bare, checkout };
+}
 
 async function ageTree(path: string, now: number): Promise<void> {
   if ((await lstat(path)).isDirectory()) for (const child of await readdir(path)) await ageTree(join(path, child), now);
