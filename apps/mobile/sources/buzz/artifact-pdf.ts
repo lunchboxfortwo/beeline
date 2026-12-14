@@ -26,7 +26,7 @@ export const ARTIFACT_PDF_CSP =
  */
 export const ARTIFACT_PDF_BASE_URL = 'https://artifact.usebeeline.app/';
 
-/** The card crop renders page one only; the viewer renders the whole file. */
+/** The card crop renders page one only; the viewer renders pages as needed. */
 export type ArtifactPdfMode = 'preview' | 'viewer';
 
 export const ARTIFACT_PDF_FAILURE_TEXT = 'This PDF could not be rendered here — use Open in browser.';
@@ -51,7 +51,6 @@ export interface PdfViewerDocumentOptions {
   /** `pdf.worker.min.mjs` source text. */
   workerSource: string;
   mode: ArtifactPdfMode;
-
 }
 
 /**
@@ -69,25 +68,33 @@ export function pdfViewerDocument({
   workerSource,
   mode,
 }: PdfViewerDocumentOptions): string {
+  return buildPdfViewerDocument(pdfBase64, mode, inlineRenderer(mainSource, workerSource));
+}
+
+function inlineRenderer(mainSource: string, workerSource: string): string {
+  return `var PDFJS_MAIN=${inlineScriptString(mainSource)};var PDFJS_WORKER=${inlineScriptString(workerSource)};`;
+}
+
+function buildPdfViewerDocument(pdfBase64: string, mode: ArtifactPdfMode, renderer: string): string {
   const preview = mode === 'preview';
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_PDF_CSP}">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<style>',
-    // The fitted page: every canvas takes the full width of the host and keeps
-    // its own aspect ratio, so a page is never cropped sideways or zoomed past
-    // the frame. White canvas for the same reason the markup sandbox has one —
-    // a PDF page is paper, not the app's ink plate.
+    // Fit each page to the host. The viewer reserves the same space before and
+    // after drawing it, including for documents with mixed page sizes.
     `html,body{margin:0;padding:0;background:#ffffff;${preview ? 'overflow:hidden;' : ''}}`,
     'canvas{display:block;width:100%;height:auto;margin:0 auto 8px}',
+    '.pdf-page{margin:0 auto 8px}.pdf-page canvas{height:100%;margin:0}',
     '#fallback{display:none;margin:0;padding:16px;font:14px -apple-system,system-ui,sans-serif;color:#555555;text-align:center}',
     '</style></head><body>',
     '<div id="pages"></div><p id="fallback"></p>',
+    // Leave the large payload out of the JavaScript parser. Breaking up '<'
+    // keeps even an invalid payload inside this inert raw-text element.
+    `<script type="application/octet-stream" id="pdf-data">${pdfBase64.replace(/</g, '&lt;')}</script>`,
     '<script>',
-    `var PDFJS_MAIN=${inlineScriptString(mainSource)};`,
-    `var PDFJS_WORKER=${inlineScriptString(workerSource)};`,
-    `var PDF_BASE64=${inlineScriptString(pdfBase64)};`,
+    renderer,
     `var PAGE_LIMIT=${preview ? 1 : 0};`,
     `var FAILURE_TEXT=${inlineScriptString(ARTIFACT_PDF_FAILURE_TEXT)};`,
     PDF_RENDER_SCRIPT,
@@ -102,10 +109,9 @@ export function pdfViewerDocument({
 const PDF_RENDER_SCRIPT = `
 (function () {
   var pages = document.getElementById('pages');
-  var settled = false;
+  var firstPageReady = false;
   function fail() {
-    if (settled) return;
-    settled = true;
+    if (firstPageReady) return;
     pages.innerHTML = '';
     var note = document.getElementById('fallback');
     note.textContent = FAILURE_TEXT;
@@ -117,54 +123,123 @@ const PDF_RENDER_SCRIPT = `
     for (var index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
     return bytes;
   }
-  function renderPage(pdfjs, pdf, number) {
-    return pdf.getPage(number).then(function (page) {
-      var unscaled = page.getViewport({ scale: 1 });
-      var width = document.documentElement.clientWidth || unscaled.width;
-      // Draw at the device's pixel density so the fitted page is
-      // sharp, then let CSS scale the canvas back down to the frame width.
-      var density = window.devicePixelRatio || 1;
-      var viewport = page.getViewport({ scale: (width / unscaled.width) * density });
-      var canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.floor(viewport.width));
-      canvas.height = Math.max(1, Math.floor(viewport.height));
-      pages.appendChild(canvas);
-      return page.render({
-        canvas: canvas,
-        canvasContext: canvas.getContext('2d'),
-        viewport: viewport,
-      }).promise;
-    });
+  function pageBox(viewport) {
+    var box = document.createElement('div');
+    box.className = 'pdf-page';
+    box.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+    return box;
   }
-  try {
+
+  function drawPage(page, unscaled) {
+    var width = document.documentElement.clientWidth || unscaled.width;
+    var density = window.devicePixelRatio || 1;
+    var viewport = page.getViewport({ scale: (width / unscaled.width) * density });
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    var task = page.render({
+      canvas: canvas,
+      canvasContext: canvas.getContext('2d'),
+      viewport: viewport,
+    });
+    return { canvas: canvas, task: task };
+  }
+
+  async function addPages(pdf, firstViewport) {
+    var slots = new Map();
+    var queued = new Set();
+    var active;
+    var observer = new IntersectionObserver(function (entries) {
+      for (var entry of entries) {
+        var slot = slots.get(entry.target);
+        if (!slot) continue;
+        if (entry.isIntersecting) {
+          if (active?.slot !== slot || active.cancelled) queued.add(slot);
+        } else {
+          queued.delete(slot);
+          if (active?.slot === slot && !active.cancelled) {
+            active.cancelled = true;
+            active.task.cancel();
+          }
+        }
+      }
+      void renderQueued();
+    }, { rootMargin: window.innerHeight + 'px 0px' });
+
+    async function renderQueued() {
+      if (active) return;
+      for (var slot of queued) {
+        queued.delete(slot);
+        try {
+          var drawing = drawPage(slot.page, slot.viewport);
+          active = { slot: slot, task: drawing.task, cancelled: false };
+          await drawing.task.promise;
+          if (!active.cancelled) slot.box.appendChild(drawing.canvas);
+        } catch (error) {
+          // A failed or superseded page keeps its white placeholder.
+        }
+        if (!active?.cancelled) {
+          observer.unobserve(slot.box);
+          slots.delete(slot.box);
+        }
+        active = undefined;
+      }
+    }
+
+    // Fetch only geometry here, in batches to avoid flooding the worker.
+    // Append in document order so earlier pages never change scroll position.
+    var batchSize = 8;
+    for (var start = 2; start <= pdf.numPages; start += batchSize) {
+      var batch = [];
+      for (var number = start; number < start + batchSize && number <= pdf.numPages; number += 1) {
+        batch.push(pdf.getPage(number).then(function (page) {
+          return { page: page, viewport: page.getViewport({ scale: 1 }) };
+        }).catch(function () {
+          return { viewport: firstViewport };
+        }));
+      }
+      var fragment = document.createDocumentFragment();
+      for (var slot of await Promise.all(batch)) {
+        slot.box = pageBox(slot.viewport);
+        fragment.appendChild(slot.box);
+        if (slot.page) {
+          slots.set(slot.box, slot);
+          observer.observe(slot.box);
+        }
+      }
+      pages.appendChild(fragment);
+    }
+  }
+
+  async function open() {
     var mainUrl = URL.createObjectURL(new Blob([PDFJS_MAIN], { type: 'text/javascript' }));
     var workerUrl = URL.createObjectURL(new Blob([PDFJS_WORKER], { type: 'text/javascript' }));
-    import(mainUrl)
-      .then(function (pdfjs) {
-        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-        return pdfjs.getDocument({ data: bytesFromBase64(PDF_BASE64), isEvalSupported: false }).promise.then(
-          function (pdf) {
-            var last = PAGE_LIMIT > 0 ? Math.min(pdf.numPages, PAGE_LIMIT) : pdf.numPages;
-            var chain = Promise.resolve();
-            for (var number = 1; number <= last; number += 1) {
-              chain = chain.then(renderPage.bind(null, pdfjs, pdf, number));
-            }
-            return chain;
-          },
-        );
-      })
-      .then(function () {
-        if (settled) return;
-        settled = true;
-      })
-      .catch(function () {
-        fail();
-      });
-  } catch (error) {
-    fail();
+    var pdfjs = await import(mainUrl);
+    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+    var payload = document.getElementById('pdf-data');
+    var bytes = bytesFromBase64(payload.textContent);
+    payload.remove();
+    var pdf = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise;
+    var page = await pdf.getPage(1);
+    var viewport = page.getViewport({ scale: 1 });
+    var drawing = drawPage(page, viewport);
+    if (PAGE_LIMIT) {
+      pages.appendChild(drawing.canvas);
+      await drawing.task.promise;
+      return;
+    }
+    var first = pageBox(viewport);
+    pages.appendChild(first);
+    await drawing.task.promise;
+    first.appendChild(drawing.canvas);
+    firstPageReady = true;
+    if (pdf.numPages > 1) await addPages(pdf, viewport);
   }
+  void open().catch(fail);
 })();
 `;
+
+let vendoredRenderer: string | undefined;
 
 /**
  * The same document with the vendored renderer supplied. The import is lazy on
@@ -175,11 +250,9 @@ export async function loadPdfViewerDocument(options: {
   pdfBase64: string;
   mode: ArtifactPdfMode;
 }): Promise<string> {
-  const { PDFJS_MAIN_SOURCE, PDFJS_WORKER_SOURCE } = await import('@/vendor/pdfjs/pdfjs.gen');
-  return pdfViewerDocument({
-    pdfBase64: options.pdfBase64,
-    mainSource: PDFJS_MAIN_SOURCE,
-    workerSource: PDFJS_WORKER_SOURCE,
-    mode: options.mode,
-  });
+  if (vendoredRenderer === undefined) {
+    const { PDFJS_MAIN_SOURCE, PDFJS_WORKER_SOURCE } = await import('@/vendor/pdfjs/pdfjs.gen');
+    vendoredRenderer ??= inlineRenderer(PDFJS_MAIN_SOURCE, PDFJS_WORKER_SOURCE);
+  }
+  return buildPdfViewerDocument(options.pdfBase64, options.mode, vendoredRenderer);
 }

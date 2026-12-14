@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { IndexRow } from './IndexRow';
 // The row has its own suite; this one only needs to find it.
 vi.mock('./IndexRow', () => ({ IndexRow: 'IndexRow' }));
@@ -56,7 +58,7 @@ vi.mock('@/components/buzz/sandbox-webview', () => ({
   useSandboxWebViewStatus: () => mocks.sandboxStatus.value,
 }));
 
-import { ARTIFACT_PDF_BASE_URL, ARTIFACT_PDF_FAILURE_TEXT, ARTIFACT_PDF_STALL_MS } from '@/buzz/artifact-pdf';
+import { ARTIFACT_PDF_BASE_URL, ARTIFACT_PDF_FAILURE_TEXT, ARTIFACT_PDF_STALL_MS, pdfViewerDocument } from '@/buzz/artifact-pdf';
 import { ArtifactPdfView } from './ArtifactPdfView';
 
 const WebViewStub = (props: Record<string, unknown>) => React.createElement('WebView', props, null);
@@ -325,5 +327,105 @@ describe('a PDF load that never settles', () => {
     expect(renderer.root.findByType('WebView' as any)).toBeDefined();
     await advance(ARTIFACT_PDF_STALL_MS * 4);
     expect(renderer.root.findAllByProps({ testID: 'artifact-pdf-failed' })).toHaveLength(0);
+  });
+});
+
+describe('the document inside the PDF viewer', () => {
+  const completed = () => ({ promise: Promise.resolve(), cancel: vi.fn() });
+  function page(width: number, height: number) {
+    return {
+      getViewport: ({ scale }: { scale: number }) => ({ width: width * scale, height: height * scale }),
+      render: vi.fn(completed),
+    };
+  }
+
+  function open(pages: ReturnType<typeof page>[]) {
+    let report!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+    const observe = vi.fn();
+    vi.stubGlobal('IntersectionObserver', class {
+      observe = observe;
+      unobserve = vi.fn();
+      constructor(callback: typeof report) { report = callback; }
+    });
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:renderer') });
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const pdfjs = {
+      GlobalWorkerOptions: {},
+      getDocument: () => ({
+        promise: Promise.resolve({
+          numPages: pages.length,
+          getPage: async (number: number) => pages[number - 1]!,
+        }),
+      }),
+    };
+    document.body.innerHTML = pdfViewerDocument({ pdfBase64: 'AA==', mainSource: '', workerSource: '', mode: 'viewer' });
+    const script = document.querySelector('script:not([type])')!.textContent!;
+    // Substitute the module import so the actual viewer script runs on controllable pages.
+    new Function('importRenderer', script.replace('import(mainUrl)', 'importRenderer(mainUrl)'))(() => Promise.resolve(pdfjs));
+    return {
+      observe,
+      boxes: () => Array.from(document.querySelectorAll<HTMLElement>('#pages > *')),
+      intersect: (target: Element, isIntersecting: boolean) => report([{ target, isIntersecting }]),
+      restore: () => context.mockRestore(),
+    };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  });
+
+  it('reserves mixed page sizes and cancels a stale render when the reader jumps ahead', async () => {
+    const [first, wide, tall, fourth] = [page(600, 800), page(800, 400), page(400, 900), page(600, 800)] as const;
+    let cancel!: () => void;
+    const pending = new Promise<void>((_, reject) => { cancel = () => reject(new Error('Cancelled')); });
+    const cancelRender = vi.fn(cancel);
+    wide.render.mockReturnValueOnce({ promise: pending, cancel: cancelRender });
+    const viewer = open([first, wide, tall, fourth]);
+    try {
+      await vi.waitFor(() => expect(viewer.observe).toHaveBeenCalledTimes(3));
+      const [firstBox, wideBox, tallBox, fourthBox] = viewer.boxes();
+      expect(document.querySelectorAll('canvas')).toHaveLength(1);
+      expect(firstBox!.querySelector('canvas')).toBeTruthy();
+      expect(wideBox!.style.aspectRatio).toBe('800 / 400');
+      expect(tallBox!.style.aspectRatio).toBe('400 / 900');
+      expect(wide.render).not.toHaveBeenCalled();
+
+      viewer.intersect(wideBox!, true);
+      expect(wide.render).toHaveBeenCalledTimes(1);
+      viewer.intersect(wideBox!, false);
+      viewer.intersect(fourthBox!, true);
+      expect(cancelRender).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(fourthBox!.querySelector('canvas')).toBeTruthy());
+      expect(tall.render).not.toHaveBeenCalled();
+      expect(wideBox!.querySelector('canvas')).toBeNull();
+
+      viewer.intersect(wideBox!, true);
+      await vi.waitFor(() => expect(wideBox!.querySelector('canvas')).toBeTruthy());
+      expect(wideBox!.style.aspectRatio).toBe('800 / 400');
+    } finally {
+      viewer.restore();
+    }
+  });
+
+  it('keeps page one and renders subsequent pages when a later page fails', async () => {
+    const broken = page(600, 800);
+    broken.render.mockImplementationOnce(() => ({
+      promise: Promise.reject(new Error('Page render failed')),
+      cancel: vi.fn(),
+    }));
+    const viewer = open([page(600, 800), broken, page(600, 800)]);
+    try {
+      await vi.waitFor(() => expect(viewer.observe).toHaveBeenCalledTimes(2));
+      const [first, second, third] = viewer.boxes();
+      viewer.intersect(second!, true);
+      viewer.intersect(third!, true);
+      await vi.waitFor(() => expect(third!.querySelector('canvas')).toBeTruthy());
+      expect(first!.querySelector('canvas')).toBeTruthy();
+      expect(second!.querySelector('canvas')).toBeNull();
+      expect(document.getElementById('fallback')!.textContent).toBe('');
+    } finally {
+      viewer.restore();
+    }
   });
 });

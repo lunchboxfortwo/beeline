@@ -36,10 +36,14 @@ vi.mock('./ArtifactViewer', () => ({ ArtifactViewerScreen: 'ArtifactViewerScreen
 vi.mock('./ChevronGlyph', () => ({ CHEVRON_ROW_SIZE: 16, ChevronGlyph: 'ChevronGlyph' }));
 vi.mock('./MonoMarkdown', () => ({ MonoMarkdown: 'MonoMarkdown' }));
 vi.mock('./sandbox-webview', () => ({ useSandboxWebView: () => 'WebView', useSandboxWebViewStatus: () => 'ready' }));
-vi.mock('@/buzz/artifact-pdf', async importOriginal => ({
-  ...await importOriginal<typeof import('@/buzz/artifact-pdf')>(),
-  loadPdfViewerDocument: vi.fn(async () => '<html>PDF page one</html>'),
-}));
+vi.mock('@/buzz/artifact-pdf', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/buzz/artifact-pdf')>();
+  return {
+    ...actual,
+    loadPdfViewerDocument: vi.fn(async ({ pdfBase64, mode }) =>
+      actual.pdfViewerDocument({ pdfBase64, mode, mainSource: '', workerSource: '' })),
+  };
+});
 vi.mock('@/buzz/desktop-artifact-pane', () => ({ openArtifactInDesktopWorkPane: vi.fn() }));
 vi.mock('@/buzz/viewer-conversation', () => ({ currentViewerConversation: () => null }));
 vi.mock('@/sync/transport/live-connection', () => ({
@@ -65,6 +69,7 @@ vi.mock('@/utils/open-external-url', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('@/modal', () => ({ Modal: { show: vi.fn() } }));
 
 import { ArtifactCard, artifactKindWord } from './ArtifactCard';
+import { ArtifactPdfView } from './ArtifactPdfView';
 import { Modal } from '@/modal';
 import { openArtifactInDesktopWorkPane } from '@/buzz/desktop-artifact-pane';
 import { fetchArtifactBytes } from '@/buzz/artifact-link';
@@ -346,6 +351,27 @@ describe('agent-posted artifact card previews', () => {
       props: expect.objectContaining({ attachment: file }),
     }));
     expect(host.operation).not.toHaveBeenCalled();
+  });
+
+  it('opens an Android PDF from its compact row and gives the viewer the original bytes as data', async () => {
+    host.os = 'android';
+    const mimeType = 'application/pdf';
+    const bytes = install('%PDF-1.4\n%', mimeType);
+    const file = { ...attachment, name: 'spec.pdf', mimeType, size: bytes.length };
+    let card!: ReactTestRenderer;
+    await act(async () => { card = create(<ArtifactCard attachment={file} />); });
+    renderers.push(card);
+    expect(host.fetch).not.toHaveBeenCalled();
+    const row = card.root.find((node: any) => node.type === 'ListItem' && node.props.testID === 'artifact-pdf-spec.pdf');
+    act(() => row.props.onPress());
+
+    const opened = vi.mocked(Modal.show).mock.lastCall![0].props as { attachment: typeof file };
+    let viewer!: ReactTestRenderer;
+    await act(async () => { viewer = create(<ArtifactPdfView attachment={opened.attachment} mode="viewer" />); });
+    renderers.push(viewer);
+    const webview = viewer.root.findByType('WebView');
+    expect(webview.props.source.html).toContain('<script type="application/octet-stream" id="pdf-data">JVBERi0xLjQKJQ==</script>');
+    expect(host.fetch).toHaveBeenCalledOnce();
   });
 });
 
