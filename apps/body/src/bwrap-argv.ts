@@ -1,12 +1,107 @@
+import { namesCredentialFile } from '@beeline/api-contract/agent-grants';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
+import { foreignLoginMaskPaths, SHARED_CREDENTIALS, type AgentKind } from './agent-command.js';
 import type { SandboxMountPlan } from './bwrap-sandbox.js';
 import { preparePrivateSocketDirectorySync } from './local-socket.js';
 import { onEnd } from './wait.js';
 
 export function normalize(paths: Array<string | undefined>): string[] {
   return [...new Set(paths.flatMap(path => path ? [resolve(path)] : []))].sort();
+}
+
+/**
+ * Home-relative paths whose contents must stay hidden from sandboxed sessions
+ * and never be traversed by operator skill symlinks.
+ */
+export const REQUIRED_CREDENTIAL_MASK_PATHS = [
+  '.config/beeline',
+  '.claude/.credentials.json',
+  '.codex/auth.json',
+  '.grok/auth.json',
+  '.pi/agent/auth.json',
+  '.local/share/opencode/auth.json',
+] as const;
+
+export const KNOWN_CREDENTIAL_MASK_PATHS = [
+  '.config/gh',
+  '.ssh',
+  '.netrc',
+  '.git-credentials',
+  '.secrets.env',
+  '.beeline/registry-mcp',
+  '.gnupg',
+  '.aws',
+  '.azure',
+  '.kube',
+  '.gcloud',
+  '.docker',
+  '.config/gcloud',
+  '.config/trusty-squire',
+  '.local/share/keyrings',
+  ...REQUIRED_CREDENTIAL_MASK_PATHS,
+] as const;
+
+/**
+ * Effective paths masked from a session sandbox that skill discovery must
+ * never read from: built-in credential masks, native login stores, foreign
+ * harness logins, credential-named dotfiles, owner-configured `sandboxMaskPaths`,
+ * and sibling agent runtime directories.
+ */
+export function effectiveSessionMaskPaths(
+  config: { sandboxMaskPaths?: readonly string[]; agentKind?: AgentKind },
+  home: string,
+  ownRuntimeDir?: string,
+): string[] {
+  const resolvedHome = resolve(home);
+  const foreign = foreignLoginMaskPaths(config.agentKind, resolvedHome).flatMap((path) => {
+    try {
+      const real = realpathSync(path);
+      return real === path ? [path] : [path, real];
+    } catch {
+      return [path];
+    }
+  });
+  const credentialDotfiles = [resolvedHome, resolve(resolvedHome, '.config')].flatMap((root) => {
+    try {
+      return readdirSync(root)
+        .filter(
+          (name) =>
+            namesCredentialFile(['read', resolve(root, name)]) ||
+            namesCredentialFile(['read', resolve(root, name, 'entry')]),
+        )
+        .map((name) => resolve(root, name));
+    } catch {
+      return [];
+    }
+  });
+  const siblingAgents: string[] = [];
+  if (ownRuntimeDir) {
+    const own = resolve(ownRuntimeDir);
+    const agentsRoot = dirname(own);
+    const ownName = basename(own).toLowerCase();
+    try {
+      for (const entry of readdirSync(agentsRoot, { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name.toLowerCase() !== ownName) {
+          siblingAgents.push(resolve(agentsRoot, entry.name));
+        }
+      }
+    } catch {
+      /* No sibling runtime directory on synthetic or isolated hosts. */
+    }
+  }
+  return [
+    ...new Set([
+      ...KNOWN_CREDENTIAL_MASK_PATHS.map((entry) => resolve(resolvedHome, entry)),
+      resolve(resolvedHome, '.trusty-squire'),
+      ...SHARED_CREDENTIALS.map((credential) => resolve(resolvedHome, credential.source)),
+      ...foreign,
+      ...credentialDotfiles,
+      ...(config.sandboxMaskPaths ?? []).map((entry) => resolve(entry)),
+      ...siblingAgents,
+    ]),
+  ];
 }
 
 export interface WrappedCommand {

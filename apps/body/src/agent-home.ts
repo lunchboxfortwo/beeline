@@ -61,6 +61,7 @@ import {
   type AgentKind,
 } from './agent-command.js';
 import { AntigravityScheduleGuardError, installAntigravityScheduleGuard } from './antigravity-acp.js';
+import { effectiveSessionMaskPaths } from './bwrap-argv.js';
 import { cliProxyHarnessEnv, type CliProxyEndpoint } from './cliproxy.js';
 import {
   HOME_SUBDIRS,
@@ -78,19 +79,18 @@ import {
   readJsonObject,
 } from './agent-home-provision-agent-skills-and-mcp.js';
 import { provisionPiSettings } from './pi-retry-settings.js';
-import {
-  BEELINE_ONBOARDING_SKILL_NAME,
-  BEELINE_REVIEW_SKILL_NAME,
-  BEELINE_SPEC_SKILL_NAME,
-  BEELINE_TRIAGE_SKILL_NAME,
-  runningBeelineReleaseId,
-  SITUATIONAL_SKILL_NAMES,
-} from './beeline-skill.js';
-import { DRAW_AVATAR_SKILL_NAME } from './draw-avatar-skill.js';
+import { runningBeelineReleaseId } from './beeline-skill.js';
 import { type OpenRouterRoutingHomeInput } from './openrouter-routing.js';
 import { prepareRoomTmpDir } from './local-socket.js';
+import { agentSkillDir } from './agent-private-state-env.js';
 export { roomSessionTmpDir } from './local-socket.js';
 export { SHARED_CREDENTIALS } from './agent-command.js';
+export {
+  AGENT_SKILL_DIRS,
+  OPERATOR_SKILL_SOURCE_DIRS,
+  agentSkillDir,
+  type AgentSkillDir,
+} from './agent-private-state-env.js';
 export {
   HOME_SUBDIRS,
   HARNESS_STATE_ENV_VARS,
@@ -115,66 +115,6 @@ export { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
  * and a Room must not rewrite the operator's default through a shared link.
  */
 export const GOOSE_SHARED_CONFIG_FILES = ['config.yaml', 'secrets.yaml'] as const;
-
-/**
- * Operator skills directories shared (linked per entry) into an isolated
- * harness home's Beeline-managed skills directory, keyed by the state
- * directory the harness was pointed at. A missing source dir is skipped, not
- * fatal — not every host has every harness installed.
- */
-export const BEELINE_DEFAULT_SKILL_NAMES = [
-  BEELINE_REVIEW_SKILL_NAME,
-  BEELINE_SPEC_SKILL_NAME,
-  BEELINE_ONBOARDING_SKILL_NAME,
-  BEELINE_TRIAGE_SKILL_NAME,
-  DRAW_AVATAR_SKILL_NAME,
-  ...SITUATIONAL_SKILL_NAMES,
-] as const;
-
-/**
- * Operator skill directories shared by default into an isolated harness
- * home's Beeline-managed skills directory. Every entry that passes the same
- * validation as an explicit share is provisioned; a runtime record may still
- * narrow this per agent by listing explicit `sharedSkills` names. A missing
- * source dir is skipped, not fatal - not every host has every harness.
- */
-export const OPERATOR_SKILL_SOURCE_DIRS = [
-  '.agents/skills',
-  '.claude/skills',
-  '.codex/skills',
-  '.pi/agent/skills',
-] as const;
-
-/**
- * The harness homes that can carry a Beeline-managed skills directory.
- *
- * A session runs ONE harness, so only that harness's tree is provisioned
- * (C104): materializing all four cost three recursive copies nobody read on
- * every activation. `agentSkillDir` is the single mapping from the selected
- * harness to its tree, and the read-only MCP surface resolves the skill root
- * through the same function so a session can never be pointed at a tree that
- * was not provisioned.
- */
-export const AGENT_SKILL_DIRS = ['claude', 'codex', 'grok', 'pi', 'cursor', 'opencode'] as const;
-
-export type AgentSkillDir = (typeof AGENT_SKILL_DIRS)[number];
-
-/** The skills tree the selected harness reads. Anything else lands on codex's. */
-export function agentSkillDir(kind: AgentKind | undefined): AgentSkillDir {
-  return (AGENT_SKILL_DIRS as readonly string[]).includes(kind ?? '')
-    ? (kind as AgentSkillDir)
-    : 'codex';
-}
-
-export const SHARED_SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
-export function isSharedSkillName(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    SHARED_SKILL_NAME_PATTERN.test(value) &&
-    !(BEELINE_DEFAULT_SKILL_NAMES as readonly string[]).includes(value)
-  );
-}
 
 export class AgentHomeSecurityError extends Error {}
 
@@ -422,17 +362,35 @@ async function retireNativeLogins(root: string): Promise<void> {
  */
 export async function prepareRoomAgentCredentials(
   input: RoomAgentHomeInput,
-  { seedLoginCopies = true } = {},
+  {
+    seedLoginCopies = true,
+    provisionSkills = true,
+    sandboxMaskPaths,
+  }: {
+    seedLoginCopies?: boolean;
+    provisionSkills?: boolean;
+    sandboxMaskPaths?: readonly string[];
+  } = {},
 ): Promise<Record<string, string>> {
   const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
-  await provisionAgentSkills(
-    root,
-    input.skillReleaseId ?? runningBeelineReleaseId(),
-    agentSkillDir(input.agentKind),
-    input.isReviewer ?? false,
-    input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
-  ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
+  if (provisionSkills) {
+    const operatorHome = input.operatorHome ?? homedir();
+    await provisionAgentSkills(
+      root,
+      operatorHome,
+      input.skillReleaseId ?? runningBeelineReleaseId(),
+      agentSkillDir(input.agentKind),
+      input.isReviewer ?? false,
+      input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
+      input.sharedSkills ?? [],
+      effectiveSessionMaskPaths(
+        { agentKind: input.agentKind, sandboxMaskPaths },
+        operatorHome,
+        input.roomStorage?.runtimeDir,
+      ),
+    ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
+  }
   return env;
 }
 
@@ -551,8 +509,12 @@ async function provisionConfiguredRoomAgentCredentials(
 /** Optional MCP setup and a skills refresh, after the private home the session starts with. */
 export async function prepareRoomAgentHome(
   input: RoomAgentHomeInput,
+  { sandboxMaskPaths }: { sandboxMaskPaths?: readonly string[] } = {},
 ): Promise<Record<string, string>> {
-  const env = await prepareRoomAgentCredentials(input, { seedLoginCopies: false });
+  const env = await prepareRoomAgentCredentials(input, {
+    seedLoginCopies: false,
+    provisionSkills: false,
+  });
   if (!env.HOME) return env;
   const root = dirname(env.HOME);
   await retireNativeLogins(root);
@@ -577,6 +539,11 @@ export async function prepareRoomAgentHome(
         input.squireScope,
         input.cliProxy,
         input.agentEnv,
+        effectiveSessionMaskPaths(
+          { agentKind: input.agentKind, sandboxMaskPaths },
+          operatorHome,
+          input.roomStorage?.runtimeDir,
+        ),
       ),
     );
   agentHomeProvisionQueues.set(root, provision);
