@@ -9,6 +9,7 @@ import {
   storageChild,
   storageOperation,
   reclaimWholeStorageObject,
+  repositoryCacheIsPublished,
   ordinaryDirectory,
   storageTree,
   isSquirePath,
@@ -754,34 +755,13 @@ export async function pruneUnusedCheckoutStorage(
       beforeRemove: async () => {
         try {
           if (await hasLocalChanges(path)) return false;
-          if (clone) {
-            const listing = (
-              await storageChild('git', ['-C', path, 'worktree', 'list', '--porcelain'])
-            ).stdout;
-            for (const line of listing.split('\n'))
-              if (
-                line.startsWith('worktree ') &&
-                canonicalStoragePath(line.slice(9)) !== canonicalStoragePath(path) &&
-                (await lstat(line.slice(9)).catch((error: NodeJS.ErrnoException) => {
-                  if (error.code === 'ENOENT') return undefined;
-                  throw error;
-                }))
-              )
-                return false;
-            if (
-              (
-                await storageChild('git', [
-                  '-C',
-                  path,
-                  'rev-list',
-                  '--branches',
-                  '--not',
-                  '--remotes=origin',
-                ])
-              ).stdout.trim()
-            )
-              return false;
-          }
+          if (
+            clone &&
+            !(await repositoryCacheIsPublished(path, async (args) =>
+              (await storageChild('git', ['-C', path, ...args])).stdout,
+            ))
+          )
+            return false;
           if (!(await headOnOrigin(path))) return false;
           local = await checkoutBranch(path);
           return true;

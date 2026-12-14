@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import {
   storageOperation,
   reclaimWholeStorageObject,
+  repositoryCacheIsPublished,
   type WholeStorageOptions,
 } from './helper-storage.js';
-import { canonicalStoragePath } from './storage-filesystem.js';
 
 export function isDeletedRuntimeName(name: string): boolean {
   return /^(?:[a-f0-9]{64}-\d{13}|orphan-\d{8}-[a-f0-9]{64}|husk-[a-f0-9]{64})$/.test(name);
@@ -47,42 +47,13 @@ export async function pruneRepositoryCaches(
     const path = join(root, entry.name);
     const info = await lstat(path);
     if (!info.isDirectory()) continue;
-    const published = async (): Promise<boolean> => {
-      const listing = await runOwnedFile('git', [
-        `--git-dir=${path}`,
-        'worktree',
-        'list',
-        '--porcelain',
-      ]).then(
-        (result) => result.stdout,
-        () => undefined,
+    const published = () =>
+      repositoryCacheIsPublished(path, (args) =>
+        runOwnedFile('git', [`--git-dir=${path}`, ...args]).then(
+          (result) => result.stdout,
+          () => undefined,
+        ),
       );
-      if (listing === undefined) return false;
-      for (const line of listing.split('\n')) {
-        if (
-          line.startsWith('worktree ') &&
-          canonicalStoragePath(line.slice(9)) !== canonicalStoragePath(path) &&
-          (await lstat(line.slice(9)).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return undefined;
-            throw error;
-          }))
-        )
-          return false;
-      }
-      // A remote tip advancing does not make its older local ancestor unpushed.
-      const unpublished = await runOwnedFile('git', [
-        `--git-dir=${path}`,
-        'rev-list',
-        '--branches',
-        '--not',
-        '--remotes=origin',
-      ]).then(
-        (result) => result.stdout,
-        () => undefined,
-      );
-      if (unpublished === undefined || unpublished.trim()) return false;
-      return true;
-    };
     removed.push(
       ...(
         await reclaimWholeStorageObject(path, false, { ...options, now, beforeRemove: published })
