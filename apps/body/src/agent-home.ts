@@ -192,6 +192,12 @@ export interface RoomAgentHomeInput {
   root: string;
   roomStorage?: { runtimeDir: string; placeId: string };
   onDiagnostic?: (message: string) => void;
+  /** Server-provided identity of the agent and this Room. */
+  squireScope?: {
+    readonly agentId: string;
+    readonly roomId: string;
+    readonly relay?: { readonly url: string; readonly token: string; readonly contextFile: string };
+  };
   /** Operator's real home directory; defaults to the daemon's. */
   operatorHome?: string;
   failClosed?: boolean;
@@ -203,8 +209,6 @@ export interface RoomAgentHomeInput {
   skillReleaseId?: string;
   /** Narrow, runtime-owned names explicitly shared with this one agent. */
   sharedSkills?: string[];
-  /** Effective sandbox mask paths that skill discovery must never read from. */
-  sandboxMaskPaths?: readonly string[];
   /**
    * The harness this activation will spawn. Only ITS skills tree is
    * provisioned; omitting it provisions codex's, the same tree
@@ -230,6 +234,9 @@ export interface RoomAgentHomeInput {
    * next prepare so the session fingerprint changes.
    */
   grantedHostRoutes?: readonly string[];
+  /** Beeline-owned dynamic host routes (Registry MCP), already scoped by the server. */
+  extraHostRoutes?: Record<string, Record<string, unknown>>;
+  resourceAuthFile?: string;
   /** The machine's CLIProxyAPI; absent while it is down, so sessions start without a login. */
   cliProxy?: CliProxyEndpoint;
   /** The session's own env; a provider key there keeps that provider off the proxy. */
@@ -355,7 +362,15 @@ async function retireNativeLogins(root: string): Promise<void> {
  */
 export async function prepareRoomAgentCredentials(
   input: RoomAgentHomeInput,
-  { seedLoginCopies = true, provisionSkills = true } = {},
+  {
+    seedLoginCopies = true,
+    provisionSkills = true,
+    sandboxMaskPaths,
+  }: {
+    seedLoginCopies?: boolean;
+    provisionSkills?: boolean;
+    sandboxMaskPaths?: readonly string[];
+  } = {},
 ): Promise<Record<string, string>> {
   const env = await provisionRoomAgentCredentials(input, seedLoginCopies);
   const root = dirname(env.HOME!);
@@ -369,7 +384,11 @@ export async function prepareRoomAgentCredentials(
       input.isReviewer ?? false,
       input.agentEnv?.BEELINE_THREAD_SKILLS === '1',
       input.sharedSkills ?? [],
-      effectiveSessionMaskPaths(input, operatorHome, input.roomStorage?.runtimeDir),
+      effectiveSessionMaskPaths(
+        { agentKind: input.agentKind, sandboxMaskPaths },
+        operatorHome,
+        input.roomStorage?.runtimeDir,
+      ),
     ).catch((error) => console.warn(`[body] skills not provisioned under ${root}:`, error));
   }
   return env;
@@ -490,6 +509,7 @@ async function provisionConfiguredRoomAgentCredentials(
 /** Optional MCP setup and a skills refresh, after the private home the session starts with. */
 export async function prepareRoomAgentHome(
   input: RoomAgentHomeInput,
+  { sandboxMaskPaths }: { sandboxMaskPaths?: readonly string[] } = {},
 ): Promise<Record<string, string>> {
   const env = await prepareRoomAgentCredentials(input, {
     seedLoginCopies: false,
@@ -507,16 +527,23 @@ export async function prepareRoomAgentHome(
         root,
         operatorHome,
         input.skillReleaseId ?? runningBeelineReleaseId(),
-        input.failClosed === true,
+        input.failClosed === true || Boolean(input.resourceAuthFile),
         input.sharedSkills ?? [],
         agentSkillDir(input.agentKind),
         input.openRouterRouting,
         input.isReviewer ?? false,
         input.grantedHostRoutes ?? [],
+        input.extraHostRoutes ?? {},
         input.agentKind,
+        input.resourceAuthFile,
+        input.squireScope,
         input.cliProxy,
         input.agentEnv,
-        effectiveSessionMaskPaths(input, operatorHome, input.roomStorage?.runtimeDir),
+        effectiveSessionMaskPaths(
+          { agentKind: input.agentKind, sandboxMaskPaths },
+          operatorHome,
+          input.roomStorage?.runtimeDir,
+        ),
       ),
     );
   agentHomeProvisionQueues.set(root, provision);

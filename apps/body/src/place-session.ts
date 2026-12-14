@@ -411,10 +411,15 @@ export class PlaceSession {
     this.activeReviewer = isReviewer;
     const operatorHome = config.operatorHome ?? homedir();
     const homeOverlay = config.agentHomeRoot
-      ? await prepareRoomAgentCredentials({
-          ...placeHomeOptions(this.homeInput(), config.agentHomeRoot),
-          onDiagnostic: (message) => this.notes.push(message),
-        })
+      ? await prepareRoomAgentCredentials(
+          {
+            ...placeHomeOptions(this.homeInput(), config.agentHomeRoot),
+            onDiagnostic: (message) => this.notes.push(message),
+          },
+          config.sandboxMaskPaths?.length
+            ? { sandboxMaskPaths: config.sandboxMaskPaths }
+            : undefined,
+        )
       : {};
     const privateHomeRoot = (this.privateHomeRoot = homeOverlay.HOME ? dirname(homeOverlay.HOME) : undefined);
     const command = bodyAgentCommand(config);

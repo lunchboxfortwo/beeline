@@ -181,7 +181,7 @@ async function matchMaskPath(
   const overlaps = (mask: string) =>
     isContainedPath(mask, realTarget) || (checkAncestors && isContainedPath(realTarget, mask));
   for (const rawMask of maskPaths) {
-    const mask = resolve(resolvedOperatorHome, rawMask);
+    const mask = resolve(rawMask);
     if (overlaps(mask)) return true;
     if (resolvedOperatorHome !== realOperatorHome && isContainedPath(resolvedOperatorHome, mask)) {
       if (overlaps(resolve(realOperatorHome, relative(resolvedOperatorHome, mask)))) return true;

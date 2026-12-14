@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const fsControl = vi.hoisted(() => ({ failCopyFor: undefined as string | undefined }));
@@ -44,6 +44,7 @@ import {
   prepareRoomAgentHome,
 } from './agent-home.js';
 import { beelineManagedSkills } from './beeline-skill.js';
+import { sessionCredentialMaskPaths } from './bwrap-sandbox.js';
 import type { BodyConfig } from './config.js';
 import { DRAW_AVATAR_SKILL_NAME } from './draw-avatar-skill.js';
 import { readOnlyMcpServer } from './room-session.js';
@@ -387,35 +388,78 @@ it('blocks ordinary skills reached through symlinked masked parents and owner-co
   const sandboxMaskPaths = [ownerVault, maskedDirect];
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
-    const startEnv = await prepareRoomAgentCredentials({
-      root: home,
-      operatorHome,
-      agentKind: 'codex',
-      sandboxMaskPaths,
-    });
+    const startEnv = await prepareRoomAgentCredentials(
+      { root: home, operatorHome, agentKind: 'codex' },
+      { sandboxMaskPaths },
+    );
     links.push(startEnv.TMPDIR!);
     const skillsDir = join(startEnv.CODEX_HOME!, 'skills');
     expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'public-skill'].sort());
 
-    await prepareRoomAgentHome({
-      root: home,
-      operatorHome,
-      agentKind: 'codex',
-      sandboxMaskPaths,
-      failClosed: true,
-    });
+    await prepareRoomAgentHome(
+      { root: home, operatorHome, agentKind: 'codex', failClosed: true },
+      { sandboxMaskPaths },
+    );
     expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'public-skill'].sort());
 
     await expect(
-      prepareRoomAgentHome({
-        root: home,
-        operatorHome,
-        agentKind: 'codex',
-        sandboxMaskPaths,
-        sharedSkills: ['masked-direct'],
-        failClosed: true,
-      }),
+      prepareRoomAgentHome(
+        {
+          root: home,
+          operatorHome,
+          agentKind: 'codex',
+          sharedSkills: ['masked-direct'],
+          failClosed: true,
+        },
+        { sandboxMaskPaths },
+      ),
     ).rejects.toThrow('targets masked path');
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('resolves relative owner-configured sandboxMaskPaths from process.cwd() like the sandbox when cwd and operatorHome differ', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'start-skills-rel-'));
+  roots.push(root);
+  const home = join(root, 'agent-home');
+  // Nest operatorHome deeper than process.cwd() so `..` segments from cwd cannot clamp to `/`.
+  const depth = process.cwd().split(sep).filter(Boolean).length + 2;
+  const operatorHome = join(root, ...Array.from({ length: depth }, (_, i) => `d${i}`), 'operator');
+  await mkdir(operatorHome, { recursive: true });
+  expect(resolve(operatorHome)).not.toBe(resolve(process.cwd()));
+  const maskedSkill = join(operatorHome, '.agents/skills/cwd-masked');
+  await mkdir(maskedSkill, { recursive: true });
+  await writeFile(join(maskedSkill, 'SKILL.md'), '---\nname: cwd-masked\n---\n');
+  const allowedSkill = join(operatorHome, '.agents/skills/cwd-allowed');
+  await mkdir(allowedSkill, { recursive: true });
+  await writeFile(join(allowedSkill, 'SKILL.md'), '---\nname: cwd-allowed\n---\n');
+
+  // Relative to process.cwd(), NOT operatorHome (matches credentialMaskPaths / bwrap-sandbox.ts).
+  const relativeMask = relative(process.cwd(), maskedSkill);
+  expect(relativeMask.startsWith('/')).toBe(false);
+  expect(resolve(operatorHome, relativeMask)).not.toBe(resolve(maskedSkill));
+  expect(
+    sessionCredentialMaskPaths({ sandboxMaskPaths: [relativeMask], agentKind: 'codex' }, operatorHome).map(
+      (entry) => entry.path,
+    ),
+  ).toContain(resolve(maskedSkill));
+
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const startEnv = await prepareRoomAgentCredentials(
+      { root: home, operatorHome, agentKind: 'codex' },
+      { sandboxMaskPaths: [relativeMask] },
+    );
+    links.push(startEnv.TMPDIR!);
+    const skillsDir = join(startEnv.CODEX_HOME!, 'skills');
+    expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'cwd-allowed'].sort());
+
+    await prepareRoomAgentHome(
+      { root: home, operatorHome, agentKind: 'codex', failClosed: true },
+      { sandboxMaskPaths: [relativeMask] },
+    );
+    expect((await readdir(skillsDir)).sort()).toEqual([...managedNames(), 'cwd-allowed'].sort());
   } finally {
     warn.mockRestore();
   }

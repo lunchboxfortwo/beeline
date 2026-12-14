@@ -2,7 +2,7 @@ import type { AgentCommand } from '@beeline/api-contract/daemon';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AcpClient } from './acp.js';
 import { agentSkillDir } from './agent-home.js';
@@ -72,7 +72,7 @@ it.each(['pi', 'antigravity', 'goose', 'cursor'] as const)(
         agentKind,
         agentBinary: 'fixture',
         agentEnv: {},
-        sandboxMaskPaths: [maskedSkillDir],
+        sandboxMaskPaths: [relative(process.cwd(), maskedSkillDir)],
         readonlyMcpCommand: 'fixture',
         mcpBinary: 'fixture',
       } as BodyConfig,

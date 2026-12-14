@@ -98,7 +98,7 @@ export function effectiveSessionMaskPaths(
       ...SHARED_CREDENTIALS.map((credential) => resolve(resolvedHome, credential.source)),
       ...foreign,
       ...credentialDotfiles,
-      ...(config.sandboxMaskPaths ?? []).map((entry) => resolve(resolvedHome, entry)),
+      ...(config.sandboxMaskPaths ?? []).map((entry) => resolve(entry)),
       ...siblingAgents,
     ]),
   ];

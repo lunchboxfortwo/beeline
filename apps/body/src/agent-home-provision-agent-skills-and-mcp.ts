@@ -157,7 +157,10 @@ export async function provisionAgentSkillsAndMcp(
   openRouterRouting: RoomAgentHomeInput['openRouterRouting'],
   isReviewer: boolean,
   grantedHostRoutes: readonly string[],
+  extraHostRoutes: Record<string, Record<string, unknown>>,
   agentKind: AgentKind | undefined,
+  resourceAuthFile?: string,
+  squireScope?: RoomAgentHomeInput['squireScope'],
   cliProxy?: RoomAgentHomeInput['cliProxy'],
   agentEnv: Record<string, string> = {},
   maskPaths?: readonly string[],
@@ -284,6 +287,9 @@ export async function provisionAgentSkillsAndMcp(
     grantedHostRoutes,
     agentKind,
     failClosed,
+    resourceAuthFile,
+    extraHostRoutes,
+    squireScope,
   );
   await provisionPiCustomModelConfig(
     root,
@@ -390,6 +396,9 @@ export async function applyGrantedHostRoutes(
   granted: readonly string[],
   agentKind: AgentKind | undefined,
   failClosed: boolean,
+  resourceAuthFile?: string,
+  extraHostRoutes: Record<string, Record<string, unknown>> = {},
+  squireScope?: RoomAgentHomeInput['squireScope'],
 ): Promise<void> {
   if (granted.length === 0) return;
   try {
@@ -397,9 +406,11 @@ export async function applyGrantedHostRoutes(
       ensureSquireHostDir(operatorHome);
     const routesFor = (kind: AgentKind) =>
       rewriteGrantedHostRoutes(
-        hostImportedMcpDeclarations({ operatorHome, agentKind: kind }),
+        { ...hostImportedMcpDeclarations({ operatorHome, agentKind: kind }), ...extraHostRoutes },
         granted,
         operatorHome,
+        resourceAuthFile,
+        squireScope,
       );
     for (const config of HARNESS_MCP_CONFIGS) {
       if (!appliesToHarness(agentKind, config.dir)) continue;
