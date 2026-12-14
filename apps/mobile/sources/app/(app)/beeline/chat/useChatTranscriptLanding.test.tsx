@@ -13,6 +13,7 @@ vi.mock('@/buzz/room-message-store', () => ({
     return rows.findIndex((row) => row.id === hostId || row.id === messageId || row.relayId === messageId);
   },
 }));
+import { Platform } from 'react-native';
 import { notificationStackRoutes } from '@/utils/notificationRouting';
 import { useTranscriptNavigation, type TranscriptNavigationOptions } from '@/buzz/use-transcript-navigation';
 import type { ChatDisplayMessage } from '@/buzz/room-view-presentation';
@@ -426,6 +427,113 @@ it('leaves the first tail placement to the list and follows later content change
     expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
     expect(nativeScrollToEnd).not.toHaveBeenCalled();
   } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('stays pinned through in-place content growth exceeding the pin threshold and unpins on upward scroll or drag', async () => {
+  const observeTailPinned = vi.fn();
+  const tailStates: boolean[] = [];
+  const list = fakeList();
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room-stream-pin',
+    rows: [{ id: 'draft', text: 'draft', timestamp: 1, isUser: false }, { id: 'reply', text: 'reply', timestamp: 2, isUser: false }],
+    hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true, messageAnchorId: '',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 8, observeTailPinned,
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    const unsub = nav().subscribeTailPinned((pinned) => tailStates.push(pinned));
+    expect(tailStates).toEqual([true]);
+
+    // Initial tail observation at bottom.
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 1400 },
+      contentSize: { width: 390, height: 2000 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    // Streaming draft grows +46px (> 8px threshold) before scroll catches up;
+    // even repeated scroll reports at the same offset must not unpin.
+    for (let i = 0; i < 2; i++) {
+      act(() => nav().observeScroll({
+        contentOffset: { x: 0, y: 1400 },
+        contentSize: { width: 390, height: 2046 },
+        layoutMeasurement: { width: 390, height: 600 },
+      }));
+    }
+    expect(nav().isPinnedToTail()).toBe(true);
+    expect(observeTailPinned).not.toHaveBeenCalled();
+
+    // Upward scroll (e.g. scrollbar drag or fling) unpins immediately.
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 1350 },
+      contentSize: { width: 390, height: 2046 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    expect(nav().isPinnedToTail()).toBe(false);
+    expect(tailStates).toEqual([true, false]);
+
+    // Returning to bottom re-pins.
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 1446 },
+      contentSize: { width: 390, height: 2046 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    expect(nav().isPinnedToTail()).toBe(true);
+    expect(tailStates).toEqual([true, false, true]);
+
+    // Active drag away from bottom unpins even if content grew simultaneously.
+    act(() => nav().readerScrolled(true));
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 1446 },
+      contentSize: { width: 390, height: 2100 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    expect(nav().isPinnedToTail()).toBe(false);
+    unsub();
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+it('synchronously aligns web scrollTop in syncTailLayout when pinned and never pulls a scrolled-up reader', async () => {
+  const prevOS = Platform.OS;
+  Object.assign(Platform, { OS: 'web' });
+  const domNode = { scrollTop: 1400, scrollHeight: 2046, clientHeight: 600 };
+  const list = {
+    ...fakeList(),
+    getScrollableNode: () => domNode,
+    getChildContainerDimensions: () => ({ width: 390, height: 2014 }),
+  };
+  const { Transcript, nav } = mount(list, {
+    decodedId: 'room-web-sync',
+    rows: [{ id: 'draft', text: 'draft', timestamp: 1, isUser: false }, { id: 'reply', text: 'reply', timestamp: 2, isUser: false }],
+    hostIdsRef: { current: new Map() }, surfaceReady: true, openingReady: true, messageAnchorId: '',
+    finishTargetJump: vi.fn(), flash: vi.fn(), tailPinThreshold: 8, observeTailPinned: vi.fn(),
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<Transcript />); });
+    act(() => nav().onLoad());
+    act(() => nav().syncTailLayout());
+    expect(domNode.scrollTop).toBe(1446);
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+
+    // Scrolled-up reader stays in place across subsequent layout commits.
+    act(() => nav().readerScrolled(true));
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 800 },
+      contentSize: { width: 390, height: 2046 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    act(() => nav().readerScrolled(false));
+    domNode.scrollTop = 800;
+    domNode.scrollHeight = 2200;
+    act(() => nav().syncTailLayout());
+    expect(domNode.scrollTop).toBe(800);
+  } finally {
+    Object.assign(Platform, { OS: prevOS });
     if (renderer) await act(async () => renderer.unmount());
   }
 });

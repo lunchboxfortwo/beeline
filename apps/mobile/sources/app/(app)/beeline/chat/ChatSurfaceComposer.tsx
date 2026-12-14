@@ -199,7 +199,6 @@ export const ChatSurfaceComposer = React.memo(function ChatSurfaceComposer({
                       height={TURN_LINE_BOX_HEIGHT}
                       flexShrink={0}
                       overflow="visible"
-                      accessibilityLiveRegion="polite"
                       testID="turn-status-band"
                     >
                       <YStack flex={1} minWidth={0} justifyContent="center">

@@ -1,5 +1,5 @@
-import { forwardRef, useImperativeHandle, type ComponentProps } from 'react';
-import { Platform, type ScrollView } from 'react-native';
+import { forwardRef, useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode } from 'react';
+import { Platform, View, type ScrollView, type ViewStyle } from 'react-native';
 import Animated, {
     scrollTo,
     useAnimatedProps,
@@ -28,7 +28,26 @@ export function chatKeyboardPlatform() {
  */
 export { KeyboardChatScrollView as ChatKeyboardScrollView } from 'react-native-keyboard-controller';
 
-type AndroidScrollProps = ComponentProps<typeof Animated.ScrollView>;
+type AndroidScrollProps = Omit<ComponentProps<typeof Animated.ScrollView>, 'children'> & {
+    children?: ReactNode;
+    initialTailPinned?: boolean;
+    subscribeTailPinned?: (listener: (pinned: boolean) => void) => () => void;
+};
+
+/**
+ * Invisible bottom-pinned sentinel placed as child 0 of Android's ScrollView
+ * while the reader is at the tail. Fabric's MaintainVisibleScrollPositionHelper
+ * tracks child 0 across mount transactions: when a cell above the newest
+ * message grows by +Δh, this sentinel shifts by +Δh and Android advances
+ * scrollY by +Δh in the same UI-thread mount frame before draw.
+ */
+const TAIL_ANCHOR_STYLE: ViewStyle = {
+    position: 'absolute',
+    left: 0,
+    bottom: 0,
+    width: 1,
+    height: 1,
+};
 
 /**
  * Android's scroll view for the transcript. When a send lands while the
@@ -41,7 +60,15 @@ type AndroidScrollProps = ComponentProps<typeof Animated.ScrollView>;
  * in history never moves.
  */
 export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
-    function AndroidChatScrollView({ animatedProps, onContentSizeChange, onLayout, ...props }, ref) {
+    function AndroidChatScrollView(
+        { animatedProps, onContentSizeChange, onLayout, initialTailPinned, subscribeTailPinned, children, ...props },
+        ref,
+    ) {
+        const [tailPinned, setTailPinned] = useState(initialTailPinned ?? false);
+        useEffect(() => {
+            if (!subscribeTailPinned) return;
+            return subscribeTailPinned(setTailPinned);
+        }, [subscribeTailPinned]);
         const { height } = useReanimatedKeyboardAnimation();
         const scroll = useAnimatedRef<Animated.ScrollView>();
         useImperativeHandle(ref, () => scroll.current as unknown as ScrollView, [scroll]);
@@ -61,11 +88,13 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
         // Android can keep drawing the old offset after a clamp. Writing a
         // new non-positive fading-edge length (which keeps fades off) makes
         // the native view redraw at the current offset on the same frame.
+        // Omit `content.value` here so streaming cell growth with the keyboard
+        // closed does not trigger redundant native redraws; any clamp still
+        // advances `clamped.value`.
         const redraw = useAnimatedProps(() => ({
             fadingEdgeLength: -(
                 Math.round(Math.abs(height.value) * 100)
                 + Math.round(viewport.value)
-                + Math.round(content.value)
                 + clamped.value
             ),
         }));
@@ -103,7 +132,10 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                     if (typeof onContentSizeChange === 'function') onContentSizeChange(width, height);
                     else onContentSizeChange?.value?.(width, height);
                 }}
-            />
+            >
+                {tailPinned ? <View collapsable={false} pointerEvents="none" style={TAIL_ANCHOR_STYLE} /> : null}
+                {children}
+            </Animated.ScrollView>
         );
     },
 );

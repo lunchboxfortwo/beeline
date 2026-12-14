@@ -266,6 +266,7 @@ it.each([false, true])('keeps the status row fixed and paints it only while a la
   const height = slot().props.height;
   expect(height).toBeGreaterThan(0);
   expect(slot().props.overflow).toBe('visible');
+  expect(slot().props.accessibilityLiveRegion).toBeUndefined();
   const speakingAgent = { kind: 'agent', pubkey: 'agent', name: 'Agent' } as const;
   const states: Array<{ status: Partial<Props>; label: string | null }> = [
     { status: {}, label: null },

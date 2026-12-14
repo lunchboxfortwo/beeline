@@ -200,3 +200,43 @@ it('shows a still voice glyph and "· working" while the agent speaks during wor
     expect(renderer.root.findAll((node: any) => node.props.testID === 'turn-stop')).not.toHaveLength(0);
   } finally { act(() => renderer?.unmount()); vi.useRealTimers(); }
 });
+
+it('keeps elapsed counters single-line, non-shrinking, tabular, and live-region label stable across ticks', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(100_000);
+  let renderer: any;
+  try {
+    act(() => {
+      renderer = create(
+        <TurnProgressLine
+          label="ArchitectureReviewerLongName thinking…"
+          startedAt={41}
+          received
+          onStop={() => undefined}
+          testID="turn"
+        />,
+      );
+    });
+    const elapsed = () => renderer.root.find((node: any) => node.props.testID === 'turn-elapsed');
+    const received = renderer.root.find((node: any) => node.props.testID === 'turn-received');
+    const stop = renderer.root.find((node: any) => node.props.testID === 'turn-stop');
+    const bar = () => renderer.root.findByType('Bar');
+
+    expect(elapsed().props).toMatchObject({
+      numberOfLines: 1,
+      flexShrink: 0,
+      fontVariant: ['tabular-nums'],
+      children: '59s',
+    });
+    expect(received.props).toMatchObject({ numberOfLines: 1, flexShrink: 0 });
+    expect(stop.props).toMatchObject({ numberOfLines: 1, flexShrink: 0 });
+    expect(bar().props.accessibilityLabel).toBe('ArchitectureReviewerLongName thinking… (received)');
+
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(elapsed().props.children).toBe('1m 0s');
+    expect(bar().props.accessibilityLabel).toBe('ArchitectureReviewerLongName thinking… (received)');
+  } finally {
+    act(() => renderer?.unmount());
+    vi.useRealTimers();
+  }
+});

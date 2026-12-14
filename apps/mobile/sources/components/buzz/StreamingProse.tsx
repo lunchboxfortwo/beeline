@@ -1,11 +1,17 @@
 import { localizeReportTimes } from '@beeline/api-contract/report-time';
 import { useReaderZone } from '@/buzz/report-time';
-import React, { useContext, useEffect, useState } from 'react';
+import { useLayoutState } from '@shopify/flash-list/dist/recyclerview/hooks/useLayoutState';
+import React, { useContext, useEffect, useRef } from 'react';
 import type { TextStyle } from 'react-native';
 import { ProseRun } from '@/ui/grammar';
 import { type LiveDraftDrainStore } from '@/buzz/live-draft-drain';
 
 import { RoomPresentationContext } from '@/buzz/room-presentation-context';
+
+/** Strip trailing newlines that plain Text would render as phantom blank lines below a live draft. */
+function trimTrailingNewlines(value: string): string {
+  return value.replace(/\n+$/, '');
+}
 
 type StreamingProseProps = {
   textStyle: TextStyle;
@@ -44,7 +50,7 @@ export function StreamingProse({
   if (!streamKey) {
     return (
       <ProseRun userSelect="text" body={textStyle} testID={testID}>
-        {localizeReportTimes(markdown ?? '', zone)}
+        {localizeReportTimes(trimTrailingNewlines(markdown ?? ''), zone)}
       </ProseRun>
     );
   }
@@ -64,23 +70,32 @@ function LiveDraftText({
   testID?: string;
 }) {
   const zone = useReaderZone();
-  const [text, setText] = useState(() => store.getPresentation(streamKey).text);
+  // Register live draft growth with FlashList so cells below reposition in the
+  // same layout commit instead of overlapping for one frame.
+  const [text, setText] = useLayoutState(() => store.getPresentation(streamKey).text);
+  const committedRef = useRef(text);
+  committedRef.current = text;
 
   useEffect(() => {
-    setText(store.getPresentation(streamKey).text);
+    const commit = (next: string) => {
+      if (next === committedRef.current) return;
+      committedRef.current = next;
+      setText(next);
+    };
+    commit(store.getPresentation(streamKey).text);
     return store.attach(streamKey, {
       paint(update) {
-        setText(update.text);
+        commit(update.text);
       },
       replace(presentation) {
-        setText(presentation.text);
+        commit(presentation.text);
       },
     });
-  }, [store, streamKey]);
+  }, [store, streamKey, setText]);
 
   return (
     <ProseRun userSelect="text" body={body} testID={testID}>
-      {localizeReportTimes(text, zone)}
+      {localizeReportTimes(trimTrailingNewlines(text), zone)}
     </ProseRun>
   );
 }

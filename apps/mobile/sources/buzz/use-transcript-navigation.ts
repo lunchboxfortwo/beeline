@@ -59,23 +59,40 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   const pendingFlash = useRef<((viewport?: ScrollShape) => void) | null>(null);
   const loadedRef = useRef(false);
   const lastViewport = useRef<ScrollShape | null>(null);
+  const lastSyncedChildHeightRef = useRef(0);
+  const tailPinnedListenersRef = useRef(new Set<(pinned: boolean) => void>());
   const latest = useRef(opts);
   latest.current = opts;
 
+  const notifyTailPinned = useCallback((pinned: boolean) => {
+    for (const listener of tailPinnedListenersRef.current) listener(pinned);
+  }, []);
+
   useLayoutEffect(() => {
     pinnedRef.current = !latest.current.messageAnchorId;
+    notifyTailPinned(pinnedRef.current);
     jumpingRef.current = false;
     handledRef.current = null;
     pendingJump.current = null;
     pendingFlash.current = null;
     loadedRef.current = false;
     lastViewport.current = null;
+    lastSyncedChildHeightRef.current = 0;
     jumpRef.current += 1;
-  }, [opts.decodedId]);
+  }, [opts.decodedId, notifyTailPinned]);
 
   const setPinned = useCallback((pinned: boolean, caughtUp = false) => {
     pinnedRef.current = pinned;
+    notifyTailPinned(pinned);
     latest.current.observeTailPinned(pinned, caughtUp);
+  }, [notifyTailPinned]);
+
+  const subscribeTailPinned = useCallback((listener: (pinned: boolean) => void) => {
+    tailPinnedListenersRef.current.add(listener);
+    listener(pinnedRef.current);
+    return () => {
+      tailPinnedListenersRef.current.delete(listener);
+    };
   }, []);
 
   /** Bring `index` into view; flash it when it is a jump the reader asked for. */
@@ -167,6 +184,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   if (rows.length === 0) {
     loadedRef.current = false;
     lastViewport.current = null;
+    lastSyncedChildHeightRef.current = 0;
   }
 
   useLayoutEffect(() => {
@@ -179,7 +197,10 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       pendingJump.current = null;
       // Too old to be loaded: the list stays on the newest rows it opened on.
       latest.current.finishTargetJump();
-      if (!initialRowIdRef.current) pinnedRef.current = true;
+      if (!initialRowIdRef.current) {
+        pinnedRef.current = true;
+        notifyTailPinned(true);
+      }
       return;
     }
     if (loadedRef.current) scrollToRow(index, 0, true);
@@ -200,12 +221,21 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
   }, [scrollToRow]);
 
   const observeScroll = useCallback((event: ScrollShape) => {
+    const previous = lastViewport.current;
     lastViewport.current = event;
     // A native viewport can confirm the measured jump after the JavaScript
     // frame that issued it, or before FlashList resolves an index scroll.
     if (Platform.OS !== 'web') pendingFlash.current?.(event);
     if (jumpingRef.current) return;
     const pinned = tailDistance(event) <= latest.current.tailPinThreshold;
+    // In-place content growth (for example a streaming draft expanding above
+    // the newest reply) or a shrinking viewport can temporarily widen the gap
+    // to the tail before the scroll offset catches up. Keep a pinned reader
+    // anchored unless they are scrolling or the offset actually moved upward.
+    if (!pinned && pinnedRef.current && !draggingRef.current && previous !== null &&
+        event.contentOffset.y >= previous.contentOffset.y - 1) {
+      return;
+    }
     if (pinned !== pinnedRef.current) setPinned(pinned, pinned && draggingRef.current);
   }, [setPinned]);
 
@@ -242,17 +272,61 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     toNewest();
   }, [rows, toNewest]);
 
-  const followTail = useCallback(() => {
-    if (loadedRef.current && pinnedRef.current && !jumpingRef.current) {
-      listRef.current?.scrollToEnd({ animated: false });
+  const syncWebScrollToBottom = (list: RoomSendListRef): boolean => {
+    const nativeRef = list.getNativeScrollRef?.() as { getScrollableNode?: () => unknown } | null | undefined;
+    const node = (list.getScrollableNode?.() ?? nativeRef?.getScrollableNode?.()) as {
+      scrollTop?: number;
+      scrollHeight?: number;
+      clientHeight?: number;
+    } | null | undefined;
+    if (!node || typeof node.scrollHeight !== 'number' || typeof node.clientHeight !== 'number') {
+      return false;
     }
+    const targetTop = Math.max(0, node.scrollHeight - node.clientHeight);
+    if (Math.abs((node.scrollTop ?? 0) - targetTop) > 0.5) {
+      node.scrollTop = targetTop;
+    }
+    return true;
+  };
+
+  /** Keep a pinned reader aligned to the tail on the same commit as a growing cell. */
+  const syncTailLayout = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const childHeight = list.getChildContainerDimensions?.()?.height;
+    const previousChildHeight = lastSyncedChildHeightRef.current;
+    if (typeof childHeight === 'number' && childHeight > 0) {
+      lastSyncedChildHeightRef.current = childHeight;
+    }
+    if (!loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+    if (latest.current.rowsRef.current.length === 0) return;
+    if (Platform.OS === 'web') {
+      syncWebScrollToBottom(list);
+      return;
+    }
+    // Android keeps the tail anchored on the UI thread via AndroidChatScrollView's
+    // bottom sentinel inside MaintainVisibleScrollPositionHelper.
+    if (Platform.OS === 'android') return;
+    if (typeof childHeight === 'number' && previousChildHeight > 0 && childHeight > previousChildHeight + 0.5) {
+      const nativeScroll = list.getNativeScrollRef?.() as {
+        scrollToEnd?: (options: { animated?: boolean }) => void;
+      } | null | undefined;
+      nativeScroll?.scrollToEnd?.({ animated: false });
+    }
+  }, []);
+
+  const followTail = useCallback(() => {
+    const list = listRef.current;
+    if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+    if (Platform.OS === 'web' && syncWebScrollToBottom(list)) return;
+    list.scrollToEnd({ animated: false });
   }, []);
 
   // One object per opening row, so the list and its callers keep stable inputs.
   return useMemo(() => ({
-    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail,
+    listRef, initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned,
     isPinnedToTail: () => pinnedRef.current,
     isJumping: () => jumpingRef.current,
     isReaderScrolling: () => draggingRef.current,
-  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail]);
+  }), [initialRowId, onLoad, observeScroll, readerScrolled, scrollToRow, toNewest, toNewestWhenShown, followTail, syncTailLayout, subscribeTailPinned]);
 }

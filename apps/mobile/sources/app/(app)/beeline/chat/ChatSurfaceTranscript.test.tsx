@@ -31,6 +31,7 @@ afterEach(() => { if (renderer) act(() => renderer.unmount()); });
 const navigation = () => ({
   listRef: { current: null }, initialRowId: undefined, onLoad: vi.fn(), observeScroll: vi.fn(),
   readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false, followTail: vi.fn(),
+  syncTailLayout: vi.fn(), subscribeTailPinned: vi.fn(() => () => undefined),
 });
 const base = () => ({
   transcriptStore: createRoomTranscriptStore(), navigation: navigation(), starPrompt: { prompt: null },
@@ -121,7 +122,11 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
 it('keeps a reader at the newest message there when rows finish measuring taller', () => {
   const props = { ...base(), hasTranscriptMessages: true } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
-  act(() => renderer.root.findByType('RoomSendList').props.onContentSizeChange(390, 1200));
+  const list = renderer.root.findByType('RoomSendList');
+  expect(list.props.onCommitLayoutEffect).toBe(props.navigation.syncTailLayout);
+  expect(list.props.subscribeTailPinned).toBe(props.navigation.subscribeTailPinned);
+  expect(list.props.initialTailPinned).toBe(true);
+  act(() => list.props.onContentSizeChange(390, 1200));
   expect(props.navigation.followTail).toHaveBeenCalledOnce();
 });
 
