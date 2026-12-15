@@ -2,7 +2,8 @@ import { useTranscriptRowState } from '@/buzz/transcript-row-identity';
 import React, { useEffect, useState } from 'react';
 import { ListItem, ScrollView, XStack, YStack } from 'tamagui';
 import { AudioLines } from 'lucide-react-native';
-import { Glyph, T, Spinner } from '@/ui/grammar';
+import { Glyph, T, Spinner, useTextSize, type TextSize } from '@/ui/grammar';
+import { useWindowDimensions } from '@/ui/window-dimensions';
 import { IdentityMark } from './IdentityMark';
 import { Button } from './Button';
 import type { ComposerWorkingAgent } from '@/buzz/room-indicators';
@@ -15,6 +16,17 @@ export const STOP_HIT_SLOP = (44 - TURN_LINE_ROW_MIN_HEIGHT) / 2;
 const SLOP = { top: STOP_HIT_SLOP, bottom: STOP_HIT_SLOP, left: 8, right: 8 };
 const WORKING_AVATAR_SIZE = 24;
 const WORKING_AVATAR_STEP = 16;
+/** Reserved horizontal width for tabular elapsed counters through `59m 59s` at each text size. */
+const ELAPSED_COUNTER_MIN_WIDTH: Record<TextSize, number> = {
+  small: 52,
+  medium: 56,
+  large: 66,
+};
+const SPEAKING_COUNTER_MIN_WIDTH: Record<TextSize, number> = {
+  small: 112,
+  medium: 120,
+  large: 142,
+};
 
 /**
  * The status line (decision 16): one small line above the composer while an
@@ -99,8 +111,17 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
     const timer = setInterval(tick, SPINNER_STEP_MS);
     return () => clearInterval(timer);
   }, [startedAt]);
+  const textSize = useTextSize();
+  const { fontScale = 1 } = useWindowDimensions();
+  const scale = Math.max(1, fontScale);
+  const elapsedMinWidth = Math.ceil(ELAPSED_COUNTER_MIN_WIDTH[textSize] * scale);
+  const singleElapsedMinWidth = Math.ceil(
+    (speaking ? SPEAKING_COUNTER_MIN_WIDTH[textSize] : ELAPSED_COUNTER_MIN_WIDTH[textSize]) * scale,
+  );
   const counter = startedAt != null ? formatWorkingCounter(startedAt * 1_000, now, stopping ? 'stopping' : 'thinking') : undefined;
-  const stateLabel = [counter, received ? 'received' : undefined].filter(Boolean).join(' · ');
+  // Keep the live-region label stable across second ticks so ticking digits do
+  // not trigger per-second accessibility or layout churn.
+  const stateLabel = [stopping ? 'stopping' : undefined, received ? 'received' : undefined].filter(Boolean).join(' · ');
   const shownAgents = agents?.slice(0, 3) ?? [];
   const workingAvatars = agents?.length ? (
     <XStack alignItems="center" flexShrink={0}>
@@ -134,7 +155,7 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
               return <XStack key={agent.turnKey ?? agent.pubkey} paddingHorizontal="3" minHeight={44} gap="2" alignItems="center">
                 <IdentityMark kind="agent" seed={agent.pubkey} name={agent.name} avatarUrl={agent.avatar} face={agent.face} size={24} />
                 <T v="meta" flex={1}>{agent.name}</T>
-                {agent.startedAt != null && <T v="meta" color="secondary">{formatWorkingCounter(agent.startedAt * 1_000, now, busy ? 'stopping' : 'thinking')}</T>}
+                {agent.startedAt != null && <T v="meta" color="secondary" numberOfLines={1} flexShrink={0} minWidth={elapsedMinWidth} fontVariant={['tabular-nums']}>{formatWorkingCounter(agent.startedAt * 1_000, now, busy ? 'stopping' : 'thinking')}</T>}
                 {agent.stop && onStopAgent ? <Button size="inline" variant="quiet" alignSelf="center" label="Stop" disabled={busy}
                   accessibilityLabel={`Stop ${agent.name}`} onPress={() => void stopAgent(agent)} testID={`stop-agent-${agent.pubkey}`} /> : null}
               </XStack>;
@@ -152,14 +173,14 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
             role="button" aria-expanded={expanded} hitSlop={SLOP} accessibilityState={{ expanded }} testID="working-agents-toggle">
             {workingAvatars}
             <T v="meta" color="secondary" numberOfLines={1} testID={testID ? `${testID}-label` : undefined}>{label}</T>
-            {counter != null ? <T v="meta" color="secondary" flexShrink={0} testID={testID ? `${testID}-elapsed` : undefined}>{counter}</T> : null}
+            {counter != null ? <T v="meta" color="secondary" numberOfLines={1} flexShrink={0} minWidth={elapsedMinWidth} fontVariant={['tabular-nums']} testID={testID ? `${testID}-elapsed` : undefined}>{counter}</T> : null}
           </ListItem>
         ) : <>
         {workingAvatars}
         <XStack flex={1} minWidth={0} alignItems="center">
           <T v="meta" color="needsYou" numberOfLines={1} testID={testID ? `${testID}-label` : undefined}>{label}</T>
-          {counter != null ? <T v="meta" color="needsYou" marginLeft="1" testID={testID ? `${testID}-elapsed` : undefined}>{speaking ? `· working ${counter}` : counter}</T> : null}
-          {received ? <T v="meta" color="needsYou" testID={testID ? `${testID}-received` : undefined}> · received</T> : null}
+          {counter != null ? <T v="meta" color="needsYou" marginLeft="1" numberOfLines={1} flexShrink={0} minWidth={singleElapsedMinWidth} fontVariant={['tabular-nums']} testID={testID ? `${testID}-elapsed` : undefined}>{speaking ? `· working ${counter}` : counter}</T> : null}
+          {received ? <T v="meta" color="needsYou" numberOfLines={1} flexShrink={0} testID={testID ? `${testID}-received` : undefined}> · received</T> : null}
         </XStack>
         </>}
         {group?.some(agent => agent.stop) && onStopAgent ? <Button size="inline" variant="quiet" alignSelf="center"
@@ -175,6 +196,8 @@ const TurnProgressLineBody = React.memo(function TurnProgressLineBody({
           <T
             v="meta"
             color="secondary"
+            numberOfLines={1}
+            flexShrink={0}
             opacity={stopping ? 0.5 : 1}
             accessibilityRole="button"
             aria-label={stopping ? 'Stopping this turn' : 'Stop this turn'}

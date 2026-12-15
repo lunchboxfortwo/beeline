@@ -31,6 +31,7 @@ afterEach(() => { if (renderer) act(() => renderer.unmount()); });
 const navigation = () => ({
   listRef: { current: null }, initialRowId: undefined, onLoad: vi.fn(), observeScroll: vi.fn(),
   readerScrolled: vi.fn(), isJumping: () => false, isReaderScrolling: () => false, followTail: vi.fn(),
+  syncTailLayout: vi.fn(), subscribeTailPinned: vi.fn(() => () => undefined),
 });
 const base = () => ({
   transcriptStore: createRoomTranscriptStore(), navigation: navigation(), starPrompt: { prompt: null },
@@ -121,7 +122,11 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
 it('keeps a reader at the newest message there when rows finish measuring taller', () => {
   const props = { ...base(), hasTranscriptMessages: true } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
-  act(() => renderer.root.findByType('RoomSendList').props.onContentSizeChange(390, 1200));
+  const list = renderer.root.findByType('RoomSendList');
+  expect(list.props.onCommitLayoutEffect).toBe(props.navigation.syncTailLayout);
+  expect(list.props.subscribeTailPinned).toBe(props.navigation.subscribeTailPinned);
+  expect(list.props.initialTailPinned).toBe(true);
+  act(() => list.props.onContentSizeChange(390, 1200));
   expect(props.navigation.followTail).toHaveBeenCalledOnce();
 });
 
@@ -134,4 +139,44 @@ it('keeps a reader at the newest message there when the composer grows and the l
   expect(props.navigation.followTail).not.toHaveBeenCalled();
   layout(640);
   expect(props.navigation.followTail).toHaveBeenCalledOnce();
+});
+
+it('settles web reader scrolling after idle so tail following resumes once back at bottom', () => {
+  vi.useFakeTimers();
+  const previous = Platform.OS;
+  Object.assign(Platform, { OS: 'web' });
+  try {
+    let dragging = false;
+    const nav = navigation();
+    nav.readerScrolled = vi.fn((active: boolean) => { dragging = active; });
+    nav.isReaderScrolling = () => dragging;
+    const props = { ...base(), navigation: nav, hasTranscriptMessages: true } as unknown as Props;
+    act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });
+    const list = renderer.root.findByType('RoomSendList');
+
+    act(() => list.props.onWheel());
+    expect(dragging).toBe(true);
+
+    // Continued scroll events keep postponing settle until input stops.
+    act(() => { vi.advanceTimersByTime(100); });
+    act(() => list.props.onScroll({
+      nativeEvent: {
+        contentOffset: { x: 0, y: 1200 },
+        contentSize: { width: 390, height: 1800 },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    }));
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(dragging).toBe(true);
+    expect(nav.syncTailLayout).not.toHaveBeenCalled();
+
+    // Once scrolling stays idle for 150ms, reader scrolling ends and tail sync catches up.
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(dragging).toBe(false);
+    expect(nav.readerScrolled).toHaveBeenLastCalledWith(false);
+    expect(nav.syncTailLayout).toHaveBeenCalledOnce();
+  } finally {
+    Object.assign(Platform, { OS: previous });
+    vi.useRealTimers();
+  }
 });

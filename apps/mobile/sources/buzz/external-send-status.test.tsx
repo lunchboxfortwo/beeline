@@ -10,7 +10,7 @@ import type { RoomViewAgentTurn } from '@beeline/api-contract/phone';
 
 vi.mock('react-native', () => ({ Text: 'Text', View: 'View' }));
 vi.mock('tamagui', () => ({ XStack: 'XStack', YStack: 'YStack' }));
-vi.mock('@/ui/grammar', () => ({ T: 'Text', Spinner: 'Spinner', Glyph: 'Glyph' }));
+vi.mock('@/ui/grammar', () => ({ T: 'Text', Spinner: 'Spinner', Glyph: 'Glyph', useTextSize: () => 'medium' }));
 vi.mock('lucide-react-native', () => ({ AudioLines: 'AudioLines' }));
 vi.mock('@/components/buzz/TurnLineFrame', () => ({ TurnLineBar: 'Bar' }));
 vi.mock('@/components/buzz/IdentityMark', () => ({ IdentityMark: 'IdentityMark' }));
