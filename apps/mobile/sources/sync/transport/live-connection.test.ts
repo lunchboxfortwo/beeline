@@ -974,7 +974,8 @@ it('does not report watermarkReplayed when a token-bearing subscribe is silently
   stopFirst();
 });
 
-it('Reproduction netinfo-capability-drop: Android RNCNetInfo same-Wi-Fi capability updates do not drop a live send, while interface switches still refresh', async () => {
+// Defensive: RNCNetInfo 11.4.1 Android emits on type/generation/reachability changes, not strength/linkSpeed alone.
+it('Reproduction netinfo-capability-drop (defensive): injected Android same-Wi-Fi capability payloads do not drop a live send, while interface switches still refresh', async () => {
   const { connection } = setup(); await connection.register([{ '#h': ['a'] }], () => {}); await open();
   const wifi = (strength: number, linkSpeed: number) => ({ type: 'wifi', isConnected: true, isInternetReachable: true,
     details: { ssid: 'Office', bssid: 'aa:bb', ipAddress: '10.0.0.2', subnet: '255.255.255.0', strength, linkSpeed, frequency: 5180 } });

@@ -20,9 +20,9 @@ function isReachableOnline(state: NativeNetworkState): boolean {
 }
 
 /**
- * Link identity for native NetInfo deduplication. Ignores routine capability
- * churn (signal strength, link speed, frequency) on the same unchanged network
- * while distinguishing interface switches and network/IP transitions.
+ * Link identity for Android NetInfo deduplication. Ignores repeated same-link
+ * capability fields (signal strength, link speed, frequency) on the same
+ * unchanged network while distinguishing interface switches and IP/AP changes.
  */
 function networkIdentity(state: NativeNetworkState): string | undefined {
   const type = typeof state.type === 'string' && state.type ? state.type : undefined;
@@ -50,12 +50,13 @@ export function subscribeNetworkOnline(online: () => void): () => void {
     | { getCurrentState?: (requestedInterface: string | null) => Promise<NativeNetworkState> }
     | undefined;
   if (!netInfo) return () => {};
+  const deduplicateSameLink = Platform.OS === 'android';
   let disposed = false;
   let observedEvent = false;
   let wasOnline = false;
   let lastIdentity: string | undefined;
 
-  if (typeof netInfo.getCurrentState === 'function') {
+  if (deduplicateSameLink && typeof netInfo.getCurrentState === 'function') {
     void Promise.resolve(netInfo.getCurrentState(null))
       .then((initial) => {
         if (disposed || observedEvent || !initial) return;
@@ -74,6 +75,10 @@ export function subscribeNetworkOnline(online: () => void): () => void {
       if (!isReachableOnline(state)) {
         wasOnline = false;
         lastIdentity = undefined;
+        return;
+      }
+      if (!deduplicateSameLink) {
+        online();
         return;
       }
       const identity = networkIdentity(state);

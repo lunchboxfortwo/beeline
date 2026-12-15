@@ -40,7 +40,10 @@ describe('subscribeNetworkOnline', () => {
     native.getCurrentState = undefined;
   });
 
-  it('ignores Android same-Wi-Fi capability churn seeded by getCurrentState, while firing on interface, IP, or offline-to-online transitions', async () => {
+  // Defensive Android test: @react-native-community/netinfo 11.4.1 ConnectivityReceiver.java
+  // populates strength/linkSpeed/frequency in details, but only emits when connectionType,
+  // cellularGeneration, or isInternetReachable changes; this guards against repeated same-link events.
+  it('defensively ignores repeated Android same-Wi-Fi capability payloads seeded by getCurrentState, while firing on interface, IP, or offline-to-online transitions', async () => {
     const wifi = (overrides: Record<string, unknown> = {}) => ({
       type: 'wifi',
       isConnected: true,
@@ -103,6 +106,30 @@ describe('subscribeNetworkOnline', () => {
     const stop = subscribeNetworkOnline(online);
     emit({ isConnected: true, isInternetReachable: true });
     emit({ isConnected: true, isInternetReachable: true });
+    expect(online).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it('keeps iOS unfiltered so same-link isConnectionExpensive transitions still fire and skips getCurrentState', async () => {
+    native.platform = 'ios';
+    const wifi = (isConnectionExpensive: boolean) => ({
+      type: 'wifi',
+      isConnected: true,
+      details: {
+        ipAddress: '192.168.1.40',
+        subnet: '255.255.255.0',
+        isConnectionExpensive,
+      },
+    });
+    native.getCurrentState = vi.fn(async () => wifi(false));
+    const online = vi.fn();
+    const stop = subscribeNetworkOnline(online);
+    await Promise.resolve();
+
+    expect(native.getCurrentState).not.toHaveBeenCalled();
+    emit(wifi(true));
+    expect(online).toHaveBeenCalledTimes(1);
+    emit(wifi(false));
     expect(online).toHaveBeenCalledTimes(2);
     stop();
   });
