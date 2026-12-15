@@ -29,12 +29,16 @@ class Socket {
   static instances: Socket[] = [];
   readyState = 0;
   sent: string[] = [];
+  autoPong = false;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
   onclose?: () => void;
   onerror?: () => void;
   constructor(_url: string, _protocols: string[]) { Socket.instances.push(this); }
-  send(frame: string) { this.sent.push(frame); }
+  send(frame: string) {
+    this.sent.push(frame);
+    if (frame === '{"type":"ping"}' && this.autoPong) this.onmessage?.({ data: '{"type":"pong"}' });
+  }
   close() { this.readyState = 3; }
   open() { this.readyState = 1; this.onopen?.(); }
   drop() { this.readyState = 3; this.onclose?.(); }
@@ -65,14 +69,19 @@ async function setup() {
   });
   const first = Socket.instances[0]!; first.open(); await tick();
   const room = createRoomOutbox('https://server.example', { publicKey: 'c'.repeat(64) }, 'room-a');
-  async function enqueue(id = 'a'.repeat(64)) {
+  function makeMessage(id = 'a'.repeat(64)) {
     const event = { id, pubkey: 'c'.repeat(64), kind: 9, sig: '', created_at: 1, content: 'Please check this',
       tags: [['h', 'room-a'], ['monolith-attachments', '[]'], ['monolith-mentions', '[]']] };
-    await room.enqueue(event, { id, text: event.content, createdAt: 1,
-      author: { pubkey: event.pubkey, kind: 'human', name: 'Kai' }, presentation: 'message' });
+    const row = { id, text: event.content, createdAt: 1,
+      author: { pubkey: event.pubkey, kind: 'human' as const, name: 'Kai' }, presentation: 'message' as const };
+    return { event, row };
+  }
+  async function enqueue(id = 'a'.repeat(64)) {
+    const { event, row } = makeMessage(id);
+    await room.enqueue(event, row);
     return event;
   }
-  return { room, first, connection, reads, enqueue };
+  return { room, first, connection, reads, enqueue, makeMessage };
 }
 
 it('SEND-RECONNECT reopens once and flushes a send that timed out while the app stayed active', async () => {
@@ -146,7 +155,7 @@ it('a failed reconnect send becomes a failure without another reconnect or repla
   const interruptedRead = connection.request('readRoom', { roomId: 'room-a' }).catch(error => error);
   first.drop(); await sending; await tick();
   expect(Socket.instances).toHaveLength(2);
-  const replacement = Socket.instances[1]!; replacement.open(); await tick();
+  const replacement = Socket.instances[1]!; replacement.autoPong = true; replacement.open(); await tick();
   for (const request of replacement.requests().filter(request => request.op === 'readWorkspaces')) replacement.reply(request, {});
   await tick();
   for (const request of replacement.requests().filter(request => request.op === 'readRoom')) replacement.reply(request, {});
@@ -241,4 +250,70 @@ it('an explicit Retry reconnects a failed offline message and preserves its id',
   expect(room.list()).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
   expect(Socket.instances).toHaveLength(3);
+});
+
+it('Reproduction send-disconnected-stall: a fresh enqueueAndSend while in 5 s outage backoff connects and delivers immediately', async () => {
+  const { room, first, makeMessage } = await setup();
+  // Put the socket into the 5 s outage backoff after a failed send + failed replacement.
+  const earlier = makeMessage('e'.repeat(64));
+  const earlierSend = room.enqueueAndSend(earlier.event, earlier.row); await tick();
+  first.drop(); await earlierSend; await tick();
+  Socket.instances[1]!.drop(); await tick();
+  expect(room.state(earlier.event.id)?.text).toBe('Not sent');
+  expect(Socket.instances).toHaveLength(2);
+  // 500 ms into the 5 s outage backoff, a fresh explicit Send wakes a socket immediately.
+  await vi.advanceTimersByTimeAsync(500);
+  const fresh = makeMessage('f'.repeat(64));
+  const sending = room.enqueueAndSend(fresh.event, fresh.row); await tick();
+  expect(Socket.instances).toHaveLength(3);
+  const recovered = Socket.instances[2]!; recovered.open(); await tick();
+  const sends = recovered.requests().filter(request => request.op === 'sendRoomMessage');
+  expect(sends.map(request => request.args.messageId)).toEqual([fresh.event.id]);
+  recovered.reply(sends[0], { messageId: fresh.event.id });
+  await expect(sending).resolves.toEqual({ messageId: fresh.event.id });
+  await tick();
+  expect(room.get(fresh.event.id)).toBeUndefined();
+  expect(room.state(earlier.event.id)?.text).toBe('Not sent');
+  await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+  expect(Socket.instances).toHaveLength(3);
+});
+
+it('a fresh enqueueAndSend while genuinely offline attempts one socket and settles to Not sent without looping', async () => {
+  const { room, first, makeMessage } = await setup();
+  const earlier = makeMessage('1'.repeat(64));
+  const earlierSend = room.enqueueAndSend(earlier.event, earlier.row); await tick();
+  first.drop(); await earlierSend; await tick();
+  Socket.instances[1]!.drop(); await tick();
+  expect(Socket.instances).toHaveLength(2);
+  const offline = makeMessage('2'.repeat(64));
+  const sending = room.enqueueAndSend(offline.event, offline.row); await tick();
+  expect(Socket.instances).toHaveLength(3);
+  Socket.instances[2]!.drop();
+  await sending; await tick();
+  expect(Socket.instances).toHaveLength(3);
+  expect(room.state(offline.event.id)?.text).toBe('Not sent');
+  // Outage readmissions only issue reads and never auto-replay the failed message.
+  await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+  expect(Socket.instances.slice(3).flatMap(socket => socket.requests()).some(request => request.op === 'sendRoomMessage')).toBe(false);
+  expect(room.state(offline.event.id)?.text).toBe('Not sent');
+});
+
+it('replays a send on a socket that dies silently after an unrelated incoming frame within 4 s', async () => {
+  const { room, first, makeMessage } = await setup();
+  const msg = makeMessage('3'.repeat(64));
+  const sending = room.enqueueAndSend(msg.event, msg.row); await tick();
+  expect(first.requests().map(request => request.op)).toEqual(['sendRoomMessage']);
+  await vi.advanceTimersByTimeAsync(200);
+  first.onmessage?.({ data: JSON.stringify({ type: 'draft', roomId: 'room-a', agentId: 'carbon', turnId: 't1', text: 'working' }) });
+  // Socket dies silently at 300 ms; 1 s after the unrelated frame (t = 1200 ms) it pings, and by t = 3700 ms it replaces.
+  await vi.advanceTimersByTimeAsync(3_500);
+  expect(first.sent).toContain('{"type":"ping"}');
+  expect(first.readyState).toBe(3);
+  expect(Socket.instances).toHaveLength(2);
+  const replacement = Socket.instances[1]!; replacement.open(); await tick();
+  const replays = replacement.requests().filter(request => request.op === 'sendRoomMessage');
+  expect(replays.map(request => request.args.messageId)).toEqual([msg.event.id]);
+  for (const request of replacement.requests()) replacement.reply(request, { messageId: msg.event.id });
+  await sending; await tick();
+  expect(room.list()).toHaveLength(0);
 });

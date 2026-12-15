@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ currentState: 'active', platform: 'android', listeners: new Set<(value: string) => void>(), network: new Set<(value: { isConnected: boolean; isInternetReachable: boolean }) => void>() }));
+const state = vi.hoisted(() => ({ currentState: 'active', platform: 'android', listeners: new Set<(value: string) => void>(), network: new Set<(value: { isConnected: boolean; isInternetReachable?: boolean; type?: string; details?: Record<string, unknown> | null }) => void>() }));
 vi.mock('react-native', () => ({
   Platform: { get OS() { return state.platform; } }, NativeModules: { RNCNetInfo: {} },
-  NativeEventEmitter: class { addListener(_name: string, listener: (value: { isConnected: boolean; isInternetReachable: boolean }) => void) {
+  NativeEventEmitter: class { addListener(_name: string, listener: (value: { isConnected: boolean; isInternetReachable?: boolean; type?: string; details?: Record<string, unknown> | null }) => void) {
     state.network.add(listener); return { remove: () => state.network.delete(listener) };
   } }, AppState: { get currentState() { return state.currentState; },
   addEventListener: (_event: string, listener: (value: string) => void) => {
@@ -972,4 +972,28 @@ it('does not report watermarkReplayed when a token-bearing subscribe is silently
 
   stopSecond();
   stopFirst();
+});
+
+it('Reproduction netinfo-capability-drop: Android RNCNetInfo same-Wi-Fi capability updates do not drop a live send, while interface switches still refresh', async () => {
+  const { connection } = setup(); await connection.register([{ '#h': ['a'] }], () => {}); await open();
+  const wifi = (strength: number, linkSpeed: number) => ({ type: 'wifi', isConnected: true, isInternetReachable: true,
+    details: { ssid: 'Office', bssid: 'aa:bb', ipAddress: '10.0.0.2', subnet: '255.255.255.0', strength, linkSpeed, frequency: 5180 } });
+  for (const listener of state.network) listener(wifi(90, 433));
+  const socket = await open();
+  const send = connection.request('sendRoomMessage', { roomId: 'a', messageId: 'm1', text: 'Hello' });
+  for (const listener of state.network) { listener(wifi(74, 300)); listener(wifi(68, 240)); }
+  expect(socket.readyState).toBe(1); expect(Socket.instances).toHaveLength(2);
+  socket.reply({ messageId: 'm1' }); await expect(send).resolves.toEqual({ messageId: 'm1' });
+  for (const listener of state.network) listener({ type: 'cellular', isConnected: true, isInternetReachable: true, details: { cellularGeneration: '5g' } });
+  await tick(); expect(socket.readyState).toBe(3); expect(Socket.instances).toHaveLength(3);
+});
+
+it('Reproduction post-activity-silent-write: an unrelated frame after a write re-arms watchWriteSilence instead of waiting on the 15 s deadline', async () => {
+  const { connection } = setup(); await connection.register([], () => {}); const dead = await open(); dead.autoPong = false;
+  const send = connection.request('sendRoomMessage', { roomId: 'a', messageId: 'm1', text: 'Hello' }, { timeoutMs: 15_000, reconnectOwnedByOutbox: true }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(200); dead.emit({ type: 'draft', roomId: 'a', agentId: 'carbon', turnId: 't1', text: 'hi' });
+  await vi.advanceTimersByTimeAsync(999); expect(dead.sent).not.toContain('{"type":"ping"}');
+  await vi.advanceTimersByTimeAsync(1); expect(dead.sent.filter(frame => frame === '{"type":"ping"}')).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(2_500);
+  expect(await send).toBeInstanceOf(PhoneSocketDisconnectedError); expect(dead.readyState).toBe(3); expect(Socket.instances).toHaveLength(2);
 });

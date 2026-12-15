@@ -123,3 +123,12 @@ it('a retry requested as failure is published waits for the old flight to finish
   await outbox.send(event().id); await retry;
   expect(send).toHaveBeenCalledTimes(2); expect(outbox.list()).toHaveLength(0); outbox.dispose();
 });
+
+it('enqueueAndSend starts delivery immediately even when the outbox thinks the socket is disconnected', async () => {
+  const { outbox, send } = setup();
+  const receipt = outbox.enqueueAndSend(event(), row());
+  await expect(receipt).resolves.toEqual({ messageId: event().id });
+  expect(send).toHaveBeenCalledWith(event(), 'send');
+  expect(outbox.list()).toHaveLength(0);
+  outbox.dispose();
+});

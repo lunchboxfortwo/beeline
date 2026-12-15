@@ -317,7 +317,11 @@ export class LiveConnection {
       if (current() && (failed === false || (reconnected && failed === true))) {
         const recovered = connectionFailure() && !failed;
         setConnectionFailure(failed);
-        if (recovered && isOpen(this.socket)) this.publishConnected();
+        if (recovered) {
+          clearTimeout(this.outageRetry);
+          this.outageRetry = undefined;
+          if (isOpen(this.socket)) this.publishConnected();
+        }
         if (
           confirmedSilentReplacement &&
           failed === false &&
@@ -415,7 +419,7 @@ export class LiveConnection {
         if (settled) return false;
         settled = true;
         clearTimeout(deadline);
-        clearTimeout(request.silenceCheck);
+        request.silenceCheck?.();
         options.signal?.removeEventListener('abort', abort);
         this.requests.delete(id);
         this.releaseIdleWaiters();
@@ -530,11 +534,10 @@ export class LiveConnection {
   private watchWriteSilence(request: PendingRequest, socket: WebSocket): void {
     if (!request.watchSilence) return;
     const generation = this.socketGeneration;
-    const activityAtSend = this.socketActivity;
     request.silenceCheck = this.liveness.watchWrite(
       socket,
       () => !this.disposed && this.foreground && this.socket === socket && this.socketGeneration === generation,
-      () => this.socketActivity === activityAtSend,
+      () => ({ count: this.socketActivity, lastAt: this.lastSocketActivityAt }),
       () => {
         const roomId = settleSilentStops(this.requests.values(), socket);
         // A replacement that is itself silent keeps the one-replacement limit,
@@ -650,10 +653,10 @@ export class LiveConnection {
     // pending. Telemetry intentionally cannot reconnect itself; a diagnostic
     // upload must not swallow the only signal that makes the Room read again.
     // The confirming replacement retains its existing one-attempt budget.
-    if (!this.recovering && !confirmingSilentReplacement && AppState.currentState === 'active') {
+    if (wasConnected && !this.recovering && !confirmingSilentReplacement && AppState.currentState === 'active') {
       // Reopen established push coverage even when a Room waits for admission
       // before reading. Failed admission alone must not open another socket.
-      if (wasConnected && !requestOwnsRecovery) this.reconnectNow();
+      if (!requestOwnsRecovery) this.reconnectNow();
       this.refreshRoom();
     }
   }
