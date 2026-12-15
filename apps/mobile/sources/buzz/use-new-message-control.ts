@@ -128,9 +128,12 @@ export function useNewMessageControl({
         hasObservedVisibility,
       }) &&
       // An inverted list can retain an older viewability report after the
-      // keyboard resizes it back to offset zero. The newest row is visible at
-      // that position, so neither Room nor corner needs a jump control.
-      tailPinned !== true,
+      // keyboard resizes it back to offset zero, and a growing draft can
+      // briefly push the newest row past FlashList's pre-scroll window while
+      // the reader is still pinned at the tail. Fall back to isPinnedToTail()
+      // before the first pin transition so an already-pinned Room never
+      // flashes the jump control.
+      !(tailPinned ?? isPinnedToTail()),
     badgeCount: enabled ? newMessageBadgeCount(queue, newestMessageVisible) : 0,
     observeVisibleMessages,
     observeTailPinned,

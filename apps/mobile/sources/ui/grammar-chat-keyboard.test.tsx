@@ -7,6 +7,9 @@ const platform = vi.hoisted(() => ({ OS: 'android' as string, Version: 36 as num
 const reanimated = vi.hoisted(() => ({
   height: { value: 0 },
   animatedPropsGetter: null as null | (() => Record<string, unknown>),
+  scrollTo: vi.fn(),
+  sharedValues: [] as Array<{ value: number }>,
+  keyboardHandlers: null as null | { onMove?: (e: { height: number }) => void; onEnd?: (e: { height: number }) => void },
 }));
 vi.mock('react-native', () => ({
   Platform: platform,
@@ -20,19 +23,28 @@ vi.mock('react-native-reanimated', () => ({
       React.createElement('AnimatedScrollView', props, props.children as React.ReactNode),
     ),
   },
-  scrollTo: vi.fn(),
+  scrollTo: (...args: unknown[]) => reanimated.scrollTo(...args),
   useAnimatedProps: (fn: () => Record<string, unknown>) => {
     reanimated.animatedPropsGetter = fn;
     return { __animatedProps: true };
   },
   useAnimatedReaction: vi.fn(),
-  useAnimatedRef: () => ({ current: null }),
-  useSharedValue: (initial: number) => ({ value: initial }),
+  useAnimatedRef: () => React.useRef(null),
+  useSharedValue: (initial: number) => {
+    const ref = React.useRef<{ value: number } | null>(null);
+    if (!ref.current) {
+      ref.current = { value: initial };
+      reanimated.sharedValues.push(ref.current);
+    }
+    return ref.current;
+  },
 }));
 vi.mock('react-native-keyboard-controller', () => ({
   KeyboardChatScrollView: 'KeyboardChatScrollView',
   KeyboardStickyView: 'KeyboardStickyView',
-  useKeyboardHandler: vi.fn(),
+  useKeyboardHandler: (handlers: { onMove?: (e: { height: number }) => void; onEnd?: (e: { height: number }) => void }) => {
+    reanimated.keyboardHandlers = handlers;
+  },
   useReanimatedKeyboardAnimation: () => ({ height: reanimated.height }),
 }));
 
@@ -46,6 +58,9 @@ afterEach(() => {
   }
   reanimated.height.value = 0;
   reanimated.animatedPropsGetter = null;
+  reanimated.scrollTo.mockClear();
+  reanimated.sharedValues.length = 0;
+  reanimated.keyboardHandlers = null;
 });
 
 it('keeps native dismissal gestures and preserves web composer focus when the list scrolls', () => {
@@ -148,4 +163,60 @@ it('mounts the Android monotonic tail anchor only while pinned, advances only on
   expect(childTypes()).toEqual(['ListBody']);
   act(() => notifyPinned(true));
   expect((scroll().children[0] as any).props.top).toBe(1_000_000);
+});
+
+it('advances the Android clamp content bound with tail growth before onContentSizeChange arrives, while preserving keyboard-dismiss clamping', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  let notifyGrowth!: (delta: number) => void;
+  const subscribePinned = vi.fn((listener: (pinned: boolean) => void) => {
+    listener(true);
+    return () => undefined;
+  });
+  const subscribeGrowth = vi.fn((listener: (delta: number) => void) => {
+    notifyGrowth = listener;
+    return () => undefined;
+  });
+  act(() => {
+    renderer = create(
+      <AndroidChatScrollView
+        initialTailPinned
+        subscribeTailPinned={subscribePinned}
+        subscribeTailGrowth={subscribeGrowth}
+      >
+        {React.createElement('ListBody')}
+      </AndroidChatScrollView>,
+    );
+  });
+  const scroll = () => renderer!.root.findByType('AnimatedScrollView' as never);
+  const offsetY = scroll().props.scrollViewOffset as { value: number };
+
+  // Seed viewport + content height with keyboard open (336 dp).
+  act(() => scroll().props.onLayout({ nativeEvent: { layout: { height: 668 } } }));
+  act(() => scroll().props.onContentSizeChange(411, 8083));
+  offsetY.value = 7727;
+
+  // Tail growth advances native scrollY on the UI thread (+83 dp) before
+  // onContentSizeChange arrives; a keyboard frame must not clamp offsetY back.
+  act(() => notifyGrowth(83));
+  offsetY.value = 7810;
+  reanimated.keyboardHandlers!.onEnd!({ height: 336 });
+  expect(reanimated.scrollTo).not.toHaveBeenCalled();
+
+  // A partial native size update (+82 dp of +83 dp) preserves the unreported
+  // 1 dp growth so clamp() does not issue a backward scroll before the final
+  // 1 dp update arrives.
+  act(() => scroll().props.onContentSizeChange(411, 8165));
+  reanimated.keyboardHandlers!.onMove!({ height: 336 });
+  expect(reanimated.scrollTo).not.toHaveBeenCalled();
+  // Even with keyboard closed, the remaining 1 dp bound prevents a backward clamp.
+  offsetY.value = 8166 - 668;
+  reanimated.keyboardHandlers!.onMove!({ height: 0 });
+  expect(reanimated.scrollTo).not.toHaveBeenCalled();
+
+  // Delivering the final 1 dp size update reconciles pending growth cleanly;
+  // when the keyboard closes (#419), clamp still pulls offsetY back to the true end.
+  act(() => scroll().props.onContentSizeChange(411, 8166));
+  offsetY.value = 7810;
+  reanimated.keyboardHandlers!.onMove!({ height: 0 });
+  expect(reanimated.scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 8166 - 668, false);
 });

@@ -259,12 +259,32 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     latest.current.finishTargetJump();
   }, []);
 
+  const scrollAndroidTailDirectly = (list: RoomSendListRef): boolean => {
+    // When the reader is already at the tail on Android, call the native
+    // ScrollView's scrollToEnd directly instead of FlashList's scrollToEnd.
+    // A multi-paragraph growth (> drawDistance) can temporarily push lastIndex
+    // outside FlashList's engagedIndices before native onScroll reaches JS;
+    // FlashList's scrollToEnd then runs scrollToIndex, which clamps to
+    // getMaxScrollOffset() (omitting contentContainerStyle.paddingBottom, 8 dp)
+    // and holds the viewport 8 dp (~21 px) short of the true bottom for 200 ms.
+    const nativeScroll = list.getNativeScrollRef?.() as {
+      scrollToEnd?: (options?: { animated?: boolean }) => void;
+    } | null | undefined;
+    if (typeof nativeScroll?.scrollToEnd !== 'function') return false;
+    nativeScroll.scrollToEnd({ animated: false });
+    return true;
+  };
+
   const toNewest = useCallback(() => {
+    const wasPinned = pinnedRef.current;
     jumpRef.current += 1;
     jumpingRef.current = false;
     pendingFlash.current = null;
     setPinned(true);
-    listRef.current?.scrollToEnd({ animated: false });
+    const list = listRef.current;
+    if (!list) return;
+    if (Platform.OS === 'android' && wasPinned && scrollAndroidTailDirectly(list)) return;
+    list.scrollToEnd({ animated: false });
   }, [setPinned]);
 
   // Your own send shows at the newest row once the list has it.
@@ -307,10 +327,19 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
       const nextHeight = list.getChildContainerDimensions?.().height;
       if (typeof nextHeight !== 'number' || nextHeight <= 0) return;
       const prevHeight = lastAndroidContentHeightRef.current;
-      lastAndroidContentHeightRef.current = nextHeight;
-      if (prevHeight === null || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
+      if (prevHeight === null || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) {
+        lastAndroidContentHeightRef.current = nextHeight;
+        return;
+      }
       const delta = nextHeight - prevHeight;
+      if (delta < 0) {
+        lastAndroidContentHeightRef.current = nextHeight;
+        return;
+      }
+      // Keep the prior baseline across sub-threshold positive deltas so
+      // fractional growth accumulates instead of drifting short.
       if (delta > 0.5) {
+        lastAndroidContentHeightRef.current = nextHeight;
         for (const listener of tailGrowthListenersRef.current) listener(delta);
       }
       return;
@@ -325,6 +354,7 @@ export function useTranscriptNavigation(opts: TranscriptNavigationOptions) {
     const list = listRef.current;
     if (!list || !loadedRef.current || !pinnedRef.current || jumpingRef.current || draggingRef.current) return;
     if (Platform.OS === 'web' && syncWebScrollToBottom(list)) return;
+    if (Platform.OS === 'android' && scrollAndroidTailDirectly(list)) return;
     list.scrollToEnd({ animated: false });
   }, []);
 

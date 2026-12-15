@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Platform, type ScrollView } from 'react-native';
 import { YStack } from 'tamagui';
 import Animated, {
@@ -88,23 +88,9 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
             pinned: initialTailPinned ?? false,
             top: TAIL_ANCHOR_ORIGIN,
         }));
-        useEffect(() => {
-            if (!subscribeTailPinned) return;
-            return subscribeTailPinned((pinned) => {
-                // Only reset the sentinel when mounting/unmounting it; a
-                // repeated pinned=true notification (e.g. toNewest() on send)
-                // must never move an already-mounted anchor backward.
-                setTailAnchor((prev) => (prev.pinned === pinned ? prev : { pinned, top: TAIL_ANCHOR_ORIGIN }));
-            });
-        }, [subscribeTailPinned]);
-        useEffect(() => {
-            if (!subscribeTailGrowth) return;
-            return subscribeTailGrowth((delta) => {
-                if (delta > 0) {
-                    setTailAnchor((prev) => (prev.pinned ? { ...prev, top: prev.top + delta } : prev));
-                }
-            });
-        }, [subscribeTailGrowth]);
+        const tailPinnedRef = useRef(initialTailPinned ?? false);
+        const lastReportedContentRef = useRef(0);
+        const pendingTailGrowthRef = useRef(0);
         const { height } = useReanimatedKeyboardAnimation();
         const scroll = useAnimatedRef<Animated.ScrollView>();
         useImperativeHandle(ref, () => scroll.current as unknown as ScrollView, [scroll]);
@@ -112,6 +98,35 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
         const content = useSharedValue(0);
         const viewport = useSharedValue(0);
         const clamped = useSharedValue(0);
+        useEffect(() => {
+            if (!subscribeTailPinned) return;
+            return subscribeTailPinned((pinned) => {
+                tailPinnedRef.current = pinned;
+                if (!pinned) {
+                    pendingTailGrowthRef.current = 0;
+                    if (lastReportedContentRef.current > 0) content.value = lastReportedContentRef.current;
+                }
+                // Only reset the sentinel when mounting/unmounting it; a
+                // repeated pinned=true notification (e.g. toNewest() on send)
+                // must never move an already-mounted anchor backward.
+                setTailAnchor((prev) => (prev.pinned === pinned ? prev : { pinned, top: TAIL_ANCHOR_ORIGIN }));
+            });
+        }, [subscribeTailPinned, content]);
+        useEffect(() => {
+            if (!subscribeTailGrowth) return;
+            return subscribeTailGrowth((delta) => {
+                if (delta > 0 && tailPinnedRef.current) {
+                    // Advance the Reanimated content bound before Fabric mounts
+                    // the sentinel shift so clamp() cannot yank offsetY backward
+                    // against a stale content.value while the keyboard is open.
+                    pendingTailGrowthRef.current += delta;
+                    if (lastReportedContentRef.current > 0) {
+                        content.value = lastReportedContentRef.current + pendingTailGrowthRef.current;
+                    }
+                    setTailAnchor((prev) => (prev.pinned ? { ...prev, top: prev.top + delta } : prev));
+                }
+            });
+        }, [subscribeTailGrowth, content]);
         const clamp = (keyboard: number) => {
             'worklet';
             if (content.value <= 0 || viewport.value <= 0) return;
@@ -164,7 +179,19 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                     else onLayout?.value?.(event);
                 }}
                 onContentSizeChange={(width, height) => {
-                    content.value = height;
+                    const previousHeight = lastReportedContentRef.current;
+                    if (previousHeight > 0) {
+                        const reportedDelta = height - previousHeight;
+                        if (reportedDelta < 0) {
+                            pendingTailGrowthRef.current = 0;
+                        } else if (reportedDelta > 0) {
+                            pendingTailGrowthRef.current = Math.max(0, pendingTailGrowthRef.current - reportedDelta);
+                        }
+                    } else {
+                        pendingTailGrowthRef.current = 0;
+                    }
+                    lastReportedContentRef.current = height;
+                    content.value = height + pendingTailGrowthRef.current;
                     if (typeof onContentSizeChange === 'function') onContentSizeChange(width, height);
                     else onContentSizeChange?.value?.(width, height);
                 }}
