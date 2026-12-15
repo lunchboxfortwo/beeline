@@ -63,8 +63,8 @@ const roomHandles = new Map<string, ReturnType<typeof roomOutboxHandle>>();
 let delivery: {
   send(event: NostrEvent, cause?: 'send' | 'reconnect'): Promise<AgentMessageWriteResult>;
   rejection(error: unknown): string | undefined;
-};
-export function configureMessageOutboxDelivery(next: typeof delivery): void {
+} | undefined;
+export function configureMessageOutboxDelivery(next: NonNullable<typeof delivery>): void {
   delivery = next;
 }
 
@@ -226,8 +226,10 @@ export function getMessageOutbox(
     deleteRecordSync,
     trackUnpersistedV1IdSync,
     canAutoDeliverSync,
-    send: (event, cause) => delivery.send(event, cause),
-    rejection: (error) => delivery.rejection(error),
+    send: (event, cause) => delivery
+      ? delivery.send(event, cause)
+      : Promise.reject(new Error('Message outbox delivery is not started')),
+    rejection: (error) => delivery?.rejection(error),
   });
   appOutboxes.set(scope, owner);
   return owner;

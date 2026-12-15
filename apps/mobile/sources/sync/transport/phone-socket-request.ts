@@ -36,7 +36,7 @@ export type PendingRequest = {
   onSent?: (socket: WebSocket, generation: number, activityAtSend: number) => void;
   /** A write whose socket gets one liveness ping if it stays silent after the send. Stop keeps its own outcome. */
   watchSilence?: 'write' | 'stop';
-  silenceCheck?: ReturnType<typeof setTimeout>;
+  silenceCheck?: () => void;
   resolve(value: unknown): void;
   reject(reason: unknown, transportFailed?: boolean): void;
 };
@@ -154,21 +154,46 @@ export class SocketLiveness {
   /**
    * A socket can die without a close event and still read OPEN. A write sent
    * on it would wait for its full deadline. If nothing at all arrives on the
-   * socket shortly after the write, ping it once beside the pending write.
-   * The write is never delayed. Returns the timer; the request clears it
+   * socket for WRITE_SILENCE_MS while the write is still pending (re-arming
+   * past any unrelated incoming frames), ping it once beside the pending write.
+   * The write is never delayed. Returns a cancel callback; the request calls it
    * when it settles.
    */
   watchWrite(
     socket: WebSocket,
     unchanged: () => boolean,
-    silentSinceSend: () => boolean,
+    activity: () => { count: number; lastAt: number },
     dead: () => void,
-  ): ReturnType<typeof setTimeout> {
-    return setTimeout(() => {
-      if (!unchanged() || !silentSinceSend()) return;
-      void this.probe(socket, true).then((status) => {
-        if (status === 'dead' && unchanged()) dead();
-      });
-    }, WRITE_SILENCE_MS);
+  ): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    let seen = activity().count;
+    const schedule = (delayMs: number) => {
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (cancelled || !unchanged()) return;
+        const current = activity();
+        if (current.count !== seen) {
+          seen = current.count;
+          const elapsed = Date.now() - current.lastAt;
+          const remaining = elapsed >= 0 ? WRITE_SILENCE_MS - elapsed : WRITE_SILENCE_MS;
+          if (remaining > 0) {
+            schedule(remaining);
+            return;
+          }
+        }
+        void this.probe(socket, true).then((status) => {
+          if (!cancelled && status === 'dead' && unchanged()) dead();
+        });
+      }, delayMs);
+    };
+    schedule(WRITE_SILENCE_MS);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
   }
 }

@@ -21,9 +21,16 @@ export function startMessageOutbox(): Promise<void> {
     const connection = sharedLiveConnection();
     const relayUrl = getBuzzRuntimeConfig().monolithUrl;
     const owner = getMessageOutbox(relayUrl, identity);
+    const onOpenCallbacks = new Set<(socketGeneration: number) => void>();
     configureMessageOutboxDelivery({
       send: async (event, cause) => {
-        const socketGeneration = connection.diagnostics().generation;
+        const initial = connection.diagnostics();
+        let socketGeneration: number | undefined = initial.state === 1 ? initial.generation : undefined;
+        const onOpen = (openedGeneration: number) => {
+          socketGeneration = openedGeneration;
+          onOpenCallbacks.delete(onOpen);
+        };
+        if (socketGeneration === undefined) onOpenCallbacks.add(onOpen);
         try {
           const result = await transport.publishPreparedMessage(event, { reconnectOwnedByOutbox: true });
           markDictatedMessageAccepted(event.id);
@@ -31,20 +38,32 @@ export function startMessageOutbox(): Promise<void> {
         }
         catch (error) {
           if (!rejection(error) && generation === clientResetGeneration()) {
-            if (socketGeneration === connection.diagnostics().generation) void owner.connectionChanged(false);
-            // The reconnect owns one replay. A failed replacement becomes
-            // explicitly retryable rather than starting a recovery loop.
-            if (cause === 'send') void connection.reconnectAfterFailedSend(socketGeneration)
-              .catch(() => owner.fail(event.id));
+            if (socketGeneration !== undefined) {
+              if (socketGeneration === connection.diagnostics().generation) void owner.connectionChanged(false);
+              // The reconnect owns one replay. A failed replacement becomes
+              // explicitly retryable rather than starting a recovery loop.
+              if (cause === 'send') void connection.reconnectAfterFailedSend(socketGeneration)
+                .catch(() => owner.fail(event.id));
+            } else if (cause === 'send') {
+              // An explicit send started while disconnected already spent its
+              // socket admission attempt; settle to Not sent instead of looping.
+              void owner.fail(event.id);
+            }
           }
           throw error;
+        } finally {
+          onOpenCallbacks.delete(onOpen);
         }
       },
       rejection,
     });
     const unwatch = observeMessageOutbox(owner);
     // Named integration hook for the shared connection's connected state.
-    const onOutboxConnected = () => { void owner.connectionChanged(true); };
+    const onOutboxConnected = () => {
+      const openedGeneration = connection.diagnostics().generation;
+      for (const callback of [...onOpenCallbacks]) callback(openedGeneration);
+      void owner.connectionChanged(true);
+    };
     const unconnected = connection.subscribeConnected(onOutboxConnected);
     const undisconnected = connection.subscribeDisconnected(() => { void owner.connectionChanged(false); });
     let unhold: (() => void) | undefined;

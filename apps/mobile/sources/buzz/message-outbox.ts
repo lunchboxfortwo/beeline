@@ -191,7 +191,8 @@ export class MessageOutbox {
 
   enqueueAndSend(event: NostrEvent, row: RoomViewMessage, transcriptKey?: string) {
     const inserted = this.persist(event, row, transcriptKey);
-    const receipt = this.send(event.id);
+    // A person's explicit Send owns an attempt even while the socket is down.
+    const receipt = this.startDelivery(event.id, 'send', true);
     // Start the socket write before running synchronous transcript subscribers.
     if (inserted) this.publish();
     return receipt;
@@ -301,7 +302,7 @@ export class MessageOutbox {
 
   /** Called by the shared connection owner on open and observed transport loss. */
   async connectionChanged(connected: boolean): Promise<void> {
-    await this.restore();
+    if (!this.restored) this.restoreSync();
     if (this.disposed) return;
     // A confirming answer on an already connected socket is not a new epoch.
     if (connected && !this.connected) this.epoch += 1;
