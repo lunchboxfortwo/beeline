@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const EXPO_API = 'https://api.expo.dev/graphql';
 const EXPO_PROJECT_ID = '58f1e94e-5ce5-475e-9dde-3eaa9e36699c';
 
-export async function readEasBuild(buildId, token, fetchImpl = fetch) {
+async function readEasBuild(buildId, token, fetchImpl) {
   if (!token) throw new Error('EXPO_TOKEN is required to look up an Expo build ID');
   const response = await fetchImpl(EXPO_API, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -28,6 +28,45 @@ export async function readEasBuild(buildId, token, fetchImpl = fetch) {
     throw new Error(`Unable to verify Expo build ${buildId} belongs to Beeline`);
   }
   return build;
+}
+
+export const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+export function resolveStoreReleaseSha(releaseSha) {
+  try {
+    const sha = git('rev-parse', '--verify', `${releaseSha}^{commit}`).trim();
+    git('merge-base', '--is-ancestor', sha, 'HEAD');
+    return sha;
+  } catch {
+    throw new Error('The release SHA must name a commit on main');
+  }
+}
+
+export function httpsUrl(source, message) {
+  const url = URL.parse(source ?? '');
+  if (url?.protocol !== 'https:' || url.username || url.password) throw new Error(message);
+  return url.href;
+}
+
+export async function verifiedExpoArchiveUrl({ buildId, platform, sha, appVersion, buildNumber }, token, fetchImpl = fetch) {
+  const build = await readEasBuild(buildId, token, fetchImpl);
+  const isIos = platform === 'IOS';
+  if (build.status !== 'FINISHED' || build.platform !== platform || build.distribution !== 'STORE' ||
+      (isIos && build.isForIosSimulator) || build.gitCommitHash !== sha ||
+      build.appVersion !== appVersion || build.appBuildVersion !== buildNumber) {
+    throw new Error(`Expo build ${buildId} does not match the requested ${isIos ? 'iOS' : 'Android'} store release`);
+  }
+  return httpsUrl(build.artifacts?.applicationArchiveUrl ?? build.artifacts?.buildUrl,
+    `Expo build ${buildId} has no downloadable HTTPS ${isIos ? 'IPA' : 'AAB'}`);
+}
+
+export function downloadStoreArchive(url, path, archiveType) {
+  try {
+    execFileSync('curl', ['--disable', '--fail', '--silent', '--location', '--proto', '=https',
+      '--proto-redir', '=https', '--max-time', '300', '--output', path, '--', url], { stdio: 'ignore' });
+  } catch {
+    throw new Error(`Could not download the ${archiveType} over HTTPS`);
+  }
 }
 
 // Play's track/bundle APIs expose version codes, not Expo's custom runtime.
