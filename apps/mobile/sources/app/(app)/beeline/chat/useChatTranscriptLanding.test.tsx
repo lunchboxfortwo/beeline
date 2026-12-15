@@ -409,7 +409,7 @@ it('does not flash when the list counts the target visible but its measured row 
   }
 });
 
-it('leaves the first tail placement to the list and follows later content changes', async () => {
+it('leaves the first tail placement to the list and follows later Android content changes directly on the native scroll view', async () => {
   const nativeScrollToEnd = vi.fn();
   const list = { ...fakeList(), getNativeScrollRef: () => ({ scrollToEnd: nativeScrollToEnd }) };
   const { Transcript, nav } = mount(list, {
@@ -422,8 +422,29 @@ it('leaves the first tail placement to the list and follows later content change
     await act(async () => { renderer = create(<Transcript />); });
     act(() => nav().followTail());
     expect(nativeScrollToEnd).not.toHaveBeenCalled();
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
     act(() => nav().onLoad());
     act(() => nav().followTail());
+    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+
+    // Jumping to newest while already pinned also uses the native scroll view
+    // so FlashList's scrollToIndex cannot clamp short of tailPadding; jumping
+    // from scrolled-up history still uses list.scrollToEnd to engage tail rows.
+    nativeScrollToEnd.mockClear();
+    act(() => nav().toNewest());
+    expect(nativeScrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
+    expect(list.scrollToEnd).not.toHaveBeenCalled();
+
+    act(() => nav().readerScrolled(true));
+    act(() => nav().observeScroll({
+      contentOffset: { x: 0, y: 100 },
+      contentSize: { width: 390, height: 2_000 },
+      layoutMeasurement: { width: 390, height: 600 },
+    }));
+    act(() => nav().readerScrolled(false));
+    nativeScrollToEnd.mockClear();
+    act(() => nav().toNewest());
     expect(list.scrollToEnd).toHaveBeenCalledExactlyOnceWith({ animated: false });
     expect(nativeScrollToEnd).not.toHaveBeenCalled();
   } finally {
@@ -603,6 +624,15 @@ it('emits Android tail-anchor growth deltas on content growth and suppresses shr
     childHeight = 5770;
     act(() => nav().syncTailLayout());
     expect(deltas).toEqual([64, 48, 80]);
+    // Sub-threshold fractional growth accumulates against the prior baseline
+    // until the combined delta exceeds 0.5 dp rather than drifting short.
+    childHeight = 5770.3;
+    act(() => nav().syncTailLayout());
+    expect(deltas).toEqual([64, 48, 80]);
+    childHeight = 5770.7;
+    act(() => nav().syncTailLayout());
+    expect(deltas.slice(0, 3)).toEqual([64, 48, 80]);
+    expect(deltas[3]).toBeCloseTo(0.7, 5);
     unsubPin();
   } finally {
     unsubscribe?.();
