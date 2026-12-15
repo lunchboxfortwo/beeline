@@ -2,19 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { openSync, closeSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readEasBuild } from './store-build-runtime.mjs';
+import { downloadStoreArchive, resolveStoreReleaseSha, verifiedExpoArchiveUrl } from './store-build-runtime.mjs';
 
 export async function verifiedExpoAabUrl({ buildId, sha, appVersion, versionCode }, token, fetchImpl = fetch) {
-  const build = await readEasBuild(buildId, token, fetchImpl);
-  if (build.status !== 'FINISHED' || build.platform !== 'ANDROID' || build.distribution !== 'STORE' ||
-      build.gitCommitHash !== sha || build.appVersion !== appVersion || build.appBuildVersion !== versionCode) {
-    throw new Error(`Expo build ${buildId} does not match the requested Android store release`);
-  }
-  const url = URL.parse(build.artifacts?.applicationArchiveUrl ?? build.artifacts?.buildUrl ?? '');
-  if (url?.protocol !== 'https:' || url.username || url.password) {
-    throw new Error(`Expo build ${buildId} has no downloadable HTTPS AAB`);
-  }
-  return url.href;
+  return verifiedExpoArchiveUrl({ buildId, platform: 'ANDROID', sha, appVersion, buildNumber: versionCode }, token, fetchImpl);
 }
 
 async function verifyAab(directory) {
@@ -25,23 +16,10 @@ async function verifyAab(directory) {
       !/^[1-9]\d*$/.test(versionCode ?? '')) {
     throw new Error('Provide an Expo build ID, a release commit SHA, an Android display version and a version code');
   }
-  let sha;
-  try {
-    const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    sha = git('rev-parse', '--verify', `${releaseSha}^{commit}`).trim();
-    git('merge-base', '--is-ancestor', sha, 'HEAD');
-  } catch {
-    throw new Error('The release SHA must name a commit on main');
-  }
-
+  const sha = resolveStoreReleaseSha(releaseSha);
   const url = await verifiedExpoAabUrl({ buildId, sha, appVersion, versionCode }, token);
   const aab = join(directory, 'beeline.aab');
-  try {
-    execFileSync('curl', ['--disable', '--fail', '--silent', '--location', '--proto', '=https',
-      '--proto-redir', '=https', '--max-time', '300', '--output', aab, '--', url], { stdio: 'ignore' });
-  } catch {
-    throw new Error('Could not download the AAB over HTTPS');
-  }
+  downloadStoreArchive(url, aab, 'AAB');
   const manifest = field => execFileSync('java', ['-jar', join(directory, 'bundletool.jar'),
     'dump', 'manifest', `--bundle=${aab}`, `--xpath=/manifest/@${field}`], { encoding: 'utf8' }).trim();
   if (manifest('package') !== 'app.usebeeline' || manifest('android:versionCode') !== versionCode ||
