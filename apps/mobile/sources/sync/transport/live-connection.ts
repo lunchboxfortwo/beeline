@@ -317,11 +317,7 @@ export class LiveConnection {
       if (current() && (failed === false || (reconnected && failed === true))) {
         const recovered = connectionFailure() && !failed;
         setConnectionFailure(failed);
-        if (recovered) {
-          clearTimeout(this.outageRetry);
-          this.outageRetry = undefined;
-          if (isOpen(this.socket)) this.publishConnected();
-        }
+        if (recovered && isOpen(this.socket)) this.publishConnected();
         if (
           confirmedSilentReplacement &&
           failed === false &&
