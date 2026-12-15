@@ -420,6 +420,7 @@ def collect(path, app, directory, archive):
     max_age = positive_seconds(os.getenv("LOG_COLLECT_MAX_AGE_SECONDS", "900"))
     machine_interval = positive_seconds(os.getenv("LOG_COLLECT_MACHINE_POLL_SECONDS", "60"))
     grace = positive_seconds(os.getenv("LOG_COLLECT_STARTUP_GRACE_SECONDS", "30"))
+    auth_grace = positive_seconds(os.getenv("LOG_COLLECT_AUTH_GRACE_SECONDS", "900"))
     cursor_file = directory / ".cursor"
     with raw_lock(directory):
         archive.recover()
@@ -428,72 +429,84 @@ def collect(path, app, directory, archive):
     if cursor and not cursor.isdecimal():
         raise Failure("The saved Fly log cursor is invalid.")
     now = time.time()
-    last_at = epoch_nanos(last) / 1e9 if last else now
+    last_ns = epoch_nanos(last) if last else 0
+    last_at = last_ns / 1e9 if last else now
     freshness_at = last_at + max_age
     if freshness_at <= now:
         freshness_at = now + grace
     poll_at = 0
     backoff = RETRY_START
+    auth_deadline = None
     idle = False
     prune_at = 0
     while True:
         now = time.time()
-        if now >= poll_at:
-            try:
+        try:
+            if now >= poll_at:
                 records, following = logs(path, app, cursor)
-            except Throttled as error:
-                wait = max(backoff, error.retry_after)
-                report(directory, f"{error} Retrying in {wait:g} seconds.")
-                poll_at = time.time() + wait
-                freshness_at = max(freshness_at, poll_at)
-                backoff = min(2 * backoff, RETRY_MAX)
-                continue
-            with raw_lock(directory):
-                archive.recover()
-                written = archive.append_live(records, last)
-                if following and following != cursor:
-                    atomic_write(cursor_file, [following, "\n"])
-                if now >= prune_at:
-                    archive.prune()
-                    prune_at = now + 3600
-            if written != last:
-                last = written
-                last_at = epoch_nanos(last) / 1e9
-                freshness_at = max(freshness_at, last_at + max_age)
-                if last_at + max_age > now:
-                    idle = False
-            cursor = following
-            poll_at = time.time() + interval
-            backoff = RETRY_START
-        now = time.time()
-        if now >= freshness_at:
-            try:
+                with raw_lock(directory):
+                    archive.recover()
+                    last = archive.append_live(records, last)
+                    if following and following != cursor:
+                        atomic_write(cursor_file, [following, "\n"])
+                    if now >= prune_at:
+                        archive.prune()
+                        prune_at = now + 3600
+                cursor = following
+                now = time.time()
+                poll_at = now + interval
+                if records and records[-1].nanos > last_ns:
+                    last_ns = records[-1].nanos
+                    last_at = last_ns / 1e9
+                    if last_at + max_age <= now:
+                        poll_at = now
+                        freshness_at = max(freshness_at, now + interval)
+                    else:
+                        freshness_at = max(freshness_at, last_at + max_age)
+                        idle = False
+            if now >= freshness_at:
                 running = running_machines(path, app)
-            except Throttled as error:
-                report(directory, str(error))
-                freshness_at = now + max(RETRY_START, error.retry_after)
-                poll_at = max(poll_at, freshness_at)
-                continue
-            if running is None:
-                report(directory, f"Raw logs for {app} are stale (last timestamp: {last or 'none'}); "
-                                  "could not check whether Fly Machines are running.")
-                freshness_at = now + machine_interval
-            elif not running:
-                idle = True
-                freshness_at = now + machine_interval
-            elif app == "beeline-voice-livekit" and all(machine_checks_pass(machine) for machine in running):
-                # Idle LiveKit may stay quiet. Recheck health without advancing the log watermark.
-                idle = False
-                freshness_at = now + machine_interval
-            elif idle:
-                idle = False
-                last_at = now
-                freshness_at = now + max_age
+                if running is None:
+                    report(directory, f"Raw logs for {app} are stale (last timestamp: {last or 'none'}); "
+                                      "could not check whether Fly Machines are running.")
+                    freshness_at = now + machine_interval
+                elif not running:
+                    idle = True
+                    freshness_at = now + machine_interval
+                elif app == "beeline-voice-livekit" and all(machine_checks_pass(machine) for machine in running):
+                    # Idle LiveKit may stay quiet. Recheck health without advancing the log watermark.
+                    idle = False
+                    freshness_at = now + machine_interval
+                elif idle:
+                    idle = False
+                    last_at = now
+                    freshness_at = now + max_age
+                else:
+                    age = int(now - last_at)
+                    raise Failure(f"Raw logs for {app} are stale: {age} seconds without a fresh entry "
+                                  f"while Fly Machines are running (limit {max_age:g} seconds, "
+                                  f"last timestamp: {last or 'none'}).")
+        except (AuthFailure, BrokerFailure, Throttled) as error:
+            wait = backoff
+            if isinstance(error, AuthFailure):
+                monotonic_now = time.monotonic()
+                if auth_deadline is None:
+                    auth_deadline = monotonic_now + auth_grace
+                if monotonic_now >= auth_deadline:
+                    raise
+                wait = min(wait, auth_deadline - monotonic_now)
             else:
-                age = int(now - last_at)
-                raise Failure(f"Raw logs for {app} are stale: {age} seconds without a fresh entry "
-                              f"while Fly Machines are running (limit {max_age:g} seconds, "
-                              f"last timestamp: {last or 'none'}).")
+                auth_deadline = None
+                if isinstance(error, Throttled):
+                    wait = max(wait, error.retry_after)
+            report(directory, f"{error} Retrying in {wait:g} seconds.")
+            retry_at = time.time() + wait
+            poll_at = max(poll_at, retry_at)
+            freshness_at = max(freshness_at, retry_at)
+            backoff = min(2 * backoff, RETRY_MAX)
+        else:
+            backoff = RETRY_START
+            auth_deadline = None
         time.sleep(max(0, min(poll_at, freshness_at) - time.time()))
 
 

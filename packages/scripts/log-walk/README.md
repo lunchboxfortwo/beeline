@@ -16,23 +16,26 @@ install or update the units. It checks out `main` at
 restarts the collectors. The units depend on the existing
 `trusty-squire-broker.service`.
 
-Live collectors request one page per app every fifteen seconds. They start at
+Live collectors poll Fly every fifteen seconds at the tail. They start at
 Fly's current tail on first install and save the pagination cursor after
-writing each page so a restart can resume. The hidden event index retains
-Fly identities across restarts and backfill. Daily log lines still use
-whole-second UTC timestamps, so distinct events can look identical in the
-archive. When logs stay stale, the collector
-checks whether a Fly Machine is running. It rechecks idle apps every minute
-and gives a waking app a fresh window. Adjust the freshness window and
-inventory interval with `LOG_COLLECT_MAX_AGE_SECONDS` and
-`LOG_COLLECT_MACHINE_POLL_SECONDS`.
+writing each page so a restart can resume. While pages advance the log
+watermark and it remains stale, the collector requests the next page
+immediately and defers the freshness check. When stale pages stop advancing,
+the collector checks whether a Fly Machine is running. It rechecks idle apps
+every minute and gives a waking app a fresh window. Adjust the freshness
+window and inventory interval with `LOG_COLLECT_MAX_AGE_SECONDS` and
+`LOG_COLLECT_MACHINE_POLL_SECONDS`. The hidden event index retains Fly
+identities across restarts and backfill. Daily log lines still use whole-second
+UTC timestamps, so distinct events can look identical in the archive.
 
-Broker failures go to the journal and the app's `collector.err`. systemd
-retries after thirty seconds. Vault refusals and HTTP 401 or 403 leave the unit
-failed until an operator corrects the authorization and restarts it. On HTTP
-429, log requests back off from thirty seconds up to five minutes, honoring a
-longer `Retry-After` from Fly. A rate-limited inventory check delays both polls
-by at least thirty seconds.
+Live collectors report broker failures, authorization refusals and HTTP 429
+to the journal and the app's `collector.err` as they retry. Backoff starts at
+thirty seconds and caps at five minutes, honoring a longer `Retry-After` on
+HTTP 429. A retry delays both log polling and the freshness check. If vault
+refusals or HTTP 401 or 403 persist for fifteen minutes
+(`LOG_COLLECT_AUTH_GRACE_SECONDS`, default 900), the collector exits with
+status 77 and systemd leaves the unit failed until an operator corrects the
+authorization and restarts it.
 
 After live collection resumes, backfill from an exact UTC timestamp by
 running the collector from the installed checkout as the host user.

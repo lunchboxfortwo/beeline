@@ -19,7 +19,9 @@ export LOG_COLLECT_PAUSE_SECONDS=0.1
 export LOG_COLLECT_BACKFILL_PAUSE_SECONDS=0.1
 export LOG_COLLECT_STARTUP_GRACE_SECONDS=0.2
 export LOG_COLLECT_MACHINE_POLL_SECONDS=0.2
+export LOG_COLLECT_AUTH_GRACE_SECONDS=0.25
 app=test-app
+outage="$(date -u -d '2 hours ago' +%FT%TZ)"
 old="$(date -u -d '20 minutes ago' +%FT%TZ)"
 fresh="$(date -u +%FT%TZ)"
 
@@ -49,10 +51,10 @@ seed_log() {
   printf '%s seed line\nuntimestamped detail\n' "$stamp" >"$root/$app/${stamp:0:10}.log"
 }
 
-expect_exit 1 3 "$scratch/down"
-expect_error "$scratch/down" 'Trusty Squire broker is unavailable'
+expect_exit 124 0.7 "$scratch/down"
+expect_error "$scratch/down" 'Trusty Squire broker is unavailable or timed out. Retrying in 30 seconds.'
 
-python3 - "$scratch" "$old" "$fresh" <<'PY' &
+python3 - "$scratch" "$outage" "$old" "$fresh" <<'PY' &
 import calendar
 import json
 import os
@@ -61,7 +63,7 @@ from pathlib import Path
 import sys
 import time
 
-root, old, fresh = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+root, outage, old, fresh = Path(sys.argv[1]), *sys.argv[2:]
 
 def nanos(stamp):
     return calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")) * 10**9
@@ -121,17 +123,26 @@ class Broker(socketserver.StreamRequestHandler):
                 body[0]["checks"] = [{"name": "health", "status": health}]
             if state == "invalid":
                 body = {"state": "stopped"}
+            if mode == "inventory-refused":
+                status = 403
+                body = {"error": "private response detail"}
         else:
             assert url == f"https://api.fly.io/api/v1/apps/{app}/logs"
             assert http["headers"]["Authorization"] == "${SECRET}"
             cursor = http["query"].get("next_token", "")
             with (root / "calls").open("a") as calls:
                 print(cursor or "initial", file=calls)
-            if mode == "refused":
+            call_count = len((root / "calls").read_text().splitlines())
+            if mode == "refused" or (mode == "refused-once" and call_count == 1):
                 self.reply(request, {"isError": True, "content": [
                     {"type": "text", "text": "host_not_allowed: private response detail"}
                 ]})
                 return
+            if mode == "timeout-twice" and call_count <= 2:
+                self.rfile.read(1)  # Withhold the response until the collector times out.
+                return
+            if mode in ("catch-up", "repeat-stale") and call_count == 1:
+                time.sleep(0.3)  # The first page arrives after the startup freshness grace.
             records = []
             if mode in ("401", "403", "429", "502"):
                 status = int(mode)
@@ -156,7 +167,23 @@ class Broker(socketserver.StreamRequestHandler):
                     records = [entry(fresh, "000000001", "same message"),
                                entry(fresh, "000000002", "same message")]
                     cursor = str(nanos(fresh) + 2)
-            elif mode == "recover" and not cursor:
+            elif mode == "catch-up":
+                if cursor == str(nanos(outage)):
+                    records = [entry(outage, "000000001", "oldest backlog record")]
+                    cursor = str(nanos(outage) + 1)
+                elif cursor == str(nanos(outage) + 1):
+                    records = [entry(outage, "000000002", "next backlog record in the same second")]
+                    cursor = str(nanos(outage) + 2)
+                elif cursor == str(nanos(outage) + 2):
+                    records = [entry(old, "000000001", "last backlog record")]
+                    cursor = str(nanos(old) + 1)
+                elif cursor == str(nanos(old) + 1):
+                    records = [entry(fresh, "000000001", "live tail")]
+                    cursor = str(nanos(fresh) + 1)
+            elif mode == "repeat-stale":
+                records = [entry(old, "000000001", "repeated stale record")]
+                cursor = str(nanos(old) + 1)
+            elif mode in ("recover", "refused-once", "timeout-twice") and not cursor:
                 records = [entry(fresh, "000000001", "recovered")]
                 cursor = str(nanos(fresh) + 1)
             body = {"data": records, "meta": {"next_token": cursor}}
@@ -182,6 +209,57 @@ done
 test -S "$LOG_COLLECT_SQUIRE_SOCKET"
 printf 'started\n' >"$scratch/machine-state"
 : >"$scratch/machine-health"
+day="${fresh:0:10}.log"
+
+# Reproduction 14-15 Dec: a single refusal must leave the collector running.
+printf 'refused-once\n' >"$scratch/mode"
+: >"$scratch/calls"
+expect_exit 124 1 "$scratch/refused-once"
+expect_error "$scratch/refused-once" 'Trusty Squire refused the vaulted Fly request. Retrying in 0.25 seconds.'
+grep -Fxq "$fresh app[test] iad [info] recovered" "$scratch/refused-once/$app/$day"
+
+# Reproduction 14-15 Dec: drain a saved backlog even after startup grace expires.
+printf 'catch-up\n' >"$scratch/mode"
+: >"$scratch/calls"
+seed_log "$scratch/catch-up" "$outage"
+printf '%s000000000\n' "$(date -d "$outage" +%s)" >"$scratch/catch-up/$app/.cursor"
+LOG_COLLECT_PAUSE_SECONDS=15 expect_exit 124 2 "$scratch/catch-up"
+grep -Fxq "$outage app[test] iad [info] oldest backlog record" "$scratch/catch-up/$app/${outage:0:10}.log"
+grep -Fxq "$outage app[test] iad [info] next backlog record in the same second" "$scratch/catch-up/$app/${outage:0:10}.log"
+grep -Fxq "$old app[test] iad [info] last backlog record" "$scratch/catch-up/$app/${old:0:10}.log"
+grep -Fxq "$fresh app[test] iad [info] live tail" "$scratch/catch-up/$app/$day"
+test "$(cat "$scratch/catch-up/$app/.cursor")" = "$(date -d "$fresh" +%s)000000001"
+test "$(wc -l <"$scratch/calls")" -eq 4
+test ! -s "$scratch/stderr"
+
+printf 'repeat-stale\n' >"$scratch/mode"
+: >"$scratch/calls"
+seed_log "$scratch/repeat-stale" "$old"
+expect_exit 1 3 "$scratch/repeat-stale"
+expect_error "$scratch/repeat-stale" 'while Fly Machines are running'
+test "$(wc -l <"$scratch/calls")" -ge 2
+test "$(grep -Fxc "$old app[test] iad [info] repeated stale record" "$scratch/repeat-stale/$app/${old:0:10}.log")" -eq 1
+
+# Shorten the socket deadline and retry waits for two real read timeouts.
+printf 'timeout-twice\n' >"$scratch/mode"
+: >"$scratch/calls"
+seed_log "$scratch/timeout-twice" "$old"
+status=0
+timeout 2 python3 - "$(dirname "$collector")/collect.py" "$app" "$scratch/timeout-twice" \
+  2>"$scratch/stderr" <<'PY' || status=$?
+import runpy
+import sys
+
+sys.argv = sys.argv[1:]
+main = runpy.run_path(sys.argv[0])["main"]
+main.__globals__.update(BROKER_TIMEOUT=0.15, RETRY_START=0.1, RETRY_MAX=0.2)
+sys.exit(main())
+PY
+test "$status" -eq 124
+for delay in 0.1 0.2; do
+  expect_error "$scratch/timeout-twice" "Trusty Squire broker is unavailable or timed out. Retrying in $delay seconds."
+done
+grep -Fxq "$fresh app[test] iad [info] recovered" "$scratch/timeout-twice/$app/$day"
 
 # RS-1: the collector follows the host account's socket with a private HOME.
 printf '403\n' >"$scratch/mode"
@@ -202,14 +280,20 @@ PY
 test "$status" -eq 77
 expect_error "$scratch/review-session" 'rejected authorization (HTTP 403)'
 
-for kind in 401 403 refused; do
+for kind in 401 403 refused inventory-refused; do
   printf '%s\n' "$kind" >"$scratch/mode"
-  expect_exit 77 3 "$scratch/$kind"
-  if [[ $kind == refused ]]; then
-    expect_error "$scratch/$kind" 'Trusty Squire refused the vaulted Fly request'
-  else
-    expect_error "$scratch/$kind" "rejected authorization (HTTP $kind)"
+  : >"$scratch/calls"
+  if [[ $kind == inventory-refused ]]; then
+    seed_log "$scratch/$kind" "$old"
   fi
+  expect_exit 77 3 "$scratch/$kind"
+  test "$(wc -l <"$scratch/calls")" -ge 2
+  expect_error "$scratch/$kind" 'Retrying in 0.25 seconds.'
+  case "$kind" in
+    refused) expect_error "$scratch/$kind" 'Trusty Squire refused the vaulted Fly request' ;;
+    inventory-refused) expect_error "$scratch/$kind" 'rejected authorization (HTTP 403)' ;;
+    *) expect_error "$scratch/$kind" "rejected authorization (HTTP $kind)" ;;
+  esac
 done
 
 printf '502\n' >"$scratch/mode"
@@ -223,7 +307,6 @@ expect_error "$scratch/limited" 'Retrying in 120 seconds'
 test "$(wc -l <"$scratch/calls")" -eq 1
 
 printf 'replay\n' >"$scratch/mode"
-day="${fresh:0:10}.log"
 expect_exit 124 1 "$scratch/replay"
 test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/replay/$app/$day")" -eq 2
 cursor="$(cat "$scratch/replay/$app/.cursor")"
@@ -305,4 +388,4 @@ test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/backfill/
 expect_exit 0 3 "$scratch/replay" --backfill-from "$old"
 test "$(grep -Fxc "$fresh app[test] iad [info] same message" "$scratch/replay/$app/$day")" -eq 2
 
-printf 'Collector socket, pagination, backfill and freshness tests passed.\n'
+printf 'Collector socket, retry, pagination, backfill and freshness tests passed.\n'
