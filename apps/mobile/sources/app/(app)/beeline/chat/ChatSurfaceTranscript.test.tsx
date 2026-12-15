@@ -119,6 +119,38 @@ it('waits for first visibility and counts off-tail arrivals until the newest row
   expect(control.badgeCount).toBe(0);
 });
 
+it('keeps the jump-to-newest control hidden when a Room opens pinned and viewability transiently omits the tail row', () => {
+  const row = (id: string): ChatDisplayMessage => ({ id, timestamp: 1, text: id, isUser: false });
+  const earlier = row('earlier');
+  const newest = row('newest');
+  let pinned = true;
+  let control!: ReturnType<typeof useNewMessageControl>;
+  function Room() {
+    const arrivals = React.useMemo(() => new Set<string>(), []);
+    const messages = React.useMemo(() => [earlier, newest], []);
+    control = useNewMessageControl({
+      roomId: 'r-pinned-open',
+      newestMessageId: newest.id,
+      queueableMessages: messages,
+      arrivingIds: arrivals,
+      isPinnedToTail: () => pinned,
+    });
+    return null;
+  }
+  act(() => { renderer = create(<Room />); });
+  // No observeTailPinned transition has fired yet because the Room opened pinned.
+  act(() => control.observeVisibleMessages([earlier]));
+  expect(control.discVisible).toBe(false);
+
+  // Explicitly unpinning shows the control until the reader returns to the tail.
+  pinned = false;
+  act(() => control.observeTailPinned(false));
+  expect(control.discVisible).toBe(true);
+  pinned = true;
+  act(() => control.observeTailPinned(true));
+  expect(control.discVisible).toBe(false);
+});
+
 it('keeps a reader at the newest message there when rows finish measuring taller', () => {
   const props = { ...base(), hasTranscriptMessages: true } as unknown as Props;
   act(() => { renderer = create(<ChatSurfaceTranscript {...props} />); });

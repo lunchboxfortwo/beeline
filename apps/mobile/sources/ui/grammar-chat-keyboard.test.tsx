@@ -202,9 +202,21 @@ it('advances the Android clamp content bound with tail growth before onContentSi
   reanimated.keyboardHandlers!.onEnd!({ height: 336 });
   expect(reanimated.scrollTo).not.toHaveBeenCalled();
 
-  // Authoritative content size change reconciles pending growth cleanly; when
-  // the keyboard closes (#419), clamp still pulls offsetY back to the true end.
+  // A partial native size update (+82 dp of +83 dp) preserves the unreported
+  // 1 dp growth so clamp() does not issue a backward scroll before the final
+  // 1 dp update arrives.
+  act(() => scroll().props.onContentSizeChange(411, 8165));
+  reanimated.keyboardHandlers!.onMove!({ height: 336 });
+  expect(reanimated.scrollTo).not.toHaveBeenCalled();
+  // Even with keyboard closed, the remaining 1 dp bound prevents a backward clamp.
+  offsetY.value = 8166 - 668;
+  reanimated.keyboardHandlers!.onMove!({ height: 0 });
+  expect(reanimated.scrollTo).not.toHaveBeenCalled();
+
+  // Delivering the final 1 dp size update reconciles pending growth cleanly;
+  // when the keyboard closes (#419), clamp still pulls offsetY back to the true end.
   act(() => scroll().props.onContentSizeChange(411, 8166));
+  offsetY.value = 7810;
   reanimated.keyboardHandlers!.onMove!({ height: 0 });
   expect(reanimated.scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 8166 - 668, false);
 });

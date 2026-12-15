@@ -185,8 +185,7 @@ export const AndroidChatScrollView = forwardRef<ScrollView, AndroidScrollProps>(
                         if (reportedDelta < 0) {
                             pendingTailGrowthRef.current = 0;
                         } else if (reportedDelta > 0) {
-                            const remaining = Math.max(0, pendingTailGrowthRef.current - reportedDelta);
-                            pendingTailGrowthRef.current = remaining <= 2 ? 0 : remaining;
+                            pendingTailGrowthRef.current = Math.max(0, pendingTailGrowthRef.current - reportedDelta);
                         }
                     } else {
                         pendingTailGrowthRef.current = 0;
