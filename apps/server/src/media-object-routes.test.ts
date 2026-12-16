@@ -1,5 +1,7 @@
 import { AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
 import { get as httpGet, type IncomingHttpHeaders } from 'node:http';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SqlDatabase } from './database.js';
 import type { TokenAuth } from './auth.js';
@@ -10,6 +12,7 @@ import type { ObjectService } from './object-service.js';
 import { encodeArtifactTitleHeader } from '@beeline/api-contract/daemon';
 import { createBeelineServer } from './server.js';
 import { RUNNABLE_CSP } from './runnable-artifact.js';
+import { migratedDatabase } from './test-support.js';
 
 const UUID = '44444444-4444-4444-8444-444444444444';
 const MEDIA_UUID = '55555555-5555-4555-8555-555555555555';
@@ -38,7 +41,7 @@ describe('media object routes', () => {
     );
   });
 
-  function start(options: { objectService?: ObjectService }) {
+  function start(options: { database?: SqlDatabase; objectService?: ObjectService }) {
     const server = createBeelineServer({
       database: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } as unknown as SqlDatabase,
       auth,
@@ -53,6 +56,38 @@ describe('media object routes', () => {
       server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)),
     );
   }
+
+  it('serves the seeded email face and switches to existing uploaded bytes', async () => {
+    const agentId = 'c'.repeat(64);
+    const ownerId = 'a'.repeat(64);
+    const database = await migratedDatabase();
+    try {
+      await database.query(`INSERT INTO identities(id,kind,name,face_id) VALUES
+        ($1,'agent','Test Fox','fox'),($2,'human','Test Owner',NULL)`, [agentId, ownerId]);
+      await database.query('INSERT INTO agents(agent_id,owner_id) VALUES($1,$2)', [agentId, ownerId]);
+      const origin = await start({ database });
+      const url = `${origin}/v1/email-faces/${agentId}.png?size=64`;
+      const fallback = await fetch(url);
+      expect(fallback.status).toBe(200);
+      expect(fallback.headers.get('content-type')).toBe('image/png');
+      expect(fallback.headers.get('cache-control')).toBe('public, max-age=300');
+      const { data, info } = await sharp(Buffer.from(await fallback.arrayBuffer()))
+        .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      expect(info).toMatchObject({ width: 64, height: 64, channels: 4 });
+      expect(createHash('sha256').update(data).digest('hex')).toBe('7784cc4bd6cb9ad289f69f2f00e032b806ffe46feee964f6baabbb45911379bc');
+
+      const uploaded = await sharp({ create: { width: 64, height: 64, channels: 4, background: '#3579bd' } }).png().toBuffer();
+      await database.query(`INSERT INTO agent_avatars(id,agent_id,bytes,request_id,drawing) VALUES($1,$2,$3,'test','{}')`,
+        [UUID, agentId, uploaded]);
+      await database.query('UPDATE identities SET avatar=$2 WHERE id=$1', [agentId, `/v1/agent-avatars/${UUID}`]);
+      const portrait = await fetch(url);
+      expect(portrait.status).toBe(200);
+      const pixels = await sharp(Buffer.from(await portrait.arrayBuffer())).ensureAlpha().raw().toBuffer();
+      expect(pixels).toEqual(await sharp(uploaded).raw().toBuffer());
+    } finally {
+      await database.close();
+    }
+  });
 
   function objectService(overrides: Partial<Record<keyof ObjectService, unknown>> = {}) {
     return {

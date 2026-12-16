@@ -4,8 +4,10 @@ import { starterHello, postStarterGame } from './starter-onboarding.js';
 import { postRepositoryOnboarding } from './repository-onboarding.js';
 import { TokenAuth } from './auth.js';
 import { DaemonService } from './daemon-service.js';
-import { createECDH } from 'node:crypto';
+import { createECDH, createHash } from 'node:crypto';
+import sharp from 'sharp';
 import { getPublicKey } from '@beeline/nostr';
+import { identityPalette as mobilePalette } from '../../mobile/sources/buzz/identity-mark.js';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentCommand, type CommandRow } from './agent-command.js';
@@ -339,11 +341,28 @@ describe('free starter agents', () => {
   it('keeps tic-tac-toe available on request without a followup menu', async () => {
     const workspace = await phone.execute('createWorkspace', { name: 'Game' }, OWNER);
     await finishWelcome(workspace.roomId!, OWNER);
-    const objects = new ObjectService(db, new MemoryObjectStorage().asStorage(), 'https://server.test');
+    const storage = new MemoryObjectStorage();
+    const objects = new ObjectService(db, storage.asStorage(), 'https://server.test');
     await db.transaction(tx => postStarterGame(tx, objects, workspace.roomId!, OWNER));
     const room = (await phone.readRoom(workspace.roomId!, OWNER))!;
     expect(room.messages.some(message => message.attachments?.some(file => file.mimeType === 'application/vnd.beeline.game+html'))).toBe(true);
     expect(room.messages.some(message => message.choice)).toBe(false);
+    const html = [...storage.blobs.values()][0]!.bytes.toString('utf8');
+    const game = JSON.parse(html.match(/<script id="beeline-game-data" type="application\/json">([^<]+)<\/script>/)![1]!);
+    const user = await sharp(Buffer.from(game.user.face.split(',')[1], 'base64'))
+      .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(user.info).toMatchObject({ width: 144, height: 144, channels: 4 });
+    expect(createHash('sha256').update(user.data).digest('hex')).toBe('48f048d1a2f8856beb7ae4a3652f707499221d0f89ad07fae55d4b9f393897b4');
+
+    const starters = (await db.query<{ agent_id: string; starter_role: string }>(
+      'SELECT agent_id,starter_role FROM free_agents WHERE owner_id=$1', [OWNER],
+    )).rows;
+    for (const starter of starters) {
+      const face = starter.starter_role === 'luna' ? game.rival.face : game.ally.face;
+      const pixel = await sharp(Buffer.from(face.split(',')[1], 'base64'))
+        .extract({ left: 8, top: 8, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+      expect(pixel.toString('hex')).toBe(`${mobilePalette(starter.agent_id, 'agent').mid.slice(1)}ff`);
+    }
   });
 
   it('keeps starter agent mentions on the ordinary handoff path without a forced review limit', async () => {
