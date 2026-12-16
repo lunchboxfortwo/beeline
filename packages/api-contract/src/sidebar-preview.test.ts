@@ -60,6 +60,16 @@ describe('sidebar preview boundary', () => {
     expect(readSidebarPreview({ ...agentPreview, preview: { ...agentPreview.preview, countsAsUnread: 'no' } })).toBeNull();
     expect(readSidebarPreview({ ...hiddenPreview, preview: { ...hiddenPreview.preview, hidden: false } })).toBeNull();
   });
+
+  it('preserves millisecond timestamps on preview and deckPreview', () => {
+    const withMs = { ...message, createdAt: 10, createdAtMs: 10_250 };
+    const replacement = { ...message, id: 'c'.repeat(64), createdAt: 10, createdAtMs: 10_100 };
+    const preview = projectSidebarPreview({ type: 'message-delta', roomId: 'room', message: withMs, deckPreview: replacement }, 'viewer');
+    expect(preview.preview.createdAtMs).toBe(10_250);
+    expect(preview.deckPreview?.createdAtMs).toBe(10_100);
+    expect(readSidebarPreview(preview)).toEqual(preview);
+    expect(readSidebarPreview({ ...preview, preview: { ...preview.preview, createdAtMs: '10250' } })).toBeNull();
+  });
 });
 
 it('bounds complete offscreen deltas by UTF-8 bytes including metadata', () => {

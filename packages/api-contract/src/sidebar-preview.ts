@@ -5,7 +5,7 @@ import { readIdentity } from './phone-guards.js';
 export type SidebarPreview = {
   readonly type: 'sidebar-preview';
   readonly roomId: string;
-  readonly preview: Pick<RoomViewMessage, 'id' | 'text' | 'createdAt' | 'author' | 'presentation' | 'deleted'> & {
+  readonly preview: Pick<RoomViewMessage, 'id' | 'text' | 'createdAt' | 'createdAtMs' | 'author' | 'presentation' | 'deleted'> & {
     readonly mentionsViewer?: true;
     /** Excluded from chat previews and unread counts by server `visiblePageStatusSql`. */
     readonly hidden?: true;
@@ -48,7 +48,9 @@ function authorPreview(author: RoomViewMessage['author']): RoomViewMessage['auth
 }
 function latestPreview(message: NonNullable<ChatListItem['latestMessage']>): NonNullable<ChatListItem['latestMessage']> {
   return { id: message.id, text: (message.text || (message.attachments?.length ? 'Attachment' : '')).slice(0, TEXT_LIMIT),
-    createdAt: message.createdAt, author: authorPreview(message.author),
+    createdAt: message.createdAt,
+    ...(message.createdAtMs !== undefined ? { createdAtMs: message.createdAtMs } : {}),
+    author: authorPreview(message.author),
     ...(message.mentionsViewer ? { mentionsViewer: true } : {}) };
 }
 
@@ -76,7 +78,9 @@ export function readSidebarPreview(value: unknown): SidebarPreview | null {
     const message = row as NonNullable<ChatListItem['latestMessage']>;
     return typeof message.id === 'string' && message.id.length <= ID_LIMIT &&
       typeof message.text === 'string' && message.text.length <= TEXT_LIMIT &&
-      Number.isFinite(message.createdAt) && !!readIdentity(message.author) &&
+      Number.isFinite(message.createdAt) &&
+      (message.createdAtMs === undefined || Number.isFinite(message.createdAtMs)) &&
+      !!readIdentity(message.author) &&
       (message.mentionsViewer === undefined || message.mentionsViewer === true);
   };
   if (!validLatest(item.preview) || !['message', 'system', 'activity', 'card'].includes(item.preview.presentation) ||

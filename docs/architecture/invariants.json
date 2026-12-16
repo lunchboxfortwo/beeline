@@ -639,7 +639,7 @@
         },
         "packages/api-contract": {
           "maxFiles": 99,
-          "maxTokens": 116023
+          "maxTokens": 116062
         },
         "packages/scripts": {
           "maxFiles": 249,
