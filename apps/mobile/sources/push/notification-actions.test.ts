@@ -163,7 +163,9 @@ it('tags the replied-to agent on inline notification replies unless the user alr
     text: '@crayon looks good, merge it',
     messageId: 'reply-msg-1',
   });
-  expect(dismiss).toHaveBeenCalledExactlyOnceWith('reply-agent-1', 'reply');
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(
+    'reply-agent-1', 'reply', { deliveryId: 'msg-1', attempt: '0' },
+  );
   expect(present).not.toHaveBeenCalled();
 });
 
@@ -288,7 +290,11 @@ it.each([
     userText: 'keep this draft',
     notification: { request: { identifier: retry.identifier, content: retry } },
   }, deps)).resolves.toBe('done');
-  expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'reply');
+  if (platform === 'android') {
+    expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'reply', { deliveryId: 'message', attempt: '1' });
+  } else {
+    expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'reply');
+  }
   expect(deps.present).toHaveBeenCalledOnce();
 });
 
@@ -349,6 +355,9 @@ it('answers separate deliveries for the same source message through the same And
   await expect(reply('second-delivery', 'second reply')).resolves.toBe('done');
   await expect(reply('second-delivery', 'second reply')).resolves.toBeNull();
   expect(sendReply.mock.calls).toHaveLength(2);
-  expect(dismiss.mock.calls).toEqual([['room-slot', 'reply'], ['room-slot', 'reply']]);
+  expect(dismiss.mock.calls).toEqual([
+    ['room-slot', 'reply', { deliveryId: 'first-delivery', attempt: '0' }],
+    ['room-slot', 'reply', { deliveryId: 'second-delivery', attempt: '0' }],
+  ]);
   expect(deps.present).not.toHaveBeenCalled();
 });

@@ -21,7 +21,7 @@ import {
   dismissNativePresentedNotificationsForGrant,
   dismissPresentedNotificationsForChannels,
 } from './presented-notifications';
-import { ACTION_OUTCOME_DATA_KEY, INLINE_REPLY_DISMISSAL } from './notification-actions';
+import { ACTION_OUTCOME_DATA_KEY, INLINE_REPLY_DISMISSAL, type OutcomeNotification } from './notification-actions';
 import { decideForegroundNotificationDisplay } from './foreground-policy';
 
 beforeEach(() => {
@@ -110,11 +110,61 @@ it('logs a failed grant push dismissal and still attempts the other matching row
 
 it('skips the Android inline reply rewrite when the first dismissal clears the row', async () => {
   const rewrite = vi.fn();
+  const tapped = { deliveryId: 'delivery', attempt: '0' };
+  notificationsApi.getPresentedNotificationsAsync.mockResolvedValueOnce([
+    { request: { identifier: 'reply-push', content: { data: { deliveryId: 'delivery' } } } },
+  ]);
 
-  await dismissAndroidInlineReply('reply-push', notificationsApi, rewrite);
+  await dismissAndroidInlineReply('reply-push', tapped, notificationsApi, rewrite);
 
   expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('reply-push');
   expect(rewrite).not.toHaveBeenCalled();
+});
+
+it.each([
+  { takeover: 'before cleanup', deliveryId: 'new-delivery', attempt: '1', expectedDismissals: 0 },
+  { takeover: 'after cancellation', deliveryId: 'tapped-delivery', attempt: '2', expectedDismissals: 1 },
+])('preserves an Android reply retry that takes over the slot $takeover', async ({
+  deliveryId, attempt, expectedDismissals,
+}) => {
+  const row = (data: Record<string, unknown>) => ({ request: {
+    identifier: 'reply-push', content: { data },
+  } });
+  const tapped = { deliveryId: 'tapped-delivery', attempt: '1' };
+  const original = row(tapped);
+  const retry = row({ deliveryId, attempt, replyDraft: 'try sending this again' });
+  let presented = [expectedDismissals ? original : retry];
+  notificationsApi.getPresentedNotificationsAsync.mockImplementation(async () => presented);
+  notificationsApi.dismissNotificationAsync
+    .mockImplementationOnce(async () => { presented = [retry]; })
+    .mockImplementation(async () => { presented = []; });
+  const rewrite = vi.fn(async (notification: OutcomeNotification) => {
+    presented = [row(notification.data)];
+  });
+
+  await dismissAndroidInlineReply('reply-push', tapped, notificationsApi, rewrite);
+
+  expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledTimes(expectedDismissals);
+  expect(rewrite).not.toHaveBeenCalled();
+  expect(presented).toEqual([retry]);
+});
+
+it('stops Android reply cleanup when a newer retry appears while waiting for the quiet rewrite', async () => {
+  const tapped = { deliveryId: 'delivery', attempt: '0' };
+  const original = { request: { identifier: 'reply-push', content: { data: tapped } } };
+  const retry = { request: { identifier: 'reply-push', content: { data: {
+    ...tapped, attempt: '1', replyDraft: 'try again', [ACTION_OUTCOME_DATA_KEY]: 'true',
+  } } } };
+  notificationsApi.getPresentedNotificationsAsync
+    .mockResolvedValueOnce([original])
+    .mockResolvedValueOnce([original])
+    .mockResolvedValue([retry]);
+  const rewrite = vi.fn(async () => {});
+
+  await dismissAndroidInlineReply('reply-push', tapped, notificationsApi, rewrite);
+
+  expect(rewrite).toHaveBeenCalledOnce();
+  expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('reply-push');
 });
 
 it('waits for a retained Android reply row to be silently rewritten before dismissing it again', async () => {
@@ -129,6 +179,7 @@ it('waits for a retained Android reply row to be silently rewritten before dismi
   notificationsApi.getPresentedNotificationsAsync
     .mockResolvedValueOnce([original])
     .mockResolvedValueOnce([original])
+    .mockResolvedValueOnce([original])
     .mockResolvedValueOnce([replacement])
     .mockResolvedValueOnce([replacement]);
   const rewrite = vi.fn(async () => {
@@ -137,10 +188,10 @@ it('waits for a retained Android reply row to be silently rewritten before dismi
   notificationsApi.dismissNotificationAsync
     .mockResolvedValueOnce(undefined)
     .mockImplementationOnce(async () => {
-      expect(notificationsApi.getPresentedNotificationsAsync).toHaveBeenCalledTimes(3);
+      expect(notificationsApi.getPresentedNotificationsAsync).toHaveBeenCalledTimes(4);
     });
 
-  await dismissAndroidInlineReply('reply-push', notificationsApi, rewrite);
+  await dismissAndroidInlineReply('reply-push', { deliveryId: 'm1', attempt: '0' }, notificationsApi, rewrite);
 
   expect(rewrite).toHaveBeenCalledExactlyOnceWith({
     identifier: 'reply-push',

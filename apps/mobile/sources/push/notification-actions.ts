@@ -102,6 +102,11 @@ export interface ActionResponseLike {
 
 type Data = Record<string, string>;
 
+export type NotificationActionDelivery = {
+  deliveryId: string;
+  attempt: string;
+};
+
 export type NotificationActionRequest =
   | {
       kind: 'grant';
@@ -117,6 +122,7 @@ export type NotificationActionRequest =
       kind: 'reply';
       key: string;
       notificationId: string;
+      delivery: NotificationActionDelivery;
       roomId: string;
       parentMessageId: string;
       text: string;
@@ -124,7 +130,7 @@ export type NotificationActionRequest =
       data: Data;
     };
 
-function stringData(value: unknown): Data {
+export function notificationActionData(value: unknown): Data {
   let parsed = value;
   if (typeof value === 'string') {
     try {
@@ -138,6 +144,13 @@ function stringData(value: unknown): Data {
   for (const [key, entry] of Object.entries(parsed))
     if (typeof entry === 'string') data[key] = entry;
   return data;
+}
+
+export function notificationActionDelivery(notificationId: string, data: Data): NotificationActionDelivery {
+  return {
+    deliveryId: data.deliveryId || data.messageId || notificationId,
+    attempt: data.attempt ?? '0',
+  };
 }
 
 const MENTION_TOKEN = /@([\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*)/gu;
@@ -202,15 +215,15 @@ export function readNotificationAction(payload: unknown): NotificationActionRequ
   if (!actionId || !notificationId) return null;
   // Expo maps dataString for listeners/getLastResponse, but Android tasks
   // receive the native serializer's bundle directly (including local outcomes).
-  const data = stringData(request?.content?.data ?? request?.content?.dataString);
+  const data = notificationActionData(request?.content?.data ?? request?.content?.dataString);
   const body =
     typeof request?.content?.body === 'string' && request.content.body
       ? request.content.body
       : (data.message ?? '');
   // `attempt` is bumped each time a failure re-offers the action, so a retry
   // on the same notification is a new response to the at-most-once memory.
-  const delivery = data.deliveryId || data.messageId || notificationId;
-  const key = `${delivery}:${actionId}:${data.attempt ?? '0'}`;
+  const delivery = notificationActionDelivery(notificationId, data);
+  const key = `${delivery.deliveryId}:${actionId}:${delivery.attempt}`;
   const decision = grantDecisionForPushAction(actionId);
   if (decision) {
     if (data.categoryId !== PUSH_ACTION_CATEGORIES.grant || !data.grantId) return null;
@@ -225,6 +238,7 @@ export function readNotificationAction(payload: unknown): NotificationActionRequ
       kind: 'reply',
       key,
       notificationId,
+      delivery,
       roomId,
       parentMessageId: data.messageId,
       text: formatNotificationReplyText(rawText, data.agentHandle),
@@ -333,7 +347,11 @@ export interface NotificationActionDeps {
   }): Promise<unknown>;
   newMessageId(): string;
   present(notification: OutcomeNotification): Promise<void>;
-  dismiss(notificationId: string, kind: NotificationActionRequest['kind']): Promise<void>;
+  dismiss(
+    notificationId: string,
+    kind: NotificationActionRequest['kind'],
+    inlineReply?: NotificationActionDelivery,
+  ): Promise<void>;
   handled: HandledActionStore;
   /**
    * Responses being answered right now in this JS runtime, with the work that
@@ -411,7 +429,11 @@ async function answerNotificationAction(
     await deps.present(retryNotification(request, deps.platform));
   } else {
     try {
-      await deps.dismiss(request.notificationId, request.kind);
+      if (deps.platform === 'android' && request.kind === 'reply') {
+        await deps.dismiss(request.notificationId, request.kind, request.delivery);
+      } else {
+        await deps.dismiss(request.notificationId, request.kind);
+      }
     } catch (error) {
       deps.log?.(
         `[PUSH ACTION] dismiss failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -424,7 +446,7 @@ async function answerNotificationAction(
 /** The failed reply's text, for the composer the tap opens. */
 export function replyDraftFromResponse(payload: unknown): { roomId: string; text: string } | null {
   if (!payload || typeof payload !== 'object') return null;
-  const data = stringData((payload as ActionResponseLike).notification?.request?.content?.data);
+  const data = notificationActionData((payload as ActionResponseLike).notification?.request?.content?.data);
   const roomId = data.cornerId ?? data.channelId;
   return roomId && data.replyDraft ? { roomId, text: data.replyDraft } : null;
 }

@@ -4,6 +4,9 @@ import type { PushLevel } from '@beeline/api-contract/phone';
 import {
   ACTION_OUTCOME_DATA_KEY,
   INLINE_REPLY_DISMISSAL,
+  notificationActionData,
+  notificationActionDelivery,
+  type NotificationActionDelivery,
   type OutcomeNotification,
 } from './notification-actions';
 
@@ -152,27 +155,37 @@ export async function dismissNativePresentedNotificationsForGrant(grantId: strin
 /** Android can hold a spinning reply in the shade after an app cancels it. */
 export async function dismissAndroidInlineReply(
   notificationId: string,
+  tapped: NotificationActionDelivery,
   api: Pick<PresentedNotificationApi, 'getPresentedNotificationsAsync' | 'dismissNotificationAsync'>,
   rewrite: (notification: OutcomeNotification) => Promise<void>,
 ): Promise<void> {
-  const findRow = async () => (await api.getPresentedNotificationsAsync()).find(
-    ({ request }) => request.identifier === notificationId,
-  );
+  const findRow = async () => {
+    const row = (await api.getPresentedNotificationsAsync()).find(
+      ({ request }) => request.identifier === notificationId,
+    );
+    if (!row) return null;
+    const content = row.request.content;
+    const data = notificationActionData(content?.data);
+    const delivery = notificationActionDelivery(notificationId, data);
+    const matchesTap = delivery.deliveryId === tapped.deliveryId && delivery.attempt === tapped.attempt;
+    return { content, data, matchesTap };
+  };
   const waitForShade = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
 
+  // A new delivery or retry can reuse the same Android notification slot.
+  if (!(await findRow())?.matchesTap) return;
   await api.dismissNotificationAsync(notificationId);
   await waitForShade();
   const original = await findRow();
-  if (!original) return;
+  if (!original?.matchesTap) return;
 
-  const content = original.request.content;
-  const data = content?.data;
+  const { content, data } = original;
   await rewrite({
     identifier: notificationId,
     title: content?.title ?? 'Beeline',
     body: content?.body ?? '',
     data: {
-      ...(data && typeof data === 'object' ? data : {}),
+      ...data,
       [ACTION_OUTCOME_DATA_KEY]: INLINE_REPLY_DISMISSAL,
     },
     quiet: true,
@@ -184,15 +197,14 @@ export async function dismissAndroidInlineReply(
   for (let attempt = 0; attempt < 40; attempt++) {
     await waitForShade();
     const row = await findRow();
+    if (row && !row.matchesTap) return;
     if (!row && canceledRewrite) return;
-    const rowData = row?.request.content?.data;
-    if (rowData && typeof rowData === 'object' &&
-        (rowData as Record<string, unknown>)[ACTION_OUTCOME_DATA_KEY] === INLINE_REPLY_DISMISSAL) {
+    if (row?.data[ACTION_OUTCOME_DATA_KEY] === INLINE_REPLY_DISMISSAL) {
       await api.dismissNotificationAsync(notificationId);
       canceledRewrite = true;
     }
   }
-  if (await findRow()) throw new Error('Android inline reply notification stayed presented');
+  if ((await findRow())?.matchesTap) throw new Error('Android inline reply notification stayed presented');
 }
 
 /** Dismiss every presented push for an open Room or corner on native platforms. */

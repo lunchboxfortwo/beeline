@@ -78,9 +78,9 @@ const deps: NotificationActionDeps = {
     ),
   newMessageId,
   present,
-  dismiss: (notificationId, kind) =>
-    platform === 'android' && kind === 'reply'
-      ? dismissAndroidInlineReply(notificationId, Notifications, present)
+  dismiss: (notificationId, kind, inlineReply) =>
+    kind === 'reply' && inlineReply
+      ? dismissAndroidInlineReply(notificationId, inlineReply, Notifications, present)
       : Notifications.dismissNotificationAsync(notificationId),
   handled: createHandledActionStore(AsyncStorage),
   inFlight: new Map(),
