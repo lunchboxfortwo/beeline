@@ -512,7 +512,7 @@ export { assembleTurnPrompt } from '../../body/src/prompt-assembly.js';
 export { createAgentCommand,readAgentCommands } from './agent-command.js';
 export type { TokenAuth } from './auth.js';
 export { VIEWER_LAYOUT_SCRIPT,computerViewToken,computerViewerHtml,createComputerSession,endComputerSession,getComputerSession,refreshComputerSession,serveComputerSession,serveComputerStatus,trustedComputerShareUpstream,upgradeBodyComputerSource,upgradeComputerSession,upgradeComputerWaiter } from './computer-session.js';
-export { squireChannels } from './computer-session-computer-viewer-html.js';
+export { squireChannels, squireExpiryConfig } from './computer-session-computer-viewer-html.js';
 export { claimAgentConnection } from './connection-presence.js';
 export { DaemonService } from './daemon-service.js';
 export { migrate } from './database.js';

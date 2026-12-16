@@ -81,10 +81,6 @@ export async function mayViewComputer(database: SqlDatabase, row: ComputerSessio
 
 
 
-function isComputerSessionExpired(row: ComputerSessionRow): boolean {
-  return row.expires_at != null && new Date(row.expires_at).getTime() <= Date.now();
-}
-
 export async function reconcileExpiredComputerSession(
   database: SqlDatabase,
   live: LiveHub | undefined,
@@ -94,7 +90,7 @@ export async function reconcileExpiredComputerSession(
     closeComputerChannels(row.id);
     return row;
   }
-  if (!isComputerSessionExpired(row)) return row;
+  if (row.expires_at == null || +new Date(row.expires_at) > Date.now()) return row;
   if (await endComputerSession(database, live, row, true)) return { ...row, status: 'ended' };
   const current = (await getComputerSession(database, row.id)) ?? { ...row, status: 'ended' };
   if (current.status !== 'live') closeComputerChannels(row.id);
@@ -430,29 +426,34 @@ const VIEWER_HEADERS = {
   'x-content-type-options': 'nosniff',
 };
 
-async function fetchSquireUpstream(
+export async function fetchSquireUpstream(
   database: SqlDatabase,
-  live: LiveHub,
+  live: LiveHub | undefined,
   row: ComputerSessionRow,
   channel: SquireChannel,
   onEnd?: () => void,
-): Promise<Response | 'ended' | 'retry'> {
-  let err: unknown;
-  const reply = await fetch(
-    row.upstream_url,
-    channel.upstreamCookie ? { redirect: 'error', headers: { cookie: channel.upstreamCookie } } : { redirect: 'error' },
-  ).catch((e: unknown) => {
-    err = e;
+  captureHtml = false,
+): Promise<'ok' | 'ended' | 'retry'> {
+  let errCode: unknown;
+  const reply = await fetch(row.upstream_url, {
+    redirect: 'error',
+    headers: channel.upstreamCookie ? { cookie: channel.upstreamCookie } : undefined,
+  }).catch((e: { cause?: { code?: unknown }; code?: unknown }) => {
+    errCode = e?.cause?.code ?? e?.code;
     return undefined;
   });
   if (reply?.ok) {
     channel.upstreamCookie = mergeSquireCookieHeader(channel.upstreamCookie, reply.headers);
-    return reply;
+    if (captureHtml) {
+      channel.html = (await reply.text().catch(() => '')) || undefined;
+      return channel.html ? 'ok' : 'retry';
+    }
   }
-  const code = (err as { cause?: { code?: unknown }; code?: unknown } | undefined);
+  void reply?.body?.cancel().catch(() => {});
+  if (reply?.ok) return 'ok';
   const dead = reply
     ? reply.status === 404 || reply.status === 410 || (reply.status === 530 && row.expires_at == null)
-    : row.expires_at == null && (code?.cause?.code ?? code?.code) === 'ENOTFOUND';
+    : row.expires_at == null && errCode === 'ENOTFOUND';
   if (!dead) return 'retry';
   onEnd?.();
   await endComputerSession(database, live, row);
@@ -505,11 +506,7 @@ export async function serveComputerSession(
     scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     const htmlWasCached = Boolean(channel.html);
     if (!channel.html) {
-      channel.htmlFetch ??= fetchSquireUpstream(database, live, row, channel).then(async (reply) => {
-        if (typeof reply === 'string') return reply;
-        channel.html = (await reply.text().catch(() => '')) || undefined;
-        return channel.html ? 'ok' : 'retry';
-      }).finally(() => {
+      channel.htmlFetch ??= fetchSquireUpstream(database, live, row, channel, undefined, true).finally(() => {
         channel.htmlFetch = undefined;
       });
       const loadedHtml = await channel.htmlFetch;
@@ -563,11 +560,8 @@ export async function handBackComputerSession(
     body.source?.send('{"type":"release"}');
     body.controller = undefined;
   }
-  const squire = squireChannels.get(id);
-  if (squire) {
-    for (const upstream of squire.upstreams.keys()) {
-      if (upstream.readyState === WebSocket.OPEN) upstream.send('{"type":"release"}');
-    }
+  for (const upstream of squireChannels.get(id)?.upstreams.keys() ?? []) {
+    if (upstream.readyState === WebSocket.OPEN) upstream.send('{"type":"release"}');
   }
   await noteComputerHandback(database, row);
 }
@@ -605,7 +599,7 @@ export async function upgradeComputerWaiter(
       if (!current || current.status === 'ended') {
         waiter.send('{"type":"ended"}'); waiter.close();
       } else if (current.handoff_count > 0) {
-        waiter.send(JSON.stringify({ type: 'handoff', note: 'Human handed the browser back' })); waiter.close();
+        waiter.send('{"type":"handoff","note":"Human handed the browser back"}'); waiter.close();
       }
     }).catch(() => waiter.close());
   });
@@ -731,7 +725,7 @@ export async function upgradeComputerSession(
     if (!upstream) {
       upstream = new WebSocket(target.toString(), {
         maxPayload: 2 * 1024 * 1024,
-        headers: channel.upstreamCookie ? { Origin: upstreamUrl.origin, Cookie: channel.upstreamCookie } : { Origin: upstreamUrl.origin },
+        headers: { Origin: upstreamUrl.origin, ...(channel.upstreamCookie ? { Cookie: channel.upstreamCookie } : {}) },
       });
     }
     const source = upstream;
@@ -753,8 +747,8 @@ export async function upgradeComputerSession(
         preview = fixedPreview || !(message as { interactive?: boolean }).interactive;
         if (preview) {
           channel.interactiveViewers.delete(viewer);
-          if (!channel.interactiveViewers.size && channel.humanControl) {
-            channel.humanControl = false;
+          if (channel.humanControl === source && ![...tunnelViewers].some((v) => channel.interactiveViewers.has(v))) {
+            channel.humanControl = undefined;
             if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
           }
         } else {
@@ -765,7 +759,7 @@ export async function upgradeComputerSession(
       }
       if (preview) return;
       if (message.type === 'handback') {
-        channel.humanControl = false;
+        if (channel.humanControl === source) channel.humanControl = undefined;
         pendingInput.length = 0;
         if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
         void noteComputerHandback(database, row);
@@ -778,7 +772,7 @@ export async function upgradeComputerSession(
         if (now - (lastInputAt.get(category) ?? 0) >= 1_000) {
           lastInputAt.set(category, now);
           channel.humanViewerId = viewerId;
-          if (channel.humanControl) void recordComputerActivity(database, row, 'input', category, viewerId).catch(() => {});
+          if (channel.humanControl === source) void recordComputerActivity(database, row, 'input', category, viewerId).catch(() => {});
           else channel.pendingHumanInput = { viewerId, category };
         }
       }
@@ -800,17 +794,17 @@ export async function upgradeComputerSession(
       let message: { type?: string; state?: string; url?: string; origin?: string } | undefined;
       try { message = JSON.parse(data.toString()) as typeof message; } catch { /* Forward unknown frames. */ }
       if (message?.type === 'control') {
-        if (message.state === 'human' && !channel.humanControl) {
-          channel.humanControl = true;
+        if (message.state === 'human' && channel.humanControl !== source) {
+          channel.humanControl = source;
           void recordComputerActivity(database, row, 'takeover', undefined, channel.humanViewerId).catch(() => {});
           const pending = channel.pendingHumanInput;
           channel.pendingHumanInput = undefined;
           if (pending) void recordComputerActivity(database, row, 'input', pending.category, pending.viewerId).catch(() => {});
         }
-        if (message.state === 'agent') channel.humanControl = false;
+        if (message.state === 'agent' && channel.humanControl === source) channel.humanControl = undefined;
       }
-      if (message?.type === 'navigation' && channel.humanControl) {
-        const destination = parseSquireNavigationUrl(message.url, message.origin);
+      if (message?.type === 'navigation' && channel.humanControl === source) {
+        const destination = parseSquireNavigationUrl(message.url ?? message.origin);
         if (destination) void recordComputerActivity(database, row, 'navigation', destination, channel.humanViewerId).catch(() => {});
       }
       const frame = isFrameMessage(data);
@@ -834,6 +828,7 @@ export async function upgradeComputerSession(
       }
     });
     source.once('close', (code, reason) => {
+      if (channel.humanControl === source) channel.humanControl = undefined;
       const attachedSet = channel.upstreams.get(source);
       channel.upstreams.delete(source);
       if (!attachedSet?.size || squireChannels.get(id) !== channel) return;
@@ -852,16 +847,12 @@ export async function upgradeComputerSession(
         return;
       }
       // Tunnel loss is not share expiry. Reconcile expiry and upstream status once.
-      void (async () => {
-        const current = await reconcileExpiredComputerSession(database, live, row);
-        if (current.status === 'ended') {
-          notifyEnded();
-          return;
-        }
-        await fetchSquireUpstream(database, live, row, channel, notifyEnded);
-      })().finally(closeAttached).catch(() => {});
+      void reconcileExpiredComputerSession(database, live, row).then(async (current) => {
+        if (current.status === 'ended') notifyEnded();
+        else await fetchSquireUpstream(database, live, row, channel, notifyEnded);
+      }).finally(closeAttached).catch(() => {});
     });
-    source.once('error', () => { source.terminate(); });
+    source.once('error', () => source.terminate());
   });
 }
 export { computerViewerHtml } from './computer-session-computer-viewer-html.js';

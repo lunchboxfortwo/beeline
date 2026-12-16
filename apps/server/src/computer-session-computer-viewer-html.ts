@@ -4,7 +4,7 @@ import type { LiveHub } from "./live.js";
 import type { Duplex } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { OwnerScheduleClock } from './owner-schedule-clock.js';
-import { VIEWER_LAYOUT_SCRIPT, getComputerSession, mayViewComputer, endComputerSession, closeComputerChannels, reconcileExpiredComputerSession, ComputerSessionRow, computerWebSockets, recordComputerActivity, noteComputerHandback } from './computer-session.js';
+import { VIEWER_LAYOUT_SCRIPT, getComputerSession, mayViewComputer, endComputerSession, closeComputerChannels, fetchSquireUpstream, reconcileExpiredComputerSession, ComputerSessionRow, computerWebSockets, recordComputerActivity, noteComputerHandback } from './computer-session.js';
 
 const PAGE_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -168,11 +168,13 @@ export type BodyChannel = { source?: WebSocket; lastFrame?: { data: Buffer; bina
 export const bodyChannels = new Map<string, BodyChannel>();
 
 
+export const squireExpiryConfig = { idleMs: 3_600_000 };
+
 export type SquireChannel = {
   viewers: Set<WebSocket>;
   interactiveViewers: Set<WebSocket>;
   upstreams: Map<WebSocket, Set<WebSocket>>;
-  humanControl: boolean;
+  humanControl?: WebSocket;
   humanViewerId?: string;
   pendingHumanInput?: { viewerId: string; category: string };
   html?: string;
@@ -181,18 +183,16 @@ export type SquireChannel = {
   lastFrame?: { data: Buffer; binary: boolean };
   previewSentAt: Map<WebSocket, number>;
   expiryClock?: OwnerScheduleClock;
+  expiryRetries?: number;
   live?: LiveHub;
 };
 
 export const squireChannels = new Map<string, SquireChannel>();
 
 export function squireChannel(id: string): SquireChannel {
-  let channel = squireChannels.get(id);
-  if (!channel) {
-    channel = { viewers: new Set(), interactiveViewers: new Set(), upstreams: new Map(), humanControl: false, previewSentAt: new Map() };
-    squireChannels.set(id, channel);
-  }
-  return channel;
+  let ch = squireChannels.get(id);
+  if (!ch) squireChannels.set(id, ch = { viewers: new Set(), interactiveViewers: new Set(), upstreams: new Map(), previewSentAt: new Map() });
+  return ch;
 }
 
 export function closeSquireChannel(id: string): void {
@@ -209,8 +209,8 @@ export function detachSquireTunnelViewer(ch: SquireChannel, source: WebSocket, s
   ch.interactiveViewers.delete(viewer);
   ch.previewSentAt.delete(viewer);
   set.delete(viewer);
-  if (ch.humanControl && ![...set].some((v) => ch.interactiveViewers.has(v))) {
-    ch.humanControl = false;
+  if (ch.humanControl === source && ![...set].some((v) => ch.interactiveViewers.has(v))) {
+    ch.humanControl = undefined;
     if (source.readyState === 1) source.send('{"type":"release"}');
   }
   if (!set.size) {
@@ -219,11 +219,11 @@ export function detachSquireTunnelViewer(ch: SquireChannel, source: WebSocket, s
   }
 }
 
-export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | undefined, id: string, expiresAt?: Date | null): void {
+export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | undefined, id: string, expiresAt?: Date | null, minDelay = 0): void {
   const ch = squireChannels.get(id);
   if (!ch) return;
   ch.live = live ?? ch.live;
-  const delay = expiresAt != null ? Math.max(0, +new Date(expiresAt) - Date.now()) : ch.viewers.size ? undefined : 3_600_000;
+  const delay = expiresAt != null ? Math.max(minDelay, +new Date(expiresAt) - Date.now()) : ch.viewers.size ? undefined : squireExpiryConfig.idleMs;
   if (delay === undefined) {
     ch.expiryClock?.stop();
     return;
@@ -232,9 +232,16 @@ export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | und
     void getComputerSession(db, id).then(async (row) => {
       if (squireChannels.get(id) !== ch) return;
       const next = row && await reconcileExpiredComputerSession(db, ch.live, row);
-      if (!next || next.status !== 'live' || (next.expires_at == null && !ch.viewers.size && !ch.upstreams.size)) closeComputerChannels(id);
-      else if (next.expires_at != null) scheduleSquireChannelExpiry(db, ch.live, id, new Date(Math.max(Date.now() + 25, +new Date(next.expires_at))));
-    }).catch(() => {});
+      ch.expiryRetries = 0;
+      if (squireChannels.get(id) !== ch) return;
+      if (!next || next.status !== 'live') closeComputerChannels(id);
+      else if (next.expires_at != null) scheduleSquireChannelExpiry(db, ch.live, id, next.expires_at, 25);
+      else if (!ch.viewers.size && !ch.upstreams.size && (await fetchSquireUpstream(db, ch.live, next, ch)) !== 'ended') {
+        scheduleSquireChannelExpiry(db, ch.live, id, null);
+      }
+    }).catch(() => {
+      if (squireChannels.get(id) === ch) ch.expiryClock?.arm(Math.min(30_000, 25 * 2 ** Math.min(10, ch.expiryRetries = (ch.expiryRetries ?? 0) + 1)));
+    });
   });
   ch.expiryClock.arm(delay);
 }
@@ -251,9 +258,9 @@ export async function endComputerSessionByViewer(database: SqlDatabase, live: Li
 
 
 export function bodyChannel(id: string): BodyChannel {
-  let channel = bodyChannels.get(id);
-  if (!channel) { channel = { viewers: new Set(), interactiveViewers: new Set(), pausedViewers: new Set(), previewSentAt: new Map() }; bodyChannels.set(id, channel); }
-  return channel;
+  let ch = bodyChannels.get(id);
+  if (!ch) bodyChannels.set(id, ch = { viewers: new Set(), interactiveViewers: new Set(), pausedViewers: new Set(), previewSentAt: new Map() });
+  return ch;
 }
 
 
@@ -281,12 +288,13 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
     if (channel.lastFrame) viewer.send(channel.lastFrame.data, { binary: channel.lastFrame.binary });
     if (!preview) void recordComputerActivity(database, row, 'viewer-opened', undefined, viewerId).catch(() => {});
     const lastInputAt = new Map<string, number>();
+    const release = () => {
+      channel.controller = undefined;
+      channel.source?.send('{"type":"release"}');
+    };
     const handBack = () => {
       if (preview || channel.ending) return;
-      if (channel.controller) {
-        channel.source?.send('{"type":"release"}');
-        channel.controller = undefined;
-      }
+      if (channel.controller) release();
       void noteComputerHandback(database, row);
     };
     viewer.on('message', (data) => {
@@ -296,10 +304,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
         preview = fixedPreview || !(message as { interactive?: boolean }).interactive;
         if (preview) {
           channel.interactiveViewers.delete(viewer);
-          if (channel.controller === viewer) {
-            channel.controller = undefined;
-            channel.source?.send('{"type":"release"}');
-          }
+          if (channel.controller === viewer) release();
         } else {
           channel.interactiveViewers.add(viewer);
           if (channel.lastFrame) viewer.send(channel.lastFrame.data, { binary: channel.lastFrame.binary });
@@ -325,10 +330,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
       } else if (message.type === 'end-share' && !preview) {
         void endComputerSession(database, live, row);
       } else if (message.type === 'leave') {
-        if (channel.controller === viewer) {
-          channel.controller = undefined;
-          channel.source?.send('{"type":"release"}');
-        }
+        if (channel.controller === viewer) release();
       } else if (message.method?.startsWith('Input.') && channel.controller === viewer) {
         channel.source?.send(data);
         const category = message.method === 'Input.insertText' ? 'typing'
@@ -346,10 +348,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
       channel.interactiveViewers.delete(viewer);
       channel.pausedViewers.delete(viewer);
       channel.previewSentAt.delete(viewer);
-      if (channel.controller === viewer) {
-        channel.controller = undefined;
-        channel.source?.send('{"type":"release"}');
-      }
+      if (channel.controller === viewer) release();
       if (!preview) void recordComputerActivity(database, row, 'viewer-closed', undefined, viewerId).catch(() => {});
     });
   });

@@ -1,23 +1,22 @@
 export function mergeSquireCookieHeader(existing: string | undefined, headers: Headers): string | undefined {
-  const single = headers.get('set-cookie');
-  const raw = headers.getSetCookie?.() ?? (single ? [single] : []);
+  const raw = headers.getSetCookie?.() ?? [headers.get('set-cookie') ?? ''].filter(Boolean);
   if (!raw.length) return existing;
   const jar = new Map<string, string>();
-  for (const part of `${existing ?? ''};${raw.map((h) => h.split(';', 1)[0]).join(';')}`.split(';')) {
-    const [k, v] = part.trim().split(/=(.*)/s, 2);
-    if (k && v !== undefined) jar.set(k, v);
+  for (const p of `${existing ?? ''};${raw.map((h) => h.split(';', 1)[0]).join(';')}`.split(';')) {
+    const i = p.indexOf('=');
+    if (i > 0) jar.set(p.slice(0, i).trim(), p.slice(i + 1).trim());
   }
-  return jar.size ? [...jar].map((p) => p.join('=')).join('; ') : existing;
+  return jar.size ? [...jar].map((e) => e.join('=')).join('; ') : existing;
 }
 
 export function squireInputCategory(type?: string): string | undefined {
-  return type === 'wheel' ? 'scroll' : type === 'text' ? 'typing' : type === 'key' ? 'key' : type && ['touch', 'pointer', 'click'].includes(type) ? 'pointer' : undefined;
+  return type === 'wheel' ? 'scroll' : type === 'text' ? 'typing' : type === 'key' ? 'key' : type && /^(touch|pointer|click)$/.test(type) ? 'pointer' : undefined;
 }
 
-export function parseSquireNavigationUrl(urlText?: string, originText?: string): string | undefined {
+export function parseSquireNavigationUrl(raw?: string): string | undefined {
   try {
-    const url = new URL(urlText ?? originText ?? '');
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+    const url = new URL(raw ?? '');
+    if (!/^https?:$/.test(url.protocol)) return undefined;
     url.username = url.password = '';
     return url.href;
   } catch {
@@ -29,9 +28,7 @@ export function buildSquireStreamTarget(upstreamUrl: URL, query: URLSearchParams
   const target = new URL('stream', upstreamUrl);
   target.protocol = target.protocol.replace(/^http/, 'ws');
   if (!/^wss?:$/.test(target.protocol)) return undefined;
-  for (const key of ['w', 'h', 'dpr', 'm', 'kb', 'frameInput']) {
-    if (query.has(key)) target.searchParams.set(key, query.get(key)!);
-  }
+  for (const k of 'w,h,dpr,m,kb,frameInput'.split(',')) if (query.has(k)) target.searchParams.set(k, query.get(k)!);
   return target;
 }
 
