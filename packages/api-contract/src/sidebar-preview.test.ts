@@ -22,6 +22,44 @@ describe('sidebar preview boundary', () => {
     expect(readSidebarPreview({ ...preview, deckPreview: { ...preview.preview, createdAt: null } })).toBeNull();
     expect(readSidebarPreview({ ...preview, extra: 'X'.repeat(8193) })).toBeNull();
   });
+
+  it('carries unread and hidden-status decisions through oversized sidebar previews', () => {
+    const oversized = 'X'.repeat(3000);
+    const agentCommandDelta = {
+      type: 'message-delta' as const,
+      roomId: 'room',
+      message: {
+        ...message,
+        text: oversized,
+        presentation: 'card' as const,
+        agentCommand: { kind: 'order' as const, recipient: { id: author.pubkey, name: 'Agent', kind: 'agent' as const }, text: oversized },
+      },
+    };
+    expect(offscreenMessageFits(agentCommandDelta)).toBe(false);
+    const agentPreview = projectSidebarPreview(agentCommandDelta, 'viewer');
+    expect(agentPreview.preview.countsAsUnread).toBe(false);
+    expect(agentPreview.preview.hidden).toBeUndefined();
+    expect(readSidebarPreview(agentPreview)).toEqual(agentPreview);
+
+    const hiddenStatusDelta = {
+      type: 'message-delta' as const,
+      roomId: 'room',
+      message: {
+        ...message,
+        text: oversized,
+        presentation: 'card' as const,
+        systemEvent: { kind: 'squire-approval-decided' as const, subject: { kind: 'system' as const, name: 'Squire' }, verb: 'was allowed' },
+      },
+    };
+    expect(offscreenMessageFits(hiddenStatusDelta)).toBe(false);
+    const hiddenPreview = projectSidebarPreview(hiddenStatusDelta, 'viewer');
+    expect(hiddenPreview.preview.hidden).toBe(true);
+    expect(hiddenPreview.preview.countsAsUnread).toBe(false);
+    expect(readSidebarPreview(hiddenPreview)).toEqual(hiddenPreview);
+
+    expect(readSidebarPreview({ ...agentPreview, preview: { ...agentPreview.preview, countsAsUnread: 'no' } })).toBeNull();
+    expect(readSidebarPreview({ ...hiddenPreview, preview: { ...hiddenPreview.preview, hidden: false } })).toBeNull();
+  });
 });
 
 it('bounds complete offscreen deltas by UTF-8 bytes including metadata', () => {

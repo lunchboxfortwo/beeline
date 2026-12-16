@@ -175,6 +175,51 @@ const scope4 = fixtureScope4();
     expect(JSON.stringify(preview).length).toBeLessThan(2000);
   });
 
+  it('carries unread and hidden decisions on oversized offscreen agentCommand and hidden status sidebar previews', async () => {
+    const roomId = 'room-live';
+    const oversized = 'A'.repeat(3000);
+    const read = vi.fn()
+      .mockResolvedValueOnce({
+        type: 'message-delta',
+        roomId,
+        message: {
+          id: 'cmd-large',
+          text: oversized,
+          createdAt: 1,
+          presentation: 'card',
+          author: { pubkey: 'a'.repeat(64), kind: 'agent', name: 'Agent' },
+          agentCommand: { kind: 'order', recipient: { id: 'b'.repeat(64), name: 'Bee', kind: 'agent' }, text: oversized },
+        },
+      })
+      .mockResolvedValueOnce({
+        type: 'message-delta',
+        roomId,
+        message: {
+          id: 'status-large',
+          text: oversized,
+          createdAt: 2,
+          presentation: 'card',
+          author: { pubkey: '0'.repeat(64), kind: 'agent', name: 'Beeline' },
+          systemEvent: { kind: 'squire-approval-decided', subject: { kind: 'system', name: 'Squire' }, verb: 'was allowed' },
+        },
+      });
+    const { live, socket } = await scope4.connect(
+      read, undefined, undefined, false, undefined, undefined, undefined, undefined, undefined, {}, true,
+    );
+
+    const cmdFrame = nextSocketMessage(socket, 'sidebar-preview');
+    live.publish({ type: 'invalidate', roomId, reason: 'message', messageId: 'cmd-large' });
+    const cmdPreview = await cmdFrame;
+    expect(cmdPreview.preview.countsAsUnread).toBe(false);
+    expect(cmdPreview.preview.hidden).toBeUndefined();
+
+    const statusFrame = nextSocketMessage(socket, 'sidebar-preview');
+    live.publish({ type: 'invalidate', roomId, reason: 'message', messageId: 'status-large' });
+    const statusPreview = await statusFrame;
+    expect(statusPreview.preview.hidden).toBe(true);
+    expect(statusPreview.preview.countsAsUnread).toBe(false);
+  });
+
 
   it('keeps viewed Room messages complete after opting into sidebar previews', async () => {
     const roomId = '00000000-0000-4000-8000-000000000123';

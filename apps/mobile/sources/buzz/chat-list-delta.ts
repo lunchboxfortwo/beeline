@@ -1,6 +1,8 @@
 import { indexedPreviewId } from './room-store';
 import {
   chatActivityAt,
+  isHiddenStatusMessage,
+  messageCountsAsUnread,
   type SidebarPreview,
   type ChatListCorner,
 } from '@beeline/api-contract/phone';
@@ -27,51 +29,38 @@ const PREVIEW_PRESENTATIONS: ReadonlySet<RoomViewMessage['presentation']> = new 
   'card',
 ]);
 
-const HIDDEN_STATUS_EVENT_KINDS: ReadonlySet<string> = new Set([
-  'computer-session-activity',
-  'connector-offer-decided',
-  'squire-approval-decided',
-  'grant-decided',
-]);
+type MessageOrderRef = Pick<RoomViewMessage, 'id' | 'createdAt' | 'createdAtMs'>;
+/** Newest countable incoming arrival applied to this row, even when `latestMessage` lives in room records. */
+const latestUnreadArrival = Symbol('latest-unread-arrival');
+type TrackedChatListItem = ChatListItem & {
+  readonly [indexedPreviewId]?: string;
+  readonly [latestUnreadArrival]?: MessageOrderRef;
+};
 
-/** Hidden status and decision rows excluded by server `visiblePageStatusSql`. */
-export function isHiddenStatusMessage(
-  message: Partial<Pick<RoomViewMessage, 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
-): boolean {
-  if (message.systemTranscript?.visibility === 'hidden') return true;
-  const kind = message.systemEvent?.kind;
-  if (!kind) return false;
-  if (HIDDEN_STATUS_EVENT_KINDS.has(kind)) return true;
-  if (kind === 'workflow-handoff') {
-    return message.workflowRunEnd !== 'failed' && message.workflowRunEnd !== 'abandoned';
-  }
-  return false;
-}
-
-/** Whether a live chat message counts as unread for `viewerPubkey` (server `unreadMessageSql`). */
-export function chatListMessageCountsAsUnread(
+function chatListMessageCountsAsUnread(
   message: Pick<RoomViewMessage, 'author'> &
-    Partial<Pick<RoomViewMessage, 'presentation' | 'deleted' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
+    Partial<Pick<RoomViewMessage, 'presentation' | 'deleted' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>> & {
+      readonly hidden?: boolean;
+      readonly countsAsUnread?: boolean;
+    },
   viewerPubkey: string,
 ): boolean {
-  if (message.deleted) return false;
-  if (message.presentation && !PREVIEW_PRESENTATIONS.has(message.presentation)) return false;
-  if (message.author.pubkey === viewerPubkey) return false;
-  if (message.agentCommand) return false;
-  if (isHiddenStatusMessage(message)) return false;
-  return true;
+  return messageCountsAsUnread(message, viewerPubkey);
 }
 
-function compareMessageOrder(
-  left: Pick<RoomViewMessage, 'id' | 'createdAt' | 'createdAtMs'>,
-  right: Pick<RoomViewMessage, 'id' | 'createdAt' | 'createdAtMs'>,
-): number {
+function compareMessageOrder(left: MessageOrderRef, right: MessageOrderRef): number {
   if (left.id === right.id) return 0;
   if (left.createdAtMs !== undefined && right.createdAtMs !== undefined && left.createdAtMs !== right.createdAtMs) {
     return left.createdAtMs - right.createdAtMs;
   }
   if (left.createdAt !== right.createdAt) return left.createdAt - right.createdAt;
   return left.id.localeCompare(right.id);
+}
+
+function withoutUnreadArrival(item: ChatListItem): ChatListItem {
+  if (!(latestUnreadArrival in item)) return item;
+  const { [latestUnreadArrival]: _arrival, ...rest } = item as TrackedChatListItem;
+  return rest;
 }
 
 export type ChatListDeltaContext = {
@@ -125,7 +114,7 @@ function applyMessage(
   view: ChatListView,
   index: number,
   message: SidebarPreview['preview'] &
-    Partial<Pick<RoomViewMessage, 'attachments' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
+    Partial<Pick<RoomViewMessage, 'attachments' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd' | 'createdAtMs'>>,
   context: ChatListDeltaContext,
 ): ChatListView {
   const item = view.chats[index]!;
@@ -135,12 +124,22 @@ function applyMessage(
   if (latest && (latest.createdAt > message.createdAt ||
     (latest.createdAt === message.createdAt && latest.id > message.id))) return view;
   const indexedId = indexedPreviewId in item
-    ? (item as ChatListItem & { [indexedPreviewId]?: string })[indexedPreviewId] : latest?.id;
+    ? (item as TrackedChatListItem)[indexedPreviewId] : latest?.id;
   // Message bodies are already in Room records. Edits change no list facts.
   if (indexedId === message.id) return view;
   const incoming = message.author.pubkey !== view.viewer.pubkey;
   const countsAsUnread = chatListMessageCountsAsUnread(message, view.viewer.pubkey);
   const { closed: _closed, ...open } = item;
+  const marksUnread = incoming && countsAsUnread && !context.viewing?.(item.room.id);
+  const previousArrival = (item as TrackedChatListItem)[latestUnreadArrival];
+  const candidateArrival: MessageOrderRef = {
+    id: message.id,
+    createdAt: message.createdAt,
+    ...(message.createdAtMs !== undefined ? { createdAtMs: message.createdAtMs } : {}),
+  };
+  const nextArrival = previousArrival && compareMessageOrder(previousArrival, candidateArrival) >= 0
+    ? previousArrival
+    : candidateArrival;
   // Unread is the server's read cursor. Newer incoming activity reopens a
   // closed chat and lights unread unless the Room is on screen, where the read
   // mark follows at once, or the row never counts as unread. The viewer's own
@@ -148,9 +147,9 @@ function applyMessage(
   // messages past the cursor: it keeps the held value, and the read-mark
   // frame's read decides.
   const next: ChatListItem = incoming
-    ? context.viewing?.(item.room.id) || !countsAsUnread
-      ? open
-      : { ...open, unread: true }
+    ? marksUnread
+      ? { ...open, unread: true, [latestUnreadArrival]: nextArrival } as TrackedChatListItem
+      : open
     : item;
   const rest = view.chats.filter((_, position) => position !== index);
   return { ...view, chats: placed(rest, next, context) };
@@ -184,6 +183,11 @@ export function reconcileChatListReadCursor(view: ChatListView, roomView: RoomVi
       : [];
   if (rowsAfterBoundary.some((row) => chatListMessageCountsAsUnread(row, viewerPubkey))) return view;
 
+  const arrival = (item as TrackedChatListItem)[latestUnreadArrival];
+  if (arrival && (readCursor.messageId === null || !boundary || compareMessageOrder(arrival, boundary) > 0)) {
+    return view;
+  }
+
   const latest = item.latestMessage;
   if (
     latest &&
@@ -194,7 +198,7 @@ export function reconcileChatListReadCursor(view: ChatListView, roomView: RoomVi
   }
 
   const chats = [...view.chats];
-  chats[index] = { ...item, unread: false };
+  chats[index] = { ...withoutUnreadArrival(item), unread: false };
   return { ...view, chats };
 }
 
@@ -213,9 +217,9 @@ export function applyChatListDelta(
   const item = view.chats[index]!;
   if (delta.type === 'read-state') {
     const unread = delta.readCursor.firstUnreadMessageId !== null;
-    if (item.unread === unread) return view;
+    if (item.unread === unread && (unread || !(latestUnreadArrival in item))) return view;
     const chats = [...view.chats];
-    chats[index] = { ...item, unread };
+    chats[index] = { ...(unread ? item : withoutUnreadArrival(item)), unread };
     return { ...view, chats };
   }
   if (delta.type === 'sidebar-preview') {
@@ -300,7 +304,15 @@ export function keepUnavailableChatFacts(
         : typeof before?.unread === 'boolean'
           ? before.unread
           : undefined;
-    return { ...rest, ...(knownUnread !== undefined ? { unread: knownUnread } : {}) };
+    const heldArrival =
+      (keepUnread || typeof unread !== 'boolean') && knownUnread === true
+        ? (before as TrackedChatListItem | undefined)?.[latestUnreadArrival]
+        : undefined;
+    return {
+      ...rest,
+      ...(knownUnread !== undefined ? { unread: knownUnread } : {}),
+      ...(heldArrival ? { [latestUnreadArrival]: heldArrival } : {}),
+    } as ChatListItem;
   });
   return chats.some((item) => item.unread === undefined)
     ? { ...view, chats, unavailable: ['unread'] }

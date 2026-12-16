@@ -3,7 +3,6 @@ import { subscribeClientReset } from '@/sync/client-reset';
 import { subscribePhoneLiveEvents } from '@/sync/transport/phone-live-events';
 import { mergeAgentPresence, mergeAgentPresenceBatch, type RoomAgentPresence } from './agent-presence';
 import { sharedChatLinkStore } from './chat-link-store';
-import { isHiddenStatusMessage } from './chat-list-delta';
 import { identityScope } from './identity-records';
 import {
   applyRoomTurn,
@@ -66,7 +65,7 @@ export function seedOpeningPresences(
   return relevant.length ? mergeAgentPresenceBatch(fromView, relevant) : fromView;
 }
 
-export type RoomTailReadObserver = (scope: string, view: RoomView, stamp: number) => void;
+type RoomTailReadObserver = (scope: string, view: RoomView, stamp: number) => void;
 
 /**
  * The one socket listener for Room data. Every committed frame updates the
@@ -130,7 +129,11 @@ export function observeRoomLiveState(
         updateRoomPages(scope, roomId, (data) => applyRoomTurn(data, event.turn));
         return;
       case 'sidebar-preview':
-        writeDeckPreview(scope, roomId, event.preview, nextSurfaceStamp());
+        if (event.deckPreview) {
+          writeDeckPreview(scope, roomId, { ...event.deckPreview, presentation: event.deckPreview.presentation ?? 'message' }, nextSurfaceStamp());
+        } else if (event.preview.deleted || isPreviewPresentation(event.preview)) {
+          writeDeckPreview(scope, roomId, event.preview, nextSurfaceStamp());
+        }
         return;
       case 'message-delta': {
         const stamp = nextSurfaceStamp();
@@ -143,7 +146,7 @@ export function observeRoomLiveState(
         if (event.deckPreview) {
           writeDeckPreview(scope, roomId, { ...event.deckPreview, presentation: event.deckPreview.presentation ?? 'message' },
             stamp, undefined, rows);
-        } else if (message.deleted || (isPreviewPresentation(message) && !isHiddenStatusMessage(message))) {
+        } else if (message.deleted || isPreviewPresentation(message)) {
           writeDeckPreview(scope, roomId, message, stamp, undefined, rows);
         }
         return;

@@ -5,6 +5,7 @@ const io = vi.hoisted(() => ({
   chats: vi.fn(),
   value: null as ChatListView | null,
   onTailRead: undefined as undefined | ((scope: string, view: RoomView, stamp: number) => void),
+  onFrame: undefined as undefined | ((event: { monolithLive: unknown }) => void),
 }));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active' } }));
 vi.mock('@/auth/buzz-identity-storage', () => ({
@@ -13,7 +14,15 @@ vi.mock('@/auth/buzz-identity-storage', () => ({
 }));
 vi.mock('@/sync/client-reset', () => ({ subscribeClientReset: () => () => {} }));
 vi.mock('@/sync/transport/live-connection', () => ({
-  sharedLiveConnection: () => ({ register: async () => () => {}, isViewing: () => false }),
+  sharedLiveConnection: () => ({
+    register: async (_filters: unknown, handler: (event: { monolithLive: unknown }) => void) => {
+      io.onFrame = handler;
+      return () => {
+        if (io.onFrame === handler) io.onFrame = undefined;
+      };
+    },
+    isViewing: () => false,
+  }),
 }));
 vi.mock('@/sync/transport/room-view-client', () => ({
   RoomViewClient: class {
@@ -173,6 +182,91 @@ it('reconciles stale unread:true from an authoritative Room read without clobber
   expect(held.current()?.chats[0]?.unread).toBe(false);
   finishRead(chatList(M2, true));
   await vi.waitFor(() => expect(held.current()?.chats[0]?.latestMessage?.id).toBe(M2.id));
+  expect(held.current()?.chats[0]?.unread).toBe(true);
+
+  held.release();
+});
+
+it('preserves a newer sidebar-preview unread arrival when an older Room tail read replays during a chat-list refresh', async () => {
+  const ROOM = '11111111-1111-4111-8111-111111111111';
+  const AGENT = 'b'.repeat(64);
+  const M1: RoomViewMessage = {
+    id: '1'.repeat(64),
+    text: 'old',
+    createdAt: 10,
+    presentation: 'message',
+    author: { pubkey: AGENT, kind: 'agent', name: 'Bee' },
+  };
+  const M2: RoomViewMessage = {
+    id: '2'.repeat(64),
+    text: 'new arrival',
+    createdAt: 20,
+    presentation: 'message',
+    author: { pubkey: AGENT, kind: 'agent', name: 'Bee' },
+  };
+  const chatList = (latestMessage: RoomViewMessage, unread: boolean): ChatListView => ({
+    workspace: { id: 'workspace', name: 'Hive', visibility: 'public', role: 'owner', updatedAt: 1 },
+    viewer: { pubkey: 'viewer', kind: 'human', name: 'Owner' },
+    chats: [{
+      room: { id: ROOM, workspaceId: 'workspace', name: 'experiments', visibility: 'public', archived: false, createdAt: 1, updatedAt: 1 },
+      leaveDeletesRoom: false,
+      memberCount: 2,
+      latestAgentTurns: [],
+      latestMessage,
+      unread,
+    }],
+    truncated: false,
+    watchFilters: [{ '#h': [ROOM] }],
+  });
+  const oldRoomTail: RoomView = {
+    room: { id: ROOM, workspaceId: 'workspace', name: 'experiments', visibility: 'public', archived: false, createdAt: 1, updatedAt: 1 },
+    messages: [M1],
+    members: [],
+    latestAgentTurns: [],
+    viewer: {
+      identity: { pubkey: 'viewer', kind: 'human', name: 'Owner' },
+      role: 'owner',
+      permissions: { send: true, manage: true },
+      readCursor: { messageId: M1.id, firstUnreadMessageId: null, unreadCount: 0 },
+    },
+    repositoryResolution: 'none',
+    watchFilters: [{ '#h': [ROOM] }],
+  };
+
+  const scope = identityScope(key.relayUrl, key.viewerPubkey);
+  io.chats.mockResolvedValueOnce(chatList(M1, false));
+  const held = acquireChatList(key, { visible: () => true });
+  await vi.waitFor(() => expect(held.confirmed()).toBe(true));
+  await vi.waitFor(() => expect(io.onFrame).toBeTypeOf('function'));
+
+  let finishRefresh!: (value: ChatListView) => void;
+  io.chats.mockImplementationOnce(() => new Promise<ChatListView>((resolve) => { finishRefresh = resolve; }));
+  held.force();
+  await vi.waitFor(() => expect(finishRefresh).toBeTypeOf('function'));
+
+  // A newer sidebar-preview arrives during the chat-list refresh, followed by an older Room tail read at M1.
+  io.onFrame!({
+    monolithLive: {
+      type: 'sidebar-preview',
+      roomId: ROOM,
+      preview: {
+        id: M2.id,
+        text: M2.text,
+        createdAt: M2.createdAt,
+        author: M2.author,
+        presentation: M2.presentation,
+      },
+    },
+  });
+  expect(held.current()?.chats[0]?.unread).toBe(true);
+
+  io.onTailRead?.(scope, oldRoomTail, 20);
+  expect(held.current()?.chats[0]?.unread).toBe(true);
+
+  // When the chat-list refresh resolves at M1, replaying both deltas must keep unread: true.
+  finishRefresh(chatList(M1, false));
+  await vi.waitFor(() => expect(io.chats).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(held.current()?.chats[0]?.unread).toBe(true);
 
   held.release();

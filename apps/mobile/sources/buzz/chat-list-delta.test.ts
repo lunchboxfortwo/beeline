@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatListView, RoomViewMessage } from '@beeline/api-contract/phone';
+import { offscreenMessageFits, projectSidebarPreview, type ChatListView, type RoomViewMessage } from '@beeline/api-contract/phone';
 import { applyChatListDelta } from './chat-list-delta';
 
 const VIEWER = 'a'.repeat(64);
@@ -132,5 +132,38 @@ describe('applyChatListDelta unread filtering', () => {
       });
       expect(next.chats[0]?.unread, status).toBe(true);
     }
+  });
+
+  it('does not light unread for oversized off-screen agentCommand or hidden status sidebar-previews', () => {
+    const oversizedText = 'X'.repeat(3000);
+    const agentCommandDelta = {
+      type: 'message-delta' as const,
+      roomId: ROOM,
+      message: baseMessage('5', 50, {
+        text: oversizedText,
+        presentation: 'card',
+        agentCommand: { kind: 'order', recipient: { id: AGENT, name: 'Bee', kind: 'agent' }, text: oversizedText },
+      }),
+    };
+    expect(offscreenMessageFits(agentCommandDelta)).toBe(false);
+    const agentPreview = projectSidebarPreview(agentCommandDelta, VIEWER);
+    expect(applyChatListDelta(listView(false), agentPreview).chats[0]?.unread).toBe(false);
+
+    const hiddenStatusDelta = {
+      type: 'message-delta' as const,
+      roomId: ROOM,
+      message: baseMessage('6', 60, {
+        text: oversizedText,
+        presentation: 'card',
+        author: { pubkey: SYSTEM, kind: 'agent', name: 'Beeline' },
+        systemEvent: { kind: 'squire-approval-decided', subject: { kind: 'system', name: 'Squire' }, verb: 'was allowed' },
+      }),
+    };
+    expect(offscreenMessageFits(hiddenStatusDelta)).toBe(false);
+    const hiddenPreview = projectSidebarPreview(hiddenStatusDelta, VIEWER);
+    const base = listView(false);
+    const afterHidden = applyChatListDelta(base, hiddenPreview);
+    expect(afterHidden).toBe(base);
+    expect(afterHidden.chats[0]?.unread).toBe(false);
   });
 });

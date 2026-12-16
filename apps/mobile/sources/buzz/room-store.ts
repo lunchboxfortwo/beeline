@@ -1,5 +1,5 @@
 import equal from 'fast-deep-equal';
-import type { ChatListView, RoomView, RoomViewMessage } from '@beeline/api-contract/phone';
+import { isHiddenStatusMessage, type ChatListView, type RoomView, type RoomViewMessage } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import { subscribeClientReset } from '@/sync/client-reset';
 import { sharedChatLinkStore } from './chat-link-store';
@@ -72,8 +72,13 @@ function viewerMentioned(scope: string, message: RoomViewMessage): true | undefi
   return undefined;
 }
 
-export function isPreviewPresentation(message: RoomViewMessage): boolean {
-  return !message.deleted && ['message', 'system', 'card'].includes(message.presentation);
+export function isPreviewPresentation(
+  message: Pick<RoomViewMessage, 'presentation' | 'deleted'> &
+    Partial<Pick<RoomViewMessage, 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>> & {
+      readonly hidden?: boolean;
+    },
+): boolean {
+  return !message.deleted && ['message', 'system', 'card'].includes(message.presentation) && !isHiddenStatusMessage(message);
 }
 
 function setDeck(key: string, scope: string, roomId: string, next: DeckLatestEntry | undefined): boolean {
@@ -115,6 +120,7 @@ export function writeDeckPreview(
       ? { message: replacement, mentionsViewer: viewerMentioned(scope, replacement), stamp }
       : undefined);
   }
+  if (isHiddenStatusMessage(message as Parameters<typeof isHiddenStatusMessage>[0])) return false;
   const latest = !current || (current.stamp <= stamp && (stamp > 0 || compareRows(message, current.message) >= 0)) ||
     compareRows(message, current.message) > 0;
   if (latest) {
