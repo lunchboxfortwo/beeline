@@ -157,7 +157,7 @@ export async function dismissAndroidInlineReply(
   notificationId: string,
   tapped: NotificationActionDelivery,
   api: Pick<PresentedNotificationApi, 'getPresentedNotificationsAsync' | 'dismissNotificationAsync'>,
-  rewrite: (notification: OutcomeNotification) => Promise<void>,
+  rewriteIfCurrent?: (notification: OutcomeNotification) => Promise<void>,
 ): Promise<void> {
   const findRow = async () => {
     const row = (await api.getPresentedNotificationsAsync()).find(
@@ -175,12 +175,13 @@ export async function dismissAndroidInlineReply(
   // A new delivery or retry can reuse the same Android notification slot.
   if (!(await findRow())?.matchesTap) return;
   await api.dismissNotificationAsync(notificationId);
+  if (!rewriteIfCurrent) return;
   await waitForShade();
   const original = await findRow();
   if (!original?.matchesTap) return;
 
   const { content, data } = original;
-  await rewrite({
+  await rewriteIfCurrent({
     identifier: notificationId,
     title: content?.title ?? 'Beeline',
     body: content?.body ?? '',

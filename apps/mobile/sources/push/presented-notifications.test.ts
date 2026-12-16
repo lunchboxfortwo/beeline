@@ -167,6 +167,17 @@ it('stops Android reply cleanup when a newer retry appears while waiting for the
   expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('reply-push');
 });
 
+it('tries direct Android dismissal on a binary without guarded presentation', async () => {
+  const tapped = { deliveryId: 'delivery', attempt: '0' };
+  notificationsApi.getPresentedNotificationsAsync.mockResolvedValue([
+    { request: { identifier: 'reply-push', content: { data: tapped } } },
+  ]);
+
+  await dismissAndroidInlineReply('reply-push', tapped, notificationsApi);
+
+  expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('reply-push');
+});
+
 it('waits for a retained Android reply row to be silently rewritten before dismissing it again', async () => {
   const content = {
     title: 'Original title',

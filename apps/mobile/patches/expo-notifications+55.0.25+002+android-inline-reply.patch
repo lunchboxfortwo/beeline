@@ -1,0 +1,215 @@
+diff --git a/node_modules/expo-notifications/android/build.gradle b/node_modules/expo-notifications/android/build.gradle
+index 8905667..4dde74b 100644
+--- a/node_modules/expo-notifications/android/build.gradle
++++ b/node_modules/expo-notifications/android/build.gradle
+@@ -43,6 +43,8 @@ dependencies {
+
+   implementation 'me.leolin:ShortcutBadger:1.1.22@aar'
+
++  testImplementation 'junit:junit:4.13.2'
++
+   if (project.findProject(':expo-modules-test-core')) {
+     testImplementation project(':expo-modules-test-core')
+     androidTestImplementation project(':expo-modules-test-core')
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/ExpoNotificationPresentationModule.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/ExpoNotificationPresentationModule.kt
+index c7b932b..e1d628b 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/ExpoNotificationPresentationModule.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/ExpoNotificationPresentationModule.kt
+@@ -11,6 +11,7 @@ import expo.modules.notifications.createDefaultResultReceiver
+ import expo.modules.notifications.notifications.NotificationSerializer
+ import expo.modules.notifications.notifications.model.Notification
+ import expo.modules.notifications.service.NotificationsService
++import expo.modules.notifications.service.delegates.ExpoPresentationDelegate
+ import expo.modules.notifications.service.NotificationsService.Companion.dismiss
+ import expo.modules.notifications.service.NotificationsService.Companion.dismissAll
+ import expo.modules.notifications.service.NotificationsService.Companion.getAllPresented
+@@ -42,6 +43,10 @@ open class ExpoNotificationPresentationModule : Module() {
+
+     AsyncFunction("dismissNotificationAsync", this@ExpoNotificationPresentationModule::dismissNotificationAsync)
+
++    AsyncFunction("dismissInlineReplyIfCurrentAsync") { identifier: String, deliveryId: String, attempt: String ->
++      ExpoPresentationDelegate(context).dismissInlineReplyIfCurrent(identifier, deliveryId, attempt)
++    }
++
+     AsyncFunction("dismissAllNotificationsAsync", this@ExpoNotificationPresentationModule::dismissAllNotificationsAsync)
+   }
+
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoPresentationDelegate.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoPresentationDelegate.kt
+index 38f6fba..9a8ea56 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoPresentationDelegate.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoPresentationDelegate.kt
+@@ -19,6 +19,8 @@ import expo.modules.notifications.notifications.model.NotificationBehaviorRecord
+ import expo.modules.notifications.notifications.model.Notification
+ import expo.modules.notifications.notifications.model.NotificationContent
+ import expo.modules.notifications.notifications.model.NotificationRequest
++import expo.modules.notifications.notifications.model.triggers.FirebaseNotificationTrigger
++import expo.modules.notifications.service.delegates.InlineReplyNotificationGuard.Delivery
+ import expo.modules.notifications.notifications.presentation.builders.ExpoNotificationBuilder
+ import expo.modules.notifications.service.interfaces.PresentationDelegate
+ import kotlinx.coroutines.CoroutineScope
+@@ -35,6 +37,7 @@ open class ExpoPresentationDelegate(
+
+   companion object {
+     protected const val ANDROID_NOTIFICATION_ID = 0
++    private val inlineReplyGuard = InlineReplyNotificationGuard()
+
+     protected const val INTERNAL_IDENTIFIER_SCHEME = "expo-notifications"
+     protected const val INTERNAL_IDENTIFIER_AUTHORITY = "foreign_notifications"
+@@ -105,14 +108,45 @@ open class ExpoPresentationDelegate(
+     CoroutineScope(Dispatchers.IO).launch {
+       val androidNotification = createNotification(notification, behavior)
+
+-      NotificationManagerCompat.from(context).notify(
+-        notification.notificationRequest.identifier,
+-        getNotifyId(notification.notificationRequest),
+-        androidNotification
+-      )
++      val request = notification.notificationRequest
++      val id = getNotifyId(request)
++      val quietRewrite = request.trigger !is FirebaseNotificationTrigger &&
++        request.content.body?.opt("actionOutcome") == "dismiss-inline-reply"
++
++      // Scheduling and building can finish after a retry has reused the slot.
++      inlineReplyGuard.present(request.identifier, request.delivery(), quietRewrite, {
++        activeDelivery(request.identifier, id)
++      }) {
++        notificationManager.notify(request.identifier, id, androidNotification)
++      }
++    }
++  }
++
++  fun dismissInlineReplyIfCurrent(identifier: String, deliveryId: String, attempt: String) {
++    val foreign = parseNotificationIdentifier(identifier)
++    val tag = if (foreign == null) identifier else foreign.first
++    val id = foreign?.second ?: getNotifyId(null)
++    inlineReplyGuard.dismiss(identifier, Delivery(deliveryId, attempt), { activeDelivery(tag, id) }) {
++      notificationManager.cancel(tag, id)
+     }
+   }
+
++  private fun activeDelivery(tag: String?, id: Int): Delivery? {
++    val manager = context.getSystemService(NotificationManager::class.java)
++    val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == id }
++    return active?.let { getNotification(it)?.notificationRequest?.delivery() }
++  }
++
++  private fun NotificationRequest.delivery(): Delivery {
++    val remote = (trigger as? FirebaseNotificationTrigger)?.remoteMessage?.data
++    val body = content.body
++    fun field(key: String) = remote?.get(key) ?: (body?.opt(key) as? String)
++    val deliveryId = field("deliveryId")?.takeIf { it.isNotEmpty() }
++      ?: field("messageId")?.takeIf { it.isNotEmpty() }
++      ?: identifier
++    return Delivery(deliveryId, field("attempt") ?: "0")
++  }
++
+   private fun getNotificationSoundUri(notification: Notification): Uri? {
+     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+       notification.notificationRequest.trigger.getNotificationChannel()?.let {
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuard.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuard.kt
+new file mode 100644
+index 0000000..531996d
+--- /dev/null
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuard.kt
+@@ -0,0 +1,39 @@
++package expo.modules.notifications.service.delegates
++
++/** Orders Expo posts and inline reply cleanup for Android notification slots. */
++internal class InlineReplyNotificationGuard {
++  data class Delivery(val id: String, val attempt: String)
++
++  // Android may accept a post before it appears in activeNotifications.
++  private val submitted = LinkedHashMap<String, Delivery>()
++
++  @Synchronized
++  fun present(
++    identifier: String,
++    delivery: Delivery,
++    quietRewrite: Boolean,
++    activeDelivery: () -> Delivery?,
++    post: () -> Unit
++  ) {
++    if (quietRewrite && !matches(identifier, delivery, activeDelivery)) return
++    post()
++    submitted.remove(identifier)
++    submitted[identifier] = delivery
++    if (submitted.size > 200) submitted.remove(submitted.keys.first())
++  }
++
++  @Synchronized
++  fun dismiss(
++    identifier: String,
++    delivery: Delivery,
++    activeDelivery: () -> Delivery?,
++    cancel: () -> Unit
++  ) {
++    if (matches(identifier, delivery, activeDelivery)) cancel()
++  }
++
++  private fun matches(identifier: String, delivery: Delivery, activeDelivery: () -> Delivery?): Boolean {
++    val latest = submitted[identifier]
++    return (latest == null || latest == delivery) && activeDelivery() == delivery
++  }
++}
+diff --git a/node_modules/expo-notifications/android/src/test/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuardTest.kt b/node_modules/expo-notifications/android/src/test/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuardTest.kt
+new file mode 100644
+index 0000000..139e0db
+--- /dev/null
++++ b/node_modules/expo-notifications/android/src/test/java/expo/modules/notifications/service/delegates/InlineReplyNotificationGuardTest.kt
+@@ -0,0 +1,56 @@
++package expo.modules.notifications.service.delegates
++
++import expo.modules.notifications.service.delegates.InlineReplyNotificationGuard.Delivery
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class InlineReplyNotificationGuardTest {
++  private data class Row(val delivery: Delivery, val actions: List<String>)
++
++  private val slot = "reply-slot"
++  private val original = Row(Delivery("delivery", "0"), listOf("Reply"))
++  private val retry = Row(Delivery("delivery", "1"), listOf("Reply"))
++  private val quiet = original.copy(actions = emptyList())
++
++  @Test
++  fun delayedRewritePreservesRetryAction() {
++    val guard = InlineReplyNotificationGuard()
++    var active = original
++    val pendingRewrite = {
++      guard.present(slot, quiet.delivery, true, { active.delivery }) { active = quiet }
++    }
++
++    guard.present(slot, retry.delivery, false, { active.delivery }) { active = retry }
++    pendingRewrite()
++
++    assertEquals(retry, active)
++    assertEquals(listOf("Reply"), active.actions)
++  }
++
++  @Test
++  fun submittedRetryBlocksCleanupBeforeAndroidListsIt() {
++    val guard = InlineReplyNotificationGuard()
++    var active = original
++    val queued = ArrayDeque<() -> Unit>()
++    guard.present(slot, retry.delivery, false, { active.delivery }) { queued.add { active = retry } }
++
++    guard.present(slot, quiet.delivery, true, { active.delivery }) { queued.add { active = quiet } }
++    guard.dismiss(slot, original.delivery, { active.delivery }) { queued.add { error("Canceled newer retry") } }
++    while (queued.isNotEmpty()) queued.removeFirst().invoke()
++
++    assertEquals(retry, active)
++  }
++
++  @Test
++  fun matchingQuietRewriteCanBePresentedAndDismissed() {
++    val guard = InlineReplyNotificationGuard()
++    var active: Row? = original
++
++    guard.present(slot, quiet.delivery, true, { active?.delivery }) { active = quiet }
++    assertEquals(quiet, active)
++
++    guard.dismiss(slot, original.delivery, { active?.delivery }) { active = null }
++    assertNull(active)
++  }
++}
