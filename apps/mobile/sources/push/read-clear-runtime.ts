@@ -18,9 +18,7 @@ export async function handleReadClearPayload(
 ): Promise<boolean> {
   const reads = readClearReads(payload);
   if (!reads?.length) return false;
-  // A reply from the notification marks its message read, so the server's
-  // read-clear push follows within seconds. It must not take down the
-  // "Replied" row that confirms the reply.
+  // Keep action retry rows available even after a remote read.
   await dismissPresentedNotificationsForChannels(reads, api, platform, {
     keepActionOutcomes: true,
   });

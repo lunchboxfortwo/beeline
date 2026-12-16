@@ -2,6 +2,7 @@ import type React from 'react';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
 import { Modal } from '@/modal';
+import { dismissNativePresentedNotificationsForGrant } from '@/push/presented-notifications';
 import type { RoomView } from '@beeline/api-contract/phone';
 import { monolithPhoneOperation, phoneOperationFailureReason } from '@/sync/transport/monolith-operation';
 import { connectorOfferCeremonyRoute } from '@/buzz/connector-offer-ceremony';
@@ -83,6 +84,7 @@ export function createChatRoomCardActions(ref: { current: ChatRoomCardContext })
       s.setGrantActionId(grantId);
       try {
         await monolithPhoneOperation('decideAgentGrant', { grantId, decision });
+        void dismissNativePresentedNotificationsForGrant(grantId);
         void Haptics.notificationAsync(
           decision === 'deny' ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
         );

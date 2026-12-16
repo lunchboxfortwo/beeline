@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRandomBytes } from 'expo-crypto';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { stageCornerComposerDraft } from '@/buzz/message-corner-forward';
@@ -13,8 +14,10 @@ import {
   notificationActionCategories,
   replyDraftFromResponse,
   type NotificationActionDeps,
+  type NotificationActionDelivery,
   type OutcomeNotification,
 } from './notification-actions';
+import { dismissAndroidInlineReply } from './presented-notifications';
 
 /**
  * Wires `notification-actions.ts` to the device. Imported from the app entry
@@ -34,6 +37,13 @@ import {
 
 const platform = Platform.OS === 'ios' ? 'ios' : 'android';
 
+const androidPresenter = Platform.OS === 'android'
+  ? requireOptionalNativeModule<{
+      dismissInlineReplyIfCurrentAsync?: (identifier: string, deliveryId: string, attempt: string) => Promise<void>;
+    }>('ExpoNotificationPresenter')
+  : null;
+const dismissInlineReplyIfCurrent = androidPresenter?.dismissInlineReplyIfCurrentAsync?.bind(androidPresenter);
+
 function newMessageId(): string {
   return [...getRandomBytes(32)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -50,15 +60,21 @@ async function present(notification: OutcomeNotification): Promise<void> {
         ? { categoryIdentifier: notification.categoryIdentifier }
         : {}),
       sound: notification.quiet ? false : 'default',
-      ...(platform === 'ios' && notification.quiet
-        ? { interruptionLevel: 'passive' as const }
-        : {}),
     },
     trigger:
       platform === 'android' && notification.quiet
         ? { channelId: NOTIFICATION_OUTCOME_CHANNEL }
         : null,
   });
+}
+
+function dismissInlineReply(identifier: string, tapped: NotificationActionDelivery): Promise<void> {
+  // An older binary can try direct dismissal but cannot guard a queued update.
+  if (!dismissInlineReplyIfCurrent) return dismissAndroidInlineReply(identifier, tapped, Notifications);
+  return dismissAndroidInlineReply(identifier, tapped, {
+    getPresentedNotificationsAsync: Notifications.getPresentedNotificationsAsync,
+    dismissNotificationAsync: (id) => dismissInlineReplyIfCurrent(id, tapped.deliveryId, tapped.attempt),
+  }, present);
 }
 
 const deps: NotificationActionDeps = {
@@ -80,6 +96,10 @@ const deps: NotificationActionDeps = {
     ),
   newMessageId,
   present,
+  dismiss: (notificationId, kind, inlineReply) =>
+    kind === 'reply' && inlineReply
+      ? dismissInlineReply(notificationId, inlineReply)
+      : Notifications.dismissNotificationAsync(notificationId),
   handled: createHandledActionStore(AsyncStorage),
   inFlight: new Map(),
   log: (message) => console.warn(message),

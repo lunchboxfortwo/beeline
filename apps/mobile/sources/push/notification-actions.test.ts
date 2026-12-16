@@ -5,6 +5,7 @@ import {
   handleNotificationAction,
   notificationActionCategories,
   readNotificationAction,
+  type NotificationActionDeps,
 } from './notification-actions';
 
 it.each([
@@ -43,6 +44,7 @@ it('answers a raw Android task response with dataString once and waits for its o
     });
   });
   const present = vi.fn(async () => {});
+  const dismiss = vi.fn(async () => {});
   const keys = new Set<string>();
   const deps = {
     platform: 'android' as const,
@@ -50,6 +52,7 @@ it('answers a raw Android task response with dataString once and waits for its o
     sendReply: vi.fn(),
     newMessageId: () => 'unused',
     present,
+    dismiss,
     handled: {
       claim: async (key: string) => {
         if (keys.has(key)) return false;
@@ -64,12 +67,14 @@ it('answers a raw Android task response with dataString once and waits for its o
   const listener = handleNotificationAction(payload, deps);
   await answering;
   expect(decideGrant).toHaveBeenCalledWith('grant', 'once');
+  expect(dismiss).not.toHaveBeenCalled();
   expect(present).not.toHaveBeenCalled();
   finish();
   await expect(Promise.all([task, listener])).resolves.toEqual(['done', null]);
-  expect(present).toHaveBeenCalledOnce();
   await expect(handleNotificationAction(payload, deps)).resolves.toBeNull();
   expect(decideGrant).toHaveBeenCalledOnce();
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith('native-grant', 'grant');
+  expect(present).not.toHaveBeenCalled();
 });
 
 it('ignores malformed native dataString', () => {
@@ -112,6 +117,7 @@ it('tags the replied-to agent on inline notification replies unless the user alr
 
   const sendReply = vi.fn(async () => {});
   const present = vi.fn(async () => {});
+  const dismiss = vi.fn(async () => {});
   const keys = new Set<string>();
   const payload = {
     actionIdentifier: 'reply',
@@ -140,6 +146,7 @@ it('tags the replied-to agent on inline notification replies unless the user alr
       sendReply,
       newMessageId: () => 'reply-msg-1',
       present,
+      dismiss,
       handled: {
         claim: async (key: string) => {
           if (keys.has(key)) return false;
@@ -156,12 +163,139 @@ it('tags the replied-to agent on inline notification replies unless the user alr
     text: '@crayon looks good, merge it',
     messageId: 'reply-msg-1',
   });
-  expect(present).toHaveBeenCalledWith(
-    expect.objectContaining({
-      body: 'Crayon: Opened PR #208\nYou: @crayon looks good, merge it',
-      subtitle: 'Replied',
-    }),
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(
+    'reply-agent-1', 'reply', { deliveryId: 'msg-1', attempt: '0' },
   );
+  expect(present).not.toHaveBeenCalled();
+});
+
+const grantResponse = (decision: 'once' | 'always' | 'deny') => ({
+  actionIdentifier: `grant-${decision}`,
+  notification: { request: {
+    identifier: 'grant-alert',
+    content: { body: 'Grant request', data: { categoryId: 'beeline-grant', grantId: 'grant' } },
+  } },
+});
+
+const replyResponse = {
+  actionIdentifier: 'reply',
+  userText: 'keep this draft',
+  notification: { request: {
+    identifier: 'notification',
+    content: {
+      body: 'Original message',
+      data: { categoryId: 'beeline-reply', channelId: 'room', messageId: 'message', authorName: 'Crayon' },
+    },
+  } },
+};
+
+function actionDeps(platform: NotificationActionDeps['platform']) {
+  return {
+    platform,
+    decideGrant: vi.fn(async () => {}),
+    sendReply: vi.fn(async () => {}),
+    newMessageId: () => 'reply',
+    present: vi.fn<NotificationActionDeps['present']>(async () => {}),
+    dismiss: vi.fn(async () => {}),
+    handled: { claim: async () => true },
+    inFlight: new Map(),
+    log: vi.fn(),
+  };
+}
+
+it.each([
+  ['ios', 'once'],
+  ['ios', 'always'],
+  ['ios', 'deny'],
+  ['android', 'always'],
+  ['android', 'deny'],
+] as const)('dismisses the %s grant push after a %s decision', async (platform, decision) => {
+  const deps = actionDeps(platform);
+
+  await expect(handleNotificationAction(grantResponse(decision), deps)).resolves.toBe('done');
+  expect(deps.decideGrant).toHaveBeenCalledExactlyOnceWith('grant', decision);
+  expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith('grant-alert', 'grant');
+  expect(deps.present).not.toHaveBeenCalled();
+});
+
+it.each(['ios', 'android'] as const)('dismisses an already answered grant push on %s', async (platform) => {
+  const deps = actionDeps(platform);
+  deps.decideGrant.mockRejectedValueOnce(Object.assign(new Error('Already answered'), { status: 409 }));
+
+  await expect(handleNotificationAction(grantResponse('once'), deps)).resolves.toBe('settled');
+  expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith('grant-alert', 'grant');
+  expect(deps.present).not.toHaveBeenCalled();
+});
+
+it('dismisses an iOS reply push after sending', async () => {
+  const deps = actionDeps('ios');
+
+  await expect(handleNotificationAction(replyResponse, deps)).resolves.toBe('done');
+  expect(deps.sendReply).toHaveBeenCalledOnce();
+  expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith('notification', 'reply');
+  expect(deps.present).not.toHaveBeenCalled();
+});
+
+it('logs a dismissal failure without failing or presenting a retry for a sent reply', async () => {
+  const deps = actionDeps('android');
+  deps.dismiss.mockRejectedValueOnce(new Error('Dismiss unavailable'));
+
+  await expect(handleNotificationAction(replyResponse, deps)).resolves.toBe('done');
+  expect(deps.log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Dismiss unavailable'));
+  expect(deps.present).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['android', 'grant-alert', 'Grant request'],
+  ['ios', 'grant-alert#retry-1', "Couldn't answer · Grant request · tap to open"],
+] as const)('re-offers a failed %s grant decision and dismisses it when the retry succeeds', async (platform, identifier, body) => {
+  const deps = actionDeps(platform);
+  deps.decideGrant.mockRejectedValueOnce(new Error('Offline'));
+
+  await expect(handleNotificationAction(grantResponse('once'), deps)).resolves.toBe('failed');
+  expect(deps.dismiss).not.toHaveBeenCalled();
+  expect(deps.present).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    identifier,
+    body,
+    categoryIdentifier: 'beeline-grant',
+    data: expect.objectContaining({ grantId: 'grant', attempt: '1' }),
+  }));
+  const [[retry]] = deps.present.mock.calls;
+  await expect(handleNotificationAction({
+    actionIdentifier: 'grant-once',
+    notification: { request: { identifier: retry.identifier, content: retry } },
+  }, deps)).resolves.toBe('done');
+  expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'grant');
+  expect(deps.present).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['android', 'notification', 'Original message'],
+  ['ios', 'notification#retry-1', "Couldn't send your reply to Crayon · tap to open"],
+] as const)('re-offers a failed %s reply with its draft and dismisses it when the retry succeeds', async (platform, identifier, body) => {
+  const deps = actionDeps(platform);
+  deps.sendReply.mockRejectedValueOnce(new Error('Offline'));
+
+  await expect(handleNotificationAction(replyResponse, deps)).resolves.toBe('failed');
+  expect(deps.dismiss).not.toHaveBeenCalled();
+  expect(deps.present).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    identifier,
+    body,
+    categoryIdentifier: 'beeline-reply',
+    data: expect.objectContaining({ replyDraft: 'keep this draft', attempt: '1' }),
+  }));
+  const [[retry]] = deps.present.mock.calls;
+  await expect(handleNotificationAction({
+    actionIdentifier: 'reply',
+    userText: 'keep this draft',
+    notification: { request: { identifier: retry.identifier, content: retry } },
+  }, deps)).resolves.toBe('done');
+  if (platform === 'android') {
+    expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'reply', { deliveryId: 'message', attempt: '1' });
+  } else {
+    expect(deps.dismiss).toHaveBeenCalledExactlyOnceWith(identifier, 'reply');
+  }
+  expect(deps.present).toHaveBeenCalledOnce();
 });
 
 it('claims simultaneous actions with one storage read each and preserves both across runtimes', async () => {
@@ -182,24 +316,17 @@ it('claims simultaneous actions with one storage read each and preserves both ac
 it('replaces the sending notification if the action cannot be saved on device', async () => {
   const sendReply = vi.fn();
   const present = vi.fn(async () => {});
+  const dismiss = vi.fn(async () => {});
   const handled = createHandledActionStore({
     getItem: async () => null,
     setItem: async () => { throw new Error('Storage unavailable'); },
   });
-  const payload = {
-    actionIdentifier: 'reply',
-    userText: 'keep this draft',
-    notification: { request: {
-      identifier: 'notification',
-      content: { data: { categoryId: 'beeline-reply', channelId: 'room', messageId: 'message' } },
-    } },
-  };
-
-  await expect(handleNotificationAction(payload, {
+  await expect(handleNotificationAction(replyResponse, {
     platform: 'android', decideGrant: vi.fn(), sendReply, newMessageId: () => 'unused',
-    present, handled, inFlight: new Map(),
+    present, dismiss, handled, inFlight: new Map(),
   })).resolves.toBe('failed');
   expect(sendReply).not.toHaveBeenCalled();
+  expect(dismiss).not.toHaveBeenCalled();
   expect(present).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     identifier: 'notification', data: expect.objectContaining({ replyDraft: 'keep this draft' }),
   }));
@@ -208,10 +335,10 @@ it('replaces the sending notification if the action cannot be saved on device', 
 it('answers separate deliveries for the same source message through the same Android notification slot', async () => {
   let saved: string | null = null;
   const sendReply = vi.fn(async () => {});
-  const present = vi.fn(async () => {});
+  const dismiss = vi.fn(async () => {});
   const deps = {
     platform: 'android' as const, decideGrant: vi.fn(), sendReply, newMessageId: () => 'reply',
-    present, inFlight: new Map(), handled: createHandledActionStore({
+    present: vi.fn(), dismiss, inFlight: new Map(), handled: createHandledActionStore({
       getItem: async () => saved,
       setItem: async (_key, value) => { saved = value; },
     }),
@@ -228,5 +355,9 @@ it('answers separate deliveries for the same source message through the same And
   await expect(reply('second-delivery', 'second reply')).resolves.toBe('done');
   await expect(reply('second-delivery', 'second reply')).resolves.toBeNull();
   expect(sendReply.mock.calls).toHaveLength(2);
-  expect(present).toHaveBeenCalledTimes(2);
+  expect(dismiss.mock.calls).toEqual([
+    ['room-slot', 'reply', { deliveryId: 'first-delivery', attempt: '0' }],
+    ['room-slot', 'reply', { deliveryId: 'second-delivery', attempt: '0' }],
+  ]);
+  expect(deps.present).not.toHaveBeenCalled();
 });

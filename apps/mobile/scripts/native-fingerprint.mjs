@@ -118,6 +118,7 @@ export async function computeNativeFingerprints(projectDir) {
           'plugins/android-release.pro',
           'patches/expo-updates+55.0.26.patch',
           'patches/expo-notifications+55.0.25+001+android-direct-launch.patch',
+          'patches/expo-notifications+55.0.25+002+android-inline-reply.patch',
         ] : []),
       ],
       // Rules loaded with fs.readFile are not discovered as JS imports.

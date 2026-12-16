@@ -782,7 +782,6 @@ it('subscribes open Rooms without resume cursors and asks the server again for a
   });
 });
 
-
 describe('inline notification actions resume the background connection', () => {
   const response = (grantId: string) => ({
     actionIdentifier: 'grant-once',
@@ -798,7 +797,7 @@ describe('inline notification actions resume the background connection', () => {
     const present = vi.fn(async () => {});
     const decideGrant = vi.fn((grantId: string, decision: 'once' | 'always' | 'deny') =>
       connection.runNotificationAction(() => connection.request('decideAgentGrant', { grantId, decision })));
-    const deps = { platform, decideGrant, present, sendReply: vi.fn(), newMessageId: () => 'unused',
+    const deps = { platform, decideGrant, present, dismiss: vi.fn(async () => {}), sendReply: vi.fn(), newMessageId: () => 'unused',
       handled: { claim: async () => true }, inFlight: new Map() };
     const first = handleNotificationAction(response('grant-a'), deps);
     const duplicate = handleNotificationAction(response('grant-a'), deps);
@@ -810,7 +809,8 @@ describe('inline notification actions resume the background connection', () => {
     fresh.reply({ status: 'once' }); fresh.reply({ status: 'once' }, 1);
     await expect(Promise.all([first, duplicate, second])).resolves.toEqual(['done', null, 'done']);
     expect(decideGrant).toHaveBeenCalledTimes(2);
-    expect(present).toHaveBeenCalledTimes(2);
+    expect(deps.dismiss.mock.calls).toEqual([['grant-a', 'grant'], ['grant-b', 'grant']]);
+    expect(present).not.toHaveBeenCalled();
     expect(state.currentState).toBe('background');
     expect(useConnectionFailure()).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
@@ -818,6 +818,7 @@ describe('inline notification actions resume the background connection', () => {
     const later = handleNotificationAction(response('grant-c'), deps);
     const newest = await open(); expect(newest).not.toBe(fresh);
     newest.reply({ status: 'once' }); await expect(later).resolves.toBe('done');
+    expect(deps.dismiss.mock.calls).toEqual([['grant-a', 'grant'], ['grant-b', 'grant'], ['grant-c', 'grant']]);
   });
   it('keeps the foreground socket and shares a cold background handshake', async () => {
     const { connection } = setup();
@@ -835,7 +836,6 @@ describe('inline notification actions resume the background connection', () => {
     expect(Socket.instances).toHaveLength(2);
   });
 });
-
 
 it('a rejected notification operation releases ownership so the next press gets a fresh connection', async () => {
   const { connection } = setup();
