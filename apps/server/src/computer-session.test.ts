@@ -669,4 +669,195 @@ const scope1 = fixtureScope1();
       await new Promise<void>((resolve) => squire.close(() => resolve()));
     }
   });
+
+
+  it('Reproduction repro-squire-share-unavailable: proxies strict Squire 1.4.x single-use cookie, Origin/Cookie WS auth, viewport params, and reconnects without false 410', async () => {
+    const token = 'q'.repeat(43);
+    const cookieSecret = 'secret-squire-session-141';
+    let redeemed = false;
+    let ended = false;
+    let htmlReads = 0;
+    let uncookiedReplayCount = 0;
+    const upgradeLog: Array<{ url: string; origin?: string; cookie?: string }> = [];
+    const squireHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>
+      <div id="bar"><span id="state"></span><button id="focus">Keyboard</button></div>
+      <div id="screen"><canvas id="canvas" width="800" height="600"></canvas></div>
+      <input id="keyboard" type="text">
+      <script>
+        const endpoint = new URL("stream", location.href);
+        endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        endpoint.search = new URLSearchParams({ w: "1280", h: "800", dpr: "2", m: "1", kb: "1", frameInput: "1" });
+        const socket = new WebSocket(endpoint);
+      </script></body></html>`;
+    const squire = createServer((request, response) => {
+      if (request.url !== `/s/${token}/`) { response.writeHead(404).end(); return; }
+      htmlReads++;
+      if (ended) { response.writeHead(410).end('Share ended'); return; }
+      const hasCookie = (request.headers.cookie ?? '').includes(`ts_share_session=${cookieSecret}`);
+      if (!redeemed) {
+        redeemed = true;
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'set-cookie': `ts_share_session=${cookieSecret}; HttpOnly; SameSite=Strict; Secure; Path=/s/${token}/`,
+        });
+        response.end(squireHtml);
+        return;
+      }
+      if (!hasCookie) {
+        uncookiedReplayCount++;
+        response.writeHead(410).end('Share link already used');
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(squireHtml);
+    });
+    const upstreamSockets = new WebSocketServer({ noServer: true });
+    let activeUpstream: WebSocket | undefined;
+    let upstreamOrigin = '';
+    squire.on('upgrade', (request, socket, head) => {
+      const parsed = new URL(request.url ?? '/', upstreamOrigin);
+      if (parsed.pathname !== `/s/${token}/stream`) { socket.destroy(); return; }
+      upgradeLog.push({
+        url: request.url ?? '',
+        origin: request.headers.origin,
+        cookie: request.headers.cookie,
+      });
+      if (request.headers.origin !== upstreamOrigin) {
+        socket.write('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (!(request.headers.cookie ?? '').includes(`ts_share_session=${cookieSecret}`)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      upstreamSockets.handleUpgrade(request, socket, head, (client) => {
+        activeUpstream = client;
+        upstreamSockets.emit('connection', client, request);
+      });
+    });
+    await new Promise<void>((resolve) => squire.listen(0, '127.0.0.1', resolve));
+    upstreamOrigin = `http://127.0.0.1:${(squire.address() as AddressInfo).port}`;
+    const upstreamUrl = `${upstreamOrigin}/s/${token}/`;
+    const unrecognized = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><head></head><body><div>Not a Squire viewer</div></body>');
+    });
+    await new Promise<void>((resolve) => unrecognized.listen(0, '127.0.0.1', resolve));
+    try {
+      // Unrecognized HTML still falls back to retry instead of serving raw HTML.
+      const badShare = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-unrecognized-html',
+        upstreamUrl: `http://127.0.0.1:${(unrecognized.address() as AddressInfo).port}/s/${'u'.repeat(43)}/`,
+      }, testSquire);
+      const badAccess = await computerViewToken(scope1.database, badShare.id, HUMAN, scope1.live);
+      const badHtml = await (await fetch(`${scope1.origin}/s/${badShare.id}/?access=${badAccess}`)).text();
+      expect(badHtml).toContain('Try again');
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, badShare.id))!);
+
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-141-strict', upstreamUrl, title: 'Squire 1.4.x',
+        expiresAt: Date.now() + 60_000,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+
+      // Concurrent initial HTML loads must only redeem the single-use ticket once.
+      const [firstReply, secondReply] = await Promise.all([
+        fetch(`${scope1.origin}/s/${share.id}/?access=${access}&preview=1`),
+        fetch(`${scope1.origin}/s/${share.id}/?access=${access}`),
+      ]);
+      expect(firstReply.status).toBe(200);
+      expect(secondReply.status).toBe(200);
+      expect(htmlReads).toBe(1);
+      expect(uncookiedReplayCount).toBe(0);
+
+      // Preview viewer connects with viewport params + Beeline params.
+      const preview = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1280&h=800&dpr=2&m=1&kb=1&frameInput=1&access=${access}&preview=1&warm=1`,
+      );
+      await opened(preview);
+      await until(async () => activeUpstream);
+      expect(upgradeLog).toHaveLength(1);
+      expect(upgradeLog[0]?.origin).toBe(upstreamOrigin);
+      expect(upgradeLog[0]?.cookie).toBe(`ts_share_session=${cookieSecret}`);
+      const firstUpstreamParams = new URL(upgradeLog[0]!.url, upstreamOrigin).searchParams;
+      expect(Object.fromEntries(firstUpstreamParams.entries())).toEqual({
+        w: '1280', h: '800', dpr: '2', m: '1', kb: '1', frameInput: '1',
+      });
+      expect(firstUpstreamParams.has('access')).toBe(false);
+      expect(firstUpstreamParams.has('preview')).toBe(false);
+      expect(firstUpstreamParams.has('warm')).toBe(false);
+
+      const frame1 = JSON.stringify({ type: 'frame', data: Buffer.from('frame-1').toString('base64') });
+      const previewFrame = next(preview);
+      activeUpstream!.send(frame1);
+      expect(await previewFrame).toBe(frame1);
+
+      // Preview closes so viewers drop to zero; cached HTML & cookie must survive.
+      preview.close();
+      await new Promise<void>((resolve) => preview.once('close', resolve));
+      await until(async () => activeUpstream?.readyState === WebSocket.CLOSED ? true : undefined);
+      activeUpstream = undefined;
+
+      const reopenHtml = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(reopenHtml.status).toBe(200);
+      expect(reopenHtml.headers.get('server-timing')).toContain('cached');
+      expect(htmlReads).toBe(1);
+
+      // Full viewer opens after zero-viewer gap and sends interactive input.
+      const viewer = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1024&h=768&dpr=1&m=0&kb=1&frameInput=1&access=${access}&reconnected=1`,
+      );
+      const cachedFrame = next(viewer);
+      await opened(viewer);
+      expect(await cachedFrame).toBe(frame1);
+      await until(async () => activeUpstream);
+      expect(upgradeLog).toHaveLength(2);
+      expect(upgradeLog[1]?.origin).toBe(upstreamOrigin);
+      expect(upgradeLog[1]?.cookie).toBe(`ts_share_session=${cookieSecret}`);
+      const secondUpstreamParams = new URL(upgradeLog[1]!.url, upstreamOrigin).searchParams;
+      expect(Object.fromEntries(secondUpstreamParams.entries())).toEqual({
+        w: '1024', h: '768', dpr: '1', m: '0', kb: '1', frameInput: '1',
+      });
+      expect(secondUpstreamParams.has('access')).toBe(false);
+      expect(secondUpstreamParams.has('reconnected')).toBe(false);
+
+      const receivedInput = next(activeUpstream!);
+      viewer.send(JSON.stringify({ type: 'text', text: 'live input' }));
+      expect(JSON.parse(await receivedInput)).toEqual({ type: 'text', text: 'live input' });
+
+      // Transient upstream drop: status-check fetch MUST include Cookie so Squire returns 200 (not 410) and share stays live.
+      const viewerClosed = new Promise<void>((resolve) => viewer.once('close', resolve));
+      activeUpstream!.close(1011, 'transient tunnel drop');
+      await viewerClosed;
+      expect(uncookiedReplayCount).toBe(0);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      // Reconnecting after transient drop succeeds with the preserved cookie.
+      activeUpstream = undefined;
+      const reconnected = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1024&h=768&dpr=1&m=0&kb=1&frameInput=1&access=${access}&reconnected=1`,
+      );
+      await opened(reconnected);
+      await until(async () => activeUpstream);
+      const frame2 = JSON.stringify({ type: 'frame', data: Buffer.from('frame-2').toString('base64') });
+      const liveAfterDrop = next(reconnected);
+      activeUpstream!.send(frame2);
+      expect(await liveAfterDrop).toBe(frame2);
+
+      // Actual share end on Squire (410 even with valid cookie) ends the Beeline session.
+      ended = true;
+      const endedNotice = next(reconnected);
+      activeUpstream!.close(1000, 'session ended');
+      expect(JSON.parse(await endedNotice)).toEqual({ type: 'ended' });
+      await until(async () => (await getComputerSession(scope1.database, share.id))?.status === 'ended' ? true : undefined);
+      expect(uncookiedReplayCount).toBe(0);
+    } finally {
+      for (const client of upstreamSockets.clients) client.close();
+      await new Promise<void>((resolve) => upstreamSockets.close(() => resolve()));
+      await new Promise<void>((resolve) => squire.close(() => resolve()));
+      await new Promise<void>((resolve) => unrecognized.close(() => resolve()));
+    }
+  }, 60_000);
 });

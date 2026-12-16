@@ -94,6 +94,31 @@ function isMissingUpstreamHost(error: unknown): boolean {
   return code === 'ENOTFOUND';
 }
 
+const SQUIRE_VIEWPORT_PARAMS = ['w', 'h', 'dpr', 'm', 'kb', 'frameInput'] as const;
+
+function mergeCookieHeader(existing: string | undefined, headers: Headers): string | undefined {
+  const raw = typeof headers.getSetCookie === 'function'
+    ? headers.getSetCookie()
+    : (() => {
+        const single = headers.get('set-cookie');
+        return single ? [single] : [];
+      })();
+  if (!raw.length) return existing;
+  const cookies = new Map<string, string>();
+  for (const part of (existing ?? '').split(';')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) cookies.set(trimmed.slice(0, eq), trimmed.slice(eq + 1));
+  }
+  for (const header of raw) {
+    const pair = header.split(';', 1)[0]?.trim() ?? '';
+    const eq = pair.indexOf('=');
+    if (eq > 0) cookies.set(pair.slice(0, eq), pair.slice(eq + 1));
+  }
+  if (!cookies.size) return existing;
+  return [...cookies.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
 /** A Room reader obtains a short-lived, viewer-bound URL only through phone auth. */
 export async function computerViewToken(
   database: SqlDatabase,
@@ -453,30 +478,43 @@ export async function serveComputerSession(
     const fetchStartedAt = Date.now();
     const channel = squireChannel(id);
     const htmlWasCached = Boolean(channel.html);
-    let upstreamError: unknown;
-    const upstream = channel.html ? undefined : await fetch(row.upstream_url, { redirect: 'error',  })
-      .catch((error: unknown) => { upstreamError = error; return undefined; });
-    if (!upstream && !channel.html) {
-      console.warn(`[computer-share] Squire HTML unavailable session=${id.slice(0, 8)}`);
-      if (row.expires_at == null && isMissingUpstreamHost(upstreamError)) {
-        await endComputerSession(database, live, row);
-        serveComputerEnded(response, id);
-        return;
+    if (!channel.html) {
+      if (!channel.htmlFetch) {
+        channel.htmlFetch = (async () => {
+          let upstreamError: unknown;
+          const upstream = await fetch(row.upstream_url, {
+            redirect: 'error',
+            ...(channel.upstreamCookie ? { headers: { cookie: channel.upstreamCookie } } : {}),
+          }).catch((error: unknown) => { upstreamError = error; return undefined; });
+          if (!upstream) {
+            console.warn(`[computer-share] Squire HTML unavailable session=${id.slice(0, 8)}`);
+            if (row.expires_at == null && isMissingUpstreamHost(upstreamError)) {
+              await endComputerSession(database, live, row);
+              return { kind: 'ended' as const };
+            }
+            return { kind: 'retry' as const };
+          }
+          if (!upstream.ok) {
+            console.warn(`[computer-share] Squire HTML status=${upstream.status} session=${id.slice(0, 8)}`);
+            if (upstream.status === 410 || upstream.status === 404 || (upstream.status === 530 && row.expires_at == null)) {
+              await endComputerSession(database, live, row);
+              return { kind: 'ended' as const };
+            }
+            return { kind: 'retry' as const };
+          }
+          const cookie = mergeCookieHeader(channel.upstreamCookie, upstream.headers);
+          if (cookie) channel.upstreamCookie = cookie;
+          const html = await upstream.text().catch(() => undefined);
+          if (!html) return { kind: 'retry' as const };
+          channel.html = html;
+          return { kind: 'html' as const, html };
+        })().finally(() => { channel.htmlFetch = undefined; });
       }
-      serveComputerRetry(request, response, id);
-      return;
+      const loadedHtml = await channel.htmlFetch;
+      if (loadedHtml.kind === 'ended') { serveComputerEnded(response, id); return; }
+      if (loadedHtml.kind === 'retry') { serveComputerRetry(request, response, id); return; }
     }
-    if (upstream && !upstream.ok) {
-      console.warn(`[computer-share] Squire HTML status=${upstream.status} session=${id.slice(0, 8)}`);
-      if (upstream.status === 410 || upstream.status === 404 || (upstream.status === 530 && row.expires_at == null)) {
-        await endComputerSession(database, live, row);
-        serveComputerEnded(response, id);
-      } else serveComputerRetry(request, response, id);
-      return;
-    }
-    const html = channel.html ?? await upstream!.text().catch(() => undefined);
-    if (!html) { squireChannels.delete(id); serveComputerRetry(request, response, id); return; }
-    channel.html = html;
+    const html = channel.html!;
     // The Squire page uses a relative "stream" URL. This small host bridge
     // reconciles one close with our session row and notifies the artifact view.
     const coverStyle = `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
@@ -634,8 +672,32 @@ export async function serveComputerSession(
         }catch{notify('computer-unavailable');}
       });
     </script>`;
-    const securedHtml = html.replace('new URL("stream", location.href)', 'new URL("stream" + location.search, location.href)');
+    const securedHtml = html.replace(/new URL\((["'])stream\1,\s*location\.href\)/, 'new URL("stream" + location.search, location.href)');
     if (securedHtml === html) { serveComputerRetry(request, response, id); return; }
+    // Keep Beeline viewer query parameters (access, preview, warm, reconnected)
+    // even when Squire 1.4.x reassigns endpoint.search with viewport parameters.
+    const streamAuthBridge = `<script>(()=>{
+      const NativeWebSocket=window.WebSocket;
+      const streamPath=new URL('stream',location.href).pathname;
+      window.WebSocket=new Proxy(NativeWebSocket,{
+        construct(Target,args){
+          const next=[...args];
+          if(next.length>0){
+            try{
+              const target=new URL(String(next[0]),location.href);
+              if(target.host===location.host&&target.pathname===streamPath){
+                for(const [key,value] of new URLSearchParams(location.search)){
+                  if(!target.searchParams.has(key)||key==='access'||key==='preview'||key==='warm'||key==='reconnected')
+                    target.searchParams.set(key,value);
+                }
+                next[0]=target.href;
+              }
+            }catch{}
+          }
+          return new Target(...next);
+        }
+      });
+    })();</script>`;
     response.writeHead(200, {
       'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
       'server-timing': `squire-html;dur=${Date.now() - fetchStartedAt};desc="${htmlWasCached ? 'cached' : 'fetched'}"`,
@@ -645,7 +707,7 @@ export async function serveComputerSession(
     // The viewer owns every gesture: a page-level zoom would move the whole
     // layout and cancel the two-finger pointer stream before the bridge sees it.
     const withoutUpstreamViewport = securedHtml.replace(/<meta[^>]*name\s*=\s*["']?viewport["']?[^>]*>/gi, '');
-    response.end(withoutUpstreamViewport.replace('</head>', `${coverStyle}</head>`).replace('</body>', `${bridge}</body>`));
+    response.end(withoutUpstreamViewport.replace('</head>', `${coverStyle}${streamAuthBridge}</head>`).replace('</body>', `${bridge}</body>`));
     return;
   }
   response.writeHead(200, {
@@ -816,11 +878,16 @@ export async function upgradeComputerSession(
     upgradeBodyViewer(request, socket, head, database, live, row); return;
   }
   if (!path.endsWith('/stream')) { socket.destroy(); return; }
-  const target = new URL('stream', row.upstream_url);
+  const upstreamUrl = new URL(row.upstream_url);
+  const target = new URL('stream', upstreamUrl);
   if (target.protocol === 'https:') target.protocol = 'wss:';
   if (target.protocol === 'http:') target.protocol = 'ws:';
   if (!['ws:', 'wss:'].includes(target.protocol)) { socket.destroy(); return; }
   const query = new URL(request.url ?? '/', 'http://beeline.local').searchParams;
+  for (const key of SQUIRE_VIEWPORT_PARAMS) {
+    const value = query.get(key);
+    if (value !== null) target.searchParams.set(key, value);
+  }
   const fixedPreview = query.has('preview');
   const warm = query.has('warm');
   let preview = fixedPreview || warm;
@@ -837,10 +904,14 @@ export async function upgradeComputerSession(
       console.info(`[computer-share] squire cached JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
     }
     if (!preview) void recordComputerActivity(database, row, 'viewer-opened', undefined, viewerId).catch(() => {});
-    let upstream = [...channel.upstreams][0];
+    let upstream = [...channel.upstreams].find(
+      (candidate) => candidate.readyState === WebSocket.OPEN || candidate.readyState === WebSocket.CONNECTING,
+    );
     const newTunnel = !upstream;
     if (!upstream) {
-      upstream = new WebSocket(target.toString(), { maxPayload: 2 * 1024 * 1024 });
+      const headers: Record<string, string> = { Origin: upstreamUrl.origin };
+      if (channel.upstreamCookie) headers.Cookie = channel.upstreamCookie;
+      upstream = new WebSocket(target.toString(), { maxPayload: 2 * 1024 * 1024, headers });
       channel.upstreams.add(upstream);
     }
     const source = upstream;
@@ -906,7 +977,7 @@ export async function upgradeComputerSession(
         if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
       }
       if (!channel.viewers.size) {
-        if (squireChannels.get(id) === channel) squireChannels.delete(id);
+        channel.upstreams.delete(source);
         source.close();
       }
     });
@@ -957,18 +1028,18 @@ export async function upgradeComputerSession(
         else recipient.close(1013, 'screen backpressure');
       }
     });
-    const closeViewers = () => { for (const recipient of channel.viewers) recipient.close(); };
     const notifyEnded = () => {
       for (const recipient of channel.viewers) if (recipient.readyState === WebSocket.OPEN)
         recipient.send(JSON.stringify({ type: 'ended' }));
     };
     source.once('close', (code, reason) => {
-      channel.upstreams.delete(source);
-      if (squireChannels.get(id) === channel) squireChannels.delete(id);
-      if (!channel.viewers.size) return;
+      const wasActive = channel.upstreams.delete(source);
+      if (!wasActive || squireChannels.get(id) !== channel || !channel.viewers.size) return;
+      const attachedViewers = [...channel.viewers];
+      const closeAttachedViewers = () => { for (const recipient of attachedViewers) recipient.close(); };
       if (code === 1000 && reason.toString() === 'share ended') {
         notifyEnded();
-        void endComputerSession(database, live, row).finally(closeViewers);
+        void endComputerSession(database, live, row).finally(closeAttachedViewers);
         return;
       }
       // Tunnel loss is not share expiry. Reconcile expiry and upstream status once.
@@ -976,14 +1047,20 @@ export async function upgradeComputerSession(
         const current = await reconcileExpiredComputerSession(database, live, row);
         if (current.status === 'ended') { notifyEnded(); return; }
         let fetchError: unknown;
-        const reply = await fetch(row.upstream_url, { redirect: 'error',  })
-          .catch((error: unknown) => { fetchError = error; return undefined; });
+        const reply = await fetch(row.upstream_url, {
+          redirect: 'error',
+          ...(channel.upstreamCookie ? { headers: { cookie: channel.upstreamCookie } } : {}),
+        }).catch((error: unknown) => { fetchError = error; return undefined; });
+        if (reply?.ok) {
+          const cookie = mergeCookieHeader(channel.upstreamCookie, reply.headers);
+          if (cookie) channel.upstreamCookie = cookie;
+        }
         if ((reply && (reply.status === 404 || reply.status === 410 || (reply.status === 530 && row.expires_at == null)))
           || (!reply && row.expires_at == null && isMissingUpstreamHost(fetchError))) {
           notifyEnded();
           await endComputerSession(database, live, row);
         }
-      })().finally(closeViewers).catch(() => {});
+      })().finally(closeAttachedViewers).catch(() => {});
     });
     source.once('error', () => { source.terminate(); });
   });

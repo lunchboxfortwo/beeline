@@ -596,4 +596,151 @@ const scope1 = fixtureScope1();
       await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
     }
   }, 120_000);
+
+
+  it.skipIf(!existsSync(scope1.chromeBinary))('Reproduction repro-squire-share-unavailable: renders live frames in Chromium with Squire 1.4.x endpoint.search overwrite and strict Origin/Cookie auth', async () => {
+    const token = 'v'.repeat(43);
+    const cookieSecret = 'chrome-squire-141-cookie';
+    let redeemed = false;
+    let upstreamOrigin = '';
+    const upgradeLog: Array<{ url: string; origin?: string; cookie?: string }> = [];
+    const framePayload = Buffer.from('squire-141-frame').toString('base64');
+    const squireHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+      html,body{margin:0;width:100%;height:100%}#screen{width:100vw;height:100vh}</style></head><body>
+      <div id="bar"><span id="state"></span><button id="focus">Keyboard</button></div>
+      <div id="screen"><canvas id="canvas" tabindex="0" width="800" height="600"></canvas></div>
+      <input id="keyboard" type="text">
+      <script>
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+        const endpoint = new URL("stream", location.href);
+        endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        endpoint.search = new URLSearchParams({ w: "1280", h: "800", dpr: "2", m: "1", kb: "1", frameInput: "1" });
+        const socket = new WebSocket(endpoint);
+        window.__squireState = { frames: 0, open: false, socketUrl: socket.url };
+        socket.addEventListener("open", () => { window.__squireState.open = true; });
+        socket.addEventListener("message", (event) => {
+          const message = JSON.parse(event.data);
+          if (message.type === "frame") {
+            window.__squireState.frames += 1;
+            ctx.drawImage(canvas, 0, 0);
+          }
+        });
+        function send(message) { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
+        function sendText(value) { send({ type: "text", text: value }); }
+        function point() { return { x: 0.5, y: 0.5 }; }
+      </script></body></html>`;
+    const squire = createServer((request, response) => {
+      if (request.url !== `/s/${token}/`) { response.writeHead(404).end(); return; }
+      const hasCookie = (request.headers.cookie ?? '').includes(`ts_share_session=${cookieSecret}`);
+      if (!redeemed) {
+        redeemed = true;
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'set-cookie': `ts_share_session=${cookieSecret}; HttpOnly; SameSite=Strict; Secure; Path=/s/${token}/`,
+        });
+        response.end(squireHtml);
+        return;
+      }
+      if (!hasCookie) { response.writeHead(410).end('Share link already used'); return; }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(squireHtml);
+    });
+    const streams = new WebSocketServer({ noServer: true });
+    squire.on('upgrade', (request, socket, head) => {
+      const parsed = new URL(request.url ?? '/', upstreamOrigin);
+      if (parsed.pathname !== `/s/${token}/stream`) { socket.destroy(); return; }
+      upgradeLog.push({ url: request.url ?? '', origin: request.headers.origin, cookie: request.headers.cookie });
+      if (request.headers.origin !== upstreamOrigin) {
+        socket.write('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (!(request.headers.cookie ?? '').includes(`ts_share_session=${cookieSecret}`)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      streams.handleUpgrade(request, socket, head, (client) => {
+        client.send(JSON.stringify({ type: 'frame', data: framePayload }));
+      });
+    });
+    await new Promise<void>((resolve) => squire.listen(0, '127.0.0.1', resolve));
+    upstreamOrigin = `http://127.0.0.1:${(squire.address() as AddressInfo).port}`;
+    const share = await createComputerSession(scope1.database, scope1.live, {
+      roomId: ROOM, agentId: AGENT, sessionId: 'squire-141-chrome',
+      upstreamUrl: `${upstreamOrigin}/s/${token}/`,
+      expiresAt: Date.now() + 60_000,
+    }, testSquire);
+    const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+    const profile = await mkdtemp(join(process.cwd(), '.squire141-e2e-'));
+    const host = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(`<!doctype html><body style="margin:0"><script>
+        window.__events = [];
+        addEventListener('message', (event) => { if (event.data?.id === '${share.id}') window.__events.push(event.data.type); });
+      </script><iframe id="viewer" src="${scope1.origin}/s/${share.id}/?access=${access}&embedded=1" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe></body>`);
+    });
+    await new Promise<void>((resolve) => host.listen(0, '127.0.0.1', resolve));
+    const chrome = spawn(scope1.chromeBinary, [
+      '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+      `--user-data-dir=${profile}`, `http://127.0.0.1:${(host.address() as AddressInfo).port}/`,
+    ], { stdio: 'ignore' });
+    try {
+      const port = await until(async () => {
+        try {
+          const found = Number((await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]);
+          return found > 0 ? found : undefined;
+        } catch { return undefined; }
+      }, 15_000);
+      const page = await until(async () => {
+        try { return await findChromiumPage(`http://127.0.0.1:${port}`); } catch { return undefined; }
+      });
+      const cdp = new WebSocket(page.webSocketDebuggerUrl!);
+      await opened(cdp);
+      let serial = 0;
+      const pending = new Map<number, (value: { result?: Record<string, unknown>; error?: unknown }) => void>();
+      cdp.on('message', (data) => {
+        const message = JSON.parse(data.toString()) as { id?: number; result?: Record<string, unknown>; error?: unknown };
+        if (message.id && pending.has(message.id)) { pending.get(message.id)!(message); pending.delete(message.id); }
+      });
+      const evaluate = <T>(expression: string) => new Promise<T>((resolve, reject) => {
+        const id = ++serial;
+        pending.set(id, (message) => {
+          if (message.error) reject(new Error(JSON.stringify(message.error)));
+          else resolve((message.result as { result?: { value?: T } } | undefined)?.result?.value as T);
+        });
+        cdp.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+      });
+      const events = await until(async () => {
+        const seen = await evaluate<string[]>('window.__events');
+        if (seen?.includes('computer-first-frame') || seen?.includes('computer-unavailable') || seen?.includes('computer-ended')) return seen;
+        return undefined;
+      }, 15_000);
+      expect(events).toContain('computer-first-frame');
+      expect(events).not.toContain('computer-unavailable');
+      expect(events).not.toContain('computer-ended');
+      expect(upgradeLog).toHaveLength(1);
+      expect(upgradeLog[0]?.origin).toBe(upstreamOrigin);
+      expect(upgradeLog[0]?.cookie).toBe(`ts_share_session=${cookieSecret}`);
+      const upstreamParams = new URL(upgradeLog[0]!.url, upstreamOrigin).searchParams;
+      expect(Object.fromEntries(upstreamParams.entries())).toEqual({
+        w: '1280', h: '800', dpr: '2', m: '1', kb: '1', frameInput: '1',
+      });
+      expect(upstreamParams.has('access')).toBe(false);
+      cdp.close();
+    } finally {
+      if (chrome.exitCode === null && chrome.signalCode === null) {
+        chrome.kill('SIGTERM');
+        await new Promise<void>((resolve) => chrome.once('exit', () => resolve()));
+      }
+      await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+      await new Promise<void>((resolve) => host.close(() => resolve()));
+      for (const client of streams.clients) client.close();
+      await new Promise<void>((resolve) => streams.close(() => resolve()));
+      await new Promise<void>((resolve) => squire.close(() => resolve()));
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
+    }
+  }, 120_000);
 });

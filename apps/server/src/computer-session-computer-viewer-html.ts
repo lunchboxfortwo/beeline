@@ -167,7 +167,10 @@ export type BodyChannel = { source?: WebSocket; lastFrame?: { data: Buffer; bina
 export const bodyChannels = new Map<string, BodyChannel>();
 
 
-export type SquireChannel = { viewers: Set<WebSocket>; interactiveViewers: Set<WebSocket>; upstreams: Set<WebSocket>; humanControl: boolean; humanViewerId?: string; pendingHumanInput?: { viewerId: string; category: string }; html?: string; lastFrame?: { data: Buffer; binary: boolean }; previewSentAt: Map<WebSocket, number> };
+type SquireHtmlLoadResult = { kind: 'html'; html: string } | { kind: 'retry' } | { kind: 'ended' };
+
+
+export type SquireChannel = { viewers: Set<WebSocket>; interactiveViewers: Set<WebSocket>; upstreams: Set<WebSocket>; humanControl: boolean; humanViewerId?: string; pendingHumanInput?: { viewerId: string; category: string }; html?: string; htmlFetch?: Promise<SquireHtmlLoadResult>; upstreamCookie?: string; lastFrame?: { data: Buffer; binary: boolean }; previewSentAt: Map<WebSocket, number> };
 
 
 export const squireChannels = new Map<string, SquireChannel>();
