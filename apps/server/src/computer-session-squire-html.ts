@@ -1,108 +1,36 @@
-const SQUIRE_VIEWPORT_PARAMS = ['w', 'h', 'dpr', 'm', 'kb', 'frameInput'] as const;
-
-export function isMissingUpstreamHost(error: unknown): boolean {
-  const cause = error as { cause?: { code?: unknown }; code?: unknown } | undefined;
-  const code = cause?.cause?.code ?? cause?.code;
-  return code === 'ENOTFOUND';
+export function mergeSquireCookieHeader(existing: string | undefined, headers: Headers): string | undefined {
+  const single = headers.get('set-cookie');
+  const raw = headers.getSetCookie?.() ?? (single ? [single] : []);
+  if (!raw.length) return existing;
+  const jar = new Map<string, string>();
+  for (const part of `${existing ?? ''};${raw.map((h) => h.split(';', 1)[0]).join(';')}`.split(';')) {
+    const [k, v] = part.trim().split(/=(.*)/s, 2);
+    if (k && v !== undefined) jar.set(k, v);
+  }
+  return jar.size ? [...jar].map((p) => p.join('=')).join('; ') : existing;
 }
 
-export function shouldEndOnSquireStatus(status: number, expiresAt?: Date | null): boolean {
-  return status === 404 || status === 410 || (status === 530 && expiresAt == null);
+export function squireInputCategory(type?: string): string | undefined {
+  return type === 'wheel' ? 'scroll' : type === 'text' ? 'typing' : type === 'key' ? 'key' : type && ['touch', 'pointer', 'click'].includes(type) ? 'pointer' : undefined;
 }
 
-export function mergeSquireCookieHeader(
-  existing: string | undefined,
-  headers: Headers,
-): string | undefined {
-  const raw = typeof headers.getSetCookie === 'function'
-    ? headers.getSetCookie()
-    : (() => {
-        const single = headers.get('set-cookie');
-        return single ? [single] : [];
-      })();
-  if (!raw.length) {
-    return existing;
-  }
-  const cookies = new Map<string, string>();
-  for (const part of (existing ?? '').split(';')) {
-    const trimmed = part.trim();
-    const eq = trimmed.indexOf('=');
-    if (eq > 0) {
-      cookies.set(trimmed.slice(0, eq), trimmed.slice(eq + 1));
-    }
-  }
-  for (const header of raw) {
-    const pair = header.split(';', 1)[0]?.trim() ?? '';
-    const eq = pair.indexOf('=');
-    if (eq > 0) {
-      cookies.set(pair.slice(0, eq), pair.slice(eq + 1));
-    }
-  }
-  if (!cookies.size) {
-    return existing;
-  }
-  return [...cookies.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
-}
-
-export function squireUpstreamHeaders(
-  origin: string,
-  cookie: string | undefined,
-): Record<string, string> {
-  return cookie ? { Origin: origin, Cookie: cookie } : { Origin: origin };
-}
-
-export function squireInputCategory(type: string | undefined): string | undefined {
-  if (!type || !['touch', 'pointer', 'wheel', 'text', 'key', 'click'].includes(type)) {
-    return undefined;
-  }
-  if (type === 'wheel') {
-    return 'scroll';
-  }
-  if (type === 'text') {
-    return 'typing';
-  }
-  if (type === 'key') {
-    return 'key';
-  }
-  return 'pointer';
-}
-
-export function parseSquireNavigationUrl(
-  urlText: string | undefined,
-  originText: string | undefined,
-): string | undefined {
+export function parseSquireNavigationUrl(urlText?: string, originText?: string): string | undefined {
   try {
     const url = new URL(urlText ?? originText ?? '');
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return undefined;
-    }
-    url.username = '';
-    url.password = '';
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+    url.username = url.password = '';
     return url.href;
   } catch {
     return undefined;
   }
 }
 
-export function buildSquireStreamTarget(
-  upstreamUrl: URL,
-  viewerQuery: URLSearchParams,
-): URL | undefined {
+export function buildSquireStreamTarget(upstreamUrl: URL, query: URLSearchParams): URL | undefined {
   const target = new URL('stream', upstreamUrl);
-  if (target.protocol === 'https:') {
-    target.protocol = 'wss:';
-  }
-  if (target.protocol === 'http:') {
-    target.protocol = 'ws:';
-  }
-  if (!['ws:', 'wss:'].includes(target.protocol)) {
-    return undefined;
-  }
-  for (const key of SQUIRE_VIEWPORT_PARAMS) {
-    const value = viewerQuery.get(key);
-    if (value !== null) {
-      target.searchParams.set(key, value);
-    }
+  target.protocol = target.protocol.replace(/^http/, 'ws');
+  if (!/^wss?:$/.test(target.protocol)) return undefined;
+  for (const key of ['w', 'h', 'dpr', 'm', 'kb', 'frameInput']) {
+    if (query.has(key)) target.searchParams.set(key, query.get(key)!);
   }
   return target;
 }
@@ -117,12 +45,10 @@ export function renderSquireViewerHtml(
     /new URL\((["'])stream\1,\s*location\.href\)/,
     'new URL("stream" + location.search, location.href)',
   );
-  if (securedHtml === html) {
-    return undefined;
-  }
-  // The Squire page uses a relative "stream" URL. This small host bridge
-  // reconciles one close with our session row and notifies the artifact view.
-  const coverStyle = `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
+  if (securedHtml === html) return undefined;
+  return securedHtml
+    .replace(/<meta[^>]*name\s*=\s*["']?viewport["']?[^>]*>/gi, '')
+    .replace('</head>', `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
       html,body{background:var(--beeline-canvas,Canvas)!important;touch-action:none!important;overscroll-behavior:none!important}
       #screen{display:block!important;position:relative!important;overflow:hidden!important;align-items:unset!important;justify-content:unset!important;touch-action:none!important}
       canvas{display:block!important;position:absolute!important;max-width:none!important;max-height:none!important;object-fit:fill!important;touch-action:none!important}
@@ -136,10 +62,7 @@ export function renderSquireViewerHtml(
       #focus{display:flex;align-items:center;justify-content:center}
       #focus::before{content:'';width:20px;height:20px;background:currentColor;mask:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%222%22%20y%3D%224%22%20width%3D%2220%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M10%208h.01%20M12%2012h.01%20M14%208h.01%20M16%2012h.01%20M18%208h.01%20M6%208h.01%20M7%2016h10%20M8%2012h.01%22%2F%3E%3C%2Fsvg%3E') center/contain no-repeat}
       @media(pointer:fine){#bar{display:none!important}}
-    </style>`;
-  // Keep Beeline viewer query parameters (access, preview, warm, reconnected)
-  // even when Squire 1.4.x reassigns endpoint.search with viewport parameters.
-  const streamAuthBridge = `<script>(()=>{
+    </style><script>(()=>{
       const NativeWebSocket=window.WebSocket;
       const streamPath=new URL('stream',location.href).pathname;
       window.WebSocket=new Proxy(NativeWebSocket,{
@@ -160,8 +83,8 @@ export function renderSquireViewerHtml(
           return new Target(...next);
         }
       });
-    })();</script>`;
-  const bridge = `<script>
+    })();</script></head>`)
+    .replace('</body>', `<script>
       const beelineScreen=document.getElementById('screen'),beelineCanvas=document.getElementById('canvas');
       const beelineQuery=new URLSearchParams(location.search),beelinePreview=beelineQuery.has('preview');
       for(const name of ['canvas','ink','secondary','strongStroke']){const color=beelineQuery.get(name);if(color&&/^#[a-f0-9]{6}$/i.test(color))document.documentElement.style.setProperty('--beeline-'+name,color);}
@@ -185,12 +108,6 @@ export function renderSquireViewerHtml(
         beelineCanvas.style.width=Math.ceil(beelineView.width)+'px';beelineCanvas.style.height=Math.ceil(beelineView.height)+'px';
         beelineCanvas.style.left=Math.round(beelineView.left)+'px';beelineCanvas.style.top=Math.round(beelineView.top)+'px';}
       new MutationObserver(beelineFit).observe(beelineCanvas,{attributes:true,attributeFilter:['width','height']});
-      // Keep the page in the space above the phone keyboard. A tiny viewport
-      // difference is not a keyboard and must not move the closed layout.
-      // Squire's #screen uses flex:1, so a plain height grows back to the
-      // layout viewport. Pin the used box, fit to that box, and put the
-      // keyboard button inside the visible viewport. Closing the keyboard
-      // restores the flex layout and the bottom-anchored button.
       let beelineSavedZoom=1,beelineKeyboardOpen=false,beelineKeyboardFitted=false;
       function beelinePlaceKeyboard(open){
         if(!open){document.body.classList.remove('beeline-keyboard');return;}
@@ -216,9 +133,6 @@ export function renderSquireViewerHtml(
           beelineFit();
         }
       }
-      // Desktop click-to-type: the embedded page holds the keys until Esc is
-      // pressed twice in a row. The first Esc still reaches the remote page;
-      // the second is kept here and hands the keys back to the app.
       if(parent!==window&&!beelinePreview){let beelineEscapes=0;
         const beelineKeysNotice=type=>parent.postMessage({type,id:'${id}'},'*');
         addEventListener('keydown',event=>{if(event.key!=='Escape'){beelineEscapes=0;return;}
@@ -233,7 +147,6 @@ export function renderSquireViewerHtml(
       if(window.visualViewport){visualViewport.addEventListener('resize',beelineAboveKeyboard);visualViewport.addEventListener('scroll',beelineAboveKeyboard);}
       addEventListener('resize',beelineAboveKeyboard);beelineAboveKeyboard();
       function beelinePans(dx,dy){return beelineView.zoom>1||(Math.abs(dx)>Math.abs(dy)&&beelineView.width>beelineScreen.clientWidth);}
-      // A trackpad pinch arrives as ctrl+wheel. Zoomed in, the wheel pans the page view.
       beelineCanvas.addEventListener('wheel',event=>{if(!event.ctrlKey&&!beelinePans(event.deltaX,event.deltaY))return;
         event.preventDefault();event.stopImmediatePropagation();const box=beelineScreen.getBoundingClientRect();
         if(event.ctrlKey)beelineView=viewerZoomAt(beelineView,beelineView.zoom*Math.exp(-event.deltaY/300),event.clientX-box.left,event.clientY-box.top);
@@ -262,17 +175,10 @@ export function renderSquireViewerHtml(
         beelineCanvas.addEventListener('pointerup',event=>{if(event.pointerType!=='touch')return;
           event.preventDefault();event.stopImmediatePropagation();const wasPinch=Boolean(pinch);pointers.delete(event.pointerId);
           if(pointers.size<2)pinch=undefined;
-          // Use the desktop mouse path for taps: Squire touch input is offset twice in cross-origin frames.
           if(drag?.id===event.pointerId&&!drag.moved&&!wasPinch){const p=point(event);send({type:'pointer',phase:'down',button:'left',...p});send({type:'pointer',phase:'up',button:'left',...p});}
           drag=undefined;if(pointers.size===1){const [id,p]=[...pointers.entries()][0];drag={id,x:p.x,y:p.y,moved:true};}},true);
         beelineCanvas.addEventListener('pointercancel',event=>{if(event.pointerType==='touch'){pointers.delete(event.pointerId);drag=undefined;pinch=undefined;}},true);
       }
-      // Paste the viewer's own clipboard as text. Squire forwards Ctrl/Cmd+V
-      // as a key, which pastes the remote machine's clipboard instead. A
-      // focused canvas is not editable, so the shortcut moves focus to a
-      // hidden field and the browser pastes there. The shortcut never
-      // reaches the remote page, even when this clipboard has no text, so
-      // the remote machine's clipboard is never pasted.
       const beelinePaste=document.createElement('textarea');
       beelinePaste.setAttribute('aria-hidden','true');beelinePaste.tabIndex=-1;
       beelinePaste.style.cssText='position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';document.body.append(beelinePaste);
@@ -283,7 +189,6 @@ export function renderSquireViewerHtml(
       beelinePaste.addEventListener('keyup',()=>beelineCanvas.focus());
       addEventListener('message',event=>{if(event.source!==window||event.data?.type!=='viewer-paste'||event.data.id!=='${id}')return;
         if(typeof event.data.text==='string'&&event.data.text)sendText(event.data.text);});
-      // Signal a decoded canvas paint, not merely the receipt of JPEG bytes.
       let beelineFirstFrame=false;
       const beelineContext=beelineCanvas?.getContext('2d');
       if(beelineContext){const draw=beelineContext.drawImage.bind(beelineContext);
@@ -300,14 +205,5 @@ export function renderSquireViewerHtml(
           notify(state.status==='ended'?'computer-ended':'computer-unavailable');
         }catch{notify('computer-unavailable');}
       });
-    </script>`;
-  // The viewer owns every gesture: a page-level zoom would move the whole
-  // layout and cancel the two-finger pointer stream before the bridge sees it.
-  const withoutUpstreamViewport = securedHtml.replace(
-    /<meta[^>]*name\s*=\s*["']?viewport["']?[^>]*>/gi,
-    '',
-  );
-  return withoutUpstreamViewport
-    .replace('</head>', `${coverStyle}${streamAuthBridge}</head>`)
-    .replace('</body>', `${bridge}</body>`);
+    </script></body>`);
 }

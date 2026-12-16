@@ -14,7 +14,7 @@ import { join } from 'node:path';
 
 import { afterAll,beforeAll,beforeEach,expect } from 'vitest';
 
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 import { findChromiumPage } from '../../body/src/browser-share.js';
 
@@ -53,6 +53,115 @@ export const ROOM = '22222222-2222-4222-8222-222222222229';
 
 /** Test Squire servers listen on loopback, which production shares reject. */
 export const testSquire = (upstream: URL) => ['127.0.0.1', 'squire.test'].includes(upstream.hostname);
+
+export async function startStrictSquireGateway(options: {
+  token: string;
+  cookieSecret: string;
+  frameOnConnect?: string;
+  holdStatusCheck?: () => Promise<void> | undefined;
+}) {
+  let redeemed = false;
+  let ended = false;
+  let htmlReads = 0;
+  let uncookiedReplayCount = 0;
+  let upstreamOrigin = '';
+  const upgradeLog: Array<{ url: string; origin?: string; cookie?: string }> = [];
+  const upstreams: WebSocket[] = [];
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    html,body{margin:0;width:100%;height:100%}#screen{width:100vw;height:100vh}</style></head><body>
+    <div id="bar"><span id="state"></span><button id="focus">Keyboard</button></div>
+    <div id="screen"><canvas id="canvas" tabindex="0" width="800" height="600"></canvas></div>
+    <input id="keyboard" type="text">
+    <script>
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const endpoint = new URL("stream", location.href);
+      endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      endpoint.search = new URLSearchParams({ w: "1280", h: "800", dpr: "2", m: "1", kb: "1", frameInput: "1" });
+      const socket = new WebSocket(endpoint);
+      socket.addEventListener("message", (event) => {
+        if (JSON.parse(event.data).type === "frame") ctx.drawImage(canvas, 0, 0);
+      });
+      function send(message) { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
+      function sendText(value) { send({ type: "text", text: value }); }
+      function point() { return { x: 0.5, y: 0.5 }; }
+    </script></body></html>`;
+  const server = createServer((request, response) => {
+    void (async () => {
+      if (request.url !== `/s/${options.token}/`) {
+        response.writeHead(404).end();
+        return;
+      }
+      htmlReads++;
+      if (redeemed) {
+        const hold = options.holdStatusCheck?.();
+        if (hold) await hold;
+      }
+      if (ended) {
+        response.writeHead(410).end('Share ended');
+        return;
+      }
+      const hasCookie = (request.headers.cookie ?? '').includes(`ts_share_session=${options.cookieSecret}`);
+      if (!redeemed) {
+        redeemed = true;
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'set-cookie': `ts_share_session=${options.cookieSecret}; HttpOnly; SameSite=Strict; Secure; Path=/s/${options.token}/`,
+        });
+        response.end(html);
+        return;
+      }
+      if (!hasCookie) {
+        uncookiedReplayCount++;
+        response.writeHead(410).end('Share link already used');
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(html);
+    })();
+  });
+  const sockets = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    const parsed = new URL(request.url ?? '/', upstreamOrigin);
+    if (parsed.pathname !== `/s/${options.token}/stream`) {
+      socket.destroy();
+      return;
+    }
+    upgradeLog.push({ url: request.url ?? '', origin: request.headers.origin, cookie: request.headers.cookie });
+    if (request.headers.origin !== upstreamOrigin) {
+      socket.write('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (!(request.headers.cookie ?? '').includes(`ts_share_session=${options.cookieSecret}`)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    sockets.handleUpgrade(request, socket, head, (client) => {
+      upstreams.push(client);
+      if (options.frameOnConnect) {
+        client.send(JSON.stringify({ type: 'frame', data: options.frameOnConnect }));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  upstreamOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    origin: upstreamOrigin,
+    url: `${upstreamOrigin}/s/${options.token}/`,
+    upgradeLog,
+    upstreams,
+    get htmlReads() { return htmlReads; },
+    get uncookiedReplayCount() { return uncookiedReplayCount; },
+    setEnded(value: boolean) { ended = value; },
+    async close() {
+      for (const client of sockets.clients) client.close();
+      await new Promise<void>((resolve) => sockets.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
 
 
 export function opened(socket: WebSocket): Promise<void> {
@@ -403,6 +512,7 @@ export { assembleTurnPrompt } from '../../body/src/prompt-assembly.js';
 export { createAgentCommand,readAgentCommands } from './agent-command.js';
 export type { TokenAuth } from './auth.js';
 export { VIEWER_LAYOUT_SCRIPT,computerViewToken,computerViewerHtml,createComputerSession,endComputerSession,getComputerSession,refreshComputerSession,serveComputerSession,serveComputerStatus,trustedComputerShareUpstream,upgradeBodyComputerSource,upgradeComputerSession,upgradeComputerWaiter } from './computer-session.js';
+export { squireChannels } from './computer-session-computer-viewer-html.js';
 export { claimAgentConnection } from './connection-presence.js';
 export { DaemonService } from './daemon-service.js';
 export { migrate } from './database.js';

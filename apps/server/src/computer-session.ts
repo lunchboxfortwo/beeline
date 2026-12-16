@@ -9,16 +9,13 @@ import { systemLine } from "./system-line.js";
 import { SYSTEM_IDENTITY_ID } from "@beeline/api-contract/system-identity";
 import { isIP } from "node:net";
 import { systemMessage } from "@beeline/api-contract/system-message-catalog";
-import { bodyChannels, squireChannels, replayToSourceMachine, bodyChannel, upgradeBodyViewer, squireChannel, computerViewerHtml, serveComputerEnded, serveComputerRetry } from './computer-session-computer-viewer-html.js';
+import { bodyChannels, closeSquireChannel, detachSquireTunnelViewer, squireChannels, replayToSourceMachine, bodyChannel, upgradeBodyViewer, squireChannel, scheduleSquireChannelExpiry, computerViewerHtml, serveComputerEnded, serveComputerRetry, type SquireChannel } from './computer-session-computer-viewer-html.js';
 import {
   buildSquireStreamTarget,
-  isMissingUpstreamHost,
   mergeSquireCookieHeader,
   parseSquireNavigationUrl,
   renderSquireViewerHtml,
-  shouldEndOnSquireStatus,
   squireInputCategory,
-  squireUpstreamHeaders,
 } from './computer-session-squire-html.js';
 
 
@@ -88,14 +85,20 @@ function isComputerSessionExpired(row: ComputerSessionRow): boolean {
   return row.expires_at != null && new Date(row.expires_at).getTime() <= Date.now();
 }
 
-async function reconcileExpiredComputerSession(
+export async function reconcileExpiredComputerSession(
   database: SqlDatabase,
   live: LiveHub | undefined,
   row: ComputerSessionRow,
 ): Promise<ComputerSessionRow> {
-  if (row.status !== 'live' || !isComputerSessionExpired(row)) return row;
+  if (row.status !== 'live') {
+    closeComputerChannels(row.id);
+    return row;
+  }
+  if (!isComputerSessionExpired(row)) return row;
   if (await endComputerSession(database, live, row, true)) return { ...row, status: 'ended' };
-  return (await getComputerSession(database, row.id)) ?? { ...row, status: 'ended' };
+  const current = (await getComputerSession(database, row.id)) ?? { ...row, status: 'ended' };
+  if (current.status !== 'live') closeComputerChannels(row.id);
+  return current;
 }
 
 /** A Room reader obtains a short-lived, viewer-bound URL only through phone auth. */
@@ -291,14 +294,19 @@ export async function refreshComputerSession(
   database: SqlDatabase,
   input: { roomId: string; agentId: string; sessionId: string; upstreamUrl: string; expiresAt: number },
 ): Promise<{ live: boolean }> {
-  if (!Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now())
+  if (!Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now()) {
     throw new Error('computer share expiry is invalid');
-  const result = await database.query(
+  }
+  const result = await database.query<{ id: string; expires_at: Date | null }>(
     `UPDATE computer_sessions
      SET expires_at=GREATEST(expires_at,to_timestamp($5::double precision/1000))
-     WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3 AND upstream_url=$4 AND status='live'`,
+     WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3 AND upstream_url=$4 AND status='live'
+     RETURNING id,expires_at`,
     [input.roomId, input.agentId, input.sessionId, input.upstreamUrl, input.expiresAt],
   );
+  for (const row of result.rows) {
+    scheduleSquireChannelExpiry(database, undefined, row.id, row.expires_at);
+  }
   return { live: Boolean(result.rowCount) };
 }
 
@@ -310,7 +318,10 @@ export async function endComputerSession(
   row: ComputerSessionRow,
   expiredOnly = false,
 ): Promise<boolean> {
-  if (row.status === 'ended') return false;
+  if (row.status === 'ended') {
+    closeComputerChannels(row.id);
+    return false;
+  }
   const changed = await database.transaction(async (db) => {
     const update = await db.query(
       `UPDATE computer_sessions SET status='ended',ended_at=now()
@@ -336,11 +347,8 @@ export function closeComputerChannels(id: string): void {
   const body = bodyChannels.get(id);
   body?.source?.close();
   for (const viewer of body?.viewers ?? []) viewer.close();
-  const squire = squireChannels.get(id);
-  for (const upstream of squire?.upstreams ?? []) upstream.close();
-  for (const viewer of squire?.viewers ?? []) viewer.close();
   bodyChannels.delete(id);
-  squireChannels.delete(id);
+  closeSquireChannel(id);
 }
 
 
@@ -414,6 +422,43 @@ export function computerSharePage(response: ServerResponse, status: number, mess
 
 
 
+const VIEWER_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
+
+async function fetchSquireUpstream(
+  database: SqlDatabase,
+  live: LiveHub,
+  row: ComputerSessionRow,
+  channel: SquireChannel,
+  onEnd?: () => void,
+): Promise<Response | 'ended' | 'retry'> {
+  let err: unknown;
+  const reply = await fetch(
+    row.upstream_url,
+    channel.upstreamCookie ? { redirect: 'error', headers: { cookie: channel.upstreamCookie } } : { redirect: 'error' },
+  ).catch((e: unknown) => {
+    err = e;
+    return undefined;
+  });
+  if (reply?.ok) {
+    channel.upstreamCookie = mergeSquireCookieHeader(channel.upstreamCookie, reply.headers);
+    return reply;
+  }
+  const code = (err as { cause?: { code?: unknown }; code?: unknown } | undefined);
+  const dead = reply
+    ? reply.status === 404 || reply.status === 410 || (reply.status === 530 && row.expires_at == null)
+    : row.expires_at == null && (code?.cause?.code ?? code?.code) === 'ENOTFOUND';
+  if (!dead) return 'retry';
+  onEnd?.();
+  await endComputerSession(database, live, row);
+  return 'ended';
+}
+
 /** The public session path needs a viewer token and current Room/agent authority. */
 export async function serveComputerSession(
   request: IncomingMessage,
@@ -422,7 +467,8 @@ export async function serveComputerSession(
   live: LiveHub,
   id: string,
 ): Promise<void> {
-  const token = new URL(request.url ?? '/', 'http://beeline.local').searchParams.get('access');
+  const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
+  const token = requestUrl.searchParams.get('access');
   // A public link reveals no session metadata, even when the id is unknown.
   if (token === null) {
     computerSharePage(response, 200, 'Open Beeline and sign in to view this shared browser.', id);
@@ -450,61 +496,26 @@ export async function serveComputerSession(
   }
   live.publish({type:'invalidate',roomId:row.room_id,reason:'computer-viewer-activity',targetAgentId:row.agent_id,requestId:id});
   if (row.upstream_url !== 'body:') {
-    if (new URL(request.url ?? '/', 'http://beeline.local').pathname === `/s/${id}`) {
+    if (requestUrl.pathname === `/s/${id}`) {
       response.writeHead(308, { location: `/s/${id}/`, 'cache-control': 'no-store' }).end();
       return;
     }
     const fetchStartedAt = Date.now();
     const channel = squireChannel(id);
+    scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     const htmlWasCached = Boolean(channel.html);
     if (!channel.html) {
-      if (!channel.htmlFetch) {
-        channel.htmlFetch = (async () => {
-          let upstreamError: unknown;
-          const upstream = await fetch(row.upstream_url, {
-            redirect: 'error',
-            ...(channel.upstreamCookie ? { headers: { cookie: channel.upstreamCookie } } : {}),
-          }).catch((error: unknown) => {
-            upstreamError = error;
-            return undefined;
-          });
-          if (!upstream) {
-            console.warn(`[computer-share] Squire HTML unavailable session=${id.slice(0, 8)}`);
-            if (row.expires_at == null && isMissingUpstreamHost(upstreamError)) {
-              await endComputerSession(database, live, row);
-              return { kind: 'ended' as const };
-            }
-            return { kind: 'retry' as const };
-          }
-          if (!upstream.ok) {
-            console.warn(`[computer-share] Squire HTML status=${upstream.status} session=${id.slice(0, 8)}`);
-            if (shouldEndOnSquireStatus(upstream.status, row.expires_at)) {
-              await endComputerSession(database, live, row);
-              return { kind: 'ended' as const };
-            }
-            return { kind: 'retry' as const };
-          }
-          const cookie = mergeSquireCookieHeader(channel.upstreamCookie, upstream.headers);
-          if (cookie) {
-            channel.upstreamCookie = cookie;
-          }
-          const html = await upstream.text().catch(() => undefined);
-          if (!html) {
-            return { kind: 'retry' as const };
-          }
-          channel.html = html;
-          return { kind: 'html' as const, html };
-        })().finally(() => {
-          channel.htmlFetch = undefined;
-        });
-      }
+      channel.htmlFetch ??= fetchSquireUpstream(database, live, row, channel).then(async (reply) => {
+        if (typeof reply === 'string') return reply;
+        channel.html = (await reply.text().catch(() => '')) || undefined;
+        return channel.html ? 'ok' : 'retry';
+      }).finally(() => {
+        channel.htmlFetch = undefined;
+      });
       const loadedHtml = await channel.htmlFetch;
-      if (loadedHtml.kind === 'ended') {
-        serveComputerEnded(response, id);
-        return;
-      }
-      if (loadedHtml.kind === 'retry') {
-        serveComputerRetry(request, response, id);
+      if (loadedHtml !== 'ok') {
+        if (loadedHtml === 'ended') serveComputerEnded(response, id);
+        else serveComputerRetry(request, response, id);
         return;
       }
     }
@@ -519,23 +530,13 @@ export async function serveComputerSession(
       return;
     }
     response.writeHead(200, {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
+      ...VIEWER_HEADERS,
       'server-timing': `squire-html;dur=${Date.now() - fetchStartedAt};desc="${htmlWasCached ? 'cached' : 'fetched'}"`,
-      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
-      'referrer-policy': 'no-referrer',
-      'x-content-type-options': 'nosniff',
     });
     response.end(renderedHtml);
     return;
   }
-  response.writeHead(200, {
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
-    'referrer-policy': 'no-referrer',
-    'x-content-type-options': 'nosniff',
-  });
+  response.writeHead(200, VIEWER_HEADERS);
   response.end(computerViewerHtml(id));
 }
 
@@ -558,16 +559,14 @@ export async function handBackComputerSession(
   if (row.status !== 'live' || !(await mayViewComputer(database, row, viewerId)))
     throw new Error('computer session access denied');
   const body = bodyChannels.get(id);
-  if (body) {
-    if (body.controller) {
-      body.source?.send(JSON.stringify({ type: 'release' }));
-      body.controller = undefined;
-    }
+  if (body?.controller) {
+    body.source?.send('{"type":"release"}');
+    body.controller = undefined;
   }
   const squire = squireChannels.get(id);
   if (squire) {
-    for (const upstream of squire.upstreams) {
-      if (upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ type: 'release' }));
+    for (const upstream of squire.upstreams.keys()) {
+      if (upstream.readyState === WebSocket.OPEN) upstream.send('{"type":"release"}');
     }
   }
   await noteComputerHandback(database, row);
@@ -604,7 +603,7 @@ export async function upgradeComputerWaiter(
           name: event.name, ...(event.detail ? { detail: event.detail } : {}) } satisfies ComputerActivityEvent));
       }
       if (!current || current.status === 'ended') {
-        waiter.send(JSON.stringify({ type: 'ended' })); waiter.close();
+        waiter.send('{"type":"ended"}'); waiter.close();
       } else if (current.handoff_count > 0) {
         waiter.send(JSON.stringify({ type: 'handoff', note: 'Human handed the browser back' })); waiter.close();
       }
@@ -665,7 +664,7 @@ export async function upgradeBodyComputerSource(
       channel.source = undefined;
       const closeViewers = () => {
         for (const viewer of channel.viewers) {
-          if (viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'ended' }));
+          if (viewer.readyState === WebSocket.OPEN) viewer.send('{"type":"ended"}');
           viewer.close();
         }
         bodyChannels.delete(id);
@@ -691,7 +690,8 @@ export async function upgradeComputerSession(
   const row = await reconcileExpiredComputerSession(database, live, loaded);
   if (row.status !== 'live') { socket.destroy(); return; }
   if (replayToSourceMachine(socket, row)) return;
-  const path = new URL(request.url ?? '/', 'http://beeline.local').pathname;
+  const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
+  const path = requestUrl.pathname;
   if (row.upstream_url === 'body:') {
     if (!path.endsWith('/ws')) { socket.destroy(); return; }
     upgradeBodyViewer(request, socket, head, database, live, row); return;
@@ -701,7 +701,7 @@ export async function upgradeComputerSession(
     return;
   }
   const upstreamUrl = new URL(row.upstream_url);
-  const query = new URL(request.url ?? '/', 'http://beeline.local').searchParams;
+  const query = requestUrl.searchParams;
   const target = buildSquireStreamTarget(upstreamUrl, query);
   if (!target) {
     socket.destroy();
@@ -717,24 +717,26 @@ export async function upgradeComputerSession(
     const channel = squireChannel(id);
     const startedAt = Date.now();
     channel.viewers.add(viewer);
+    scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     if (!preview) channel.interactiveViewers.add(viewer);
     if (channel.lastFrame) {
       viewer.send(channel.lastFrame.data, { binary: channel.lastFrame.binary });
       console.info(`[computer-share] squire cached JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
     }
     if (!preview) void recordComputerActivity(database, row, 'viewer-opened', undefined, viewerId).catch(() => {});
-    let upstream = [...channel.upstreams].find(
+    let upstream = [...channel.upstreams.keys()].find(
       (candidate) => candidate.readyState === WebSocket.OPEN || candidate.readyState === WebSocket.CONNECTING,
     );
     const newTunnel = !upstream;
     if (!upstream) {
       upstream = new WebSocket(target.toString(), {
         maxPayload: 2 * 1024 * 1024,
-        headers: squireUpstreamHeaders(upstreamUrl.origin, channel.upstreamCookie),
+        headers: channel.upstreamCookie ? { Origin: upstreamUrl.origin, Cookie: channel.upstreamCookie } : { Origin: upstreamUrl.origin },
       });
-      channel.upstreams.add(upstream);
     }
     const source = upstream;
+    const tunnelViewers = channel.upstreams.get(source) ?? new Set<WebSocket>();
+    channel.upstreams.set(source, tunnelViewers.add(viewer));
     const pendingInput: Array<{ data: Buffer; binary: boolean }> = [];
     const flushPending = () => {
       for (const pending of pendingInput) source.send(pending.data, { binary: pending.binary });
@@ -753,7 +755,7 @@ export async function upgradeComputerSession(
           channel.interactiveViewers.delete(viewer);
           if (!channel.interactiveViewers.size && channel.humanControl) {
             channel.humanControl = false;
-            if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
+            if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
           }
         } else {
           channel.interactiveViewers.add(viewer);
@@ -765,7 +767,7 @@ export async function upgradeComputerSession(
       if (message.type === 'handback') {
         channel.humanControl = false;
         pendingInput.length = 0;
-        if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
+        if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
         void noteComputerHandback(database, row);
         return;
       }
@@ -787,18 +789,9 @@ export async function upgradeComputerSession(
     viewer.once('close', () => {
       source.off('open', flushPending);
       pendingInput.length = 0;
-      channel.viewers.delete(viewer);
-      channel.interactiveViewers.delete(viewer);
-      channel.previewSentAt.delete(viewer);
       if (!preview) void recordComputerActivity(database, row, 'viewer-closed', undefined, viewerId).catch(() => {});
-      if (!channel.interactiveViewers.size && channel.humanControl) {
-        channel.humanControl = false;
-        if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
-      }
-      if (!channel.viewers.size) {
-        channel.upstreams.delete(source);
-        source.close();
-      }
+      detachSquireTunnelViewer(channel, source, tunnelViewers, viewer);
+      if (!channel.viewers.size) scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     });
     if (!newTunnel) return;
     source.once('open', () => console.info(`[computer-share] squire tunnel open session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`));
@@ -829,7 +822,7 @@ export async function upgradeComputerSession(
           console.info(`[computer-share] squire first JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
         }
       }
-      for (const recipient of channel.viewers) {
+      for (const recipient of tunnelViewers) {
         if (frame && !channel.interactiveViewers.has(recipient)) {
           const now = Date.now();
           if (now - (channel.previewSentAt.get(recipient) ?? 0) < 1_000) continue;
@@ -840,44 +833,33 @@ export async function upgradeComputerSession(
         else recipient.close(1013, 'screen backpressure');
       }
     });
-    const notifyEnded = () => {
-      for (const recipient of channel.viewers) if (recipient.readyState === WebSocket.OPEN)
-        recipient.send(JSON.stringify({ type: 'ended' }));
-    };
     source.once('close', (code, reason) => {
-      const wasActive = channel.upstreams.delete(source);
-      if (!wasActive || squireChannels.get(id) !== channel || !channel.viewers.size) return;
-      const attachedViewers = [...channel.viewers];
-      const closeAttachedViewers = () => { for (const recipient of attachedViewers) recipient.close(); };
+      const attachedSet = channel.upstreams.get(source);
+      channel.upstreams.delete(source);
+      if (!attachedSet?.size || squireChannels.get(id) !== channel) return;
+      const attachedViewers = [...attachedSet];
+      const closeAttached = () => {
+        for (const r of attachedViewers) r.close();
+      };
+      const notifyEnded = () => {
+        for (const r of new Set([...attachedViewers, ...channel.viewers])) {
+          if (r.readyState === WebSocket.OPEN) r.send('{"type":"ended"}');
+        }
+      };
       if (code === 1000 && reason.toString() === 'share ended') {
         notifyEnded();
-        void endComputerSession(database, live, row).finally(closeAttachedViewers);
+        void endComputerSession(database, live, row).finally(closeAttached);
         return;
       }
       // Tunnel loss is not share expiry. Reconcile expiry and upstream status once.
       void (async () => {
         const current = await reconcileExpiredComputerSession(database, live, row);
-        if (current.status === 'ended') { notifyEnded(); return; }
-        let fetchError: unknown;
-        const reply = await fetch(row.upstream_url, {
-          redirect: 'error',
-          ...(channel.upstreamCookie ? { headers: { cookie: channel.upstreamCookie } } : {}),
-        }).catch((error: unknown) => {
-          fetchError = error;
-          return undefined;
-        });
-        if (reply?.ok) {
-          const cookie = mergeSquireCookieHeader(channel.upstreamCookie, reply.headers);
-          if (cookie) {
-            channel.upstreamCookie = cookie;
-          }
-        }
-        if ((reply && shouldEndOnSquireStatus(reply.status, row.expires_at))
-          || (!reply && row.expires_at == null && isMissingUpstreamHost(fetchError))) {
+        if (current.status === 'ended') {
           notifyEnded();
-          await endComputerSession(database, live, row);
+          return;
         }
-      })().finally(closeAttachedViewers).catch(() => {});
+        await fetchSquireUpstream(database, live, row, channel, notifyEnded);
+      })().finally(closeAttached).catch(() => {});
     });
     source.once('error', () => { source.terminate(); });
   });

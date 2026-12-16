@@ -3,14 +3,19 @@ import type { SqlDatabase } from "./database.js";
 import type { LiveHub } from "./live.js";
 import type { Duplex } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { VIEWER_LAYOUT_SCRIPT, getComputerSession, mayViewComputer, endComputerSession, ComputerSessionRow, computerWebSockets, recordComputerActivity, noteComputerHandback } from './computer-session.js';
+import { OwnerScheduleClock } from './owner-schedule-clock.js';
+import { VIEWER_LAYOUT_SCRIPT, getComputerSession, mayViewComputer, endComputerSession, closeComputerChannels, reconcileExpiredComputerSession, ComputerSessionRow, computerWebSockets, recordComputerActivity, noteComputerHandback } from './computer-session.js';
+
+const PAGE_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'",
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
 
 export function serveComputerEnded(response: ServerResponse, id: string): void {
-  response.writeHead(410, {
-    'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'",
-    'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-  });
+  response.writeHead(410, PAGE_HEADERS);
   response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{margin:0;display:grid;place-items:center;height:100vh;background:var(--beeline-canvas,Canvas);color:var(--beeline-ink,CanvasText);font:15px system-ui,sans-serif}
     </style><div>This browser session has ended.</div><script>
@@ -20,11 +25,7 @@ export function serveComputerEnded(response: ServerResponse, id: string): void {
 }
 
 export function serveComputerRetry(_request: IncomingMessage, response: ServerResponse, id?: string): void {
-  response.writeHead(200, {
-    'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'",
-    'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-  });
+  response.writeHead(200, PAGE_HEADERS);
   response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{margin:0;display:grid;place-items:center;height:100vh;background:var(--beeline-canvas,Canvas);color:var(--beeline-ink,CanvasText);font:15px system-ui,sans-serif}
     button{border:1px solid var(--beeline-strongStroke,ButtonBorder);border-radius:12px;background:var(--beeline-canvas,Canvas);color:inherit;padding:10px 14px}
@@ -167,22 +168,75 @@ export type BodyChannel = { source?: WebSocket; lastFrame?: { data: Buffer; bina
 export const bodyChannels = new Map<string, BodyChannel>();
 
 
-type SquireHtmlLoadResult = { kind: 'html'; html: string } | { kind: 'retry' } | { kind: 'ended' };
-
-
-export type SquireChannel = { viewers: Set<WebSocket>; interactiveViewers: Set<WebSocket>; upstreams: Set<WebSocket>; humanControl: boolean; humanViewerId?: string; pendingHumanInput?: { viewerId: string; category: string }; html?: string; htmlFetch?: Promise<SquireHtmlLoadResult>; upstreamCookie?: string; lastFrame?: { data: Buffer; binary: boolean }; previewSentAt: Map<WebSocket, number> };
-
+export type SquireChannel = {
+  viewers: Set<WebSocket>;
+  interactiveViewers: Set<WebSocket>;
+  upstreams: Map<WebSocket, Set<WebSocket>>;
+  humanControl: boolean;
+  humanViewerId?: string;
+  pendingHumanInput?: { viewerId: string; category: string };
+  html?: string;
+  htmlFetch?: Promise<'ok' | 'retry' | 'ended'>;
+  upstreamCookie?: string;
+  lastFrame?: { data: Buffer; binary: boolean };
+  previewSentAt: Map<WebSocket, number>;
+  expiryClock?: OwnerScheduleClock;
+  live?: LiveHub;
+};
 
 export const squireChannels = new Map<string, SquireChannel>();
-
 
 export function squireChannel(id: string): SquireChannel {
   let channel = squireChannels.get(id);
   if (!channel) {
-    channel = { viewers: new Set(), interactiveViewers: new Set(), upstreams: new Set(), humanControl: false, previewSentAt: new Map() };
+    channel = { viewers: new Set(), interactiveViewers: new Set(), upstreams: new Map(), humanControl: false, previewSentAt: new Map() };
     squireChannels.set(id, channel);
   }
   return channel;
+}
+
+export function closeSquireChannel(id: string): void {
+  const squire = squireChannels.get(id);
+  if (!squire) return;
+  squire.expiryClock?.stop();
+  for (const ws of [...squire.upstreams.keys(), ...squire.viewers]) ws.close();
+  squire.upstreams.clear();
+  squireChannels.delete(id);
+}
+
+export function detachSquireTunnelViewer(ch: SquireChannel, source: WebSocket, set: Set<WebSocket>, viewer: WebSocket): void {
+  ch.viewers.delete(viewer);
+  ch.interactiveViewers.delete(viewer);
+  ch.previewSentAt.delete(viewer);
+  set.delete(viewer);
+  if (ch.humanControl && ![...set].some((v) => ch.interactiveViewers.has(v))) {
+    ch.humanControl = false;
+    if (source.readyState === 1) source.send('{"type":"release"}');
+  }
+  if (!set.size) {
+    ch.upstreams.delete(source);
+    if (source.readyState <= 1) source.close();
+  }
+}
+
+export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | undefined, id: string, expiresAt?: Date | null): void {
+  const ch = squireChannels.get(id);
+  if (!ch) return;
+  ch.live = live ?? ch.live;
+  const delay = expiresAt != null ? Math.max(0, +new Date(expiresAt) - Date.now()) : ch.viewers.size ? undefined : 3_600_000;
+  if (delay === undefined) {
+    ch.expiryClock?.stop();
+    return;
+  }
+  ch.expiryClock ??= new OwnerScheduleClock(() => {
+    void getComputerSession(db, id).then(async (row) => {
+      if (squireChannels.get(id) !== ch) return;
+      const next = row && await reconcileExpiredComputerSession(db, ch.live, row);
+      if (!next || next.status !== 'live' || (next.expires_at == null && !ch.viewers.size && !ch.upstreams.size)) closeComputerChannels(id);
+      else if (next.expires_at != null) scheduleSquireChannelExpiry(db, ch.live, id, new Date(Math.max(Date.now() + 25, +new Date(next.expires_at))));
+    }).catch(() => {});
+  });
+  ch.expiryClock.arm(delay);
 }
 
 
@@ -230,7 +284,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
     const handBack = () => {
       if (preview || channel.ending) return;
       if (channel.controller) {
-        channel.source?.send(JSON.stringify({ type: 'release' }));
+        channel.source?.send('{"type":"release"}');
         channel.controller = undefined;
       }
       void noteComputerHandback(database, row);
@@ -244,7 +298,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
           channel.interactiveViewers.delete(viewer);
           if (channel.controller === viewer) {
             channel.controller = undefined;
-            channel.source?.send(JSON.stringify({ type: 'release' }));
+            channel.source?.send('{"type":"release"}');
           }
         } else {
           channel.interactiveViewers.add(viewer);
@@ -265,7 +319,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
         channel.source?.send(data);
         handBack();
       } else if (message.type === 'copy' && channel.controller === viewer) {
-        channel.source?.send(JSON.stringify({ type: 'copy' }));
+        channel.source?.send('{"type":"copy"}');
       } else if (message.type === 'handback') {
         handBack();
       } else if (message.type === 'end-share' && !preview) {
@@ -273,7 +327,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
       } else if (message.type === 'leave') {
         if (channel.controller === viewer) {
           channel.controller = undefined;
-          channel.source?.send(JSON.stringify({ type: 'release' }));
+          channel.source?.send('{"type":"release"}');
         }
       } else if (message.method?.startsWith('Input.') && channel.controller === viewer) {
         channel.source?.send(data);
@@ -294,7 +348,7 @@ export function upgradeBodyViewer(request: IncomingMessage, socket: Duplex, head
       channel.previewSentAt.delete(viewer);
       if (channel.controller === viewer) {
         channel.controller = undefined;
-        channel.source?.send(JSON.stringify({ type: 'release' }));
+        channel.source?.send('{"type":"release"}');
       }
       if (!preview) void recordComputerActivity(database, row, 'viewer-closed', undefined, viewerId).catch(() => {});
     });
