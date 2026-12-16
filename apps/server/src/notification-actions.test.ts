@@ -1,11 +1,12 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { GRANT_PUSH_ACTIONS, PUSH_ACTION_CATEGORIES } from '@beeline/api-contract/phone';
-import { handleNotificationAction, type OutcomeNotification } from '../../mobile/sources/push/notification-actions.js';
+import { handleNotificationAction } from '../../mobile/sources/push/notification-actions.js';
 
 it.each((['android', 'ios'] as const).flatMap(platform =>
   (['once', 'always', 'deny'] as const).map(decision => ({ platform, decision })),
-))('R1: $platform replaces the request after $decision', async ({ platform, decision }) => {
-  const notifications: OutcomeNotification[] = [];
+))('R1: $platform dismisses the request after $decision', async ({ platform, decision }) => {
+  const present = vi.fn(async () => {});
+  const dismiss = vi.fn(async () => {});
   const decisions: unknown[][] = [];
   const result = await handleNotificationAction({
     actionIdentifier: GRANT_PUSH_ACTIONS[decision],
@@ -19,18 +20,13 @@ it.each((['android', 'ios'] as const).flatMap(platform =>
     decideGrant: async (...args) => { decisions.push(args); },
     sendReply: async () => { throw new Error('Unexpected reply'); },
     newMessageId: () => 'unused',
-    present: async notification => { notifications.push(notification); },
+    present,
+    dismiss,
     handled: { claim: async () => true },
     inFlight: new Map(),
   });
   expect(result).toBe('done');
   expect(decisions).toEqual([['grant-1', decision]]);
-  expect(notifications).toHaveLength(1);
-  expect(notifications[0]).toMatchObject({
-    identifier: platform === 'android' ? 'grant-notification' : 'grant-notification#done',
-    title: 'Beeline', body: decision === 'deny' ? 'Denied' : 'Accepted', quiet: true,
-  });
-  expect(notifications[0].categoryIdentifier).toBeUndefined();
-  expect(notifications[0].data.categoryId).toBeUndefined();
-  expect(notifications[0].subtitle).toBeUndefined();
+  expect(dismiss.mock.calls).toEqual([['grant-notification', 'grant']]);
+  expect(present).not.toHaveBeenCalled();
 });
