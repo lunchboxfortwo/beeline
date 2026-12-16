@@ -1,4 +1,4 @@
-import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
+import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, refreshComputerSession, scheduleSquireChannelExpiry, squireChannels, squireExpiryConfig, startStrictSquireGateway, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
 
 describe('computer session handoff', () => {
 const scope1 = fixtureScope1();
@@ -669,4 +669,323 @@ const scope1 = fixtureScope1();
       await new Promise<void>((resolve) => squire.close(() => resolve()));
     }
   });
+
+
+  it('Reproduction repro-squire-share-unavailable: proxies strict Squire 1.4.x single-use cookie, Origin/Cookie WS auth, viewport params, and reconnects without false 410', async () => {
+    const cookieSecret = 'secret-squire-session-141';
+    const gateway = await startStrictSquireGateway({ token: 'q'.repeat(43), cookieSecret });
+    const unrecognized = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><head></head><body><div>Not a Squire viewer</div></body>');
+    });
+    await new Promise<void>((resolve) => unrecognized.listen(0, '127.0.0.1', resolve));
+    try {
+      // Unrecognized HTML still falls back to retry instead of serving raw HTML.
+      const badShare = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-unrecognized-html',
+        upstreamUrl: `http://127.0.0.1:${(unrecognized.address() as AddressInfo).port}/s/${'u'.repeat(43)}/`,
+      }, testSquire);
+      const badAccess = await computerViewToken(scope1.database, badShare.id, HUMAN, scope1.live);
+      const badHtml = await (await fetch(`${scope1.origin}/s/${badShare.id}/?access=${badAccess}`)).text();
+      expect(badHtml).toContain('Try again');
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, badShare.id))!);
+
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-141-strict', upstreamUrl: gateway.url, title: 'Squire 1.4.x',
+        expiresAt: Date.now() + 60_000,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+
+      // Concurrent initial HTML loads must only redeem the single-use ticket once.
+      const [firstReply, secondReply] = await Promise.all([
+        fetch(`${scope1.origin}/s/${share.id}/?access=${access}&preview=1`),
+        fetch(`${scope1.origin}/s/${share.id}/?access=${access}`),
+      ]);
+      expect(firstReply.status).toBe(200);
+      expect(secondReply.status).toBe(200);
+      expect(gateway.htmlReads).toBe(1);
+      expect(gateway.uncookiedReplayCount).toBe(0);
+
+      // Preview viewer connects with viewport params + Beeline params.
+      const preview = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1280&h=800&dpr=2&m=1&kb=1&frameInput=1&access=${access}&preview=1&warm=1`,
+      );
+      await opened(preview);
+      await until(async () => gateway.upstreams[0]);
+      expect(gateway.upgradeLog).toHaveLength(1);
+      expect(gateway.upgradeLog[0]?.origin).toBe(gateway.origin);
+      expect(gateway.upgradeLog[0]?.cookie).toBe(`ts_share_session=${cookieSecret}`);
+      const firstUpstreamParams = new URL(gateway.upgradeLog[0]!.url, gateway.origin).searchParams;
+      expect(Object.fromEntries(firstUpstreamParams.entries())).toEqual({
+        w: '1280', h: '800', dpr: '2', m: '1', kb: '1', frameInput: '1',
+      });
+      expect(firstUpstreamParams.has('access')).toBe(false);
+      expect(firstUpstreamParams.has('preview')).toBe(false);
+      expect(firstUpstreamParams.has('warm')).toBe(false);
+
+      const frame1 = JSON.stringify({ type: 'frame', data: Buffer.from('frame-1').toString('base64') });
+      const previewFrame = next(preview);
+      gateway.upstreams[0]!.send(frame1);
+      expect(await previewFrame).toBe(frame1);
+
+      // Preview closes so viewers drop to zero; cached HTML & cookie must survive.
+      preview.close();
+      await new Promise<void>((resolve) => preview.once('close', resolve));
+      await until(async () => gateway.upstreams[0]!.readyState === WebSocket.CLOSED ? true : undefined);
+
+      const reopenHtml = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(reopenHtml.status).toBe(200);
+      expect(reopenHtml.headers.get('server-timing')).toContain('cached');
+      expect(gateway.htmlReads).toBe(1);
+
+      // Full viewer opens after zero-viewer gap and sends interactive input.
+      const viewer = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1024&h=768&dpr=1&m=0&kb=1&frameInput=1&access=${access}&reconnected=1`,
+      );
+      const cachedFrame = next(viewer);
+      await opened(viewer);
+      expect(await cachedFrame).toBe(frame1);
+      await until(async () => gateway.upstreams[1]);
+      expect(gateway.upgradeLog).toHaveLength(2);
+      expect(gateway.upgradeLog[1]?.origin).toBe(gateway.origin);
+      expect(gateway.upgradeLog[1]?.cookie).toBe(`ts_share_session=${cookieSecret}`);
+      const secondUpstreamParams = new URL(gateway.upgradeLog[1]!.url, gateway.origin).searchParams;
+      expect(Object.fromEntries(secondUpstreamParams.entries())).toEqual({
+        w: '1024', h: '768', dpr: '1', m: '0', kb: '1', frameInput: '1',
+      });
+      expect(secondUpstreamParams.has('access')).toBe(false);
+      expect(secondUpstreamParams.has('reconnected')).toBe(false);
+
+      const receivedInput = next(gateway.upstreams[1]!);
+      viewer.send(JSON.stringify({ type: 'text', text: 'live input' }));
+      expect(JSON.parse(await receivedInput)).toEqual({ type: 'text', text: 'live input' });
+
+      // Transient upstream drop: status-check fetch MUST include Cookie so Squire returns 200 (not 410) and share stays live.
+      const viewerClosed = new Promise<void>((resolve) => viewer.once('close', resolve));
+      gateway.upstreams[1]!.close(1011, 'transient tunnel drop');
+      await viewerClosed;
+      expect(gateway.uncookiedReplayCount).toBe(0);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      // Reconnecting after transient drop succeeds with the preserved cookie.
+      const reconnected = new WebSocket(
+        `${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?w=1024&h=768&dpr=1&m=0&kb=1&frameInput=1&access=${access}&reconnected=1`,
+      );
+      await opened(reconnected);
+      await until(async () => gateway.upstreams[2]);
+      const frame2 = JSON.stringify({ type: 'frame', data: Buffer.from('frame-2').toString('base64') });
+      const liveAfterDrop = next(reconnected);
+      gateway.upstreams[2]!.send(frame2);
+      expect(await liveAfterDrop).toBe(frame2);
+
+      // Actual share end on Squire (410 even with valid cookie) ends the Beeline session.
+      gateway.setEnded(true);
+      const endedNotice = next(reconnected);
+      gateway.upstreams[2]!.close(1000, 'session ended');
+      expect(JSON.parse(await endedNotice)).toEqual({ type: 'ended' });
+      await until(async () => (await getComputerSession(scope1.database, share.id))?.status === 'ended' ? true : undefined);
+      expect(squireChannels.has(share.id)).toBe(false);
+      expect(gateway.uncookiedReplayCount).toBe(0);
+    } finally {
+      await gateway.close();
+      await new Promise<void>((resolve) => unrecognized.close(() => resolve()));
+    }
+  }, 60_000);
+
+
+  it('evicts abandoned Squire channel cache when the share expires without another request', async () => {
+    const gateway = await startStrictSquireGateway({
+      token: 'e'.repeat(43),
+      cookieSecret: 'evict-expiry-cookie',
+      frameOnConnect: Buffer.from('abandoned-frame').toString('base64'),
+    });
+    const refreshedGateway = await startStrictSquireGateway({
+      token: 'f'.repeat(43),
+      cookieSecret: 'refresh-expiry-cookie',
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-abandoned-expiry',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 450,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      expect((await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`)).status).toBe(200);
+      const viewer = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      const firstFrame = next(viewer);
+      await opened(viewer);
+      await firstFrame;
+      expect(squireChannels.get(share.id)).toMatchObject({ upstreamCookie: 'ts_share_session=evict-expiry-cookie' });
+      expect(squireChannels.get(share.id)?.html).toBeTruthy();
+      expect(squireChannels.get(share.id)?.lastFrame).toBeTruthy();
+
+      // Disconnect the last viewer and make no further requests; expiry must evict the cache.
+      viewer.close();
+      await new Promise<void>((resolve) => viewer.once('close', resolve));
+      await until(async () => gateway.upstreams[0]?.readyState === WebSocket.CLOSED ? true : undefined);
+      expect(squireChannels.has(share.id)).toBe(true);
+      await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
+      expect((await scope1.phone.readRoom(ROOM, HUMAN))?.messages.find((m) => m.id === share.messageId)?.computerSession?.status).toBe('ended');
+
+      // Extending expiry keeps the cache past the original deadline, then evicts at the new expiry.
+      const extendedShare = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-refreshed-expiry',
+        upstreamUrl: refreshedGateway.url, expiresAt: Date.now() + 250,
+      }, testSquire);
+      const extendedAccess = await computerViewToken(scope1.database, extendedShare.id, HUMAN, scope1.live);
+      expect((await fetch(`${scope1.origin}/s/${extendedShare.id}/?access=${extendedAccess}`)).status).toBe(200);
+      await refreshComputerSession(scope1.database, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-refreshed-expiry',
+        upstreamUrl: refreshedGateway.url, expiresAt: Date.now() + 800,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      expect(squireChannels.has(extendedShare.id)).toBe(true);
+      expect((await getComputerSession(scope1.database, extendedShare.id))?.status).toBe('live');
+      await until(async () => !squireChannels.has(extendedShare.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, extendedShare.id))?.status).toBe('ended');
+    } finally {
+      await gateway.close();
+      await refreshedGateway.close();
+    }
+  }, 30_000);
+
+
+  it('closes a replacement Squire upstream socket when its last viewer leaves during a pending status check', async () => {
+    let statusCheckStarted!: () => void;
+    const statusCheckPending = new Promise<void>((resolve) => { statusCheckStarted = resolve; });
+    let releaseStatusCheck!: () => void;
+    const statusCheckGate = new Promise<void>((resolve) => { releaseStatusCheck = resolve; });
+    const gateway = await startStrictSquireGateway({
+      token: 'h'.repeat(43),
+      cookieSecret: 'pending-status-cookie',
+      holdStatusCheck: () => {
+        statusCheckStarted();
+        return statusCheckGate;
+      },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-pending-status-reconnect',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 60_000,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      expect((await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`)).status).toBe(200);
+
+      // Viewer A attaches to the first upstream tunnel; drop it so its status check stays pending.
+      const viewerA = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      await opened(viewerA);
+      await until(async () => gateway.upstreams[0]);
+      const viewerAClosed = new Promise<void>((resolve) => viewerA.once('close', resolve));
+      gateway.upstreams[0]!.close(1011, 'transient drop');
+      await statusCheckPending;
+
+      // While status check is held open, Viewer B connects on a replacement tunnel and disconnects.
+      const viewerB = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      await opened(viewerB);
+      await until(async () => gateway.upstreams[1]);
+      viewerB.close();
+      await new Promise<void>((resolve) => viewerB.once('close', resolve));
+
+      // Replacement upstream must close immediately even while Viewer A is still awaiting status check.
+      await until(async () => gateway.upstreams[1]!.readyState === WebSocket.CLOSED ? true : undefined, 5_000);
+      expect(squireChannels.get(share.id)?.upstreams.size).toBe(0);
+
+      // Release status check: Viewer A closes cleanly, share stays live, zero upstream sockets remain.
+      releaseStatusCheck();
+      await viewerAClosed;
+      await until(async () => squireChannels.get(share.id)?.viewers.size === 0 ? true : undefined, 5_000);
+      expect(squireChannels.get(share.id)?.upstreams.size).toBe(0);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
+      expect(squireChannels.has(share.id)).toBe(false);
+    } finally {
+      releaseStatusCheck();
+      await gateway.close();
+    }
+  }, 30_000);
+
+
+  it('does not race an idle probe against the first ticket redemption after an initial HTML failure', async () => {
+    const previousIdleMs = squireExpiryConfig.idleMs;
+    squireExpiryConfig.idleMs = 60;
+    let holdStarted!: () => void;
+    const holdPending = new Promise<void>((resolve) => { holdStarted = resolve; });
+    let releaseHold!: () => void;
+    const holdGate = new Promise<void>((resolve) => { releaseHold = resolve; });
+    const framePayload = Buffer.from('redeemed-once-frame').toString('base64');
+    const gateway = await startStrictSquireGateway({
+      token: 'q'.repeat(43),
+      cookieSecret: 'no-race-redemption-cookie',
+      frameOnConnect: framePayload,
+      onHtmlRequest: async (readCount) => {
+        if (readCount === 1) return 502;
+        if (readCount === 2) { holdStarted(); await holdGate; }
+        return undefined;
+      },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-redemption-race',
+        upstreamUrl: gateway.url,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+
+      // Initial HTML load fails transiently; no background uncookied probe may fire while idle.
+      const retryReply = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(retryReply.status).toBe(200);
+      expect(await retryReply.text()).toContain('computer-unavailable');
+      expect(squireChannels.has(share.id)).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(gateway.htmlReads).toBe(1);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      // Viewer opens and upstream holds the redemption past idleMs while an idle timer also runs.
+      const viewerLoad1 = fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      await holdPending;
+      scheduleSquireChannelExpiry(scope1.database, scope1.live, share.id, null);
+      const viewerLoad2 = fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(gateway.htmlReads).toBe(2);
+      releaseHold();
+
+      expect((await viewerLoad1).status).toBe(200);
+      expect((await viewerLoad2).status).toBe(200);
+      expect(gateway.uncookiedReplayCount).toBe(0);
+      const viewer = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      const frame = next(viewer);
+      await opened(viewer);
+      expect(JSON.parse(await frame)).toEqual({ type: 'frame', data: framePayload });
+      viewer.close();
+      await new Promise<void>((resolve) => viewer.once('close', resolve));
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
+    } finally {
+      releaseHold();
+      squireExpiryConfig.idleMs = previousIdleMs;
+      await gateway.close();
+    }
+  }, 30_000);
+
+  it('ends a timed share after a transient first HTML failure without another viewer request', async () => {
+    const gateway = await startStrictSquireGateway({
+      token: 's'.repeat(43),
+      cookieSecret: 'timed-first-fail-cookie',
+      onHtmlRequest: () => 502,
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-timed-first-fail',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 250,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      const reply = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(reply.status).toBe(200);
+      expect(await reply.text()).toContain('computer-unavailable');
+      await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
+      expect((await scope1.phone.readRoom(ROOM, HUMAN))?.messages.find((m) => m.id === share.messageId)?.computerSession?.status).toBe('ended');
+    } finally {
+      await gateway.close();
+    }
+  }, 30_000);
 });

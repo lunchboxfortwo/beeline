@@ -9,7 +9,14 @@ import { systemLine } from "./system-line.js";
 import { SYSTEM_IDENTITY_ID } from "@beeline/api-contract/system-identity";
 import { isIP } from "node:net";
 import { systemMessage } from "@beeline/api-contract/system-message-catalog";
-import { bodyChannels, squireChannels, replayToSourceMachine, bodyChannel, upgradeBodyViewer, squireChannel, computerViewerHtml, serveComputerEnded, serveComputerRetry } from './computer-session-computer-viewer-html.js';
+import { bodyChannels, closeSquireChannel, detachSquireTunnelViewer, squireChannels, replayToSourceMachine, bodyChannel, upgradeBodyViewer, squireChannel, scheduleSquireChannelExpiry, computerViewerHtml, serveComputerEnded, serveComputerRetry, type SquireChannel } from './computer-session-computer-viewer-html.js';
+import {
+  buildSquireStreamTarget,
+  mergeSquireCookieHeader,
+  parseSquireNavigationUrl,
+  renderSquireViewerHtml,
+  squireInputCategory,
+} from './computer-session-squire-html.js';
 
 
 
@@ -74,24 +81,20 @@ export async function mayViewComputer(database: SqlDatabase, row: ComputerSessio
 
 
 
-function isComputerSessionExpired(row: ComputerSessionRow): boolean {
-  return row.expires_at != null && new Date(row.expires_at).getTime() <= Date.now();
-}
-
-async function reconcileExpiredComputerSession(
+export async function reconcileExpiredComputerSession(
   database: SqlDatabase,
   live: LiveHub | undefined,
   row: ComputerSessionRow,
 ): Promise<ComputerSessionRow> {
-  if (row.status !== 'live' || !isComputerSessionExpired(row)) return row;
+  if (row.status !== 'live') {
+    closeComputerChannels(row.id);
+    return row;
+  }
+  if (row.expires_at == null || +new Date(row.expires_at) > Date.now()) return row;
   if (await endComputerSession(database, live, row, true)) return { ...row, status: 'ended' };
-  return (await getComputerSession(database, row.id)) ?? { ...row, status: 'ended' };
-}
-
-function isMissingUpstreamHost(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown }; code?: unknown } | undefined);
-  const code = cause?.cause?.code ?? cause?.code;
-  return code === 'ENOTFOUND';
+  const current = (await getComputerSession(database, row.id)) ?? { ...row, status: 'ended' };
+  if (current.status !== 'live') closeComputerChannels(row.id);
+  return current;
 }
 
 /** A Room reader obtains a short-lived, viewer-bound URL only through phone auth. */
@@ -106,16 +109,13 @@ export async function computerViewToken(
   const row = await reconcileExpiredComputerSession(database, live, loaded);
   if (row.status !== 'live' || !row.view_secret || !(await mayViewComputer(database, row, viewerId))) return null;
   const expires = Date.now() + VIEW_TOKEN_LIFETIME_MS;
-  const body = `${row.id}.${viewerId}.${expires}`;
-  const signature = createHmac('sha256', row.view_secret).update(body).digest('hex');
-  return `${viewerId}.${expires}.${signature}`;
+  return `${viewerId}.${expires}.${createHmac('sha256', row.view_secret).update(`${row.id}.${viewerId}.${expires}`).digest('hex')}`;
 }
 
 
 
 export async function authorizedViewer(request: IncomingMessage, database: SqlDatabase, row: ComputerSessionRow): Promise<boolean> {
-  const url = new URL(request.url ?? '/', 'http://beeline.local');
-  const token = url.searchParams.get('access') ?? '';
+  const token = new URL(request.url ?? '/', 'http://beeline.local').searchParams.get('access') ?? '';
   const [, viewerId, expiresText, signature] = /^(?:([0-9a-f]{64})\.([0-9]{13})\.([0-9a-f]{64}))$/.exec(token) ?? [];
   if (!viewerId || !expiresText || !signature || !row.view_secret || Number(expiresText) <= Date.now()) return false;
   const expected = createHmac('sha256', row.view_secret)
@@ -154,25 +154,24 @@ export async function recordComputerActivity(
   for (const waiter of handbackWaiters.get(row.id) ?? []) {
     if (waiter.readyState === WebSocket.OPEN) waiter.send(JSON.stringify(event));
   }
-  const words: Record<ComputerActivityEvent['name'], { verb: string; object: string }> = {
-    'viewer-opened': { verb: 'opened', object: 'the shared browser' },
-    'viewer-closed': { verb: 'closed', object: 'the shared browser view' },
-    takeover: { verb: 'took', object: 'control of the shared browser' },
-    input: { verb: 'used', object: `the shared browser ${detail ?? 'input'}` },
-    navigation: { verb: 'navigated', object: `the shared browser${detail ? ` to ${detail}` : ''}` },
-    handback: { verb: 'returned', object: 'control of the shared browser' },
-  };
+  const [verb, object] = ({
+    'viewer-opened': ['opened', 'the shared browser'],
+    'viewer-closed': ['closed', 'the shared browser view'],
+    takeover: ['took', 'control of the shared browser'],
+    input: ['used', `the shared browser ${detail ?? 'input'}`],
+    navigation: ['navigated', `the shared browser${detail ? ` to ${detail}` : ''}`],
+    handback: ['returned', 'control of the shared browser'],
+  } as const)[name];
   const viewer = viewerId ? (await database.query<{ name: string; handle: string | null }>(
     'SELECT name,person_handle AS handle FROM identities WHERE id=$1', [viewerId],
   )).rows[0] : undefined;
-  const phrase = words[name];
   void systemLine(database, {
     roomId: row.room_id,
     authorId: SYSTEM_IDENTITY_ID,
     subject: viewer ? { kind: 'person', ...(viewer.handle ? { id: viewerId } : {}), name: viewer.name }
       : { kind: 'system', name: 'Shared browser' },
-    verb: phrase.verb,
-    object: { text: phrase.object, ...(name === 'navigation' && detail ? { url: detail } : {}) },
+    verb,
+    object: { text: object, ...(name === 'navigation' && detail ? { url: detail } : {}) },
     kind: 'computer-session-activity',
     payload: { sessionId: row.id, activity: name, ...(detail ? { detail } : {}) },
     presentation: 'activity',
@@ -217,9 +216,8 @@ export function computerSessionUrl(id: string): string {
 export function trustedComputerShareUpstream(upstream: URL): boolean {
   if (upstream.protocol !== 'https:' || upstream.username || upstream.password) return false;
   const host = upstream.hostname.toLowerCase().replace(/\.$/, '');
-  if (!host || isIP(host.replace(/^\[|\]$/g, '')) || host === 'localhost'
-    || ['.localhost', '.internal', '.local'].some((suffix) => host.endsWith(suffix))) return false;
-  return host.endsWith('.trycloudflare.com') && host.length > '.trycloudflare.com'.length;
+  if (!host || isIP(host.replace(/^\[|\]$/g, ''))) return false;
+  return host.endsWith('.trycloudflare.com') && host.length > 18;
 }
 
 
@@ -287,14 +285,19 @@ export async function refreshComputerSession(
   database: SqlDatabase,
   input: { roomId: string; agentId: string; sessionId: string; upstreamUrl: string; expiresAt: number },
 ): Promise<{ live: boolean }> {
-  if (!Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now())
+  if (!Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now()) {
     throw new Error('computer share expiry is invalid');
-  const result = await database.query(
+  }
+  const result = await database.query<{ id: string; expires_at: Date | null }>(
     `UPDATE computer_sessions
      SET expires_at=GREATEST(expires_at,to_timestamp($5::double precision/1000))
-     WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3 AND upstream_url=$4 AND status='live'`,
+     WHERE room_id=$1 AND agent_id=$2 AND source_session_id=$3 AND upstream_url=$4 AND status='live'
+     RETURNING id,expires_at`,
     [input.roomId, input.agentId, input.sessionId, input.upstreamUrl, input.expiresAt],
   );
+  for (const row of result.rows) {
+    scheduleSquireChannelExpiry(database, undefined, row.id, row.expires_at);
+  }
   return { live: Boolean(result.rowCount) };
 }
 
@@ -306,7 +309,10 @@ export async function endComputerSession(
   row: ComputerSessionRow,
   expiredOnly = false,
 ): Promise<boolean> {
-  if (row.status === 'ended') return false;
+  if (row.status === 'ended') {
+    closeComputerChannels(row.id);
+    return false;
+  }
   const changed = await database.transaction(async (db) => {
     const update = await db.query(
       `UPDATE computer_sessions SET status='ended',ended_at=now()
@@ -320,8 +326,10 @@ export async function endComputerSession(
     );
     return true;
   });
-  if (changed) live?.publish({ type: 'invalidate', roomId: row.room_id, reason: 'message', agentId: row.agent_id });
-  if (changed) closeComputerChannels(row.id);
+  if (changed) {
+    live?.publish({ type: 'invalidate', roomId: row.room_id, reason: 'message', agentId: row.agent_id });
+    closeComputerChannels(row.id);
+  }
   return changed;
 }
 
@@ -332,11 +340,8 @@ export function closeComputerChannels(id: string): void {
   const body = bodyChannels.get(id);
   body?.source?.close();
   for (const viewer of body?.viewers ?? []) viewer.close();
-  const squire = squireChannels.get(id);
-  for (const upstream of squire?.upstreams ?? []) upstream.close();
-  for (const viewer of squire?.viewers ?? []) viewer.close();
   bodyChannels.delete(id);
-  squireChannels.delete(id);
+  closeSquireChannel(id);
 }
 
 
@@ -350,14 +355,13 @@ export async function serveComputerStatus(
   live?: LiveHub,
 ): Promise<void> {
   const loaded = await getComputerSession(database, id);
-  if (!loaded || !(await authorizedViewer(request, database, loaded))) { response.writeHead(403).end(); return; }
+  if (!loaded || !(await authorizedViewer(request, database, loaded))) return void response.writeHead(403).end();
   const row = await reconcileExpiredComputerSession(database, live, loaded);
   response.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
-  });
-  response.end(JSON.stringify({ status: row.status }));
+  }).end(JSON.stringify({ status: row.status }));
 }
 
 
@@ -394,21 +398,61 @@ function viewerZoomAt(state,zoom,x,y){const next=Math.min(4,Math.max(state.minZo
 
 
 
-export { serveComputerRetry } from './computer-session-computer-viewer-html.js';
 
 
 
 export function computerSharePage(response: ServerResponse, status: number, message: string, id: string): void {
   const path = `/beeline/browser-share?id=${encodeURIComponent(id)}`;
   response.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+    ...VIEWER_HEADERS,
     'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-  });
-  response.end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared browser · Beeline</title><h1>Shared browser</h1><p>${message}</p><p><a href="https://web.usebeeline.app${path}">Open in Beeline on the web</a></p><p><a href="beeline://${path.slice(1)}">Open in the Beeline app</a></p></html>`);
+  }).end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared browser · Beeline</title><h1>Shared browser</h1><p>${message}</p><p><a href="https://web.usebeeline.app${path}">Open in Beeline on the web</a></p><p><a href="beeline://${path.slice(1)}">Open in the Beeline app</a></p></html>`);
 }
 
 
+
+const VIEWER_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
+
+export async function fetchSquireUpstream(
+  database: SqlDatabase,
+  live: LiveHub | undefined,
+  row: ComputerSessionRow,
+  channel: SquireChannel,
+  onEnd?: () => void,
+  mode: 'html' | 'status' | 'idle' = 'status',
+): Promise<'ok' | 'ended' | 'retry'> {
+  let errCode: unknown;
+  const reply = await fetch(row.upstream_url, {
+    redirect: 'error',
+    headers: channel.upstreamCookie ? { cookie: channel.upstreamCookie } : undefined,
+  }).catch((e) => {
+    errCode = e?.cause?.code ?? e?.code;
+    return undefined;
+  });
+  if (reply?.ok) {
+    channel.upstreamCookie = mergeSquireCookieHeader(channel.upstreamCookie, reply.headers);
+    if (mode === 'html') {
+      channel.html = (await reply.text().catch(() => '')) || undefined;
+      return channel.html ? 'ok' : 'retry';
+    }
+  }
+  void reply?.body?.cancel().catch(() => {});
+  if (reply?.ok) return 'ok';
+  const unbounded = mode !== 'idle' && row.expires_at == null;
+  const dead = reply
+    ? reply.status === 404 || reply.status === 410 || (unbounded && reply.status === 530)
+    : unbounded && errCode === 'ENOTFOUND';
+  if (!dead) return 'retry';
+  onEnd?.();
+  await endComputerSession(database, live, row);
+  return 'ended';
+}
 
 /** The public session path needs a viewer token and current Room/agent authority. */
 export async function serveComputerSession(
@@ -418,244 +462,59 @@ export async function serveComputerSession(
   live: LiveHub,
   id: string,
 ): Promise<void> {
-  const token = new URL(request.url ?? '/', 'http://beeline.local').searchParams.get('access');
+  const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
+  const token = requestUrl.searchParams.get('access');
   // A public link reveals no session metadata, even when the id is unknown.
-  if (token === null) {
-    computerSharePage(response, 200, 'Open Beeline and sign in to view this shared browser.', id);
-    return;
-  }
+  if (token === null) return computerSharePage(response, 200, 'Open Beeline and sign in to view this shared browser.', id);
   const loaded = await getComputerSession(database, id);
   if (!loaded || !(await authorizedViewer(request, database, loaded))) {
     const parts = /^([0-9a-f]{64})\.([0-9]{13})\.([0-9a-f]{64})$/.exec(token);
     const expired = parts && Number(parts[2]) <= Date.now();
-    computerSharePage(response, 403, expired
+    return computerSharePage(response, 403, expired
       ? 'This browser access link has expired. Open Beeline to request access again.'
       : 'You do not have access to this shared browser. Open Beeline with an allowed account.', id);
-    return;
   }
   const row = await reconcileExpiredComputerSession(database, live, loaded);
-  if (row.status !== 'live') {
-    serveComputerEnded(response, id);
-    return;
-  }
+  if (row.status !== 'live') return serveComputerEnded(response, id);
   // HTTP and WebSocket requests must reach the same machine: the warm
   // preview's HTML and JPEG cache live with its source channel.
-  if (row.relay_instance_id && process.env.FLY_MACHINE_ID && row.relay_instance_id !== process.env.FLY_MACHINE_ID) {
-    response.writeHead(307, { 'fly-replay': `instance=${row.relay_instance_id}`, 'cache-control': 'no-store' }).end();
-    return;
-  }
+  if (row.relay_instance_id && process.env.FLY_MACHINE_ID && row.relay_instance_id !== process.env.FLY_MACHINE_ID)
+    return void response.writeHead(307, { 'fly-replay': `instance=${row.relay_instance_id}`, 'cache-control': 'no-store' }).end();
   live.publish({type:'invalidate',roomId:row.room_id,reason:'computer-viewer-activity',targetAgentId:row.agent_id,requestId:id});
   if (row.upstream_url !== 'body:') {
-    if (new URL(request.url ?? '/', 'http://beeline.local').pathname === `/s/${id}`) {
+    if (requestUrl.pathname === `/s/${id}`) {
       response.writeHead(308, { location: `/s/${id}/`, 'cache-control': 'no-store' }).end();
       return;
     }
     const fetchStartedAt = Date.now();
     const channel = squireChannel(id);
     const htmlWasCached = Boolean(channel.html);
-    let upstreamError: unknown;
-    const upstream = channel.html ? undefined : await fetch(row.upstream_url, { redirect: 'error',  })
-      .catch((error: unknown) => { upstreamError = error; return undefined; });
-    if (!upstream && !channel.html) {
-      console.warn(`[computer-share] Squire HTML unavailable session=${id.slice(0, 8)}`);
-      if (row.expires_at == null && isMissingUpstreamHost(upstreamError)) {
-        await endComputerSession(database, live, row);
-        serveComputerEnded(response, id);
-        return;
-      }
-      serveComputerRetry(request, response, id);
-      return;
-    }
-    if (upstream && !upstream.ok) {
-      console.warn(`[computer-share] Squire HTML status=${upstream.status} session=${id.slice(0, 8)}`);
-      if (upstream.status === 410 || upstream.status === 404 || (upstream.status === 530 && row.expires_at == null)) {
-        await endComputerSession(database, live, row);
-        serveComputerEnded(response, id);
-      } else serveComputerRetry(request, response, id);
-      return;
-    }
-    const html = channel.html ?? await upstream!.text().catch(() => undefined);
-    if (!html) { squireChannels.delete(id); serveComputerRetry(request, response, id); return; }
-    channel.html = html;
-    // The Squire page uses a relative "stream" URL. This small host bridge
-    // reconciles one close with our session row and notifies the artifact view.
-    const coverStyle = `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
-      html,body{background:var(--beeline-canvas,Canvas)!important;touch-action:none!important;overscroll-behavior:none!important}
-      #screen{display:block!important;position:relative!important;overflow:hidden!important;align-items:unset!important;justify-content:unset!important;touch-action:none!important}
-      canvas{display:block!important;position:absolute!important;max-width:none!important;max-height:none!important;object-fit:fill!important;touch-action:none!important}
-      #bar{position:fixed!important;z-index:2;right:12px;bottom:max(12px,env(safe-area-inset-bottom))!important;padding:0!important;background:transparent!important}
-      #state{display:none!important}
-      body.beeline-embedded #bar{bottom:12px!important}
-      body.beeline-keyboard #screen{flex:none!important;height:var(--beeline-visible-height)!important;max-height:var(--beeline-visible-height)!important;margin-top:var(--beeline-visible-top)!important}
-      body.beeline-keyboard #bar{bottom:auto!important;top:var(--beeline-button-top)!important}
-      #focus{box-sizing:border-box;width:44px;height:44px;margin:0!important;padding:0;border:0;border-radius:50%;background:var(--beeline-ink,CanvasText);color:var(--beeline-canvas,Canvas);box-shadow:0 2px 10px rgba(0,0,0,.18);font-size:0}
-      body.beeline-keyboard #focus,body:has(#keyboard:focus) #focus{background:var(--beeline-secondary,GrayText)}
-      #focus{display:flex;align-items:center;justify-content:center}
-      #focus::before{content:'';width:20px;height:20px;background:currentColor;mask:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%222%22%20y%3D%224%22%20width%3D%2220%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M10%208h.01%20M12%2012h.01%20M14%208h.01%20M16%2012h.01%20M18%208h.01%20M6%208h.01%20M7%2016h10%20M8%2012h.01%22%2F%3E%3C%2Fsvg%3E') center/contain no-repeat}
-      @media(pointer:fine){#bar{display:none!important}}
-    </style>`;
-    const bridge = `<script>
-      const beelineScreen=document.getElementById('screen'),beelineCanvas=document.getElementById('canvas');
-      const beelineQuery=new URLSearchParams(location.search),beelinePreview=beelineQuery.has('preview');
-      for(const name of ['canvas','ink','secondary','strongStroke']){const color=beelineQuery.get(name);if(color&&/^#[a-f0-9]{6}$/i.test(color))document.documentElement.style.setProperty('--beeline-'+name,color);}
-      if(beelineQuery.has('embedded'))document.body.classList.add('beeline-embedded');
-      if(beelinePreview||beelineQuery.has('warm'))document.getElementById('bar').style.display='none';
-      let beelineInteractive=!beelineQuery.has('warm');
-      function beelineMode(){if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'viewer-mode',interactive:beelineInteractive}));
-        if(!beelinePreview)document.getElementById('bar').style.display=beelineInteractive?'':'none';}
-      addEventListener('message',event=>{if(event.data?.type!=='viewer-mode'||event.data.id!=='${id}'||!beelineQuery.has('warm'))return;
-        beelineInteractive=Boolean(event.data.interactive);beelineMode();});
-      if(beelineQuery.has('warm'))socket.addEventListener('open',beelineMode);
-      let beelineView={zoom:1,left:0,top:0,fitted:false};
-      addEventListener('message',event=>{if(event.data?.type!=='viewer-snapshot-request'||event.data.id!=='${id}')return;
-        let image=null;try{if(beelineCanvas.width>1&&beelineCanvas.height>1)
-          image=beelineCanvas.toDataURL('image/jpeg',0.72).split(',')[1]||null;}catch{}
-        const answer={type:'computer-snapshot',id:'${id}',requestId:event.data.requestId,image};
-        if(event.source!==window)event.source?.postMessage(answer,event.origin);window.ReactNativeWebView?.postMessage(JSON.stringify(answer));});
-      ${VIEWER_LAYOUT_SCRIPT}
-      function beelineFit(){if(!beelineCanvas.width||!beelineCanvas.height)return;
-        beelineView=viewerLayout(beelineView,beelineScreen.clientWidth,beelineScreen.clientHeight,beelineCanvas.width,beelineCanvas.height);
-        beelineCanvas.style.width=Math.ceil(beelineView.width)+'px';beelineCanvas.style.height=Math.ceil(beelineView.height)+'px';
-        beelineCanvas.style.left=Math.round(beelineView.left)+'px';beelineCanvas.style.top=Math.round(beelineView.top)+'px';}
-      new MutationObserver(beelineFit).observe(beelineCanvas,{attributes:true,attributeFilter:['width','height']});
-      // Keep the page in the space above the phone keyboard. A tiny viewport
-      // difference is not a keyboard and must not move the closed layout.
-      // Squire's #screen uses flex:1, so a plain height grows back to the
-      // layout viewport. Pin the used box, fit to that box, and put the
-      // keyboard button inside the visible viewport. Closing the keyboard
-      // restores the flex layout and the bottom-anchored button.
-      let beelineSavedZoom=1,beelineKeyboardOpen=false,beelineKeyboardFitted=false;
-      function beelinePlaceKeyboard(open){
-        if(!open){document.body.classList.remove('beeline-keyboard');return;}
-        const vv=window.visualViewport,visible=Math.round(vv.height),origin=Math.round(vv.offsetTop);
-        const button=document.getElementById('focus'),buttonHeight=(button&&button.offsetHeight)||42;
-        const root=document.documentElement;
-        root.style.setProperty('--beeline-visible-height',visible+'px');
-        root.style.setProperty('--beeline-visible-top',origin+'px');
-        root.style.setProperty('--beeline-button-top',Math.max(origin,origin+visible-buttonHeight-12)+'px');
-        document.body.classList.add('beeline-keyboard');
-      }
-      function beelineAboveKeyboard(){
-        if(scrollX||scrollY)scrollTo(0,0);
-        const vv=window.visualViewport,raw=vv?Math.max(0,Math.round(innerHeight-vv.height-vv.offsetTop)):0,inset=raw>=80?raw:0;
-        if(inset>0&&vv){
-          if(!beelineKeyboardOpen){beelineSavedZoom=beelineView.zoom||1;beelineKeyboardOpen=true;beelineKeyboardFitted=false;}
-          beelinePlaceKeyboard(true);
-          const boxChanged=!beelineKeyboardFitted||beelineView.viewHeight!==beelineScreen.clientHeight||beelineView.remoteWidth!==beelineCanvas.width||beelineView.remoteHeight!==beelineCanvas.height;
-          beelineFit();
-          if(boxChanged&&beelineView.minZoom){beelineKeyboardFitted=true;beelineView.zoom=beelineView.minZoom;beelineFit();}
-        }else{
-          if(beelineKeyboardOpen){beelineKeyboardOpen=false;beelineKeyboardFitted=false;beelineView.zoom=beelineSavedZoom;beelinePlaceKeyboard(false);}
-          beelineFit();
-        }
-      }
-      // Desktop click-to-type: the embedded page holds the keys until Esc is
-      // pressed twice in a row. The first Esc still reaches the remote page;
-      // the second is kept here and hands the keys back to the app.
-      if(parent!==window&&!beelinePreview){let beelineEscapes=0;
-        const beelineKeysNotice=type=>parent.postMessage({type,id:'${id}'},'*');
-        addEventListener('keydown',event=>{if(event.key!=='Escape'){beelineEscapes=0;return;}
-          if(event.repeat)return;beelineEscapes+=1;if(beelineEscapes<2)return;beelineEscapes=0;
-          event.preventDefault();event.stopImmediatePropagation();document.activeElement?.blur?.();
-          beelineKeysNotice('computer-keys-released');},true);}
-      const beelineKeys=document.getElementById('keyboard'),beelineShow=document.getElementById('focus');
-      if(beelineShow&&beelineKeys)beelineShow.onclick=()=>{
-        beelineKeys.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0';
-        beelineKeys.focus({preventScroll:true});
-      };
-      if(window.visualViewport){visualViewport.addEventListener('resize',beelineAboveKeyboard);visualViewport.addEventListener('scroll',beelineAboveKeyboard);}
-      addEventListener('resize',beelineAboveKeyboard);beelineAboveKeyboard();
-      function beelinePans(dx,dy){return beelineView.zoom>1||(Math.abs(dx)>Math.abs(dy)&&beelineView.width>beelineScreen.clientWidth);}
-      // A trackpad pinch arrives as ctrl+wheel. Zoomed in, the wheel pans the page view.
-      beelineCanvas.addEventListener('wheel',event=>{if(!event.ctrlKey&&!beelinePans(event.deltaX,event.deltaY))return;
-        event.preventDefault();event.stopImmediatePropagation();const box=beelineScreen.getBoundingClientRect();
-        if(event.ctrlKey)beelineView=viewerZoomAt(beelineView,beelineView.zoom*Math.exp(-event.deltaY/300),event.clientX-box.left,event.clientY-box.top);
-        else{beelineView.left-=event.deltaX;beelineView.top-=event.deltaY;}
-        beelineFit();},{capture:true,passive:false});
-      {let drag,pinch;const pointers=new Map();
-        beelineCanvas.addEventListener('pointerdown',event=>{if(event.pointerType!=='touch')return;
-          event.preventDefault();event.stopImmediatePropagation();beelineCanvas.setPointerCapture(event.pointerId);
-          pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(pointers.size===1)drag={id:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
-          if(pointers.size===2){const [a,b]=[...pointers.values()];pinch={distance:Math.hypot(a.x-b.x,a.y-b.y),zoom:beelineView.zoom,
-            left:beelineView.left,top:beelineView.top,x:(a.x+b.x)/2-beelineScreen.getBoundingClientRect().left,
-            y:(a.y+b.y)/2-beelineScreen.getBoundingClientRect().top};if(drag)drag.moved=true;}
-          beelineCanvas.focus({preventScroll:true});},true);
-        beelineCanvas.addEventListener('pointermove',event=>{if(event.pointerType!=='touch'||!pointers.has(event.pointerId))return;
-          event.preventDefault();event.stopImmediatePropagation();pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(pinch&&pointers.size>=2){const [a,b]=[...pointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y),ratio=Math.max(.25,distance/pinch.distance);
-            const zoom=Math.min(4,Math.max(beelineView.minZoom??1,pinch.zoom*ratio)),z=zoom/pinch.zoom;
-            beelineView.zoom=zoom;beelineView.left=(a.x+b.x)/2-beelineScreen.getBoundingClientRect().left-(pinch.x-pinch.left)*z;
-            beelineView.top=(a.y+b.y)/2-beelineScreen.getBoundingClientRect().top-(pinch.y-pinch.top)*z;beelineFit();return;}
-          if(drag?.id!==event.pointerId)return;const dx=drag.x-event.clientX,dy=drag.y-event.clientY;
-          if(Math.abs(dx)+Math.abs(dy)>3){drag.moved=true;
-            if(beelinePans(dx,dy)){beelineView.left-=dx;beelineView.top-=dy;beelineFit();}
-            else send({type:'wheel',delta_x:dx,delta_y:dy,...point(event)});}
-          drag.x=event.clientX;drag.y=event.clientY;},true);
-        beelineCanvas.addEventListener('pointerup',event=>{if(event.pointerType!=='touch')return;
-          event.preventDefault();event.stopImmediatePropagation();const wasPinch=Boolean(pinch);pointers.delete(event.pointerId);
-          if(pointers.size<2)pinch=undefined;
-          // Use the desktop mouse path for taps: Squire touch input is offset twice in cross-origin frames.
-          if(drag?.id===event.pointerId&&!drag.moved&&!wasPinch){const p=point(event);send({type:'pointer',phase:'down',button:'left',...p});send({type:'pointer',phase:'up',button:'left',...p});}
-          drag=undefined;if(pointers.size===1){const [id,p]=[...pointers.entries()][0];drag={id,x:p.x,y:p.y,moved:true};}},true);
-        beelineCanvas.addEventListener('pointercancel',event=>{if(event.pointerType==='touch'){pointers.delete(event.pointerId);drag=undefined;pinch=undefined;}},true);
-      }
-      // Paste the viewer's own clipboard as text. Squire forwards Ctrl/Cmd+V
-      // as a key, which pastes the remote machine's clipboard instead. A
-      // focused canvas is not editable, so the shortcut moves focus to a
-      // hidden field and the browser pastes there. The shortcut never
-      // reaches the remote page, even when this clipboard has no text, so
-      // the remote machine's clipboard is never pasted.
-      const beelinePaste=document.createElement('textarea');
-      beelinePaste.setAttribute('aria-hidden','true');beelinePaste.tabIndex=-1;
-      beelinePaste.style.cssText='position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';document.body.append(beelinePaste);
-      addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||event.altKey||event.key.toLowerCase()!=='v'||document.activeElement!==beelineCanvas)return;
-        event.stopImmediatePropagation();beelinePaste.value='';beelinePaste.focus();},true);
-      beelinePaste.addEventListener('paste',event=>{event.preventDefault();event.stopImmediatePropagation();
-        const text=event.clipboardData?.getData('text/plain');beelineCanvas.focus();if(text)sendText(text);});
-      beelinePaste.addEventListener('keyup',()=>beelineCanvas.focus());
-      addEventListener('message',event=>{if(event.source!==window||event.data?.type!=='viewer-paste'||event.data.id!=='${id}')return;
-        if(typeof event.data.text==='string'&&event.data.text)sendText(event.data.text);});
-      // Signal a decoded canvas paint, not merely the receipt of JPEG bytes.
-      let beelineFirstFrame=false;
-      const beelineContext=beelineCanvas?.getContext('2d');
-      if(beelineContext){const draw=beelineContext.drawImage.bind(beelineContext);
-        beelineContext.drawImage=(...args)=>{draw(...args);if(beelineFirstFrame)return;beelineFirstFrame=true;
-          requestAnimationFrame(()=>requestAnimationFrame(()=>{const value={type:'computer-first-frame',id:'${id}',at:Date.now()};
-            parent.postMessage(value,'*');window.ReactNativeWebView?.postMessage(JSON.stringify(value));}));};}
-      ${channel.lastFrame ? `if(!beelinePreview)socket.dispatchEvent(new MessageEvent('message',{data:atob('${channel.lastFrame.data.toString('base64')}')}));` : ''}
-      socket.addEventListener('close',async()=>{
-        const notify=type=>{const value={type,id:'${id}'};parent.postMessage(value,'*');window.ReactNativeWebView?.postMessage(JSON.stringify(value));};
-        try{const reply=await fetch('status'+location.search,{cache:'no-store'});const state=await reply.json();
-          if(state.status==='live'&&!new URLSearchParams(location.search).has('reconnected')){
-            const next=new URL(location.href);next.searchParams.set('reconnected','1');location.replace(next.href);return;
-          }
-          notify(state.status==='ended'?'computer-ended':'computer-unavailable');
-        }catch{notify('computer-unavailable');}
+    if (!channel.html) {
+      channel.htmlFetch ??= fetchSquireUpstream(database, live, row, channel, undefined, 'html').finally(() => {
+        channel.htmlFetch = undefined;
       });
-    </script>`;
-    const securedHtml = html.replace('new URL("stream", location.href)', 'new URL("stream" + location.search, location.href)');
-    if (securedHtml === html) { serveComputerRetry(request, response, id); return; }
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
+      const loadedHtml = await channel.htmlFetch;
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
+      if (loadedHtml !== 'ok') return loadedHtml === 'ended' ? serveComputerEnded(response, id) : serveComputerRetry(request, response, id);
+      if (squireChannels.get(id) !== channel) return serveComputerEnded(response, id);
+    } else {
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
+    }
+    const renderedHtml = renderSquireViewerHtml(
+      channel.html!,
+      id,
+      VIEWER_LAYOUT_SCRIPT,
+      channel.lastFrame?.data.toString('base64'),
+    );
+    if (!renderedHtml) return serveComputerRetry(request, response, id);
     response.writeHead(200, {
-      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+      ...VIEWER_HEADERS,
       'server-timing': `squire-html;dur=${Date.now() - fetchStartedAt};desc="${htmlWasCached ? 'cached' : 'fetched'}"`,
-      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
-      'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-    });
-    // The viewer owns every gesture: a page-level zoom would move the whole
-    // layout and cancel the two-finger pointer stream before the bridge sees it.
-    const withoutUpstreamViewport = securedHtml.replace(/<meta[^>]*name\s*=\s*["']?viewport["']?[^>]*>/gi, '');
-    response.end(withoutUpstreamViewport.replace('</head>', `${coverStyle}</head>`).replace('</body>', `${bridge}</body>`));
+    }).end(renderedHtml);
     return;
   }
-  response.writeHead(200, {
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'",
-    'referrer-policy': 'no-referrer',
-    'x-content-type-options': 'nosniff',
-  });
-  response.end(computerViewerHtml(id));
+  response.writeHead(200, VIEWER_HEADERS).end(computerViewerHtml(id));
 }
 
 
@@ -672,22 +531,16 @@ export async function handBackComputerSession(
   live?: LiveHub,
 ): Promise<void> {
   const loaded = await getComputerSession(database, id);
-  if (!loaded || loaded.status !== 'live') throw new Error('computer session access denied');
-  const row = await reconcileExpiredComputerSession(database, live, loaded);
-  if (row.status !== 'live' || !(await mayViewComputer(database, row, viewerId)))
+  const row = loaded?.status === 'live' ? await reconcileExpiredComputerSession(database, live, loaded) : undefined;
+  if (row?.status !== 'live' || !(await mayViewComputer(database, row, viewerId)))
     throw new Error('computer session access denied');
   const body = bodyChannels.get(id);
-  if (body) {
-    if (body.controller) {
-      body.source?.send(JSON.stringify({ type: 'release' }));
-      body.controller = undefined;
-    }
+  if (body?.controller) {
+    body.source?.send('{"type":"release"}');
+    body.controller = undefined;
   }
-  const squire = squireChannels.get(id);
-  if (squire) {
-    for (const upstream of squire.upstreams) {
-      if (upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ type: 'release' }));
-    }
+  for (const upstream of squireChannels.get(id)?.upstreams.keys() ?? []) {
+    if (upstream.readyState === WebSocket.OPEN) upstream.send('{"type":"release"}');
   }
   await noteComputerHandback(database, row);
 }
@@ -700,7 +553,7 @@ export async function upgradeComputerWaiter(
   database: SqlDatabase, id: string, agentId: string, since: number,
 ): Promise<void> {
   const row = await getComputerSession(database, id);
-  if (!row || row.agent_id !== agentId) { socket.destroy(); return; }
+  if (row?.agent_id !== agentId) return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
   computerWebSockets.handleUpgrade(request, socket, head, (waiter) => {
     let waiting = handbackWaiters.get(id);
@@ -723,9 +576,9 @@ export async function upgradeComputerWaiter(
           name: event.name, ...(event.detail ? { detail: event.detail } : {}) } satisfies ComputerActivityEvent));
       }
       if (!current || current.status === 'ended') {
-        waiter.send(JSON.stringify({ type: 'ended' })); waiter.close();
+        waiter.send('{"type":"ended"}'); waiter.close();
       } else if (current.handoff_count > 0) {
-        waiter.send(JSON.stringify({ type: 'handoff', note: 'Human handed the browser back' })); waiter.close();
+        waiter.send('{"type":"handoff","note":"Human handed the browser back"}'); waiter.close();
       }
     }).catch(() => waiter.close());
   });
@@ -739,9 +592,7 @@ export async function upgradeBodyComputerSource(
   database: SqlDatabase, live: LiveHub, id: string, agentId: string,
 ): Promise<void> {
   const row = await getComputerSession(database, id);
-  if (!row || row.status !== 'live' || row.agent_id !== agentId || row.upstream_url !== 'body:') {
-    socket.destroy(); return;
-  }
+  if (row?.status !== 'live' || row.agent_id !== agentId || row.upstream_url !== 'body:') return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
   computerWebSockets.handleUpgrade(request, socket, head, (source) => {
     const channel = bodyChannel(id);
@@ -784,7 +635,7 @@ export async function upgradeBodyComputerSource(
       channel.source = undefined;
       const closeViewers = () => {
         for (const viewer of channel.viewers) {
-          if (viewer.readyState === WebSocket.OPEN) viewer.send(JSON.stringify({ type: 'ended' }));
+          if (viewer.readyState === WebSocket.OPEN) viewer.send('{"type":"ended"}');
           viewer.close();
         }
         bodyChannels.delete(id);
@@ -805,22 +656,18 @@ export async function upgradeComputerSession(
   id: string,
 ): Promise<void> {
   const loaded = await getComputerSession(database, id);
-  if (!loaded || loaded.status !== 'live') { socket.destroy(); return; }
-  if (!(await authorizedViewer(request, database, loaded))) { socket.destroy(); return; }
+  if (loaded?.status !== 'live' || !(await authorizedViewer(request, database, loaded))) return void socket.destroy();
   const row = await reconcileExpiredComputerSession(database, live, loaded);
-  if (row.status !== 'live') { socket.destroy(); return; }
+  if (row.status !== 'live') return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
-  const path = new URL(request.url ?? '/', 'http://beeline.local').pathname;
-  if (row.upstream_url === 'body:') {
-    if (!path.endsWith('/ws')) { socket.destroy(); return; }
-    upgradeBodyViewer(request, socket, head, database, live, row); return;
-  }
-  if (!path.endsWith('/stream')) { socket.destroy(); return; }
-  const target = new URL('stream', row.upstream_url);
-  if (target.protocol === 'https:') target.protocol = 'wss:';
-  if (target.protocol === 'http:') target.protocol = 'ws:';
-  if (!['ws:', 'wss:'].includes(target.protocol)) { socket.destroy(); return; }
-  const query = new URL(request.url ?? '/', 'http://beeline.local').searchParams;
+  const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
+  const path = requestUrl.pathname;
+  if (row.upstream_url === 'body:') return path.endsWith('/ws') ? upgradeBodyViewer(request, socket, head, database, live, row) : void socket.destroy();
+  if (!path.endsWith('/stream')) return void socket.destroy();
+  const upstreamUrl = new URL(row.upstream_url);
+  const query = requestUrl.searchParams;
+  const target = buildSquireStreamTarget(upstreamUrl, query);
+  if (!target) return void socket.destroy();
   const fixedPreview = query.has('preview');
   const warm = query.has('warm');
   let preview = fixedPreview || warm;
@@ -831,19 +678,24 @@ export async function upgradeComputerSession(
     const channel = squireChannel(id);
     const startedAt = Date.now();
     channel.viewers.add(viewer);
+    scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     if (!preview) channel.interactiveViewers.add(viewer);
     if (channel.lastFrame) {
       viewer.send(channel.lastFrame.data, { binary: channel.lastFrame.binary });
       console.info(`[computer-share] squire cached JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
     }
     if (!preview) void recordComputerActivity(database, row, 'viewer-opened', undefined, viewerId).catch(() => {});
-    let upstream = [...channel.upstreams][0];
+    let upstream = [...channel.upstreams.keys()].find((c) => c.readyState <= WebSocket.OPEN);
     const newTunnel = !upstream;
     if (!upstream) {
-      upstream = new WebSocket(target.toString(), { maxPayload: 2 * 1024 * 1024 });
-      channel.upstreams.add(upstream);
+      upstream = new WebSocket(target.toString(), {
+        maxPayload: 2 * 1024 * 1024,
+        headers: { Origin: upstreamUrl.origin, ...(channel.upstreamCookie ? { Cookie: channel.upstreamCookie } : {}) },
+      });
     }
     const source = upstream;
+    const tunnelViewers = channel.upstreams.get(source) ?? new Set<WebSocket>();
+    channel.upstreams.set(source, tunnelViewers.add(viewer));
     const pendingInput: Array<{ data: Buffer; binary: boolean }> = [];
     const flushPending = () => {
       for (const pending of pendingInput) source.send(pending.data, { binary: pending.binary });
@@ -860,9 +712,9 @@ export async function upgradeComputerSession(
         preview = fixedPreview || !(message as { interactive?: boolean }).interactive;
         if (preview) {
           channel.interactiveViewers.delete(viewer);
-          if (!channel.interactiveViewers.size && channel.humanControl) {
-            channel.humanControl = false;
-            if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
+          if (channel.humanControl === source && ![...tunnelViewers].some((v) => channel.interactiveViewers.has(v))) {
+            channel.humanControl = undefined;
+            if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
           }
         } else {
           channel.interactiveViewers.add(viewer);
@@ -872,21 +724,20 @@ export async function upgradeComputerSession(
       }
       if (preview) return;
       if (message.type === 'handback') {
-        channel.humanControl = false;
+        if (channel.humanControl === source) channel.humanControl = undefined;
         pendingInput.length = 0;
-        if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
+        if (source.readyState === WebSocket.OPEN) source.send('{"type":"release"}');
         void noteComputerHandback(database, row);
         return;
       }
       if (message.type === 'end-share') { void endComputerSession(database, live, row); return; }
-      if (message.type && ['touch', 'pointer', 'wheel', 'text', 'key', 'click'].includes(message.type)) {
-        const category = message.type === 'wheel' ? 'scroll'
-          : message.type === 'text' ? 'typing' : message.type === 'key' ? 'key' : 'pointer';
+      const category = squireInputCategory(message.type);
+      if (category) {
         const now = Date.now();
         if (now - (lastInputAt.get(category) ?? 0) >= 1_000) {
           lastInputAt.set(category, now);
           channel.humanViewerId = viewerId;
-          if (channel.humanControl) void recordComputerActivity(database, row, 'input', category, viewerId).catch(() => {});
+          if (channel.humanControl === source) void recordComputerActivity(database, row, 'input', category, viewerId).catch(() => {});
           else channel.pendingHumanInput = { viewerId, category };
         }
       }
@@ -897,18 +748,9 @@ export async function upgradeComputerSession(
     viewer.once('close', () => {
       source.off('open', flushPending);
       pendingInput.length = 0;
-      channel.viewers.delete(viewer);
-      channel.interactiveViewers.delete(viewer);
-      channel.previewSentAt.delete(viewer);
       if (!preview) void recordComputerActivity(database, row, 'viewer-closed', undefined, viewerId).catch(() => {});
-      if (!channel.interactiveViewers.size && channel.humanControl) {
-        channel.humanControl = false;
-        if (source.readyState === WebSocket.OPEN) source.send(JSON.stringify({ type: 'release' }));
-      }
-      if (!channel.viewers.size) {
-        if (squireChannels.get(id) === channel) squireChannels.delete(id);
-        source.close();
-      }
+      detachSquireTunnelViewer(channel, source, tunnelViewers, viewer);
+      if (!channel.viewers.size) scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     });
     if (!newTunnel) return;
     source.once('open', () => console.info(`[computer-share] squire tunnel open session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`));
@@ -917,24 +759,17 @@ export async function upgradeComputerSession(
       let message: { type?: string; state?: string; url?: string; origin?: string } | undefined;
       try { message = JSON.parse(data.toString()) as typeof message; } catch { /* Forward unknown frames. */ }
       if (message?.type === 'control') {
-        if (message.state === 'human' && !channel.humanControl) {
-          channel.humanControl = true;
+        if (message.state === 'human' && channel.humanControl !== source) {
+          channel.humanControl = source;
           void recordComputerActivity(database, row, 'takeover', undefined, channel.humanViewerId).catch(() => {});
           const pending = channel.pendingHumanInput;
           channel.pendingHumanInput = undefined;
           if (pending) void recordComputerActivity(database, row, 'input', pending.category, pending.viewerId).catch(() => {});
         }
-        if (message.state === 'agent') channel.humanControl = false;
+        if (message.state === 'agent' && channel.humanControl === source) channel.humanControl = undefined;
       }
-      if (message?.type === 'navigation' && channel.humanControl) {
-        let destination: string | undefined;
-        try {
-          const url = new URL(message.url ?? message.origin ?? '');
-          if (url.protocol === 'http:' || url.protocol === 'https:') {
-            url.username = ''; url.password = '';
-            destination = url.href;
-          }
-        } catch { /* Internal browser URLs are not shared. */ }
+      if (message?.type === 'navigation' && channel.humanControl === source) {
+        const destination = parseSquireNavigationUrl(message.url ?? message.origin);
         if (destination) void recordComputerActivity(database, row, 'navigation', destination, channel.humanViewerId).catch(() => {});
       }
       const frame = isFrameMessage(data);
@@ -946,7 +781,7 @@ export async function upgradeComputerSession(
           console.info(`[computer-share] squire first JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
         }
       }
-      for (const recipient of channel.viewers) {
+      for (const recipient of tunnelViewers) {
         if (frame && !channel.interactiveViewers.has(recipient)) {
           const now = Date.now();
           if (now - (channel.previewSentAt.get(recipient) ?? 0) < 1_000) continue;
@@ -957,36 +792,32 @@ export async function upgradeComputerSession(
         else recipient.close(1013, 'screen backpressure');
       }
     });
-    const closeViewers = () => { for (const recipient of channel.viewers) recipient.close(); };
-    const notifyEnded = () => {
-      for (const recipient of channel.viewers) if (recipient.readyState === WebSocket.OPEN)
-        recipient.send(JSON.stringify({ type: 'ended' }));
-    };
     source.once('close', (code, reason) => {
+      if (channel.humanControl === source) channel.humanControl = undefined;
+      const attachedSet = channel.upstreams.get(source);
       channel.upstreams.delete(source);
-      if (squireChannels.get(id) === channel) squireChannels.delete(id);
-      if (!channel.viewers.size) return;
+      if (!attachedSet?.size || squireChannels.get(id) !== channel) return;
+      const attachedViewers = [...attachedSet];
+      const closeAttached = () => {
+        for (const r of attachedViewers) r.close();
+      };
+      const notifyEnded = () => {
+        for (const r of new Set([...attachedViewers, ...channel.viewers])) {
+          if (r.readyState === WebSocket.OPEN) r.send('{"type":"ended"}');
+        }
+      };
       if (code === 1000 && reason.toString() === 'share ended') {
         notifyEnded();
-        void endComputerSession(database, live, row).finally(closeViewers);
+        void endComputerSession(database, live, row).finally(closeAttached);
         return;
       }
       // Tunnel loss is not share expiry. Reconcile expiry and upstream status once.
-      void (async () => {
-        const current = await reconcileExpiredComputerSession(database, live, row);
-        if (current.status === 'ended') { notifyEnded(); return; }
-        let fetchError: unknown;
-        const reply = await fetch(row.upstream_url, { redirect: 'error',  })
-          .catch((error: unknown) => { fetchError = error; return undefined; });
-        if ((reply && (reply.status === 404 || reply.status === 410 || (reply.status === 530 && row.expires_at == null)))
-          || (!reply && row.expires_at == null && isMissingUpstreamHost(fetchError))) {
-          notifyEnded();
-          await endComputerSession(database, live, row);
-        }
-      })().finally(closeViewers).catch(() => {});
+      void reconcileExpiredComputerSession(database, live, row).then(async (current) => {
+        if (current.status === 'ended') notifyEnded();
+        else await fetchSquireUpstream(database, live, row, channel, notifyEnded);
+      }).finally(closeAttached).catch(() => {});
     });
-    source.once('error', () => { source.terminate(); });
+    source.once('error', () => source.terminate());
   });
 }
-export { computerViewerHtml } from './computer-session-computer-viewer-html.js';
-export { endComputerSessionByViewer } from './computer-session-computer-viewer-html.js';
+export { computerViewerHtml, endComputerSessionByViewer, serveComputerRetry } from './computer-session-computer-viewer-html.js';
