@@ -151,6 +151,7 @@ test('free-agent image publication bakes its digest into the sole server rollout
   assert.equal(existsSync('.github/workflows/free-agent-image.yml'), false);
   const workflow = parse(readFileSync('.github/workflows/unified-release.yml', 'utf8'));
   const steps = parse(readFileSync('.github/actions/server-leg/action.yml', 'utf8')).runs.steps;
+  const publishRun = steps.find(step => step.id === 'free_agent_image').run;
   const shared = readFileSync('packages/scripts/release-steps/server-leg.sh', 'utf8');
   for (const step of steps) if (step.run) {
     const key = step.run.split(' ').at(-1);
@@ -176,8 +177,10 @@ test('free-agent image publication bakes its digest into the sole server rollout
   try {
     mkdirSync(join(root, 'bin')); mkdirSync(join(root, 'packages/scripts'), { recursive: true });
     writeFileSync(join(root, 'packages/scripts/stage-free-agent-helper.sh'), 'exit 0\n');
-    const image = `registry.fly.io/beeline-free-agents:1.2.3-${releaseSha.slice(0, 12)}@sha256:${'c'.repeat(64)}`;
-    writeFileSync(join(root, 'bin/docker'), `#!/bin/sh\nprintf '%s\\n' '{"Descriptor":{"digest":"sha256:${'c'.repeat(64)}"}}'\n`, { mode: 0o755 });
+    const label = `1.2.3-${releaseSha.slice(0, 12)}`;
+    const tag = `registry.fly.io/beeline-free-agents:${label}`;
+    const image = `${tag}@sha256:${'c'.repeat(64)}`;
+    writeFileSync(join(root, 'bin/docker'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$CALLS"\nprintf '%s\\n' '{"Descriptor":{"digest":"sha256:${'c'.repeat(64)}"}}'\n`, { mode: 0o755 });
     writeFileSync(join(root, 'bin/flyctl'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
@@ -193,17 +196,23 @@ case "$1 $2" in
 esac
 `, { mode: 0o755 });
     const output = join(root, 'output');
-    const env = { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, RUNNER_TEMP: root,
+    const env = { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, RUNNER_TEMP: root, GITHUB_WORKSPACE: process.cwd(),
       RELEASE_SHA: releaseSha, RELEASE_VERSION: 'v1.2.3', GITHUB_OUTPUT: output,
       IMAGE_REF: image, EXEC_RESULT: '{"stdout":"refreshed"}', CALLS: join(root, 'calls') };
-    execFileSync('bash', ['-c', steps[publish].run], { cwd: root, env });
+    execFileSync('bash', ['-c', publishRun], { cwd: root, env });
     assert.equal(readFileSync(output, 'utf8').trim(), `image_ref=${image}`);
+    const config = 'apps/infra/fly.beeline-free-agents.toml';
+    assert.deepEqual(readFileSync(env.CALLS, 'utf8').trim().split('\n'), [
+      `deploy . --remote-only --depot=true --depot-scope app --config ${config} --app beeline-free-agents` +
+        ` --build-arg BEELINE_RELEASE_SHA=${releaseSha} --build-arg BEELINE_RELEASE_VERSION=v1.2.3` +
+        ` --image-label ${label} --build-only --push --yes`,
+      'auth docker',
+      `manifest inspect --verbose ${tag}`,
+    ]);
     assert.equal(steps[build].env.IMAGE_REF, '${{ steps.free_agent_image.outputs.image_ref }}');
     mkdirSync(join(root, 'server-release'));
     execFileSync('bash', ['-c', steps[verify].run], { cwd: root, env });
     const calls = readFileSync(env.CALLS, 'utf8');
-    const config = 'apps/infra/fly.beeline-free-agents.toml';
-    assert.ok(calls.split('\n').some(call => call.startsWith(`deploy . --local-only --config ${config} `) && !call.includes('--dockerfile')));
     const dockerfile = readFileSync(config, 'utf8').match(/^\s*dockerfile = "([^"]+)"$/m)?.[1];
     assert.ok(dockerfile);
     const resolvedDockerfile = join(dirname(config), dockerfile);
