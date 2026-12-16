@@ -59,6 +59,7 @@ export async function startStrictSquireGateway(options: {
   cookieSecret: string;
   frameOnConnect?: string;
   holdStatusCheck?: () => Promise<void> | undefined;
+  onHtmlRequest?: (readCount: number, hasCookie: boolean) => Promise<number | void> | number | void;
 }) {
   let redeemed = false;
   let ended = false;
@@ -93,6 +94,12 @@ export async function startStrictSquireGateway(options: {
         return;
       }
       htmlReads++;
+      const hasCookie = (request.headers.cookie ?? '').includes(`ts_share_session=${options.cookieSecret}`);
+      const overrideStatus = await options.onHtmlRequest?.(htmlReads, hasCookie);
+      if (typeof overrideStatus === 'number') {
+        response.writeHead(overrideStatus).end();
+        return;
+      }
       if (redeemed) {
         const hold = options.holdStatusCheck?.();
         if (hold) await hold;
@@ -101,7 +108,6 @@ export async function startStrictSquireGateway(options: {
         response.writeHead(410).end('Share ended');
         return;
       }
-      const hasCookie = (request.headers.cookie ?? '').includes(`ts_share_session=${options.cookieSecret}`);
       if (!redeemed) {
         redeemed = true;
         response.writeHead(200, {
@@ -512,7 +518,7 @@ export { assembleTurnPrompt } from '../../body/src/prompt-assembly.js';
 export { createAgentCommand,readAgentCommands } from './agent-command.js';
 export type { TokenAuth } from './auth.js';
 export { VIEWER_LAYOUT_SCRIPT,computerViewToken,computerViewerHtml,createComputerSession,endComputerSession,getComputerSession,refreshComputerSession,serveComputerSession,serveComputerStatus,trustedComputerShareUpstream,upgradeBodyComputerSource,upgradeComputerSession,upgradeComputerWaiter } from './computer-session.js';
-export { squireChannels, squireExpiryConfig } from './computer-session-computer-viewer-html.js';
+export { scheduleSquireChannelExpiry, squireChannels, squireExpiryConfig } from './computer-session-computer-viewer-html.js';
 export { claimAgentConnection } from './connection-presence.js';
 export { DaemonService } from './daemon-service.js';
 export { migrate } from './database.js';

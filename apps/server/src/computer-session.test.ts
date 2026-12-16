@@ -1,4 +1,4 @@
-import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, refreshComputerSession, squireChannels, startStrictSquireGateway, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
+import { createServer, createHmac, randomUUID, AddressInfo, mkdtemp, rm, join, describe, expect, it, WebSocket, WebSocketServer, shareChromiumPage, waitForComputerHandback, SYSTEM_IDENTITY_ID, systemLine, createAgentCommand, startQueuedTurn, readAgentCommands, DaemonService, createBeelineServer, readRoomViewMessage, assembleTurnPrompt, computerViewToken, createComputerSession, endComputerSession, getComputerSession, refreshComputerSession, scheduleSquireChannelExpiry, squireChannels, squireExpiryConfig, startStrictSquireGateway, trustedComputerShareUpstream, HUMAN, OTHER, AGENT, WORKSPACE, ROOM, testSquire, opened, next, nextType, until, fixtureScope1, type TokenAuth, type DaemonApiClient } from './test-support-computer-session.test-support.js';
 
 describe('computer session handoff', () => {
 const scope1 = fixtureScope1();
@@ -901,6 +901,67 @@ const scope1 = fixtureScope1();
       expect(squireChannels.has(share.id)).toBe(false);
     } finally {
       releaseStatusCheck();
+      await gateway.close();
+    }
+  }, 30_000);
+
+
+  it('does not race an idle probe against the first ticket redemption after an initial HTML failure', async () => {
+    const previousIdleMs = squireExpiryConfig.idleMs;
+    squireExpiryConfig.idleMs = 60;
+    let holdStarted!: () => void;
+    const holdPending = new Promise<void>((resolve) => { holdStarted = resolve; });
+    let releaseHold!: () => void;
+    const holdGate = new Promise<void>((resolve) => { releaseHold = resolve; });
+    const framePayload = Buffer.from('redeemed-once-frame').toString('base64');
+    const gateway = await startStrictSquireGateway({
+      token: 'q'.repeat(43),
+      cookieSecret: 'no-race-redemption-cookie',
+      frameOnConnect: framePayload,
+      onHtmlRequest: async (readCount) => {
+        if (readCount === 1) return 502;
+        if (readCount === 2) { holdStarted(); await holdGate; }
+        return undefined;
+      },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-redemption-race',
+        upstreamUrl: gateway.url,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+
+      // Initial HTML load fails transiently; no background uncookied probe may fire while idle.
+      const retryReply = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(retryReply.status).toBe(200);
+      expect(await retryReply.text()).toContain('computer-unavailable');
+      expect(squireChannels.has(share.id)).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(gateway.htmlReads).toBe(1);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      // Viewer opens and upstream holds the redemption past idleMs while an idle timer also runs.
+      const viewerLoad1 = fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      await holdPending;
+      scheduleSquireChannelExpiry(scope1.database, scope1.live, share.id, null);
+      const viewerLoad2 = fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(gateway.htmlReads).toBe(2);
+      releaseHold();
+
+      expect((await viewerLoad1).status).toBe(200);
+      expect((await viewerLoad2).status).toBe(200);
+      expect(gateway.uncookiedReplayCount).toBe(0);
+      const viewer = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      const frame = next(viewer);
+      await opened(viewer);
+      expect(JSON.parse(await frame)).toEqual({ type: 'frame', data: framePayload });
+      viewer.close();
+      await new Promise<void>((resolve) => viewer.once('close', resolve));
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
+    } finally {
+      releaseHold();
+      squireExpiryConfig.idleMs = previousIdleMs;
       await gateway.close();
     }
   }, 30_000);

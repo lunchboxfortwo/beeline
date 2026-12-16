@@ -15,8 +15,7 @@ const PAGE_HEADERS = {
 };
 
 export function serveComputerEnded(response: ServerResponse, id: string): void {
-  response.writeHead(410, PAGE_HEADERS);
-  response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+  response.writeHead(410, PAGE_HEADERS).end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{margin:0;display:grid;place-items:center;height:100vh;background:var(--beeline-canvas,Canvas);color:var(--beeline-ink,CanvasText);font:15px system-ui,sans-serif}
     </style><div>This browser session has ended.</div><script>
     const notice={type:'computer-ended',id:'${id}'};
@@ -25,8 +24,7 @@ export function serveComputerEnded(response: ServerResponse, id: string): void {
 }
 
 export function serveComputerRetry(_request: IncomingMessage, response: ServerResponse, id?: string): void {
-  response.writeHead(200, PAGE_HEADERS);
-  response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+  response.writeHead(200, PAGE_HEADERS).end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{margin:0;display:grid;place-items:center;height:100vh;background:var(--beeline-canvas,Canvas);color:var(--beeline-ink,CanvasText);font:15px system-ui,sans-serif}
     button{border:1px solid var(--beeline-strongStroke,ButtonBorder);border-radius:12px;background:var(--beeline-canvas,Canvas);color:inherit;padding:10px 14px}
     </style><div><button id="retry">Try again</button></div><script>
@@ -184,6 +182,7 @@ export type SquireChannel = {
   previewSentAt: Map<WebSocket, number>;
   expiryClock?: OwnerScheduleClock;
   expiryRetries?: number;
+  expiryGen?: number;
   live?: LiveHub;
 };
 
@@ -222,25 +221,29 @@ export function detachSquireTunnelViewer(ch: SquireChannel, source: WebSocket, s
 export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | undefined, id: string, expiresAt?: Date | null, minDelay = 0): void {
   const ch = squireChannels.get(id);
   if (!ch) return;
+  if (!ch.html && !ch.upstreamCookie && !ch.viewers.size && !ch.upstreams.size && !ch.htmlFetch) return closeSquireChannel(id);
   ch.live = live ?? ch.live;
+  ch.expiryGen = (ch.expiryGen ?? 0) + 1;
+  ch.expiryRetries = 0;
   const delay = expiresAt != null ? Math.max(minDelay, +new Date(expiresAt) - Date.now()) : ch.viewers.size ? undefined : squireExpiryConfig.idleMs;
-  if (delay === undefined) {
-    ch.expiryClock?.stop();
-    return;
-  }
+  if (delay === undefined) return ch.expiryClock?.stop();
   ch.expiryClock ??= new OwnerScheduleClock(() => {
+    const runGen = ch.expiryGen;
+    const active = () => squireChannels.get(id) === ch && ch.expiryGen === runGen;
     void getComputerSession(db, id).then(async (row) => {
-      if (squireChannels.get(id) !== ch) return;
+      if (!active()) return;
       const next = row && await reconcileExpiredComputerSession(db, ch.live, row);
+      if (!active()) return;
       ch.expiryRetries = 0;
-      if (squireChannels.get(id) !== ch) return;
       if (!next || next.status !== 'live') closeComputerChannels(id);
       else if (next.expires_at != null) scheduleSquireChannelExpiry(db, ch.live, id, next.expires_at, 25);
-      else if (!ch.viewers.size && !ch.upstreams.size && (await fetchSquireUpstream(db, ch.live, next, ch)) !== 'ended') {
-        scheduleSquireChannelExpiry(db, ch.live, id, null);
+      else if (!ch.viewers.size && !ch.upstreams.size) {
+        if (ch.htmlFetch) await ch.htmlFetch;
+        else if ((ch.html || ch.upstreamCookie) && (await fetchSquireUpstream(db, ch.live, next, ch, undefined, 'idle')) === 'ended') return;
+        if (active()) scheduleSquireChannelExpiry(db, ch.live, id, null);
       }
     }).catch(() => {
-      if (squireChannels.get(id) === ch) ch.expiryClock?.arm(Math.min(30_000, 25 * 2 ** Math.min(10, ch.expiryRetries = (ch.expiryRetries ?? 0) + 1)));
+      if (active()) ch.expiryClock?.arm(Math.min(30_000, 25 * 2 ** Math.min(10, ch.expiryRetries = (ch.expiryRetries ?? 0) + 1)));
     });
   });
   ch.expiryClock.arm(delay);

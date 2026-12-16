@@ -1,4 +1,4 @@
-import { createServer, AddressInfo, spawn, existsSync, mkdtemp, readFile, rm, join, describe, expect, it, WebSocket, WebSocketServer, findChromiumPage, shareChromiumPage, waitForComputerHandback, computerViewToken, computerViewerHtml, createComputerSession, endComputerSession, getComputerSession, squireChannels, squireExpiryConfig, startStrictSquireGateway, HUMAN, OTHER, AGENT, ROOM, testSquire, opened, next, nextType, until, fixtureScope1 } from './test-support-computer-session.test-support.js';
+import { createServer, AddressInfo, spawn, existsSync, mkdtemp, readFile, rm, join, describe, expect, it, WebSocket, WebSocketServer, findChromiumPage, shareChromiumPage, waitForComputerHandback, computerViewToken, computerViewerHtml, createComputerSession, endComputerSession, getComputerSession, refreshComputerSession, squireChannels, squireExpiryConfig, startStrictSquireGateway, HUMAN, OTHER, AGENT, ROOM, testSquire, opened, next, nextType, until, fixtureScope1 } from './test-support-computer-session.test-support.js';
 
 describe('computer session handoff', () => {
 const scope1 = fixtureScope1();
@@ -839,6 +839,91 @@ const scope1 = fixtureScope1();
       await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
       expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
       expect(gateway.uncookiedReplayCount).toBe(0);
+    } finally {
+      squireExpiryConfig.idleMs = previousIdleMs;
+      await gateway.close();
+    }
+  }, 30_000);
+
+
+  it('does not let a pending idle probe overwrite a refreshed expiry deadline', async () => {
+    const previousIdleMs = squireExpiryConfig.idleMs;
+    squireExpiryConfig.idleMs = 100;
+    let probeStarted!: () => void;
+    const probePending = new Promise<void>((resolve) => { probeStarted = resolve; });
+    let releaseProbe!: () => void;
+    const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+    const gateway = await startStrictSquireGateway({
+      token: 'n'.repeat(43),
+      cookieSecret: 'idle-probe-renew-cookie',
+      holdStatusCheck: () => { probeStarted(); return probeGate; },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-idle-probe-renew',
+        upstreamUrl: gateway.url,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      expect((await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`)).status).toBe(200);
+      await probePending;
+
+      // Renew with a short expiry while the idle probe is held, then restore a long idleMs so a stale re-arm would miss expiry.
+      expect(await refreshComputerSession(scope1.database, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-idle-probe-renew',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 250,
+      })).toEqual({ live: true });
+      squireExpiryConfig.idleMs = 60_000;
+      releaseProbe();
+
+      await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
+    } finally {
+      releaseProbe();
+      squireExpiryConfig.idleMs = previousIdleMs;
+      await gateway.close();
+    }
+  }, 30_000);
+
+
+  it('keeps an idle share live across an upstream 530 outage and reopens after recovery', async () => {
+    const previousIdleMs = squireExpiryConfig.idleMs;
+    squireExpiryConfig.idleMs = 100;
+    let outage = false;
+    let seen530 = 0;
+    const framePayload = Buffer.from('after-530-frame').toString('base64');
+    const gateway = await startStrictSquireGateway({
+      token: 'p'.repeat(43),
+      cookieSecret: 'idle-530-recovery-cookie',
+      frameOnConnect: framePayload,
+      onHtmlRequest: () => {
+        if (!outage) return undefined;
+        seen530++;
+        return 530;
+      },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-idle-530',
+        upstreamUrl: gateway.url,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      expect((await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`)).status).toBe(200);
+
+      outage = true;
+      await until(async () => seen530 >= 1 ? true : undefined, 5_000);
+      expect(squireChannels.has(share.id)).toBe(true);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('live');
+
+      outage = false;
+      expect((await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`)).status).toBe(200);
+      const viewer = new WebSocket(`${scope1.origin.replace('http:', 'ws:')}/s/${share.id}/stream?access=${access}`);
+      const frame = next(viewer);
+      await opened(viewer);
+      expect(JSON.parse(await frame)).toEqual({ type: 'frame', data: framePayload });
+      expect(gateway.uncookiedReplayCount).toBe(0);
+      viewer.close();
+      await new Promise<void>((resolve) => viewer.once('close', resolve));
+      await endComputerSession(scope1.database, scope1.live, (await getComputerSession(scope1.database, share.id))!);
     } finally {
       squireExpiryConfig.idleMs = previousIdleMs;
       await gateway.close();

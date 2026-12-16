@@ -1,5 +1,5 @@
 export function mergeSquireCookieHeader(existing: string | undefined, headers: Headers): string | undefined {
-  const raw = headers.getSetCookie?.() ?? [headers.get('set-cookie') ?? ''].filter(Boolean);
+  const raw = headers.getSetCookie();
   if (!raw.length) return existing;
   const jar = new Map<string, string>();
   for (const p of `${existing ?? ''};${raw.map((h) => h.split(';', 1)[0]).join(';')}`.split(';')) {
