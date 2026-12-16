@@ -1,12 +1,16 @@
 import { Platform } from 'react-native';
 import { getBuzzNotificationTargetFromData } from '@/utils/notificationRouting';
 import type { PushLevel } from '@beeline/api-contract/phone';
-import { ACTION_OUTCOME_DATA_KEY } from './notification-actions';
+import {
+  ACTION_OUTCOME_DATA_KEY,
+  INLINE_REPLY_DISMISSAL,
+  type OutcomeNotification,
+} from './notification-actions';
 
 export type PresentedNotification = {
   request: {
     identifier: string;
-    content?: { data?: unknown };
+    content?: { data?: unknown; title?: string | null; body?: string | null };
   };
 };
 
@@ -99,7 +103,7 @@ export async function dismissPresentedNotificationsForChannel(
   await dismissPresentedNotificationsForChannels([{ channelId }], api, platform);
 }
 
-/** An Android row rewritten to confirm a tapped action, such as "Replied". */
+/** A retry row or an action confirmation posted by an older app. */
 function isActionOutcome(notification: PresentedNotification): boolean {
   const data = notification.request.content?.data;
   return Boolean(
@@ -126,6 +130,69 @@ export type ChannelRead = {
 
 function isNativeNotificationPlatform(): boolean {
   return Platform.OS === 'ios' || Platform.OS === 'android';
+}
+
+/** Clear the presented pushes for a grant just answered on this device. */
+export async function dismissNativePresentedNotificationsForGrant(grantId: string): Promise<void> {
+  if (!isNativeNotificationPlatform()) return;
+
+  try {
+    const api: PresentedNotificationApi = await import('expo-notifications');
+    const presented = await api.getPresentedNotificationsAsync();
+    const matching = presented.filter(({ request }) => {
+      const data = request.content?.data;
+      return data && typeof data === 'object' && 'grantId' in data && data.grantId === grantId;
+    });
+    await Promise.all(matching.map(({ request }) => api.dismissNotificationAsync(request.identifier)));
+  } catch (error) {
+    console.warn('[PUSH ACTION] grant dismiss failed', error);
+  }
+}
+
+/** Android can hold a spinning reply in the shade after an app cancels it. */
+export async function dismissAndroidInlineReply(
+  notificationId: string,
+  api: Pick<PresentedNotificationApi, 'getPresentedNotificationsAsync' | 'dismissNotificationAsync'>,
+  rewrite: (notification: OutcomeNotification) => Promise<void>,
+): Promise<void> {
+  const findRow = async () => (await api.getPresentedNotificationsAsync()).find(
+    ({ request }) => request.identifier === notificationId,
+  );
+  const waitForShade = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
+
+  await api.dismissNotificationAsync(notificationId);
+  await waitForShade();
+  const original = await findRow();
+  if (!original) return;
+
+  const content = original.request.content;
+  const data = content?.data;
+  await rewrite({
+    identifier: notificationId,
+    title: content?.title ?? 'Beeline',
+    body: content?.body ?? '',
+    data: {
+      ...(data && typeof data === 'object' ? data : {}),
+      [ACTION_OUTCOME_DATA_KEY]: INLINE_REPLY_DISMISSAL,
+    },
+    quiet: true,
+  });
+
+  // Expo resolves scheduling before Android presents the update. Wait for it
+  // to replace the original before canceling, then check that the row is gone.
+  let canceledRewrite = false;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await waitForShade();
+    const row = await findRow();
+    if (!row && canceledRewrite) return;
+    const rowData = row?.request.content?.data;
+    if (rowData && typeof rowData === 'object' &&
+        (rowData as Record<string, unknown>)[ACTION_OUTCOME_DATA_KEY] === INLINE_REPLY_DISMISSAL) {
+      await api.dismissNotificationAsync(notificationId);
+      canceledRewrite = true;
+    }
+  }
+  if (await findRow()) throw new Error('Android inline reply notification stayed presented');
 }
 
 /** Dismiss every presented push for an open Room or corner on native platforms. */

@@ -15,6 +15,7 @@ import {
   type NotificationActionDeps,
   type OutcomeNotification,
 } from './notification-actions';
+import { dismissAndroidInlineReply } from './presented-notifications';
 
 /**
  * Wires `notification-actions.ts` to the device. Imported from the app entry
@@ -50,9 +51,6 @@ async function present(notification: OutcomeNotification): Promise<void> {
         ? { categoryIdentifier: notification.categoryIdentifier }
         : {}),
       sound: notification.quiet ? false : 'default',
-      ...(platform === 'ios' && notification.quiet
-        ? { interruptionLevel: 'passive' as const }
-        : {}),
     },
     trigger:
       platform === 'android' && notification.quiet
@@ -80,6 +78,10 @@ const deps: NotificationActionDeps = {
     ),
   newMessageId,
   present,
+  dismiss: (notificationId, kind) =>
+    platform === 'android' && kind === 'reply'
+      ? dismissAndroidInlineReply(notificationId, Notifications, present)
+      : Notifications.dismissNotificationAsync(notificationId),
   handled: createHandledActionStore(AsyncStorage),
   inFlight: new Map(),
   log: (message) => console.warn(message),

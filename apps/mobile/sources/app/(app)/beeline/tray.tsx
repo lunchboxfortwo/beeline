@@ -11,6 +11,7 @@ import { useIsDesktop } from '@/utils/responsive';
 import { useActiveCommunityId, useWorkspaceDiscoveryId } from '@/buzz/use-active-community';
 import { useWorkBoard, useWorkBoardUnavailable, loadWorkBoard } from '@/buzz/work-board-store';
 import { prefetchPushRoom } from '@/push/push-room-prefetch';
+import { dismissNativePresentedNotificationsForGrant } from '@/push/presented-notifications';
 import { monolithPhoneOperation } from '@/sync/transport/monolith-operation';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { Btn, Copy, T } from '@/ui/grammar';
@@ -137,6 +138,7 @@ export default function TrayScreen() {
                 grantId: action.grantId,
                 decision: action.decision,
               });
+              void dismissNativePresentedNotificationsForGrant(action.grantId);
               break;
             case 'write-access':
               await monolithPhoneOperation('decideWritePermission', {

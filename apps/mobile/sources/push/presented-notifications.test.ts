@@ -15,11 +15,14 @@ vi.mock('expo-notifications', () => {
 });
 
 import {
+  dismissAndroidInlineReply,
   dismissNativePresentedNotificationsForChannel,
   dismissNativePresentedNotificationsForChannels,
+  dismissNativePresentedNotificationsForGrant,
   dismissPresentedNotificationsForChannels,
 } from './presented-notifications';
-import { ACTION_OUTCOME_DATA_KEY } from './notification-actions';
+import { ACTION_OUTCOME_DATA_KEY, INLINE_REPLY_DISMISSAL } from './notification-actions';
+import { decideForegroundNotificationDisplay } from './foreground-policy';
 
 beforeEach(() => {
   platformState.OS = 'ios';
@@ -60,6 +63,7 @@ it('skips expo-notifications completely on non-native platforms', async () => {
   const fresh = await import('./presented-notifications');
 
   await fresh.dismissNativePresentedNotificationsForChannel('room-a');
+  await fresh.dismissNativePresentedNotificationsForGrant('grant-a');
   await fresh.dismissNativePresentedNotificationsForChannels(
     [{ channelId: 'room-a', messageId: 'm1', readMessageIds: ['m1'] }],
     { keepActionOutcomes: true },
@@ -68,6 +72,93 @@ it('skips expo-notifications completely on non-native platforms', async () => {
   expect(notificationsLoaded).not.toHaveBeenCalled();
   expect(notificationsApi.getPresentedNotificationsAsync).not.toHaveBeenCalled();
   expect(notificationsApi.dismissNotificationAsync).not.toHaveBeenCalled();
+});
+
+it.each(['ios', 'android'] as const)('dismisses every presented push for the answered grant on %s', async (os) => {
+  platformState.OS = os;
+  notificationsApi.getPresentedNotificationsAsync.mockResolvedValue([
+    { request: { identifier: 'grant-push', content: { data: { grantId: 'grant-a' } } } },
+    { request: { identifier: 'grant-retry', content: { data: { grantId: 'grant-a', attempt: '1' } } } },
+    { request: { identifier: 'other-grant', content: { data: { grantId: 'grant-b' } } } },
+    { request: { identifier: 'room-message', content: { data: { channelId: 'room-a' } } } },
+    { request: { identifier: 'missing-data' } },
+  ]);
+
+  await dismissNativePresentedNotificationsForGrant('grant-a');
+
+  expect(notificationsApi.dismissNotificationAsync.mock.calls).toEqual([['grant-push'], ['grant-retry']]);
+  expect(notificationsApi.setBadgeCountAsync).not.toHaveBeenCalled();
+});
+
+it('logs a failed grant push dismissal and still attempts the other matching rows', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const error = new Error('Dismiss unavailable');
+  notificationsApi.dismissNotificationAsync.mockRejectedValueOnce(error);
+  notificationsApi.getPresentedNotificationsAsync.mockResolvedValue([
+    { request: { identifier: 'first', content: { data: { grantId: 'grant-a' } } } },
+    { request: { identifier: 'second', content: { data: { grantId: 'grant-a' } } } },
+  ]);
+
+  try {
+    await expect(dismissNativePresentedNotificationsForGrant('grant-a')).resolves.toBeUndefined();
+    expect(notificationsApi.dismissNotificationAsync.mock.calls).toEqual([['first'], ['second']]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('dismiss'), error);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('skips the Android inline reply rewrite when the first dismissal clears the row', async () => {
+  const rewrite = vi.fn();
+
+  await dismissAndroidInlineReply('reply-push', notificationsApi, rewrite);
+
+  expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledExactlyOnceWith('reply-push');
+  expect(rewrite).not.toHaveBeenCalled();
+});
+
+it('waits for a retained Android reply row to be silently rewritten before dismissing it again', async () => {
+  const content = {
+    title: 'Original title',
+    body: 'Original message',
+    data: { type: 'channel-activity', channelId: 'room-a', messageId: 'm1' },
+  };
+  const replacementData = { ...content.data, [ACTION_OUTCOME_DATA_KEY]: INLINE_REPLY_DISMISSAL };
+  const original = { request: { identifier: 'reply-push', content } };
+  const replacement = { request: { identifier: 'reply-push', content: { ...content, data: replacementData } } };
+  notificationsApi.getPresentedNotificationsAsync
+    .mockResolvedValueOnce([original])
+    .mockResolvedValueOnce([original])
+    .mockResolvedValueOnce([replacement])
+    .mockResolvedValueOnce([replacement]);
+  const rewrite = vi.fn(async () => {
+    expect(notificationsApi.dismissNotificationAsync).toHaveBeenCalledOnce();
+  });
+  notificationsApi.dismissNotificationAsync
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(async () => {
+      expect(notificationsApi.getPresentedNotificationsAsync).toHaveBeenCalledTimes(3);
+    });
+
+  await dismissAndroidInlineReply('reply-push', notificationsApi, rewrite);
+
+  expect(rewrite).toHaveBeenCalledExactlyOnceWith({
+    identifier: 'reply-push',
+    title: content.title,
+    body: content.body,
+    data: replacementData,
+    quiet: true,
+  });
+  expect(decideForegroundNotificationDisplay({
+    appState: 'active',
+    openChannelId: 'room-a',
+    data: replacementData,
+  })).toMatchObject({ shouldPresent: true, shouldPlaySound: false });
+  expect(notificationsApi.dismissNotificationAsync.mock.calls).toEqual([
+    ['reply-push'],
+    ['reply-push'],
+    ['reply-push'],
+  ]);
 });
 
 it.each(['ios', 'android'] as const)(

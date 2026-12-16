@@ -1,5 +1,5 @@
 import { getBuzzNotificationTargetFromData } from '@/utils/notificationRouting';
-import { ACTION_OUTCOME_DATA_KEY } from './notification-actions';
+import { ACTION_OUTCOME_DATA_KEY, INLINE_REPLY_DISMISSAL } from './notification-actions';
 
 /**
  * Foreground banner policy for remote push notifications.
@@ -18,8 +18,8 @@ import { ACTION_OUTCOME_DATA_KEY } from './notification-actions';
  * - Always suppress when the notification's channel/Room id is the currently
  *   open Room, regardless of app state — even mid-transition they are already
  *   reading exactly that conversation.
- * - Always present an Android rewrite of a notification whose action was just
- *   answered; suppressing it leaves an inline reply spinning in the shade.
+ * - Present Android action rewrites so the retry is visible or a spinning
+ *   reply can be dismissed.
  * - Background/unrelated notifications keep their existing display behavior.
  *
  * This is display policy ONLY. Deep-link routing of notification responses
@@ -71,11 +71,13 @@ export function decideForegroundNotificationDisplay(
 ): ForegroundNotificationDecision {
   const { appState, openChannelId, data } = input;
 
-  if (
-    data &&
-    typeof data === 'object' &&
-    (data as Record<string, unknown>)[ACTION_OUTCOME_DATA_KEY] === 'true'
-  ) {
+  const actionOutcome = data && typeof data === 'object'
+    ? (data as Record<string, unknown>)[ACTION_OUTCOME_DATA_KEY]
+    : undefined;
+  if (actionOutcome === INLINE_REPLY_DISMISSAL) {
+    return { shouldPresent: true, shouldPlaySound: false, reason: 'action-outcome' };
+  }
+  if (actionOutcome === 'true') {
     return { shouldPresent: true, shouldPlaySound: true, reason: 'action-outcome' };
   }
 

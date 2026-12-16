@@ -13,13 +13,9 @@ import {
  * The server names the category on the push (`push-actions.ts` in the
  * contract); this file registers the matching categories and turns one tapped
  * action into the SAME phone operation the in-app control calls
- * (`decideAgentGrant`, `sendRoomReply`), then rewrites the notification with
- * the outcome. The phone never decides anything the server would refuse.
- *
- * Android keeps the notification and rewrites it in place. iOS closes a
- * notification the moment an action is tapped and offers no way to edit a
- * delivered one, so its outcome is a new notification: quiet (passive, no
- * sound) on success, ordinary on failure because the person must act.
+ * (`decideAgentGrant`, `sendRoomReply`). An answered action clears its
+ * notification. A failure re-offers the action in the same row on Android
+ * and in a new row on iOS.
  *
  * Every function here takes its platform effects as arguments so the whole
  * path is testable without a device.
@@ -248,145 +244,44 @@ export interface OutcomeNotification {
   title: string;
   body: string;
   subtitle?: string;
-  data: Data;
+  data: Record<string, unknown>;
   categoryIdentifier?: string;
   quiet: boolean;
 }
 
-const GRANT_DONE: Readonly<Record<AgentGrantDecision, string>> = {
-  once: 'Accepted',
-  always: 'Accepted',
-  deny: 'Denied',
-};
-
-function withoutAction(data: Data): Data {
-  const { categoryId: _categoryId, ...rest } = data;
-  return rest;
-}
-
 /**
- * Marks an Android rewrite in its data. Android keeps an inline reply spinning
- * until the tapped notification is updated, so the foreground display policy
- * must post the rewrite even while the app is active.
+ * Marks an Android rewrite so the foreground display policy can present it
+ * and a Room read can preserve the retry action.
  */
 export const ACTION_OUTCOME_DATA_KEY = 'actionOutcome';
+/** A temporary Android rewrite that releases the inline reply before dismissal. */
+export const INLINE_REPLY_DISMISSAL = 'dismiss-inline-reply';
 
-export function outcomeNotification(
+function retryNotification(
   request: NotificationActionRequest,
-  outcome: NotificationActionOutcome,
-  platform: Platform,
-): OutcomeNotification {
-  const notification = platformOutcomeNotification(request, outcome, platform);
-  if (platform !== 'android') return notification;
-  return { ...notification, data: { ...notification.data, [ACTION_OUTCOME_DATA_KEY]: 'true' } };
-}
-
-function platformOutcomeNotification(
-  request: NotificationActionRequest,
-  outcome: NotificationActionOutcome,
   platform: Platform,
 ): OutcomeNotification {
   const android = platform === 'android';
-  // A failure re-offers the action. Android rewrites the same notification: one
-  // whose inline reply is still spinning cannot be taken down, only updated.
-  // iOS already closed it, so its retry is a new notification.
   const attempt = String(Number(request.data.attempt ?? '0') + 1);
-  const retryId = android
+  const identifier = android
     ? request.notificationId
     : `${request.notificationId.replace(/#.*$/, '')}#retry-${attempt}`;
-  if (request.kind === 'grant') {
-    if (outcome === 'done')
-      return android
-        ? {
-            identifier: request.notificationId,
-            title: 'Beeline',
-            body: GRANT_DONE[request.decision],
-            data: withoutAction(request.data),
-            quiet: true,
-          }
-        : {
-            identifier: `${request.notificationId}#done`,
-            title: 'Beeline',
-            body: GRANT_DONE[request.decision],
-            data: withoutAction(request.data),
-            quiet: true,
-          };
-    if (outcome === 'settled')
-      return android
-        ? {
-            identifier: request.notificationId,
-            title: 'Beeline',
-            body: request.body,
-            subtitle: 'Already answered · tap to open',
-            data: withoutAction(request.data),
-            quiet: true,
-          }
-        : {
-            identifier: `${request.notificationId}#done`,
-            title: 'Beeline',
-            body: `Already answered · ${request.body} · tap to open`,
-            data: withoutAction(request.data),
-            quiet: false,
-          };
-    return android
-      ? {
-          identifier: retryId,
-          title: 'Beeline',
-          body: request.body,
-          subtitle: "Couldn't send · tap to open",
-          data: { ...request.data, attempt },
-          categoryIdentifier: PUSH_ACTION_CATEGORIES.grant,
-          quiet: true,
-        }
-      : {
-          identifier: retryId,
-          title: 'Beeline',
-          body: `Couldn't answer · ${request.body} · tap to open`,
-          data: { ...request.data, attempt },
-          categoryIdentifier: PUSH_ACTION_CATEGORIES.grant,
-          quiet: false,
-        };
-  }
-  if (outcome === 'done') {
-    const author = request.data.authorName || 'them';
-    return android
-      ? {
-          identifier: request.notificationId,
-          title: 'Beeline',
-          body: `${request.body}\nYou: ${request.text}`,
-          subtitle: 'Replied',
-          data: withoutAction(request.data),
-          quiet: true,
-        }
-      : {
-          identifier: `${request.notificationId}#done`,
-          title: 'Beeline',
-          body: `Replied to ${author} · ${request.text}`,
-          data: withoutAction(request.data),
-          quiet: true,
-        };
-  }
   // A failed reply keeps Reply so it can be retried from the notification, and
   // carries the typed text so a tap opens the Room with it in the composer.
-  const data = { ...request.data, replyDraft: request.text, attempt };
-  return android
-    ? {
-        identifier: retryId,
-        title: 'Beeline',
-        body: request.body,
-        subtitle: "Couldn't send · tap to open",
-        data,
-        categoryIdentifier: PUSH_ACTION_CATEGORIES.reply,
-        quiet: true,
-      }
-    : {
-        identifier: retryId,
-        title: 'Beeline',
-        body: `Couldn't send your reply to ${request.data.authorName || 'them'} · tap to open`,
-        data,
-        categoryIdentifier: PUSH_ACTION_CATEGORIES.reply,
-        quiet: false,
-      };
+  const data: Data = { ...request.data, attempt };
+  if (request.kind === 'reply') data.replyDraft = request.text;
+  const iosBody = request.kind === 'grant'
+    ? `Couldn't answer · ${request.body} · tap to open`
+    : `Couldn't send your reply to ${request.data.authorName || 'them'} · tap to open`;
+  return {
+    identifier,
+    title: 'Beeline',
+    body: android ? request.body : iosBody,
+    ...(android ? { subtitle: "Couldn't send · tap to open" } : {}),
+    data: android ? { ...data, [ACTION_OUTCOME_DATA_KEY]: 'true' } : data,
+    categoryIdentifier: PUSH_ACTION_CATEGORIES[request.kind],
+    quiet: android,
+  };
 }
 
 /** Durable at-most-once memory for tapped actions (a response can reach JS twice). */
@@ -438,6 +333,7 @@ export interface NotificationActionDeps {
   }): Promise<unknown>;
   newMessageId(): string;
   present(notification: OutcomeNotification): Promise<void>;
+  dismiss(notificationId: string, kind: NotificationActionRequest['kind']): Promise<void>;
   handled: HandledActionStore;
   /**
    * Responses being answered right now in this JS runtime, with the work that
@@ -473,8 +369,7 @@ export async function handleNotificationAction(
   // waits for the first to finish: on Android a closed app runs the tap as a
   // headless task AND hands it to the response listener, and Android may
   // freeze the process as soon as the task returns. A task that returned
-  // early left the reply posted but the notification spinning, never
-  // rewritten.
+  // early can leave the reply posted and its notification spinning.
   const running = deps.inFlight.get(request.key);
   if (running) {
     await running.catch(() => undefined);
@@ -512,7 +407,17 @@ async function answerNotificationAction(
       `[PUSH ACTION] ${request.kind} failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  await deps.present(outcomeNotification(request, outcome, deps.platform));
+  if (outcome === 'failed') {
+    await deps.present(retryNotification(request, deps.platform));
+  } else {
+    try {
+      await deps.dismiss(request.notificationId, request.kind);
+    } catch (error) {
+      deps.log?.(
+        `[PUSH ACTION] dismiss failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   return outcome;
 }
 
