@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { resolveFace } from '@beeline/api-contract/phone';
 import type { SqlDatabase } from './database.js';
 import { emailAnimals } from './email-art/animals.js';
-import { emailPlateColor } from './email-art/palette.js';
+import { identityPalette } from './face-palette.generated.js';
 import { emailLogoPath } from './email-art/logo.js';
 
 const cache = new Map<string, { expires: number; bytes: Buffer }>();
@@ -40,7 +40,7 @@ export async function serveEmailImage(db: SqlDatabase, url: URL, response: Serve
       if (rendering >= 4) return end(503);
       rendering++;
       try {
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100"><rect width="100" height="100" rx="${tilt ? 4.69 : size === 32 ? 15 : 7.5}" fill="${emailPlateColor(row.id)}"/><g transform="translate(10 10) scale(.8)">${emailAnimals[resolveFace(row.face_id,row.id)]}</g></svg>`;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100"><rect width="100" height="100" rx="${tilt ? 4.69 : size === 32 ? 15 : 7.5}" fill="${identityPalette(row.id, 'agent').mid}"/><g transform="translate(10 10) scale(.8)">${emailAnimals[resolveFace(row.face_id,row.id)]}</g></svg>`;
         bytes = await sharp(row.bytes ? Buffer.from(row.bytes) : Buffer.from(svg), { limitInputPixels: 1_000_000 })
           .resize(size,size,{fit:'cover'}).rotate(tilt,{ background: '#00000000' }).png().toBuffer();
         if (cache.size >= 256) cache.delete(cache.keys().next().value!);
