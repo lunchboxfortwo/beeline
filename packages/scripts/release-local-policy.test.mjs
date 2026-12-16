@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -219,14 +219,30 @@ test('executable tool shims stop after a failed build and keep caps on build con
   try {
     const log = join(directory, 'calls');
     const docker = join(directory, 'docker'), flyctl = join(directory, 'flyctl');
-    for (const [file, code] of [[docker, 7], [flyctl, 0]]) writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit ${code}\n`, { mode: 0o700 });
-    const env = writeToolAdapters(directory, { slice: 'beeline-ci3.slice', docker, flyctl });
-    // The release leg passes the Fly config, whose dockerfile is relative to apps/infra.
-    await assert.rejects(run(join(env.PATH, 'flyctl'), ['deploy', '.', '--config', 'apps/infra/fly.beeline-free-agents.toml', '--app', 'beeline-free-agents', '--local-only', '--build-only', '--push', '--image-label', 'fixture'], { env: { ...process.env, ...env } }), error => error.code === 7);
+    writeFileSync(docker, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 7\n`, { mode: 0o700 });
+    writeFileSync(flyctl, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nif [ "$1" = deploy ]; then exit 9; fi\n`, { mode: 0o700 });
+    const tools = writeToolAdapters(directory, { slice: 'beeline-ci3.slice', docker, flyctl });
+    const env = { ...process.env, ...tools, PATH: `${tools.PATH}:${process.env.PATH}` };
+    await assert.rejects(run(join(tools.PATH, 'flyctl'), ['deploy', '.', '--config', 'apps/infra/fly.beeline-server.toml', '--app', 'beeline-server', '--local-only', '--build-only', '--push', '--image-label', 'fixture'], { cwd: root, env }), error => error.code === 7);
     const calls = readFileSync(log, 'utf8').trim().split('\n');
     assert.equal(calls.length, 2);
     assert.equal(calls[0], 'auth docker');
-    assert.match(calls[1], /build --cgroup-parent=beeline-ci3.slice --file apps\/infra\/free-agent\/Dockerfile /);
+    assert.match(calls[1], /build --cgroup-parent=beeline-ci3.slice --file apps\/server\/Dockerfile /);
+
+    mkdirSync(join(directory, 'packages/scripts'), { recursive: true });
+    writeFileSync(join(directory, 'packages/scripts/stage-free-agent-helper.sh'), 'exit 0\n');
+    symlinkSync(join(root, 'apps'), join(directory, 'apps'));
+    writeFileSync(log, '');
+    const output = join(directory, 'output');
+    const releaseEnv = { ...env, RELEASE_SHA: 'a'.repeat(40), RELEASE_VERSION: 'v1.2.3',
+      RUNNER_TEMP: directory, GITHUB_OUTPUT: output };
+    await assert.rejects(run('bash', [join(root, 'packages/scripts/release-steps/server-leg.sh'), 'free_agent_image'], {
+      cwd: directory, env: releaseEnv,
+    }), error => error.code === 9);
+    const remoteCalls = readFileSync(log, 'utf8').trim().split('\n');
+    assert.equal(remoteCalls.length, 1);
+    assert.match(remoteCalls[0], /^deploy \. --remote-only --depot=true --depot-scope app .* --app beeline-free-agents /);
+    assert.equal(existsSync(output), false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
