@@ -183,6 +183,7 @@ export type SquireChannel = {
   expiryClock?: OwnerScheduleClock;
   expiryRetries?: number;
   expiryGen?: number;
+  expiresAt?: number;
   live?: LiveHub;
 };
 
@@ -221,11 +222,16 @@ export function detachSquireTunnelViewer(ch: SquireChannel, source: WebSocket, s
 export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | undefined, id: string, expiresAt?: Date | null, minDelay = 0): void {
   const ch = squireChannels.get(id);
   if (!ch) return;
-  if (!ch.html && !ch.upstreamCookie && !ch.viewers.size && !ch.upstreams.size && !ch.htmlFetch) return closeSquireChannel(id);
   ch.live = live ?? ch.live;
+  const nextExpiry = expiresAt != null ? +new Date(expiresAt) : -Infinity;
+  if (!minDelay && ch.expiresAt != null && nextExpiry <= ch.expiresAt) return;
+  if (nextExpiry > (ch.expiresAt ?? -Infinity)) ch.expiresAt = nextExpiry;
+  if (ch.expiresAt == null && !ch.html && !ch.upstreamCookie && !ch.viewers.size && !ch.upstreams.size && !ch.htmlFetch) {
+    return closeSquireChannel(id);
+  }
   ch.expiryGen = (ch.expiryGen ?? 0) + 1;
   ch.expiryRetries = 0;
-  const delay = expiresAt != null ? Math.max(minDelay, +new Date(expiresAt) - Date.now()) : ch.viewers.size ? undefined : squireExpiryConfig.idleMs;
+  const delay = ch.expiresAt != null ? Math.max(minDelay, ch.expiresAt - Date.now()) : ch.viewers.size ? undefined : squireExpiryConfig.idleMs;
   if (delay === undefined) return ch.expiryClock?.stop();
   ch.expiryClock ??= new OwnerScheduleClock(() => {
     const runGen = ch.expiryGen;
@@ -253,7 +259,7 @@ export function scheduleSquireChannelExpiry(db: SqlDatabase, live: LiveHub | und
 
 export async function endComputerSessionByViewer(database: SqlDatabase, live: LiveHub | undefined, id: string, viewerId: string): Promise<void> {
   const row = await getComputerSession(database, id);
-  if (!row || row.status !== 'live' || !(await mayViewComputer(database, row, viewerId)))
+  if (row?.status !== 'live' || !(await mayViewComputer(database, row, viewerId)))
     throw new Error('computer session access denied');
   await endComputerSession(database, live, row);
 }

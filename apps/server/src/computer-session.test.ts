@@ -965,4 +965,27 @@ const scope1 = fixtureScope1();
       await gateway.close();
     }
   }, 30_000);
+
+  it('ends a timed share after a transient first HTML failure without another viewer request', async () => {
+    const gateway = await startStrictSquireGateway({
+      token: 's'.repeat(43),
+      cookieSecret: 'timed-first-fail-cookie',
+      onHtmlRequest: () => 502,
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-timed-first-fail',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 250,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      const reply = await fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      expect(reply.status).toBe(200);
+      expect(await reply.text()).toContain('computer-unavailable');
+      await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
+      expect((await scope1.phone.readRoom(ROOM, HUMAN))?.messages.find((m) => m.id === share.messageId)?.computerSession?.status).toBe('ended');
+    } finally {
+      await gateway.close();
+    }
+  }, 30_000);
 });

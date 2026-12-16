@@ -115,8 +115,7 @@ export async function computerViewToken(
 
 
 export async function authorizedViewer(request: IncomingMessage, database: SqlDatabase, row: ComputerSessionRow): Promise<boolean> {
-  const url = new URL(request.url ?? '/', 'http://beeline.local');
-  const token = url.searchParams.get('access') ?? '';
+  const token = new URL(request.url ?? '/', 'http://beeline.local').searchParams.get('access') ?? '';
   const [, viewerId, expiresText, signature] = /^(?:([0-9a-f]{64})\.([0-9]{13})\.([0-9a-f]{64}))$/.exec(token) ?? [];
   if (!viewerId || !expiresText || !signature || !row.view_secret || Number(expiresText) <= Date.now()) return false;
   const expected = createHmac('sha256', row.view_secret)
@@ -356,7 +355,7 @@ export async function serveComputerStatus(
   live?: LiveHub,
 ): Promise<void> {
   const loaded = await getComputerSession(database, id);
-  if (!loaded || !(await authorizedViewer(request, database, loaded))) { response.writeHead(403).end(); return; }
+  if (!loaded || !(await authorizedViewer(request, database, loaded))) return void response.writeHead(403).end();
   const row = await reconcileExpiredComputerSession(database, live, loaded);
   response.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -466,30 +465,21 @@ export async function serveComputerSession(
   const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
   const token = requestUrl.searchParams.get('access');
   // A public link reveals no session metadata, even when the id is unknown.
-  if (token === null) {
-    computerSharePage(response, 200, 'Open Beeline and sign in to view this shared browser.', id);
-    return;
-  }
+  if (token === null) return computerSharePage(response, 200, 'Open Beeline and sign in to view this shared browser.', id);
   const loaded = await getComputerSession(database, id);
   if (!loaded || !(await authorizedViewer(request, database, loaded))) {
     const parts = /^([0-9a-f]{64})\.([0-9]{13})\.([0-9a-f]{64})$/.exec(token);
     const expired = parts && Number(parts[2]) <= Date.now();
-    computerSharePage(response, 403, expired
+    return computerSharePage(response, 403, expired
       ? 'This browser access link has expired. Open Beeline to request access again.'
       : 'You do not have access to this shared browser. Open Beeline with an allowed account.', id);
-    return;
   }
   const row = await reconcileExpiredComputerSession(database, live, loaded);
-  if (row.status !== 'live') {
-    serveComputerEnded(response, id);
-    return;
-  }
+  if (row.status !== 'live') return serveComputerEnded(response, id);
   // HTTP and WebSocket requests must reach the same machine: the warm
   // preview's HTML and JPEG cache live with its source channel.
-  if (row.relay_instance_id && process.env.FLY_MACHINE_ID && row.relay_instance_id !== process.env.FLY_MACHINE_ID) {
-    response.writeHead(307, { 'fly-replay': `instance=${row.relay_instance_id}`, 'cache-control': 'no-store' }).end();
-    return;
-  }
+  if (row.relay_instance_id && process.env.FLY_MACHINE_ID && row.relay_instance_id !== process.env.FLY_MACHINE_ID)
+    return void response.writeHead(307, { 'fly-replay': `instance=${row.relay_instance_id}`, 'cache-control': 'no-store' }).end();
   live.publish({type:'invalidate',roomId:row.room_id,reason:'computer-viewer-activity',targetAgentId:row.agent_id,requestId:id});
   if (row.upstream_url !== 'body:') {
     if (requestUrl.pathname === `/s/${id}`) {
@@ -503,25 +493,21 @@ export async function serveComputerSession(
       channel.htmlFetch ??= fetchSquireUpstream(database, live, row, channel, undefined, 'html').finally(() => {
         channel.htmlFetch = undefined;
       });
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
       const loadedHtml = await channel.htmlFetch;
-      if (loadedHtml !== 'ok') {
-        scheduleSquireChannelExpiry(database, live, id, row.expires_at);
-        if (loadedHtml === 'ended') serveComputerEnded(response, id);
-        else serveComputerRetry(request, response, id);
-        return;
-      }
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
+      if (loadedHtml !== 'ok') return loadedHtml === 'ended' ? serveComputerEnded(response, id) : serveComputerRetry(request, response, id);
+      if (squireChannels.get(id) !== channel) return serveComputerEnded(response, id);
+    } else {
+      scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     }
-    scheduleSquireChannelExpiry(database, live, id, row.expires_at);
     const renderedHtml = renderSquireViewerHtml(
       channel.html!,
       id,
       VIEWER_LAYOUT_SCRIPT,
       channel.lastFrame?.data.toString('base64'),
     );
-    if (!renderedHtml) {
-      serveComputerRetry(request, response, id);
-      return;
-    }
+    if (!renderedHtml) return serveComputerRetry(request, response, id);
     response.writeHead(200, {
       ...VIEWER_HEADERS,
       'server-timing': `squire-html;dur=${Date.now() - fetchStartedAt};desc="${htmlWasCached ? 'cached' : 'fetched'}"`,
@@ -567,7 +553,7 @@ export async function upgradeComputerWaiter(
   database: SqlDatabase, id: string, agentId: string, since: number,
 ): Promise<void> {
   const row = await getComputerSession(database, id);
-  if (!row || row.agent_id !== agentId) { socket.destroy(); return; }
+  if (row?.agent_id !== agentId) return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
   computerWebSockets.handleUpgrade(request, socket, head, (waiter) => {
     let waiting = handbackWaiters.get(id);
@@ -606,9 +592,7 @@ export async function upgradeBodyComputerSource(
   database: SqlDatabase, live: LiveHub, id: string, agentId: string,
 ): Promise<void> {
   const row = await getComputerSession(database, id);
-  if (!row || row.status !== 'live' || row.agent_id !== agentId || row.upstream_url !== 'body:') {
-    socket.destroy(); return;
-  }
+  if (row?.status !== 'live' || row.agent_id !== agentId || row.upstream_url !== 'body:') return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
   computerWebSockets.handleUpgrade(request, socket, head, (source) => {
     const channel = bodyChannel(id);
@@ -672,28 +656,18 @@ export async function upgradeComputerSession(
   id: string,
 ): Promise<void> {
   const loaded = await getComputerSession(database, id);
-  if (!loaded || loaded.status !== 'live') { socket.destroy(); return; }
-  if (!(await authorizedViewer(request, database, loaded))) { socket.destroy(); return; }
+  if (loaded?.status !== 'live' || !(await authorizedViewer(request, database, loaded))) return void socket.destroy();
   const row = await reconcileExpiredComputerSession(database, live, loaded);
-  if (row.status !== 'live') { socket.destroy(); return; }
+  if (row.status !== 'live') return void socket.destroy();
   if (replayToSourceMachine(socket, row)) return;
   const requestUrl = new URL(request.url ?? '/', 'http://beeline.local');
   const path = requestUrl.pathname;
-  if (row.upstream_url === 'body:') {
-    if (!path.endsWith('/ws')) { socket.destroy(); return; }
-    upgradeBodyViewer(request, socket, head, database, live, row); return;
-  }
-  if (!path.endsWith('/stream')) {
-    socket.destroy();
-    return;
-  }
+  if (row.upstream_url === 'body:') return path.endsWith('/ws') ? upgradeBodyViewer(request, socket, head, database, live, row) : void socket.destroy();
+  if (!path.endsWith('/stream')) return void socket.destroy();
   const upstreamUrl = new URL(row.upstream_url);
   const query = requestUrl.searchParams;
   const target = buildSquireStreamTarget(upstreamUrl, query);
-  if (!target) {
-    socket.destroy();
-    return;
-  }
+  if (!target) return void socket.destroy();
   const fixedPreview = query.has('preview');
   const warm = query.has('warm');
   let preview = fixedPreview || warm;
@@ -711,9 +685,7 @@ export async function upgradeComputerSession(
       console.info(`[computer-share] squire cached JPEG session=${id.slice(0, 8)} ms=${Date.now() - startedAt}`);
     }
     if (!preview) void recordComputerActivity(database, row, 'viewer-opened', undefined, viewerId).catch(() => {});
-    let upstream = [...channel.upstreams.keys()].find(
-      (candidate) => candidate.readyState === WebSocket.OPEN || candidate.readyState === WebSocket.CONNECTING,
-    );
+    let upstream = [...channel.upstreams.keys()].find((c) => c.readyState <= WebSocket.OPEN);
     const newTunnel = !upstream;
     if (!upstream) {
       upstream = new WebSocket(target.toString(), {

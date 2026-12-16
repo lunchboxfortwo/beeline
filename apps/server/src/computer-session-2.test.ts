@@ -929,4 +929,39 @@ const scope1 = fixtureScope1();
       await gateway.close();
     }
   }, 30_000);
+
+
+  it('preserves a renewed expiry deadline when the first HTML load is held across renewal', async () => {
+    let holdStarted!: () => void;
+    const holdPending = new Promise<void>((resolve) => { holdStarted = resolve; });
+    let releaseHold!: () => void;
+    const holdGate = new Promise<void>((resolve) => { releaseHold = resolve; });
+    const gateway = await startStrictSquireGateway({
+      token: 'r'.repeat(43),
+      cookieSecret: 'html-hold-renew-cookie',
+      onHtmlRequest: async (readCount) => {
+        if (readCount === 1) { holdStarted(); await holdGate; }
+      },
+    });
+    try {
+      const share = await createComputerSession(scope1.database, scope1.live, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-html-hold-renew',
+        upstreamUrl: gateway.url,
+      }, testSquire);
+      const access = await computerViewToken(scope1.database, share.id, HUMAN, scope1.live);
+      const pendingHtml = fetch(`${scope1.origin}/s/${share.id}/?access=${access}`);
+      await holdPending;
+      expect(await refreshComputerSession(scope1.database, {
+        roomId: ROOM, agentId: AGENT, sessionId: 'squire-html-hold-renew',
+        upstreamUrl: gateway.url, expiresAt: Date.now() + 250,
+      })).toEqual({ live: true });
+      releaseHold();
+      expect((await pendingHtml).status).toBe(200);
+      await until(async () => !squireChannels.has(share.id) ? true : undefined, 5_000);
+      expect((await getComputerSession(scope1.database, share.id))?.status).toBe('ended');
+    } finally {
+      releaseHold();
+      await gateway.close();
+    }
+  }, 30_000);
 });
