@@ -27,6 +27,53 @@ const PREVIEW_PRESENTATIONS: ReadonlySet<RoomViewMessage['presentation']> = new 
   'card',
 ]);
 
+const HIDDEN_STATUS_EVENT_KINDS: ReadonlySet<string> = new Set([
+  'computer-session-activity',
+  'connector-offer-decided',
+  'squire-approval-decided',
+  'grant-decided',
+]);
+
+/** Hidden status and decision rows excluded by server `visiblePageStatusSql`. */
+export function isHiddenStatusMessage(
+  message: Partial<Pick<RoomViewMessage, 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
+): boolean {
+  if (message.systemTranscript?.visibility === 'hidden') return true;
+  const kind = message.systemEvent?.kind;
+  if (!kind) return false;
+  if (HIDDEN_STATUS_EVENT_KINDS.has(kind)) return true;
+  if (kind === 'workflow-handoff') {
+    return message.workflowRunEnd !== 'failed' && message.workflowRunEnd !== 'abandoned';
+  }
+  return false;
+}
+
+/** Whether a live chat message counts as unread for `viewerPubkey` (server `unreadMessageSql`). */
+export function chatListMessageCountsAsUnread(
+  message: Pick<RoomViewMessage, 'author'> &
+    Partial<Pick<RoomViewMessage, 'presentation' | 'deleted' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
+  viewerPubkey: string,
+): boolean {
+  if (message.deleted) return false;
+  if (message.presentation && !PREVIEW_PRESENTATIONS.has(message.presentation)) return false;
+  if (message.author.pubkey === viewerPubkey) return false;
+  if (message.agentCommand) return false;
+  if (isHiddenStatusMessage(message)) return false;
+  return true;
+}
+
+function compareMessageOrder(
+  left: Pick<RoomViewMessage, 'id' | 'createdAt' | 'createdAtMs'>,
+  right: Pick<RoomViewMessage, 'id' | 'createdAt' | 'createdAtMs'>,
+): number {
+  if (left.id === right.id) return 0;
+  if (left.createdAtMs !== undefined && right.createdAtMs !== undefined && left.createdAtMs !== right.createdAtMs) {
+    return left.createdAtMs - right.createdAtMs;
+  }
+  if (left.createdAt !== right.createdAt) return left.createdAt - right.createdAt;
+  return left.id.localeCompare(right.id);
+}
+
 export type ChatListDeltaContext = {
   /** Whether the reader has this Room on screen, so its read mark follows at once. */
   readonly viewing?: (roomId: string) => boolean;
@@ -77,13 +124,14 @@ export function withCornerFacts(
 function applyMessage(
   view: ChatListView,
   index: number,
-  message: SidebarPreview['preview'] & { readonly attachments?: RoomViewMessage['attachments'] },
+  message: SidebarPreview['preview'] &
+    Partial<Pick<RoomViewMessage, 'attachments' | 'agentCommand' | 'systemTranscript' | 'systemEvent' | 'workflowRunEnd'>>,
   context: ChatListDeltaContext,
 ): ChatListView {
   const item = view.chats[index]!;
   const latest = item.latestMessage;
   if (message.deleted) return { ...view, chats: placed(view.chats.filter((_, position) => position !== index), item, context) };
-  if (!PREVIEW_PRESENTATIONS.has(message.presentation)) return view;
+  if (!PREVIEW_PRESENTATIONS.has(message.presentation) || isHiddenStatusMessage(message)) return view;
   if (latest && (latest.createdAt > message.createdAt ||
     (latest.createdAt === message.createdAt && latest.id > message.id))) return view;
   const indexedId = indexedPreviewId in item
@@ -91,19 +139,63 @@ function applyMessage(
   // Message bodies are already in Room records. Edits change no list facts.
   if (indexedId === message.id) return view;
   const incoming = message.author.pubkey !== view.viewer.pubkey;
+  const countsAsUnread = chatListMessageCountsAsUnread(message, view.viewer.pubkey);
   const { closed: _closed, ...open } = item;
   // Unread is the server's read cursor. Newer incoming activity reopens a
   // closed chat and lights unread unless the Room is on screen, where the read
-  // mark follows at once. The viewer's own message, possibly sent from another
-  // device, proves nothing about older messages past the cursor: it keeps the
-  // held value, and the read-mark frame's read decides.
+  // mark follows at once, or the row never counts as unread. The viewer's own
+  // message, possibly sent from another device, proves nothing about older
+  // messages past the cursor: it keeps the held value, and the read-mark
+  // frame's read decides.
   const next: ChatListItem = incoming
-    ? context.viewing?.(item.room.id)
+    ? context.viewing?.(item.room.id) || !countsAsUnread
       ? open
       : { ...open, unread: true }
     : item;
   const rest = view.chats.filter((_, position) => position !== index);
   return { ...view, chats: placed(rest, next, context) };
+}
+
+/**
+ * Clear a stale `unread: true` in the chat list when an authoritative Room
+ * tail read proves `readCursor.firstUnreadMessageId === null`, unless a newer
+ * countable incoming message already superseded that read.
+ */
+export function reconcileChatListReadCursor(view: ChatListView, roomView: RoomView): ChatListView {
+  if (roomView.parent || roomView.room.parentId) return view;
+  if (roomView.unavailableEnrichment?.includes('readCursor')) return view;
+  const readCursor = roomView.viewer.readCursor;
+  if (!readCursor || readCursor.firstUnreadMessageId !== null) return view;
+  const index = view.chats.findIndex((item) => item.room.id === roomView.room.id);
+  if (index < 0) return view;
+  const item = view.chats[index]!;
+  if (item.unread !== true) return view;
+
+  const viewerPubkey = view.viewer.pubkey;
+  const markIndex = readCursor.messageId
+    ? roomView.messages.findIndex((row) => row.id === readCursor.messageId)
+    : -1;
+  const boundary = markIndex >= 0 ? roomView.messages[markIndex]! : roomView.messages.at(-1);
+
+  const rowsAfterBoundary = readCursor.messageId === null
+    ? roomView.messages
+    : markIndex >= 0
+      ? roomView.messages.slice(markIndex + 1)
+      : [];
+  if (rowsAfterBoundary.some((row) => chatListMessageCountsAsUnread(row, viewerPubkey))) return view;
+
+  const latest = item.latestMessage;
+  if (
+    latest &&
+    chatListMessageCountsAsUnread(latest, viewerPubkey) &&
+    (readCursor.messageId === null || !boundary || compareMessageOrder(latest, boundary) > 0)
+  ) {
+    return view;
+  }
+
+  const chats = [...view.chats];
+  chats[index] = { ...item, unread: false };
+  return { ...view, chats };
 }
 
 /**
@@ -120,8 +212,10 @@ export function applyChatListDelta(
   if (index < 0) return view;
   const item = view.chats[index]!;
   if (delta.type === 'read-state') {
+    const unread = delta.readCursor.firstUnreadMessageId !== null;
+    if (item.unread === unread) return view;
     const chats = [...view.chats];
-    chats[index] = { ...item, unread: delta.readCursor.firstUnreadMessageId !== null };
+    chats[index] = { ...item, unread };
     return { ...view, chats };
   }
   if (delta.type === 'sidebar-preview') {

@@ -90,13 +90,13 @@ export function useRoomReadCursor({
       return;
     }
     const newest = roomSurface?.messages.at(-1)?.id;
-    if (!isFocused || !roomClient || roomSurface?.room.id !== channelId || !newest ||
+    if (!isFocused || !authoritativeRead || !roomClient || roomSurface?.room.id !== channelId || !newest ||
       AppState.currentState === 'background' || AppState.currentState === 'inactive' ||
       openedVisit.current === key) return;
     openedVisit.current = key;
     readCursorRef.current?.resume();
     readCursorRef.current?.openAt(newest);
-  }, [channelId, openToken, targetMessageId, targetOpen, isFocused, roomClient, roomSurface]);
+  }, [channelId, openToken, targetMessageId, targetOpen, isFocused, authoritativeRead, roomClient, roomSurface]);
 
   // An all-read Room clears its presented notifications on each fresh read.
   const lastShadeRead = useRef<RoomView | null>(null);

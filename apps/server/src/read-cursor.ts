@@ -89,7 +89,8 @@ export function transcriptPageRowSql(alias: string, mode: 'history' | 'around' |
 export function visibleChatMessageSql(alias: string): string {
   return `${alias}.presentation IN ('message','system','card')
       AND ${alias}.deleted_at IS NULL
-      AND ${visibleMessageSql(alias)}`;
+      AND ${visibleMessageSql(alias)}
+      AND ${visiblePageStatusSql(alias)}`;
 }
 
 /** The stored metadata identifies a quiet agent-to-agent block or reply pill record. */

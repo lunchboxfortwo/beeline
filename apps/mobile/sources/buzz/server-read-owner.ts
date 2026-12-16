@@ -1,5 +1,5 @@
 import { AppState } from 'react-native';
-import { isChatListView, type ChatListView } from '@beeline/api-contract/phone';
+import { isChatListView, type ChatListView, type RoomView } from '@beeline/api-contract/phone';
 import type { SurfaceCacheAddress } from '@/buzz/surface-registry';
 import {
   loadBuzzIdentity,
@@ -16,7 +16,9 @@ import {
   applyChatListDelta,
   chatListDeltaNeedsRead,
   keepUnavailableChatFacts,
+  reconcileChatListReadCursor,
 } from './chat-list-delta';
+import { identityScope } from './identity-records';
 import { applyChatListCorners, cornerStoreClock, getRoomCornerSummary } from './room-corner-store';
 import { registerCornerSummaryViewer } from './room-corner-storage';
 import { currentSurfaceStamp, nextSurfaceStamp } from './surface-clock';
@@ -24,7 +26,7 @@ import { observeRoomLiveState } from './room-live-state';
 import { flushPersistedRooms } from './room-query';
 
 registerCornerSummaryViewer(() => peekBuzzViewerContext());
-observeRoomLiveState(() => peekBuzzViewerContext());
+observeRoomLiveState(() => peekBuzzViewerContext(), reconcileRoomReadCursorInStores);
 // A Room page written before the app suspends is saved there.
 AppState.addEventListener?.('change', (state) => {
   if (state === 'background' || state === 'inactive') flushPersistedRooms();
@@ -76,7 +78,9 @@ class ChatListStore {
   private watchKey = '';
   private watchGeneration = 0;
   private reading = false;
-  private deltasDuringRead: Parameters<typeof applyChatListDelta>[1][] = [];
+  private deltasDuringRead: Array<
+    Parameters<typeof applyChatListDelta>[1] | { readonly type: 'room-tail-read'; readonly roomView: RoomView }
+  > = [];
   private missed = false;
   private confirmedRead = false;
   private closed = false;
@@ -113,7 +117,9 @@ class ChatListStore {
       if (this.closed) return;
       const held = this.current();
       const value = this.deltasDuringRead.reduce(
-        (view, delta) => applyChatListDelta(view, delta, deltaContext),
+        (view, delta) => delta.type === 'room-tail-read'
+          ? reconcileChatListReadCursor(view, delta.roomView)
+          : applyChatListDelta(view, delta, deltaContext),
         withoutCornerFacts(keepUnavailableChatFacts(held, read)),
       );
       this.confirmedRead = true;
@@ -165,12 +171,20 @@ class ChatListStore {
   reset(): void {
     this.close(false);
   }
+  reconcileRoomReadCursor(roomView: RoomView): void {
+    if (this.closed) return;
+    if (this.reading) this.deltasDuringRead.push({ type: 'room-tail-read', roomView });
+    const held = this.current();
+    if (!held) return;
+    const next = reconcileChatListReadCursor(held, roomView);
+    if (next !== held) {
+      mobileSurfaceCache.publish(this.address, next, isChatListView);
+      this.persistSoon();
+    }
+  }
 
   private saved(value: ChatListView): ChatListView {
-    return withCornerFacts(value, (roomId) => {
-      const summary = getRoomCornerSummary(roomId);
-      return summary && { cornerCount: summary.cornerCount, openCorners: summary.openCorners };
-    });
+    return savedChatList(value);
   }
   private restore(value: ChatListView | null): void {
     if (!value || !value.chats.some((row) => 'cornerCount' in row || 'openCorners' in row))
@@ -270,6 +284,46 @@ class ChatListStore {
     for (const stop of this.subscriptions) stop();
     this.subscriptions.clear();
     this.onClosed();
+  }
+}
+
+function savedChatList(value: ChatListView): ChatListView {
+  return withCornerFacts(value, (roomId) => {
+    const summary = getRoomCornerSummary(roomId);
+    return summary && { cornerCount: summary.cornerCount, openCorners: summary.openCorners };
+  });
+}
+
+function reconcileRoomReadCursorInStores(scope: string, roomView: RoomView): void {
+  const workspaceId = roomView.room.workspaceId;
+  if (roomView.parent || roomView.room.parentId || !workspaceId) return;
+  let matched = false;
+  for (const store of stores.values()) {
+    if (
+      store.key.workspaceId === workspaceId &&
+      identityScope(store.key.relayUrl, store.key.viewerPubkey) === scope
+    ) {
+      matched = true;
+      store.reconcileRoomReadCursor(roomView);
+    }
+  }
+  if (matched) return;
+  try {
+    const [relayOrigin, viewerPubkey] = JSON.parse(scope) as [string, string];
+    const address = addressOf({
+      relayUrl: relayOrigin,
+      viewerPubkey,
+      workspaceId,
+    });
+    const held = mobileSurfaceCache.peek(address, isChatListView);
+    if (!held) return;
+    const next = reconcileChatListReadCursor(held, roomView);
+    if (next !== held) {
+      mobileSurfaceCache.publish(address, next, isChatListView);
+      void mobileSurfaceCache.persist(address, savedChatList(next), isChatListView);
+    }
+  } catch {
+    // Ignore scopes that do not match an origin + viewer pair.
   }
 }
 

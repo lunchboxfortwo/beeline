@@ -3,6 +3,7 @@ import { subscribeClientReset } from '@/sync/client-reset';
 import { subscribePhoneLiveEvents } from '@/sync/transport/phone-live-events';
 import { mergeAgentPresence, mergeAgentPresenceBatch, type RoomAgentPresence } from './agent-presence';
 import { sharedChatLinkStore } from './chat-link-store';
+import { isHiddenStatusMessage } from './chat-list-delta';
 import { identityScope } from './identity-records';
 import {
   applyRoomTurn,
@@ -65,17 +66,22 @@ export function seedOpeningPresences(
   return relevant.length ? mergeAgentPresenceBatch(fromView, relevant) : fromView;
 }
 
+export type RoomTailReadObserver = (scope: string, view: RoomView, stamp: number) => void;
+
 /**
  * The one socket listener for Room data. Every committed frame updates the
  * Room's query (when it is loaded) and the Room list's preview, whether or not
  * the Room is on screen. Frames for a purged Room are dropped.
  */
-export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
+export function observeRoomLiveState(
+  viewer: () => Viewer | null,
+  onRoomTailRead?: RoomTailReadObserver,
+): () => void {
   const stopScopeReader = setActiveWatermarkScopeReader(() => {
     const current = viewer();
     return current ? identityScope(current.relayUrl, current.viewerPubkey) : null;
   });
-  // A Room read also sets the Room list's preview.
+  // A Room read also sets the Room list's preview and reconciles its read cursor.
   const tailStamps = new Map<string, number>();
   const stopTailReads = roomQueryClient.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated' || event.action.type !== 'success') return;
@@ -86,6 +92,7 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
     if (tailStamps.get(event.query.queryHash) === page.stamp) return;
     tailStamps.set(event.query.queryHash, page.stamp);
     offerRoomTail(scope, page.view, page.stamp);
+    onRoomTailRead?.(scope, page.view, page.stamp);
   });
   const stopEvents = subscribePhoneLiveEvents((event) => {
     const current = viewer();
@@ -136,7 +143,7 @@ export function observeRoomLiveState(viewer: () => Viewer | null): () => void {
         if (event.deckPreview) {
           writeDeckPreview(scope, roomId, { ...event.deckPreview, presentation: event.deckPreview.presentation ?? 'message' },
             stamp, undefined, rows);
-        } else if (message.deleted || isPreviewPresentation(message)) {
+        } else if (message.deleted || (isPreviewPresentation(message) && !isHiddenStatusMessage(message))) {
           writeDeckPreview(scope, roomId, message, stamp, undefined, rows);
         }
         return;
