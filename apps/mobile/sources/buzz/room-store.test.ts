@@ -92,3 +92,29 @@ it('a deleted preview falls back to the newest loaded Room row', () => {
   writeDeckPreview(scope, ROOM, { ...reply, deleted: true }, 2, undefined, [earlier, reply]);
   expect(roomDeckLatest(scope, ROOM)?.id).toBe(earlier.id);
 });
+
+it('ignores hidden live status rows during tail refresh and deleted-preview fallback', () => {
+  const visible = { ...reply, id: '5'.repeat(64), createdAt: 10 };
+  const hiddenHandoff: RoomViewMessage = {
+    ...reply,
+    id: '6'.repeat(64),
+    createdAt: 20,
+    presentation: 'card',
+    systemEvent: { kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Bee' }, verb: 'handed off' },
+  };
+  const hiddenDecision: RoomViewMessage = {
+    ...reply,
+    id: '7'.repeat(64),
+    createdAt: 30,
+    presentation: 'card',
+    systemEvent: { kind: 'squire-approval-decided', subject: { kind: 'system', name: 'Squire' }, verb: 'was allowed' },
+  };
+
+  offerRoomTail(scope, { ...roomView(visible), messages: [visible, hiddenHandoff, hiddenDecision] }, 1);
+  expect(roomDeckLatest(scope, ROOM)?.id).toBe(visible.id);
+
+  const deletedRow = { ...reply, id: '8'.repeat(64), createdAt: 40 };
+  writeDeckPreview(scope, ROOM, deletedRow, 2);
+  writeDeckPreview(scope, ROOM, { ...deletedRow, deleted: true }, 3, undefined, [visible, hiddenHandoff, hiddenDecision, deletedRow]);
+  expect(roomDeckLatest(scope, ROOM)?.id).toBe(visible.id);
+});

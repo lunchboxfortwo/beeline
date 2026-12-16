@@ -508,4 +508,97 @@ describe('the read cursor over the live phone surface', () => {
     );
     expect(marks.rows[0]!.count).toBe('0');
   });
+
+  it('ignores hidden decision and status rows in chat previews, unread flags, and read cursors', async () => {
+    const visible = MESSAGES[3]!.id;
+    await request(`/v1/phone/rooms/${ROOM}/read`, 'POST', { messageId: visible });
+    expect((await deckRow()).unread).toBe(false);
+    expect((await cursor())?.unreadCount).toBe(0);
+
+    const hiddenStatusRows = [
+      {
+        id: 'a1'.padEnd(64, '1'),
+        presentation: 'system',
+        cardType: null,
+        card: null,
+        systemEvent: { kind: 'squire-approval-decided', subject: { kind: 'system', name: 'Squire' }, verb: 'was allowed' },
+        at: '2026-09-12 01:00:10.000+00',
+      },
+      {
+        id: 'a2'.padEnd(64, '2'),
+        presentation: 'system',
+        cardType: null,
+        card: null,
+        systemEvent: { kind: 'grant-decided', subject: { kind: 'system', name: 'Grant' }, verb: 'was allowed' },
+        at: '2026-09-12 01:00:11.000+00',
+      },
+      {
+        id: 'a3'.padEnd(64, '3'),
+        presentation: 'system',
+        cardType: null,
+        card: null,
+        systemEvent: { kind: 'connector-offer-decided', subject: { kind: 'system', name: 'Connector' }, verb: 'was connected' },
+        at: '2026-09-12 01:00:12.000+00',
+      },
+      {
+        id: 'a4'.padEnd(64, '4'),
+        presentation: 'system',
+        cardType: null,
+        card: null,
+        systemEvent: { kind: 'computer-session-activity', subject: { kind: 'system', name: 'Computer' }, verb: 'ran' },
+        at: '2026-09-12 01:00:13.000+00',
+      },
+      {
+        id: 'a5'.padEnd(64, '5'),
+        presentation: 'card',
+        cardType: 'workflow-handoff',
+        card: { runId: 'run-1', status: 'running' },
+        systemEvent: { kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Bee' }, verb: 'handed off' },
+        at: '2026-09-12 01:00:14.000+00',
+      },
+    ] as const;
+
+    for (const row of hiddenStatusRows) {
+      await database.query(
+        `INSERT INTO messages(id,room_id,author_id,text,presentation,card_type,card,system_event,created_at)
+         VALUES($1,$2,$3,'status',$4,$5,$6::jsonb,$7::jsonb,$8)`,
+        [row.id, ROOM, AGENT, row.presentation, row.cardType, row.card ? JSON.stringify(row.card) : null, JSON.stringify(row.systemEvent), row.at],
+      );
+    }
+
+    const room = (await (await request('/v1/phone/operations/readRoom', 'POST', { roomId: ROOM, opening: true })).json()) as {
+      messages: Array<{ id: string }>;
+      viewer: { readCursor?: { messageId: string | null; firstUnreadMessageId: string | null; unreadCount?: number } };
+    };
+    const hiddenIds = new Set(hiddenStatusRows.map((row) => row.id));
+    expect(room.messages.some((row) => hiddenIds.has(row.id))).toBe(false);
+    expect(room.viewer.readCursor).toEqual({
+      messageId: visible,
+      firstUnreadMessageId: null,
+      unreadCount: 0,
+    });
+    const chat = await deckRow();
+    expect(chat.unread).toBe(false);
+    expect(chat.latestMessage?.id).toBe(visible);
+
+    // Failed workflow handoffs remain visible in the transcript and still count as unread.
+    const failedHandoff = 'a6'.padEnd(64, '6');
+    await database.query(
+      `INSERT INTO messages(id,room_id,author_id,text,presentation,card_type,card,system_event,created_at)
+       VALUES($1,$2,$3,'failed','card','workflow-handoff',$4::jsonb,$5::jsonb,'2026-09-12 01:00:15.000+00')`,
+      [
+        failedHandoff,
+        ROOM,
+        AGENT,
+        JSON.stringify({ runId: 'run-1', status: 'failed' }),
+        JSON.stringify({ kind: 'workflow-handoff', subject: { kind: 'agent', name: 'Bee' }, verb: 'handed off' }),
+      ],
+    );
+    expect((await deckRow()).unread).toBe(true);
+    expect((await cursor())).toEqual({
+      messageId: visible,
+      firstUnreadMessageId: failedHandoff,
+      unreadCount: 1,
+    });
+  });
 });

@@ -11,6 +11,8 @@ const server = vi.hoisted(() => ({
   room: vi.fn<(roomId: string) => Promise<RoomView>>(),
   history: vi.fn<(roomId: string, before?: { createdAt: number; id: string }) => Promise<RoomHistoryView>>(),
   identity: vi.fn<() => Promise<{ publicKey: string; secretKey: Uint8Array }>>(),
+  markRead: vi.fn<(roomId: string, messageId: string) => Promise<void>>(),
+  markUnread: vi.fn<(roomId: string, messageId: string) => Promise<void>>(),
   emit: [] as Array<(live: unknown) => void>,
   removed: [] as string[],
 }));
@@ -46,8 +48,8 @@ vi.mock('@/sync/transport/room-view-client', async () => {
     RoomViewClient: class {
       room(roomId: string, afterSend?: () => void) { afterSend?.(); return server.room(roomId); }
       history(roomId: string, before?: { createdAt: number; id: string }) { return server.history(roomId, before); }
-      async markRead() {}
-      async markUnread() {}
+      markRead(roomId: string, messageId: string) { return server.markRead(roomId, messageId); }
+      markUnread(roomId: string, messageId: string) { return server.markUnread(roomId, messageId); }
     },
   };
 });
@@ -112,18 +114,18 @@ const ids = (rows: readonly RoomViewMessage[] | undefined) => rows?.map((row) =>
 
 let current!: UseRoomResult;
 let renderer: ReactTestRenderer | undefined;
-function Harness({ targetMessageId }: { targetMessageId?: string }) {
+function Harness({ channelId = ROOM, targetMessageId }: { channelId?: string; targetMessageId?: string }) {
   const bindingsRef = React.useRef<RoomBindings>({
     resetTranscript: () => undefined, restoreOutboxMessages: () => undefined,
     dismissOptimisticMessage: () => undefined, observeRoomSurface: () => undefined,
   });
-  current = useRoom({ channelId: ROOM, bindingsRef, ...(targetMessageId ? { targetMessageId } : {}) });
+  current = useRoom({ channelId, bindingsRef, ...(targetMessageId ? { targetMessageId } : {}) });
   return null;
 }
 async function settle() {
   for (let i = 0; i < 5; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
-async function open(props: { targetMessageId?: string } = {}) {
+async function open(props: { channelId?: string; targetMessageId?: string } = {}) {
   await act(async () => { renderer = create(React.createElement(Harness, props)); });
   await settle();
 }
@@ -141,6 +143,8 @@ beforeEach(() => {
   resetClientState();
   server.room.mockReset();
   server.history.mockReset();
+  server.markRead.mockReset().mockResolvedValue(undefined);
+  server.markUnread.mockReset().mockResolvedValue(undefined);
   server.identity.mockReset().mockResolvedValue({ publicKey: VIEWER, secretKey: new Uint8Array(32) });
   server.emit.length = 0;
   server.removed.length = 0;
@@ -280,5 +284,66 @@ describe('useRoom', () => {
     await open();
     await live({ type: 'draft', roomId: ROOM, agentId: 'd'.repeat(64), turnId: 'turn', text: 'Thinking' });
     expect(current.liveOverlays.map((overlay) => overlay.kind)).toEqual(['draft']);
+  });
+
+  it('waits for the authoritative Room read before marking a cached unread Room read', async () => {
+    roomQueryClient.setQueryData(roomQueryKey(scope, ROOM), replaceRoomTail(undefined, roomView([message(1)]), 1));
+    await flushPersistedRooms();
+    roomQueryClient.clear();
+    let resolveRoom!: (view: RoomView) => void;
+    server.room.mockImplementationOnce(() => new Promise((resolve) => { resolveRoom = resolve; }));
+
+    await open();
+    expect(ids(current.roomSurface?.messages)).toEqual([hex(1)]);
+    expect(server.markRead).not.toHaveBeenCalled();
+
+    await act(async () => resolveRoom(roomView([message(1), message(2)])));
+    await settle();
+    expect(server.markRead).toHaveBeenCalledTimes(1);
+    expect(server.markRead).toHaveBeenCalledWith(ROOM, hex(2));
+  });
+
+  it('does not leak authoritativeRead from the previous Room when switching to a cached Room', async () => {
+    const OTHER_ROOM = '33333333-3333-4333-8333-333333333333';
+    const otherView = (messages: RoomViewMessage[]): RoomView => ({
+      ...roomView(messages),
+      room: { ...roomView().room, id: OTHER_ROOM, name: 'Other' },
+      watchFilters: [{ '#h': [OTHER_ROOM] }],
+    });
+    roomQueryClient.setQueryData(roomQueryKey(scope, OTHER_ROOM), replaceRoomTail(undefined, otherView([message(1)]), 1));
+    await flushPersistedRooms();
+    roomQueryClient.clear();
+
+    let resolveOther!: (view: RoomView) => void;
+    server.room.mockImplementation((roomId) => roomId === ROOM
+      ? Promise.resolve(roomView([message(10)]))
+      : new Promise((resolve) => { resolveOther = resolve; }));
+
+    await open({ channelId: ROOM });
+    expect(server.markRead).toHaveBeenCalledWith(ROOM, hex(10));
+    server.markRead.mockClear();
+
+    await act(async () => { renderer!.update(React.createElement(Harness, { channelId: OTHER_ROOM })); });
+    await settle();
+    expect(ids(current.roomSurface?.messages)).toEqual([hex(1)]);
+    expect(server.markRead).not.toHaveBeenCalled();
+
+    await act(async () => resolveOther(otherView([message(1), message(2)])));
+    await settle();
+    expect(server.markRead).toHaveBeenCalledTimes(1);
+    expect(server.markRead).toHaveBeenCalledWith(OTHER_ROOM, hex(2));
+  });
+
+  it('keeps markUnread suspended when the open Room updates', async () => {
+    server.room.mockResolvedValue(roomView([message(1), message(2)]));
+    await open();
+    expect(server.markRead).toHaveBeenCalledWith(ROOM, hex(2));
+    server.markRead.mockClear();
+
+    await act(async () => { await current.markUnreadFrom(hex(2)); });
+    expect(server.markUnread).toHaveBeenCalledWith(ROOM, hex(2));
+
+    await live({ type: 'message-delta', roomId: ROOM, message: message(3) });
+    expect(server.markRead).not.toHaveBeenCalled();
   });
 });

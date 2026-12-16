@@ -148,7 +148,8 @@ export function useRoom({
   const { outboxRef, outbox, control: outboxControl } = useRoomOutbox({ viewer, channelId, bindingsRef, isFocusedRef, readRoom });
   const cursor = useRoomReadCursor({
     channelId, openToken, targetMessageId, notificationResponseId, isFocused, userPubkey,
-    roomClient: clients.roomClient, roomSurface, isCornerRef, authoritativeRead: settled.authoritative,
+    roomClient: clients.roomClient, roomSurface, isCornerRef,
+    authoritativeRead: settled.room === channelId && settled.authoritative,
   });
   const { readCursorRef, readCursorViewerRef } = cursor;
 

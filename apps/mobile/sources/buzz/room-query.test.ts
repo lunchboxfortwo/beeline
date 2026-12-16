@@ -525,4 +525,39 @@ describe('Room reads', () => {
     expect(olderRows(cached()).map((row) => row.id)).toEqual(['target', 'page-1']);
     expect(server.history).toHaveBeenCalledTimes(2);
   });
+
+  it('notifies tail-read observers on authoritative Room reads but not cached restores', async () => {
+    const onTailRead = vi.fn();
+    const stop = observeRoomLiveState(() => viewer, onTailRead);
+    try {
+      const m1 = message('1'.repeat(64), 10);
+      roomQueryClient.setQueryData(key, replaceRoomTail(undefined, { ...emptyRoom(), messages: [m1] }, 1));
+      await flushPersistedRooms();
+      roomQueryClient.clear();
+      onTailRead.mockClear();
+
+      restorePersistedRoom(scope, ROOM);
+      expect(onTailRead).not.toHaveBeenCalled();
+
+      const fresh: RoomView = {
+        ...emptyRoom(),
+        messages: [m1],
+        viewer: {
+          ...emptyRoom().viewer,
+          readCursor: { messageId: m1.id, firstUnreadMessageId: null, unreadCount: 0 },
+        },
+      };
+      server.room = async () => fresh;
+      await refreshRoomTail(scope, ROOM);
+      expect(onTailRead).toHaveBeenCalledTimes(1);
+      expect(onTailRead).toHaveBeenCalledWith(scope, expect.objectContaining({
+        room: expect.objectContaining({ id: ROOM }),
+        viewer: expect.objectContaining({
+          readCursor: { messageId: m1.id, firstUnreadMessageId: null, unreadCount: 0 },
+        }),
+      }), expect.any(Number));
+    } finally {
+      stop();
+    }
+  });
 });
