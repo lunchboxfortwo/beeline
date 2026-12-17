@@ -260,7 +260,6 @@
       "LedgerGhostLine",
       "LedgerHistoryPill",
       "LedgerRoomUpdate",
-      "LedgerSteer",
       "LedgerSystemLine",
       "LedgerUntaggedHint",
       "body",
@@ -275,13 +274,15 @@
       "LedgerEntryFrame",
       "LedgerGhostLine",
       "LedgerHistoryPill",
+      "LedgerMessage",
       "LedgerRoomUpdate",
       "LedgerSteer",
       "LedgerSystemLine",
       "LedgerUntaggedHint",
       "SettleFade",
       "TypewriterMarkdown",
-      "body"
+      "body",
+      "renderedBody"
     ],
     "components/buzz/LedgerDisclosure.tsx": [
       "LedgerDisclosure",

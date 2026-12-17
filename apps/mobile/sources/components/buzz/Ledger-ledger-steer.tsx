@@ -5,96 +5,10 @@ import { systemLineText, webhookCallerMessage } from '@/buzz/system-lines';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { ScrollView, XStack, YStack } from 'tamagui';
-import { T, TypedView } from '@/ui/grammar';
-import { MonoMarkdown } from './MonoMarkdown';
-import { ContentTarget } from './IndexRow';
+import { T } from '@/ui/grammar';
 import type { SystemEvent, SystemSubject } from '@beeline/api-contract/phone';
-import { LedgerBodyProps, LedgerEntryFrame, SystemLineCutSearch, webFitsTwoLines, startCutSearch, closedCutLength } from './Ledger';
-import { TranscriptLine } from '@/ui/screens/transcript/TranscriptLine';
+import { SystemLineCutSearch, webFitsTwoLines, startCutSearch, closedCutLength } from './Ledger';
 import { DayCaption, HistoryPill } from '@/ui/screens/transcript/TranscriptMarkers';
-
-
-
-/**
- * You, steering: the same transcript line as everyone, with your name in brass
- * and the body in ink.
- * A run of your own messages keeps flowing under one sender line.
- */
-export function LedgerSteer({
-  itemId,
-  bodyText,
-  pending = false,
-  bodyTestID,
-  byline,
-  chronological = false,
-  precededByDayCaption = false,
-  replyReference,
-  bodyAction,
-  attachments,
-  mentionHandles,
-  viewerHandle,
-  onMention,
-  channelIndex,
-  onChannelReference,
-  codeRoomId,
-  onOpenCode,
-}: Omit<LedgerBodyProps, 'marginalia' | 'machineNoise' | 'typewriter' | 'settleFrom'> & { pending?: boolean }) {
-  return (
-    <LedgerEntryFrame
-      hasByline={Boolean(byline)}
-      chronological={chronological}
-      precededByDayCaption={precededByDayCaption}
-      testID={`chat-message-${itemId}`}
-    >
-      <TranscriptLine sender={byline}>
-      {replyReference}
-      {bodyText ? (
-        bodyAction ? (
-          <ContentTarget
-            accessibilityLabel={bodyAction.accessibilityLabel}
-            accessibilityRole="button"
-            onPress={bodyAction.onPress}
-            testID={bodyAction.testID}
-          >
-            <TypedView
-              view={MonoMarkdown}
-              v="body"
-              color={pending ? 'secondary' : 'ink'}
-              markdown={bodyText}
-              boldCodespans
-              mentionHandles={mentionHandles}
-              viewerHandle={viewerHandle}
-              onMention={onMention}
-              channelIndex={channelIndex}
-              onChannelReference={onChannelReference}
-              codeSource={codeRoomId ? { roomId: codeRoomId, messageId: itemId } : undefined}
-              onOpenCode={onOpenCode}
-              testID={bodyTestID}
-            />
-          </ContentTarget>
-        ) : (
-          <TypedView
-            view={MonoMarkdown}
-            v="body"
-            color={pending ? 'secondary' : 'ink'}
-            markdown={bodyText}
-            boldCodespans
-            mentionHandles={mentionHandles}
-            viewerHandle={viewerHandle}
-            onMention={onMention}
-            channelIndex={channelIndex}
-            onChannelReference={onChannelReference}
-            codeSource={codeRoomId ? { roomId: codeRoomId, messageId: itemId } : undefined}
-            onOpenCode={onOpenCode}
-            testID={bodyTestID}
-          />
-        )
-      ) : null}
-      {attachments}
-      </TranscriptLine>
-    </LedgerEntryFrame>
-  );
-}
 
 
 /**

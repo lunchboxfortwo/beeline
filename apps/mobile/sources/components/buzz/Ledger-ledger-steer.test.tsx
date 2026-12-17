@@ -10,21 +10,48 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('./IdentityMark', () => ({ IdentityMark: (props: any) => React.createElement('IdentityMark', props) }));
 vi.mock('./MonoMarkdown', () => ({ MonoMarkdown: (props: any) => React.createElement('MonoMarkdown', props) }));
 
-import { LedgerSteer, LedgerSystemLine } from './Ledger-ledger-steer';
+import { LedgerSteer } from './Ledger';
+import { LedgerSystemLine } from './Ledger-ledger-steer';
 
 it('shows your own message with your name in brass and the body in ink', () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const channelIndex = { rooms: [{ channelId: 'room', name: 'work' }], corners: [] };
+  const message = {
+    itemId: 'm1',
+    bodyText: 'hi @kai in #work with `code`',
+    bodyTestID: 'body',
+    byline: { name: 'Dan', stamp: '09:51', isViewer: true },
+    mentionHandles: ['kai'],
+    channelIndex,
+    codeRoomId: 'room',
+  };
   let tree: any;
-  act(() => {
-    tree = create(
-      <LedgerSteer itemId="m1" bodyText="hi @kai" bodyTestID="body" mentionHandles={['kai']}
-        byline={{ name: 'Dan', stamp: '09:51', isViewer: true }} />,
-    );
-  });
+  act(() => { tree = create(<LedgerSteer {...message} />); });
   const name = tree.root.find((node: any) => node.props.testID === 'chat-byline-name' && node.props.color);
   expect(name.props.color).toBe('needsYou');
-  const body = tree.root.find((node: any) => node.props.view && node.props.markdown === 'hi @kai');
-  expect(body.props.color).toBe('ink');
-  expect(body.props.mentionHandles).toEqual(['kai']);
+  const findBody = () => tree.root.find((node: any) => node.props.view && node.props.testID === 'body');
+  expect(findBody().props).toMatchObject({
+    markdown: message.bodyText,
+    color: 'ink',
+    boldCodespans: true,
+    mentionHandles: ['kai'],
+    channelIndex,
+    codeSource: { roomId: 'room', messageId: 'm1' },
+  });
+
+  const bodyAction = { accessibilityLabel: 'Open quoted message', testID: 'open-quote', onPress: vi.fn() };
+  act(() => tree.update(<LedgerSteer {...message} pending bodyAction={bodyAction} />));
+  expect(findBody().props.color).toBe('secondary');
+  const action = tree.root.find((node: any) => node.type === 'YStack' && node.props.testID === bodyAction.testID);
+  expect(action.props).toMatchObject({ accessibilityLabel: bodyAction.accessibilityLabel, accessibilityRole: 'button' });
+  expect(action.findByType('MonoMarkdown').props.testID).toBe('body');
+  act(() => action.props.onPress());
+  expect(bodyAction.onPress).toHaveBeenCalledOnce();
+
+  act(() => tree.update(<LedgerSteer {...message} bodyText="" pending bodyAction={bodyAction} />));
+  expect(tree.root.findAllByProps({ testID: bodyAction.testID })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'body' })).toHaveLength(0);
+  act(() => tree.unmount());
 });
 
 
