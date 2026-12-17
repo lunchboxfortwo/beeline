@@ -306,7 +306,7 @@ function LedgerMessage({
   onChannelReference,
   codeRoomId,
   onOpenCode,
-}: Omit<LedgerBodyProps, 'marginalia'> & { bodyColor: 'ink' | 'secondary' }) {
+}: Omit<LedgerBodyProps, 'marginalia' | 'continued'> & { bodyColor: 'ink' | 'secondary' }) {
   const text = bodyText ?? '';
   // A settling reply was already typed out, live, in front of the reader. It
   // cross-fades; it never re-types itself.
@@ -330,7 +330,7 @@ function LedgerMessage({
       <TypedView
         view={MonoMarkdown}
         v="body"
-        color={bodyColor}
+        color={bodyColor === 'secondary' ? 'secondary' : 'ink'}
         markdown={text}
         boldCodespans
         mentionHandles={mentionHandles}
