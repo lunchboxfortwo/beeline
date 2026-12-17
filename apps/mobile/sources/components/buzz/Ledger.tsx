@@ -15,8 +15,8 @@ import type { ChannelReferenceIndex, ChannelReferenceTarget } from '@/buzz/chann
  * The one transcript primitive a Room and a Corner both render. The same rule
  * holds for people and agents (build spec → "Transcript line"): a 28 px face in
  * a 44 px tap target, the name and the time open each sender group, and
- * follow-ups sit in the same column under it. The viewer's own messages are
- * brass body text; a mention of the viewer is highlighted.
+ * follow-ups sit in the same column under it. The viewer's byline is brass,
+ * and a mention of the viewer is highlighted.
  *
  * The layout lives in `ui/screens/transcript/TranscriptLine.tsx`; this file
  * keeps the list mechanics (rhythm on the upright cell, the reveal, the settle).
@@ -273,12 +273,24 @@ function SettleFade({ provisional, children }: { provisional: string; children: 
  * (an agent's settled reply may type out once), under the sender line when it
  * opens a group.
  */
-export function LedgerEntry({
+export function LedgerEntry(props: Omit<LedgerBodyProps, 'marginalia'>) {
+  return <LedgerMessage {...props} bodyColor="ink" />;
+}
+
+/** The viewer's own message, dimmed while its send is pending. */
+export function LedgerSteer({
+  pending = false,
+  ...props
+}: Omit<LedgerBodyProps, 'marginalia' | 'machineNoise' | 'typewriter' | 'settleFrom'> & { pending?: boolean }) {
+  return <LedgerMessage {...props} bodyColor={pending ? 'secondary' : 'ink'} />;
+}
+
+function LedgerMessage({
   itemId,
   bodyText,
   bodyTestID,
+  bodyColor,
   byline,
-  continued = false,
   chronological = false,
   precededByDayCaption = false,
   replyReference,
@@ -294,7 +306,7 @@ export function LedgerEntry({
   onChannelReference,
   codeRoomId,
   onOpenCode,
-}: Omit<LedgerBodyProps, 'marginalia'>) {
+}: Omit<LedgerBodyProps, 'marginalia' | 'continued'> & { bodyColor: 'ink' | 'secondary' }) {
   const text = bodyText ?? '';
   // A settling reply was already typed out, live, in front of the reader. It
   // cross-fades; it never re-types itself.
@@ -318,7 +330,7 @@ export function LedgerEntry({
       <TypedView
         view={MonoMarkdown}
         v="body"
-        color="ink"
+        color={bodyColor === 'secondary' ? 'secondary' : 'ink'}
         markdown={text}
         boldCodespans
         mentionHandles={mentionHandles}
@@ -332,6 +344,9 @@ export function LedgerEntry({
       />
     )
   ) : null;
+  const renderedBody = settleFrom && body ? (
+    <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade>
+  ) : body;
   return (
     <LedgerEntryFrame
       hasByline={Boolean(byline)}
@@ -341,20 +356,16 @@ export function LedgerEntry({
     >
       <TranscriptLine sender={byline}>
         {replyReference}
-        {bodyAction && body ? (
+        {bodyAction && renderedBody ? (
           <ContentTarget
             accessibilityLabel={bodyAction.accessibilityLabel}
             accessibilityRole="button"
             onPress={bodyAction.onPress}
             testID={bodyAction.testID}
           >
-            {settleFrom ? <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade> : body}
+            {renderedBody}
           </ContentTarget>
-        ) : settleFrom && body ? (
-          <SettleFade key={itemId} provisional={settleFrom}>{body}</SettleFade>
-        ) : (
-          body
-        )}
+        ) : renderedBody}
         {machineNoise}
         {attachments}
       </TranscriptLine>
@@ -397,7 +408,6 @@ export function webFitsTwoLines(element: HTMLElement): boolean | null {
   if (!Number.isFinite(lineHeight)) return null;
   return element.getBoundingClientRect().height <= lineHeight * 2 + 1;
 }
-export { LedgerSteer } from './Ledger-ledger-steer';
 export { LedgerRoomUpdate } from './Ledger-ledger-steer';
 export { LedgerHistoryPill } from './Ledger-ledger-steer';
 export { LedgerSystemLine } from './Ledger-ledger-steer';
