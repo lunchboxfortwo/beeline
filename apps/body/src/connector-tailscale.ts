@@ -359,41 +359,22 @@ export async function describeTailscaleReach(
   } = {},
 ): Promise<string> {
   const run = options.run ?? runTailscaleCommand;
-  const version = await run('tailscale', ['version']);
-  if (version.code !== 0 && options.installIfMissing) {
-    const result = await (options.install ?? installTailscale)({ run });
-    if (result.status === 'installing') {
-      return formatToolReachLine({
-        can: false,
-        thing: 'Tailscale',
-        because: 'this node needs sign-in',
-        fix: `the owner should open ${result.signIn.url}`,
-      });
-    }
-    if (result.status === 'connected') {
-      return formatToolReachLine({
-        can: true,
-        thing: 'Tailscale',
-        because: result.signedInAs
-          ? `this node is connected as ${result.signedInAs}`
-          : 'this node is connected',
-        fix: 'use the tailscale CLI for tailnet resources',
-      });
-    }
-  }
-  if (version.code !== 0) {
-    return formatToolReachLine({
-      can: false,
-      thing: 'Tailscale',
-      because: 'the CLI is not installed',
-      fix: options.enabled
-        ? 'the connector will install it and send the owner a login link'
-        : 'call connect for Tailscale so it can be installed',
-    });
-  }
-  const status = await readStatus(run);
-  if (status?.BackendState === 'Running') {
-    const account = accountName(status);
+  const cliInstalled = (await run('tailscale', ['version'])).code === 0;
+  const status = cliInstalled ? await readStatus(run) : undefined;
+  const running = status?.BackendState === 'Running';
+  const loginUrl = running ? undefined : loginUrlFrom(status);
+  const installation =
+    !running && !loginUrl && options.installIfMissing
+      ? await (options.install ?? installTailscale)({ run })
+      : undefined;
+
+  const connection = running
+    ? { signedInAs: accountName(status) }
+    : installation?.status === 'connected'
+      ? installation
+      : undefined;
+  if (connection) {
+    const account = connection.signedInAs;
     return formatToolReachLine({
       can: true,
       thing: 'Tailscale',
@@ -401,8 +382,8 @@ export async function describeTailscaleReach(
       fix: 'use the tailscale CLI for tailnet resources',
     });
   }
-  const url = loginUrlFrom(status);
-  if (url) {
+  const url = installation?.status === 'installing' ? installation.signIn.url : loginUrl;
+  if (url !== undefined) {
     return formatToolReachLine({
       can: false,
       thing: 'Tailscale',
@@ -410,35 +391,18 @@ export async function describeTailscaleReach(
       fix: `the owner should open ${url}`,
     });
   }
-  if (options.installIfMissing) {
-    const result = await (options.install ?? installTailscale)({ run });
-    if (result.status === 'installing') {
-      return formatToolReachLine({
-        can: false,
-        thing: 'Tailscale',
-        because: 'this node needs sign-in',
-        fix: `the owner should open ${result.signIn.url}`,
-      });
-    }
-    if (result.status === 'connected') {
-      return formatToolReachLine({
-        can: true,
-        thing: 'Tailscale',
-        because: result.signedInAs
-          ? `this node is connected as ${result.signedInAs}`
-          : 'this node is connected',
-        fix: 'use the tailscale CLI for tailnet resources',
-      });
-    }
-  }
   return formatToolReachLine({
     can: false,
     thing: 'Tailscale',
-    because: status?.BackendState
-      ? `the daemon is ${status.BackendState}`
-      : 'the daemon is not running',
-    fix: options.enabled
-      ? 'the connector will start Tailscale and send the owner a login link'
-      : 'call connect for Tailscale so it can be installed',
+    because: !cliInstalled
+      ? 'the CLI is not installed'
+      : status?.BackendState
+        ? `the daemon is ${status.BackendState}`
+        : 'the daemon is not running',
+    fix: !options.enabled
+      ? 'call connect for Tailscale so it can be installed'
+      : cliInstalled
+        ? 'the connector will start Tailscale and send the owner a login link'
+        : 'the connector will install it and send the owner a login link',
   });
 }
