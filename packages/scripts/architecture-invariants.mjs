@@ -9,6 +9,7 @@ import {
   packageBudgetRelaxations,
   validatePackageBudgets,
 } from './architecture-package-budgets.mjs';
+import { findScopedSourcePaths } from './architecture-source-files.mjs';
 // Architecture invariants: each rule says a sink (a SQL write, a notify, a
 // timer) lives only in the files that own it. Sites outside those files are
 // counted against the rule's `total`, a one-way ratchet for today's
@@ -17,13 +18,13 @@ import {
 // Candidate rules must hold. Rule changes, including higher totals and widened
 // owner sets, are reported for weekly review after merging.
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const INVARIANTS_PATH = 'docs/architecture/invariants.json';
 const SOURCE_FILE = /\.(ts|tsx|mjs|js)$/;
 const SKIP_FILE = /\.(test|spec|test-support)\.[^.]+$|\.d\.ts$/;
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '__tests__', 'test-fixtures']);
+const isSourceFile = (name) => SOURCE_FILE.test(name) && !SKIP_FILE.test(name);
 const RULE_KEYS = ['id', 'module', 'invariant', 'pattern', 'scope', 'owners', 'total', 'fix'];
 /** Fields whose change moves what a rule catches; any change to them is a relaxation. */
 const BOUNDARY_KEYS = [
@@ -54,21 +55,6 @@ export function invariantsAtRef(root, ref) {
     );
   } catch {
     return undefined; // the file did not exist at base: this is the change that adds it
-  }
-}
-
-function walk(root, relative, out) {
-  let entries;
-  try {
-    entries = readdirSync(path.join(root, relative), { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const child = path.posix.join(relative, entry.name);
-    if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) walk(root, child, out);
-    } else if (SOURCE_FILE.test(entry.name) && !SKIP_FILE.test(entry.name)) out.push(child);
   }
 }
 
@@ -183,12 +169,11 @@ function hasLiteralInsertValue(source, match, contract) {
 
 /** Every match of a rule outside its owner files, as `file:line`. */
 function findSites(root, rule) {
-  const files = [];
-  for (const scope of rule.scope) walk(root, scope, files);
+  const files = findScopedSourcePaths(root, rule.scope, isSourceFile);
   const owners = new Set(rule.owners);
   const sites = [];
   const named = new Map();
-  for (const file of files.sort()) {
+  for (const file of files) {
     if (rule.filePattern && !new RegExp(rule.filePattern).test(file)) continue;
     if (owners.has(file) && !rule.ownerFunctions) continue;
     const source = readFileSync(path.join(root, file), 'utf8');
@@ -232,8 +217,7 @@ function findSites(root, rule) {
 
 /** AST helper-env scanner: catches process.env.* and env.BEELINE_* (dot, bracket, destructuring). */
 export function findHelperEnvSites(root, rule) {
-  const files = [];
-  for (const scope of rule.scope) walk(root, scope, files);
+  const files = findScopedSourcePaths(root, rule.scope, isSourceFile);
   const owners = new Set(rule.owners ?? []);
   const named = new Map();
   const unwrap = (expr) => {
@@ -280,7 +264,7 @@ export function findHelperEnvSites(root, rule) {
     }
     return ts.isIdentifier(el.name) ? el.name.text : undefined;
   };
-  for (const file of files.sort()) {
+  for (const file of files) {
     if (owners.has(file)) continue;
     const source = readFileSync(path.join(root, file), 'utf8');
     const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);

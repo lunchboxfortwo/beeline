@@ -8,34 +8,15 @@
 //   - every jsonb key read in SQL (`col->>'key'`, `col->'key'`, `col ? 'key'`)
 //     is registered under that column;
 //   - new entries carry a real reason, not the bootstrap text.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { findScopedSourcePaths } from './architecture-source-files.mjs';
 
 export const BOOTSTRAP_REASON = 'existing before the registry; weekly audit reviews';
 const scheduledDrop = (entry) => typeof entry?.drop === 'string' && entry.drop.trim().length > 0;
 const SOURCE_FILE = /\.(ts|mjs|js)$/;
 const SKIP_FILE = /\.(test|spec)\.[^.]+$|\.d\.ts$|test-support\.ts$|-fixture\.ts$/;
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '__tests__', 'test-fixtures']);
-
-function sources(root, scope) {
-  const files = [];
-  const walk = (relative) => {
-    let entries;
-    try {
-      entries = readdirSync(path.join(root, relative), { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const child = path.posix.join(relative, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) walk(child);
-      } else if (SOURCE_FILE.test(entry.name) && !SKIP_FILE.test(entry.name)) files.push(child);
-    }
-  };
-  for (const start of scope) walk(start);
-  return files.sort().map((file) => ({ file, text: readFileSync(path.join(root, file), 'utf8') }));
-}
+const isSourceFile = (name) => SOURCE_FILE.test(name) && !SKIP_FILE.test(name);
 
 const word = (name) => new RegExp(`(?<![\\w.$])${name}(?!\\w)`, 'g');
 const countWord = (text, name) => (text.match(word(name)) ?? []).length;
@@ -179,7 +160,10 @@ export function judgeStorage(root, storage) {
     errors.push(`[storage] ${bootstrap - storage.bootstrapTotal} new registry entr(y/ies) use the bootstrap reason. Give each new table, column or jsonb key its own one-line reason it cannot be derived, or derive it instead of storing it.`);
   else if (bootstrap < storage.bootstrapTotal)
     errors.push(`[storage] Lower "bootstrapTotal" from ${storage.bootstrapTotal} to ${bootstrap} in docs/architecture/invariants.json; tightening needs no review.`);
-  const sourceFiles = sources(root, storage.scope);
+  const sourceFiles = findScopedSourcePaths(root, storage.scope, isSourceFile).map((file) => ({
+    file,
+    text: readFileSync(path.join(root, file), 'utf8'),
+  }));
   for (const [key, sites] of jsonbKeyReads(sourceFiles, storage)) {
     const [column, name] = key.split('.');
     if (!(name in storage.jsonb[column]))
