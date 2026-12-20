@@ -296,6 +296,17 @@ async finishClose(meterClose: Promise<void>) { return voiceRoomRuntimeFinishClos
     let pending = Buffer.alloc(0); let first = true; let firstByte = true; let firstPublished = true;
     // 20ms mono frames. Carry odd byte boundaries between provider chunks.
     const frameBytes = VOICE_SAMPLE_RATE / 50 * 2;
+    const publishFrame = async (bytes: Buffer) => {
+      const samples = new Int16Array(Math.floor(bytes.length / 2));
+      for (let i = 0; i < samples.length; i++) samples[i] = bytes.readInt16LE(i * 2);
+      const voiced = first && samples.some(sample => Math.abs(sample) > VOICE_PCM_THRESHOLD);
+      if (voiced) { first = false; await onFirstVoicedFrame?.(); }
+      if (signal.aborted || ctx.closed) throw new DOMException('Interrupted', 'AbortError');
+      await ctx.audio.captureFrame(new AudioFrame(samples, VOICE_SAMPLE_RATE, 1, samples.length));
+      if (ctx.voicedReply?.signal === signal) ctx.voicedReply.lastAt = performance.now();
+      if (firstPublished) { firstPublished = false; timing?.('first_audio_published'); }
+      if (!signal.aborted && !ctx.closed && voiced) onFirstAudio?.();
+    };
     const [speech, playbackAgents] = await Promise.all([
       ctx.service.speech(ctx.roomId), ctx.observe(() => ctx.service.agents(ctx.roomId)),
     ]);
@@ -318,31 +329,12 @@ async finishClose(meterClose: Promise<void>) { return voiceRoomRuntimeFinishClos
         pending = Buffer.concat([pending, bytes]);
         while (pending.length >= frameBytes) {
           if (signal.aborted || ctx.closed) throw new DOMException('Interrupted', 'AbortError');
-          const samples = new Int16Array(frameBytes / 2);
-          for (let i = 0; i < samples.length; i++) samples[i] = pending.readInt16LE(i * 2);
+          const frame = pending.subarray(0, frameBytes);
           pending = pending.subarray(frameBytes);
-
-            const voiced = first && samples.some(sample => Math.abs(sample) > VOICE_PCM_THRESHOLD);
-          if (voiced) { first = false; await onFirstVoicedFrame?.(); }
-          if (signal.aborted || ctx.closed) throw new DOMException('Interrupted', 'AbortError');
-          await ctx.audio.captureFrame(new AudioFrame(samples, VOICE_SAMPLE_RATE, 1, samples.length));
-          if (ctx.voicedReply?.signal === signal) ctx.voicedReply.lastAt = performance.now();
-          if (firstPublished) { firstPublished = false; timing?.('first_audio_published'); }
-          if (!signal.aborted && !ctx.closed && voiced) onFirstAudio?.();
+          await publishFrame(frame);
         }
       }
-      if (pending.length > 1) {
-        const samples = new Int16Array(Math.floor(pending.length / 2));
-        for (let i = 0; i < samples.length; i++) samples[i] = pending.readInt16LE(i * 2);
-
-        const voiced = first && samples.some(sample => Math.abs(sample) > VOICE_PCM_THRESHOLD);
-        if (voiced) { first = false; await onFirstVoicedFrame?.(); }
-        if (signal.aborted || ctx.closed) throw new DOMException('Interrupted', 'AbortError');
-        await ctx.audio.captureFrame(new AudioFrame(samples, VOICE_SAMPLE_RATE, 1, samples.length));
-        if (ctx.voicedReply?.signal === signal) ctx.voicedReply.lastAt = performance.now();
-        if (firstPublished) { firstPublished = false; timing?.('first_audio_published'); }
-        if (!signal.aborted && !ctx.closed && voiced) onFirstAudio?.();
-      }
+      if (pending.length > 1) await publishFrame(pending);
       await ctx.audio.waitForPlayout();
     } finally {
       signal.removeEventListener('abort', cancelOpening);
