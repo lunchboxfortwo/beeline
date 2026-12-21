@@ -1,5 +1,5 @@
 import { getBuzzRuntimeConfig } from './runtime-config';
-import { subscribeLocalMicrophoneMeters } from './local-microphone-meters';
+import { subscribeLocalMicrophoneMeters } from './waveform-level';
 import type * as LiveKit from 'livekit-client';
 import {
   Linking,
@@ -322,9 +322,8 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
       const id = native.createVolumeProcessor(connection, media.id) as string;
       return { id, connection, mediaId: media.id, level: 0 };
     },
-    disposeMeter(meter) {
-      native.deleteVolumeProcessor(meter.id, meter.connection, meter.mediaId);
-    },
+    disposeMeter: (meter) =>
+      native.deleteVolumeProcessor(meter.id, meter.connection, meter.mediaId),
     stopSampling: () => listener.remove(),
     onUpdate: publish,
   });

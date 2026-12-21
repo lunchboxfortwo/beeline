@@ -1,4 +1,4 @@
-import { subscribeLocalMicrophoneMeters } from './local-microphone-meters';
+import { subscribeLocalMicrophoneMeters } from './waveform-level';
 
 type VoiceClient = Awaited<ReturnType<typeof loadVoiceClient>>;
 export type Room = InstanceType<VoiceClient['Room']>;
