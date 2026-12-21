@@ -6,10 +6,19 @@ vi.mock('./runtime-config', () => ({
   getBuzzRuntimeConfig: () => ({ monolithUrl: 'http://proof' }),
 }));
 import { expect, it, vi } from 'vitest';
+type VolumeListener = (event: { id: string; volume: number }) => void;
 const native = vi.hoisted(() => ({
-  volumeListener: undefined as ((event: { id: string; volume: number }) => void) | undefined,
-  removeVolumeListener: vi.fn(),
-  meter: { createVolumeProcessor: vi.fn(() => 'meter-1'), deleteVolumeProcessor: vi.fn() },
+  volumeListener: undefined as VolumeListener | undefined,
+  addVolumeListener: vi.fn((listener: VolumeListener) => {
+    native.volumeListener = listener;
+  }),
+  removeVolumeListener: vi.fn(() => {
+    native.volumeListener = undefined;
+  }),
+  meter: {
+    createVolumeProcessor: vi.fn((_connection: number, mediaId: string) => `meter-${mediaId}`),
+    deleteVolumeProcessor: vi.fn(),
+  },
   roomFailure: null as Error | null,
   evaluated: [] as string[],
   registerGlobals: vi.fn(() => {
@@ -48,8 +57,8 @@ vi.mock('expo-notifications', () => ({
 vi.mock('react-native', () => ({
   NativeModules: { LivekitReactNativeModule: native.meter },
   NativeEventEmitter: class {
-    addListener(_name: string, listener: typeof native.volumeListener) {
-      native.volumeListener = listener;
+    addListener(_name: string, listener: VolumeListener) {
+      native.addVolumeListener(listener);
       return { remove: native.removeVolumeListener };
     }
   },
@@ -73,18 +82,19 @@ vi.mock('expo-modules-core', () => ({
   requireNativeModule: () => native.background,
   requireOptionalNativeModule: () => native.background,
 }));
+const roomEvents = vi.hoisted(() => ({
+  LocalTrackPublished: 'published',
+  LocalTrackUnpublished: 'unpublished',
+  TrackSubscribed: 'subscribed',
+  TrackUnsubscribed: 'unsubscribed',
+  ParticipantDisconnected: 'disconnected',
+  TrackMuted: 'muted',
+  TrackUnmuted: 'unmuted',
+}));
 vi.mock('livekit-client', () => {
   native.evaluated.push('livekit-client');
   return {
-    RoomEvent: {
-      LocalTrackPublished: 'published',
-      LocalTrackUnpublished: 'unpublished',
-      TrackSubscribed: 'subscribed',
-      TrackUnsubscribed: 'unsubscribed',
-      ParticipantDisconnected: 'disconnected',
-      TrackMuted: 'muted',
-      TrackUnmuted: 'unmuted',
-    },
+    RoomEvent: roomEvents,
     Room: class {
       constructor(options: unknown) {
         native.roomOptions = options;
@@ -221,20 +231,128 @@ it('starts browser playback inside the tap once the call screen has loaded LiveK
   await joining;
 });
 
-it('starts the native microphone meter through the adapter used by conversation join', async () => {
-  const track = { isMuted: false, mediaStreamTrack: { id: 'microphone', _peerConnectionId: 3 } };
-  const room = {
-    localParticipant: { audioTrackPublications: new Map([['mic', { track }]]) },
-    remoteParticipants: new Map(),
-    on: vi.fn(),
-    off: vi.fn(),
+function microphoneRoom() {
+  const microphone = { isMuted: false, mediaStreamTrack: { id: 'mic', _peerConnectionId: 3 } };
+  const second = { isMuted: true, mediaStreamTrack: { id: 'second', _peerConnectionId: 4 } };
+  const publications = new Map([['mic', { track: microphone }], ['second', { track: second }]]);
+  const listeners = new Map<string, () => void>();
+  const on = vi.fn((event: string, update: () => void) => {
+    listeners.set(event, update);
+  });
+  const off = vi.fn((event: string, update: () => void) => {
+    if (listeners.get(event) === update) listeners.delete(event);
+  });
+  const remote = {
+    audioTrackPublications: new Map([['remote-mic', {
+      track: { isMuted: false, mediaStreamTrack: { id: 'remote-mic' } },
+    }]]),
   };
+  const room = {
+    localParticipant: { audioTrackPublications: publications },
+    remoteParticipants: new Map([['remote', remote]]),
+    on,
+    off,
+  } as unknown as nativeTransport.Room;
+  const emit = (event: string) => listeners.get(event)?.();
+  return { room, on, off, microphone, second, publications, emit };
+}
+
+it('publishes native microphone changes immediately and removes the listener before the last processor', async () => {
+  await nativeTransport.loadVoiceClient();
+  const { room, on, off, microphone, second, publications, emit } = microphoneRoom();
   const level = vi.fn();
-  const stop = nativeTransport.subscribeVoiceMicrophone(room as any, level);
-  expect(native.meter.createVolumeProcessor).toHaveBeenCalledWith(3, 'microphone');
-  native.volumeListener!({ id: 'meter-1', volume: 0.7 });
-  expect(level).toHaveBeenLastCalledWith(0.7);
+  const { createVolumeProcessor, deleteVolumeProcessor } = native.meter;
+  const stop = nativeTransport.subscribeVoiceMicrophone(room, level);
+  expect(on.mock.calls.map(([event]) => event)).toEqual(Object.values(roomEvents));
+  expect(native.addVolumeListener).toHaveBeenCalledBefore(on);
+  expect(createVolumeProcessor.mock.calls).toEqual([[3, 'mic']]);
+  expect(level.mock.calls).toEqual([[0]]);
+
+  native.volumeListener!({ id: 'meter-mic', volume: 0.7 });
+  second.isMuted = false;
+  emit(roomEvents.TrackUnmuted);
+  native.volumeListener!({ id: 'meter-second', volume: 0.9 });
+  microphone.isMuted = true;
+  emit(roomEvents.TrackMuted);
+  microphone.isMuted = false;
+  emit(roomEvents.TrackUnmuted);
+  publications.delete('second');
+  emit(roomEvents.LocalTrackUnpublished);
+  emit(roomEvents.ParticipantDisconnected);
+  expect(level.mock.calls.map(([value]) => value)).toEqual([0, 0.7, 0.7, 0.9, 0.9, 0.9, 0, 0]);
+  expect(createVolumeProcessor.mock.calls).toEqual([[3, 'mic'], [4, 'second'], [3, 'mic']]);
+  expect(deleteVolumeProcessor.mock.calls).toEqual([
+    ['meter-mic', 3, 'mic'],
+    ['meter-second', 4, 'second'],
+  ]);
+
   stop();
-  expect(native.meter.deleteVolumeProcessor).toHaveBeenCalledWith('meter-1', 3, 'microphone');
-  expect(native.removeVolumeListener).toHaveBeenCalledOnce();
+  expect(off.mock.calls).toEqual(on.mock.calls);
+  const stoppedListening = native.removeVolumeListener.mock.invocationCallOrder[0];
+  expect(off.mock.invocationCallOrder.at(-1)!).toBeLessThan(stoppedListening);
+  expect(stoppedListening).toBeLessThan(deleteVolumeProcessor.mock.invocationCallOrder.at(-1)!);
+  expect(deleteVolumeProcessor).toHaveBeenCalledTimes(3);
+  expect(deleteVolumeProcessor).toHaveBeenLastCalledWith('meter-mic', 3, 'mic');
+  emit(roomEvents.LocalTrackPublished);
+  expect(level).toHaveBeenCalledTimes(8);
+});
+
+it('samples the browser microphone on frames and cancels the pending frame before disconnecting', async () => {
+  const browser = await import('./voice-transport');
+  await browser.loadVoiceClient();
+  const { room, on, off, second, emit } = microphoneRoom();
+  const level = vi.fn();
+  const readMic = vi.fn((samples: Float32Array) => samples.fill(0.25));
+  const readSecond = vi.fn((samples: Float32Array) => samples.fill(0.75));
+  const disconnectMic = vi.fn();
+  const disconnectSecond = vi.fn();
+  const createAnalyser = vi.fn()
+    .mockReturnValueOnce({ getFloatTimeDomainData: readMic })
+    .mockReturnValueOnce({ getFloatTimeDomainData: readSecond });
+  const createMediaStreamSource = vi.fn()
+    .mockReturnValueOnce({ connect: vi.fn(), disconnect: disconnectMic })
+    .mockReturnValueOnce({ connect: vi.fn(), disconnect: disconnectSecond });
+  const close = vi.fn();
+  const requestFrame = vi.fn((_callback: FrameRequestCallback): number => requestFrame.mock.calls.length);
+  const cancelFrame = vi.fn();
+  vi.stubGlobal('AudioContext', class {
+    createAnalyser = createAnalyser;
+    createMediaStreamSource = createMediaStreamSource;
+    close = close;
+  });
+  vi.stubGlobal('MediaStream', class {});
+  vi.stubGlobal('requestAnimationFrame', requestFrame);
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame);
+
+  try {
+    const stop = browser.subscribeVoiceMicrophone(room, level);
+    expect(on.mock.calls.map(([event]) => event)).toEqual(Object.values(roomEvents));
+    expect(createMediaStreamSource).toHaveBeenCalledOnce();
+    expect(level.mock.calls).toEqual([[0.25]]);
+
+    second.isMuted = false;
+    emit(roomEvents.TrackUnmuted);
+    emit(roomEvents.TrackSubscribed);
+    expect(createMediaStreamSource).toHaveBeenCalledTimes(2);
+    expect(requestFrame).toHaveBeenCalledOnce();
+    expect(level).toHaveBeenCalledOnce();
+    requestFrame.mock.calls[0][0](16);
+    expect(level).toHaveBeenLastCalledWith(0.75);
+    expect(readMic.mock.invocationCallOrder.at(-1)!).toBeLessThan(readSecond.mock.invocationCallOrder[0]);
+
+    second.isMuted = true;
+    emit(roomEvents.TrackMuted);
+    expect(disconnectSecond).toHaveBeenCalledOnce();
+    requestFrame.mock.calls[1][0](32);
+    expect(level.mock.calls).toEqual([[0.25], [0.75], [0.25]]);
+    stop();
+    expect(off.mock.calls).toEqual(on.mock.calls);
+    expect(off.mock.invocationCallOrder.at(-1)!).toBeLessThan(cancelFrame.mock.invocationCallOrder[0]);
+    expect(cancelFrame).toHaveBeenCalledExactlyOnceWith(3);
+    expect(cancelFrame).toHaveBeenCalledBefore(disconnectMic);
+    expect(disconnectMic).toHaveBeenCalledBefore(close);
+    expect(disconnectSecond).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

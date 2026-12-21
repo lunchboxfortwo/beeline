@@ -1,3 +1,5 @@
+import { subscribeLocalMicrophoneMeters } from './waveform-level';
+
 type VoiceClient = Awaited<ReturnType<typeof loadVoiceClient>>;
 export type Room = InstanceType<VoiceClient['Room']>;
 type Track = VoiceClient['Track']['prototype'];
@@ -55,27 +57,6 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
       samples: Float32Array<ArrayBuffer>;
     }
   >();
-  const update = () => {
-    const tracks = [...room.localParticipant.audioTrackPublications.values()]
-      .flatMap((publication) =>
-        publication.track && !publication.track.isMuted ? [publication.track] : [],
-      );
-    const active = new Set<Track>(tracks);
-    for (const [track, meter] of meters)
-      if (!active.has(track)) {
-        meter.source.disconnect();
-        meters.delete(track);
-      }
-    for (const track of tracks)
-      if (!meters.has(track)) {
-        const source = context.createMediaStreamSource(new MediaStream([track.mediaStreamTrack]));
-        const analyser = context.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0;
-        source.connect(analyser);
-        meters.set(track, { source, analyser, samples: new Float32Array(analyser.fftSize) });
-      }
-  };
   let frame = 0;
   const sample = () => {
     let loudest = 0;
@@ -91,23 +72,21 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
     onLevel(loudest);
     frame = requestAnimationFrame(sample);
   };
-  const events = [
-    RoomEvent.LocalTrackPublished,
-    RoomEvent.LocalTrackUnpublished,
-    RoomEvent.TrackSubscribed,
-    RoomEvent.TrackUnsubscribed,
-    RoomEvent.ParticipantDisconnected,
-    RoomEvent.TrackMuted,
-    RoomEvent.TrackUnmuted,
-  ];
-  events.forEach((event) => room.on(event, update));
-  update();
+  const stop = subscribeLocalMicrophoneMeters(room, RoomEvent, meters, {
+    createMeter(track) {
+      const source = context.createMediaStreamSource(new MediaStream([track.mediaStreamTrack]));
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0;
+      source.connect(analyser);
+      return { source, analyser, samples: new Float32Array(analyser.fftSize) };
+    },
+    disposeMeter: (meter) => meter.source.disconnect(),
+    stopSampling: () => cancelAnimationFrame(frame),
+  });
   sample();
   return () => {
-    events.forEach((event) => room.off(event, update));
-    cancelAnimationFrame(frame);
-    for (const meter of meters.values()) meter.source.disconnect();
-    meters.clear();
+    stop();
     void context.close();
   };
 }

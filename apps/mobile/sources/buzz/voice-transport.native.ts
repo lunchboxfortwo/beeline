@@ -1,4 +1,5 @@
 import { getBuzzRuntimeConfig } from './runtime-config';
+import { subscribeLocalMicrophoneMeters } from './waveform-level';
 import type * as LiveKit from 'livekit-client';
 import {
   Linking,
@@ -304,29 +305,6 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
     { id: string; connection: number; mediaId: string; level: number }
   >();
   const publish = () => onLevel(Math.max(0, ...[...meters.values()].map((meter) => meter.level)));
-  const update = () => {
-    const tracks = [...room.localParticipant.audioTrackPublications.values()]
-      .flatMap((publication) =>
-        publication.track && !publication.track.isMuted ? [publication.track] : [],
-      );
-    const active = new Set<Track>(tracks);
-    for (const [track, meter] of meters)
-      if (!active.has(track)) {
-        native.deleteVolumeProcessor(meter.id, meter.connection, meter.mediaId);
-        meters.delete(track);
-      }
-    for (const track of tracks)
-      if (!meters.has(track)) {
-        const media = track.mediaStreamTrack as unknown as {
-          id: string;
-          _peerConnectionId?: number;
-        };
-        const connection = media._peerConnectionId ?? -1;
-        const id = native.createVolumeProcessor(connection, media.id) as string;
-        meters.set(track, { id, connection, mediaId: media.id, level: 0 });
-      }
-    publish();
-  };
   const listener = new NativeEventEmitter(native).addListener(
     'LK_VOLUME_PROCESSED',
     (event: { id: string; volume: number }) => {
@@ -334,22 +312,19 @@ export function subscribeVoiceMicrophone(room: Room, onLevel: (level: number) =>
       publish();
     },
   );
-  const events = [
-    RoomEvent.LocalTrackPublished,
-    RoomEvent.LocalTrackUnpublished,
-    RoomEvent.TrackSubscribed,
-    RoomEvent.TrackUnsubscribed,
-    RoomEvent.ParticipantDisconnected,
-    RoomEvent.TrackMuted,
-    RoomEvent.TrackUnmuted,
-  ];
-  events.forEach((event) => room.on(event, update));
-  update();
-  return () => {
-    events.forEach((event) => room.off(event, update));
-    listener.remove();
-    for (const meter of meters.values())
-      native.deleteVolumeProcessor(meter.id, meter.connection, meter.mediaId);
-    meters.clear();
-  };
+  return subscribeLocalMicrophoneMeters(room, RoomEvent, meters, {
+    createMeter(track) {
+      const media = track.mediaStreamTrack as unknown as {
+        id: string;
+        _peerConnectionId?: number;
+      };
+      const connection = media._peerConnectionId ?? -1;
+      const id = native.createVolumeProcessor(connection, media.id) as string;
+      return { id, connection, mediaId: media.id, level: 0 };
+    },
+    disposeMeter: (meter) =>
+      native.deleteVolumeProcessor(meter.id, meter.connection, meter.mediaId),
+    stopSampling: () => listener.remove(),
+    onUpdate: publish,
+  });
 }
