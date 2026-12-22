@@ -329,13 +329,11 @@ export class ConnectorAssignmentLoop {
     });
   }
 
-  /** Install Tailscale and publish its browser login URL until the tailnet is connected. */
-  private async runTailscaleInstall(
+  private progressReporter(
     connectorId: string,
-    pairingGeneration?: number,
-  ): Promise<void> {
-    const generation = pairingGeneration !== undefined ? { pairingGeneration } : {};
-    const report = async (steps: readonly ConnectorStep[]) => {
+    generation: { readonly pairingGeneration?: number },
+  ): (steps: readonly ConnectorStep[]) => Promise<void> {
+    return async (steps) => {
       try {
         await this.api.execute('postConnectorStatus', {
           agentId: this.agentId,
@@ -347,9 +345,17 @@ export class ConnectorAssignmentLoop {
         this.log(`step report failed: ${describe(error)}`);
       }
     };
+  }
+
+  /** Install Tailscale and publish its browser login URL until the tailnet is connected. */
+  private async runTailscaleInstall(
+    connectorId: string,
+    pairingGeneration?: number,
+  ): Promise<void> {
+    const generation = pairingGeneration !== undefined ? { pairingGeneration } : {};
     const existing = await this.connectorRow(connectorId);
     const result = await this.installTailscale({
-      onProgress: report,
+      onProgress: this.progressReporter(connectorId, generation),
       ...(existing?.signIn ? { signIn: existing.signIn } : {}),
     });
     if (result.status === 'connected') {
@@ -422,22 +428,10 @@ export class ConnectorAssignmentLoop {
       });
       return;
     }
-    const report = async (steps: readonly ConnectorStep[]) => {
-      try {
-        await this.api.execute('postConnectorStatus', {
-          agentId: this.agentId,
-          connectorId,
-          steps,
-          ...generation,
-        });
-      } catch (error) {
-        this.log(`step report failed: ${describe(error)}`);
-      }
-    };
     const result = await this.install({
       workspaceId: this.agentId,
       mcp: this.squire(),
-      onProgress: report,
+      onProgress: this.progressReporter(connectorId, generation),
       log: (message) => this.log(`[trusty-squire] ${message}`),
       ...(forceReloginProvider ? { forceReloginProvider } : {}),
     });
