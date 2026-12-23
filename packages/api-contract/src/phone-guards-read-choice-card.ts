@@ -1,5 +1,5 @@
 
-import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader } from './phone-guards.js';
+import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readPlanStep, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader } from './phone-guards.js';
 import { readGrantRequest } from './agent-grant-views.js';
 import { readRepositoryOnboardingCard } from './repository-onboarding.js';
 import { readVaultSaveCard } from './vault-save.js';
@@ -349,21 +349,8 @@ function readDaemonFact(value: unknown): NonNullable<RoomViewMessage['daemonFact
     ...field(
       'subgoals',
       readList(item.subgoals, (candidate) => {
-        const entry = record(candidate);
-        if (
-          !entry ||
-          typeof entry.step !== 'string' ||
-          !entry.step.trim() ||
-          (entry.status !== 'pending' &&
-            entry.status !== 'in_progress' &&
-            entry.status !== 'completed')
-        ) {
-          return null;
-        }
-        return {
-          step: entry.step,
-          status: entry.status as 'pending' | 'in_progress' | 'completed',
-        };
+        const entry = readPlanStep(candidate);
+        return entry?.step.trim() ? entry : null;
       }),
     ),
   };

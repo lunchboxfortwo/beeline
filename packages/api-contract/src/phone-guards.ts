@@ -529,25 +529,18 @@ export function readActivity(value: unknown): RoomViewActivity | null {
 }
 
 
+export function readPlanStep(value: unknown): NonNullable<RoomViewActivity['plan']>['items'][number] | null {
+  const item = record(value);
+  if (!item || typeof item.step !== 'string') return null;
+  const status = oneOf(item.status, ['pending', 'in_progress', 'completed']);
+  return status ? { step: item.step, status } : null;
+}
+
+
 export function readPlan(value: unknown): RoomViewActivity['plan'] | undefined {
   const item = record(value);
   if (!item) return undefined;
-  const items = readList(item.items, (candidate) => {
-    const planItem = record(candidate);
-    if (
-      !planItem ||
-      typeof planItem.step !== 'string' ||
-      (planItem.status !== 'pending' &&
-        planItem.status !== 'in_progress' &&
-        planItem.status !== 'completed')
-    ) {
-      return null;
-    }
-    return {
-      step: planItem.step,
-      status: planItem.status as 'pending' | 'in_progress' | 'completed',
-    };
-  });
+  const items = readList(item.items, readPlanStep);
   if (!items) return undefined;
   return {
     items,

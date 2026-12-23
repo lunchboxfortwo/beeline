@@ -411,10 +411,7 @@ export type RoomViewMessage = {
       readonly url: string;
       readonly targetBranch?: string;
     };
-    readonly subgoals?: readonly {
-      readonly step: string;
-      readonly status: 'pending' | 'in_progress' | 'completed';
-    }[];
+    readonly subgoals?: NonNullable<ActivityItem['plan']>['items'];
     /** Chat room id for `backlog-added` facts. */
     readonly roomId?: string;
     /** Backlog tasks filed in this capture or agent turn (`backlog-added`). */
