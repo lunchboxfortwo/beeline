@@ -1,5 +1,6 @@
 
-import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readPlanStep, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader } from './phone-guards.js';
+import { record, readIdentity, readList, readChoiceOption, uuid, hex64, integer, choiceLetter, field, oneOf, readIdentityOnly, nonempty, readHumanApprovalIdentity, githubUrl, readAttachment, readActivity, readSquireApproval, readComputerSession, readConnectorOfferCardView, readAppSignInCard, readAgentSignInCard, readHeader } from './phone-guards.js';
+import { readPlanStep } from './activity-item.js';
 import { readGrantRequest } from './agent-grant-views.js';
 import { readRepositoryOnboardingCard } from './repository-onboarding.js';
 import { readVaultSaveCard } from './vault-save.js';

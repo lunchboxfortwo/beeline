@@ -3,10 +3,13 @@ import { readAgentUsage } from './agent-usage.js';
 import { isAgentSignInHarness, isAgentSignInKeyProvider } from './agent-sign-in.js';
 import { type ChoiceCardView, type RoomViewActivity, type RoomViewIdentity, type RoomViewMessage, type RoomViewer, type SurfaceWatchFilter, type WorkspaceAgentView } from './phone-types.js';
 import { isConnectorOfferIntent, isConnectorOfferStatus } from './connector-offers.js';
-import { optional, required, view, type Align } from './phone-view.js';
+import { field, oneOf, optional, readList, record, required, view, type Align, type SurfaceReader } from './phone-view.js';
+import { readPlan } from './activity-item.js';
 import { isConnectorKind } from './workbench.js';
 import { CHOICE_LETTERS } from './room-choices.js';
 
+export { field, oneOf, readList, record, type SurfaceReader } from './phone-view.js';
+export { readPlan } from './activity-item.js';
 
 
 /**
@@ -19,9 +22,6 @@ import { CHOICE_LETTERS } from './room-choices.js';
  * so existing type-predicate call sites still compile; HTTP clients apply
  * `read*` so a dropped row cannot linger as typed junk.
  */
-export type SurfaceReader<T> = (value: unknown) => T | null;
-
-
 export const HEX = /^[0-9a-f]{64}$/;
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -37,13 +37,6 @@ export const CLOSED_VIEWER: RoomViewer = {
   role: 'member',
   permissions: { send: false, manage: false },
 };
-
-
-export function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 
 export function integer(value: unknown): value is number {
@@ -85,36 +78,6 @@ export function githubUrl(value: unknown): value is string {
   } catch {
     return false;
   }
-}
-
-
-export function field<K extends string, V>(
-  key: K,
-  value: V | undefined | null,
-): { [P in K]?: Exclude<V, undefined> } {
-  return value === undefined || value === null
-    ? {}
-    : ({ [key]: value } as { [P in K]: Exclude<V, undefined> });
-}
-
-
-export function oneOf<const T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
-  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
-    ? (value as T)
-    : undefined;
-}
-
-
-export function readList<T>(value: unknown, read: SurfaceReader<T>, limit?: number): T[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const items: T[] = [];
-  for (const entry of value) {
-    const item = read(entry);
-    if (!item) continue;
-    items.push(item);
-    if (limit !== undefined && items.length >= limit) break;
-  }
-  return items;
 }
 
 
@@ -525,26 +488,6 @@ export function readActivity(value: unknown): RoomViewActivity | null {
       }),
     ),
     ...field('plan', plan),
-  };
-}
-
-
-export function readPlanStep(value: unknown): NonNullable<RoomViewActivity['plan']>['items'][number] | null {
-  const item = record(value);
-  if (!item || typeof item.step !== 'string') return null;
-  const status = oneOf(item.status, ['pending', 'in_progress', 'completed']);
-  return status ? { step: item.step, status } : null;
-}
-
-
-export function readPlan(value: unknown): RoomViewActivity['plan'] | undefined {
-  const item = record(value);
-  if (!item) return undefined;
-  const items = readList(item.items, readPlanStep);
-  if (!items) return undefined;
-  return {
-    items,
-    ...field('objective', typeof item.objective === 'string' ? item.objective : undefined),
   };
 }
 

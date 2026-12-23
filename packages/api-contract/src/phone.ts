@@ -1,19 +1,9 @@
-export * from './activity-item.js';
+export type * from './activity-item.js';
 export * from './phone-types.js';
 export * from './model-choice.js';
 export * from './voice.js';
 export * from './artifacts.js';
-export {
-  type SurfaceReader, HEX, UUID, SHA1, WATCH_FILTER_LIMIT, WATCH_FILTER_TAG_KEYS, CLOSED_VIEWER,
-  record, integer, hex64, uuid, nonempty, httpUrl, githubUrl, field, oneOf, readList, requireList, readNewestList,
-  readIdentity, roomHeaderFields, readHeader, readPresence, roomMemberFields, readMember,
-  readWorkspaceAgent, readPermissions, readViewer, readIdentityOnly, readWatchFilter, readWatchFilters,
-  readThumbhash, readCoverageWatermark, readAttachment, readActivityRequester, readToolReference,
-  readActivityOrigin, readActivityBlock, readActivity, readPlan, readAppSignInCard,
-  AGENT_SIGN_IN_STATUSES, readAgentSignInCard, readHumanApprovalIdentity, readApprovalFact,
-  readSquireApproval, readComputerSession, connectorOfferFields, readConnectorOfferCardView,
-  choiceLetter, readChoiceOption,
-} from './phone-guards.js';
+export * from './phone-guards.js';
 export { readRoomViewMessage, isRoomViewMessage, readRoomLiveDelta } from './phone-guards-read-choice-card.js';
 export { readRoomView, isRoomView, readRoomHistoryView, readMessageSearchView, readRoomHistoryOutline, readWorkspaceListView, isWorkspaceListView, readWorkspaceView, isWorkspaceView, readWorkspaceMemberListView, isWorkspaceMemberListView, readChatListView, isChatListView, readCornerListView, isCornerListView } from './phone-guards-read-corner-lifecycle.js';
 export { readAgentDetailView, isAgentDetailView, readInviteView, isInviteView, readAgentPairingClaimWireView, readAgentPairingClaimView, readAgentPairingAbandonView, readMessageLinkView } from './phone-guards-read-agent-detail-view.js';

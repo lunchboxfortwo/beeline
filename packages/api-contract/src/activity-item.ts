@@ -1,3 +1,7 @@
+import { field, oneOf, readList, record } from './phone-view.js';
+
+const PLAN_STEP_STATUSES = ['pending', 'in_progress', 'completed'] as const;
+
 export type ActivityFile = {
   readonly path: string;
   readonly status?: string;
@@ -111,7 +115,25 @@ export type ActivityItem = {
     readonly objective?: string;
     readonly items: readonly {
       readonly step: string;
-      readonly status: 'pending' | 'in_progress' | 'completed';
+      readonly status: (typeof PLAN_STEP_STATUSES)[number];
     }[];
   };
 };
+
+export function readPlanStep(value: unknown) {
+  const item = record(value);
+  if (!item || typeof item.step !== 'string') return null;
+  const status = oneOf(item.status, PLAN_STEP_STATUSES);
+  return status ? { step: item.step, status } : null;
+}
+
+export function readPlan(value: unknown): ActivityItem['plan'] | undefined {
+  const item = record(value);
+  if (!item) return undefined;
+  const items = readList(item.items, readPlanStep);
+  if (!items) return undefined;
+  return {
+    items,
+    ...field('objective', typeof item.objective === 'string' ? item.objective : undefined),
+  };
+}

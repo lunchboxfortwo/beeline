@@ -1,7 +1,6 @@
 import type { AppRoute,AppTransport,ConnectAppStatus } from './app-connections.js';
-import type { ActivityItem } from './activity-item.js';
 import { AgentInput,AgentMemberMetadata,AgentRoomInput,CornerInput,RoomCursorInput,RoomInput } from './daemon-operations-daemon-operation-map.js';
-import { DaemonActivityItem,DaemonAgentToolMandate,DaemonModelConfigOption,DaemonPermissionScope,DaemonPullRequestFact } from './daemon-operations-revise-corner-brief-input.js';
+import { type DaemonActivityItem,DaemonAgentToolMandate,DaemonModelConfigOption,DaemonPermissionScope,DaemonPullRequestFact } from './daemon-operations-revise-corner-brief-input.js';
 import { AgentInvocation, TurnOutputAuthority } from './daemon-operations.js';
 import type { CornerMergeHold } from './phone-operations.js';
 import type { CornerLifecycleView,MessageReactionEmoji } from './phone-types.js';
@@ -661,7 +660,7 @@ export type PostCornerRemoteStateInput = CornerInput & {
 
 export type PostCornerPlanInput = CornerInput & {
   readonly objective?: string;
-  readonly items: NonNullable<ActivityItem['plan']>['items'];
+  readonly items: NonNullable<DaemonActivityItem['plan']>['items'];
 };
 
 export type PostTargetBranchProposalInput = RoomInput & {
