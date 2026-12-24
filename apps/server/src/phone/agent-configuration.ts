@@ -25,6 +25,19 @@ import { hash, messageId } from './values.js';
 import { renameAgentAddress } from '../workspace-handles.js';
 import { effortCatalogAxis } from './read-projection.js';
 
+async function notifyAgentConfigRooms(database: SqlDatabase, workspaceId: string, agentId: string) {
+  const rooms = await database.query<{ room_id: string }>(
+    `SELECT membership.room_id FROM memberships membership
+     JOIN rooms room ON room.id=membership.room_id
+     WHERE membership.identity_id=$1 AND membership.workspace_id=$2
+       AND membership.removed_at IS NULL AND room.archived_at IS NULL`,
+    [agentId, workspaceId],
+  );
+  // Use the write transaction so daemons only retire their sessions on commit.
+  for (const room of rooms.rows) {
+    await notifyAgentConfigRoom(database, room.room_id, agentId);
+  }
+}
 
   export async function phoneCreatePairing(ctx: PhoneContext, input: Input<'createAgentPairingCode'>, viewerId: string) {
     await phoneRequireWorkspaceMember(ctx, input.workspaceId, viewerId);
@@ -150,25 +163,7 @@ import { effortCatalogAxis } from './read-projection.js';
       if (nextFastMode !== context.fast_mode)
         changes.push({ axis: 'fast mode', value: nextFastMode ? 'on' : 'off' });
       if (!changes.length) return;
-      const rooms = await database.query<{ room_id: string }>(
-        `SELECT membership.room_id FROM memberships membership
-         JOIN rooms room ON room.id=membership.room_id
-         WHERE membership.identity_id=$1 AND membership.workspace_id=$2
-           AND membership.removed_at IS NULL AND room.archived_at IS NULL`,
-        [input.agentId, input.workspaceId],
-      );
-      // Hot-restart wake: every daemon live subscription of these Rooms filters
-      // on the target agent, so its retained sessions retire at once and the
-      // next turn cold-activates against the saved selection — exactly what
-      // session start reads. A change that wrote nothing sends no wake, and a
-      // plain reconnect never sees one. The direct pg_notify rides this same
-      // transaction (delivered on commit, dropped on rollback) to every server
-      // machine's live listener, since the agents table carries no Room for a
-      // row trigger to name.
-      for (const room of rooms.rows) {
-        await notifyAgentConfigRoom(database, room.room_id, input.agentId);
-      }
-      // Selected model and effort remain queryable on agents.
+      await notifyAgentConfigRooms(database, input.workspaceId, input.agentId);
     });
   }
 
@@ -228,16 +223,7 @@ import { effortCatalogAxis } from './read-projection.js';
         `UPDATE agents SET model_catalog='[]'::jsonb,updated_at=now() WHERE agent_id=$1`,
         [input.agentId],
       );
-      const rooms = await database.query<{ room_id: string }>(
-        `SELECT membership.room_id FROM memberships membership
-         JOIN rooms room ON room.id=membership.room_id
-         WHERE membership.identity_id=$1 AND membership.workspace_id=$2
-           AND membership.removed_at IS NULL AND room.archived_at IS NULL`,
-        [input.agentId, input.workspaceId],
-      );
-      for (const room of rooms.rows) {
-        await notifyAgentConfigRoom(database, room.room_id, input.agentId);
-      }
+      await notifyAgentConfigRooms(database, input.workspaceId, input.agentId);
     });
   }
 
