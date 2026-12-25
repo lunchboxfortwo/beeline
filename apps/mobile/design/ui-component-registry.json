@@ -856,8 +856,13 @@
       "Action",
       "CopyNote",
       "RoutineBody",
+      "RoutineDetailScreen",
       "RoutineWebhook",
-      "Value"
+      "SubscriptionRoutineBody",
+      "Value",
+      "errorBanner",
+      "loader",
+      "stopControl"
     ],
     "ui/screens/profiles/usage-cell.ts": [],
     "ui/screens/profiles/useAgentProfile.ts": [],
