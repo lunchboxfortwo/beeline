@@ -68,8 +68,8 @@ import {
   assertRealContainedDirectory,
   isMissingPathError,
   roomAgentHomeEnv,
-  writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import {
   localGooseConfig,
   provisionAgentSkills,
@@ -96,8 +96,8 @@ export {
   HARNESS_STATE_ENV_VARS,
   harnessStateDirsFromEnv,
   roomAgentHomeEnv,
-  writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
+export { writeIsolatedHarnessFile } from './atomic-private-file.js';
 export { hostImportedMcpDeclarations } from './agent-home-provision-agent-skills-and-mcp.js';
 export { AGENT_PRIVATE_STATE_ENV } from './agent-private-state-env.js';
 

@@ -64,8 +64,8 @@ import {
   ensureRealContainedDirectory,
   provisionManagedSkillsDir,
   resolveSharedSkillSources,
-  writeIsolatedHarnessFile,
 } from './agent-home-plan-managed-skills.js';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import {
   AgentHomeSecurityError,
   AgentSkillDir,

@@ -2,7 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { grantedSquireHostRoute } from './host-mcp-route.js';
 import type { McpServerWire } from './acp.js';
-import { writeIsolatedHarnessFile } from './agent-home.js';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import { ownedCommandModule } from './wait.js';
 
 /** Pi ACP loads this private bridge without contacting optional servers.

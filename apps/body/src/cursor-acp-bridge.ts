@@ -12,11 +12,12 @@
  */
 import { agentBehavior, CURSOR_ACP_BRIDGE_LABEL } from './agent-command.js';
 import type { ChildProcess } from 'node:child_process';
-import { chmod, lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { basename, dirname, resolve as resolvePath } from 'node:path';
+import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import { enumerateCursorModels, type CursorModelCatalog } from './cursor-models.js';
 import { cursorTurnFailure } from './cursor-turn-failure.js';
 import { runOwned } from './wait.js';
@@ -175,28 +176,6 @@ export function isolatedHomeCursorMcpPath(env: NodeJS.ProcessEnv): string | unde
   return resolvePath(home, '.cursor', 'mcp.json');
 }
 
-/**
- * Replace one generated file without following a symlink already occupying
- * the target — same rule as `writeIsolatedHarnessFile` in `agent-home.ts`,
- * kept local so this module does not import the home overlay (that graph
- * loads this file).
- */
-async function writeIsolatedCursorFile(path: string, content: string): Promise<void> {
-  const parent = dirname(path);
-  const parentStats = await lstat(parent);
-  if (!parentStats.isDirectory() || parentStats.isSymbolicLink()) {
-    throw new Error(`isolated cursor parent is not a real directory: ${parent}`);
-  }
-  const temporary = resolvePath(parent, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
-    await chmod(temporary, 0o600);
-    await rename(temporary, path);
-  } finally {
-    await unlink(temporary).catch(() => undefined);
-  }
-}
-
 export function cursorSessionMcpConfig(servers: readonly CursorMcpServer[]): {
   mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
 } {
@@ -229,11 +208,11 @@ export async function installCursorSessionMcp(input: {
   try {
     await mkdir(cursorHome, { recursive: true, mode: 0o700 });
     const body = `${JSON.stringify(cursorSessionMcpConfig(input.servers), null, 2)}\n`;
-    await writeIsolatedCursorFile(path, body);
+    await writeIsolatedHarnessFile(path, body, 'cursor');
     const homeMirror = isolatedHomeCursorMcpPath(input.env);
     if (homeMirror) {
       await mkdir(dirname(homeMirror), { recursive: true, mode: 0o700 });
-      await writeIsolatedCursorFile(homeMirror, body);
+      await writeIsolatedHarnessFile(homeMirror, body, 'cursor');
     }
     return path;
   } catch (error) {
