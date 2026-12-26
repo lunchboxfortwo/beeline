@@ -13,8 +13,8 @@ export const optional = <T>(read: (item: Record<string, unknown>) => T | undefin
 export function view<S extends Record<string, Decl>>(spec: S) {
   return {
     read(value: unknown): ViewOf<S> | null {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-      const item = value as Record<string, unknown>;
+      const item = record(value);
+      if (!item) return null;
       const out: Record<string, unknown> = {};
       for (const [key, declared] of Object.entries(spec)) {
         const part = declared.read(item);
@@ -27,4 +27,39 @@ export function view<S extends Record<string, Decl>>(spec: S) {
       return out as ViewOf<S>;
     },
   };
+}
+
+export type SurfaceReader<T> = (value: unknown) => T | null;
+
+export function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function field<K extends string, V>(
+  key: K,
+  value: V | undefined | null,
+): { [P in K]?: Exclude<V, undefined> } {
+  return value === undefined || value === null
+    ? {}
+    : ({ [key]: value } as { [P in K]: Exclude<V, undefined> });
+}
+
+export function oneOf<const T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : undefined;
+}
+
+export function readList<T>(value: unknown, read: SurfaceReader<T>, limit?: number): T[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: T[] = [];
+  for (const entry of value) {
+    const item = read(entry);
+    if (!item) continue;
+    items.push(item);
+    if (limit !== undefined && items.length >= limit) break;
+  }
+  return items;
 }

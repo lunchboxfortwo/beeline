@@ -64,6 +64,48 @@ m45_describe('phone surface readers', () => {
     ]);
   });
 
+  m45_it('keeps blank steps in Activity plans and drops them from legacy Thread cards', () => {
+    const pending = { step: '  Start  ', status: 'pending' };
+    const inProgress = { step: 'Check', status: 'in_progress' };
+    const completed = { step: 'Finish', status: 'completed' };
+    const blank = { step: '', status: 'in_progress' };
+    const whitespace = { step: ' \t ', status: 'pending' };
+    const items = [
+      { ...pending, extra: true },
+      blank,
+      { step: 'Unknown', status: 'skipped' },
+      inProgress,
+      { step: 42, status: 'pending' },
+      null,
+      whitespace,
+      completed,
+    ];
+    const objective = 'Prepare the report';
+    const read = (steps?: unknown) => m45_readRoomViewMessage({
+      ...scope1.message,
+      presentation: 'card',
+      activity: [{ kind: 'tool', title: 'Plan', plan: { objective, items: steps } }],
+      daemonFact: {
+        type: 'corner-open',
+        cornerId: 'cccccccc-3333-4333-8333-cccccccccccc',
+        objective,
+        subgoals: steps,
+      },
+    });
+
+    const parsed = read(items);
+    m45_expect(parsed?.activity?.[0]?.plan).toEqual({ objective, items: [pending, blank, inProgress, whitespace, completed] });
+    m45_expect(parsed?.daemonFact?.subgoals).toEqual([pending, inProgress, completed]);
+    const empty = read([]);
+    m45_expect(empty?.activity?.[0]?.plan).toEqual({ objective, items: [] });
+    m45_expect(empty?.daemonFact?.subgoals).toEqual([]);
+    for (const invalid of [undefined, {}]) {
+      const message = read(invalid);
+      m45_expect(message?.activity?.[0]).not.toHaveProperty('plan');
+      m45_expect(message?.daemonFact).not.toHaveProperty('subgoals');
+    }
+  });
+
   m45_it.each(['agent', 'human', undefined, 'invalid'])('UAR-1 preserves known command recipient kind %s', (kind) => {
     const agentCommand = { kind: 'report', text: 'Choose the scope', recipient: { id: 'recipient', name: 'Recipient', kind } };
     const parsed = m45_readRoomViewMessage({ ...scope1.message, agentCommand });
