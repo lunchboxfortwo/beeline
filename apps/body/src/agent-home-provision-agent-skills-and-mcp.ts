@@ -65,7 +65,6 @@ import {
   provisionManagedSkillsDir,
   resolveSharedSkillSources,
 } from './agent-home-plan-managed-skills.js';
-import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import {
   AgentHomeSecurityError,
   AgentSkillDir,
@@ -75,6 +74,7 @@ import {
   PI_CUSTOM_MODEL_CONFIG,
   PI_MCP_CONFIG,
   RoomAgentHomeInput,
+  writeIsolatedHarnessFile,
 } from './agent-home.js';
 import { BEELINE_ONBOARDING_SKILL_NAME, beelineManagedSkills } from './beeline-skill.js';
 import { piCliProxyProviders } from './cliproxy.js';
