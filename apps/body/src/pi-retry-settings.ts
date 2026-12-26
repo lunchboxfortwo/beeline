@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { writeIsolatedHarnessFile } from './agent-home-plan-managed-skills.js';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import { readJsonObject, recordValue } from './agent-home-provision-agent-skills-and-mcp.js';
 
 /** Pi's settings file. Isolated homes generate Beeline defaults and carry only validated `compaction` settings. */

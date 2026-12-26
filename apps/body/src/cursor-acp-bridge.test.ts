@@ -1,5 +1,35 @@
-import { describe, expect, it } from 'vitest';
-import { translateCursorStreamEvent } from './cursor-acp-bridge.js';
+import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import * as privateFile from './atomic-private-file.js';
+import { installCursorSessionMcp, translateCursorStreamEvent } from './cursor-acp-bridge.js';
+
+it('installs both private Cursor MCP configs through the shared writer', async () => {
+  const writer = vi.spyOn(privateFile, 'writeIsolatedHarnessFile');
+  const root = await mkdtemp(join(tmpdir(), 'beeline-cursor-mcp-'));
+  try {
+    const env = { HOME: join(root, 'user'), CURSOR_HOME: join(root, 'cursor') };
+    const primary = join(env.CURSOR_HOME, 'mcp.json');
+    const mirror = join(env.HOME, '.cursor', 'mcp.json');
+    const servers = [{ name: 'test', command: 'node', args: ['server.js'], env: [{ name: 'MODE', value: 'test' }] }];
+    const body = JSON.stringify({
+      mcpServers: { test: { command: 'node', args: ['server.js'], env: { MODE: 'test' } } },
+    }, null, 2) + '\n';
+
+    expect(await installCursorSessionMcp({ env, servers })).toBe(primary);
+    for (const path of [primary, mirror]) {
+      const stats = await lstat(path);
+      expect(stats.isFile()).toBe(true);
+      expect(stats.mode & 0o777).toBe(0o600);
+      expect(await readFile(path, 'utf8')).toBe(body);
+    }
+    expect(writer.mock.calls.map(([path]) => path)).toEqual([primary, mirror]);
+  } finally {
+    writer.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 describe('translateCursorStreamEvent', () => {
   it('translates Cursor tool_call started/completed and tool_result frames into ACP updates', () => {

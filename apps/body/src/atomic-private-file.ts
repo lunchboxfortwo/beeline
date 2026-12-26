@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chmod, lstat, mkdir, open, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 
 /**
  * Replace `path` atomically with a 0600 file: write a sibling, fsync, rename.
@@ -26,6 +26,27 @@ export async function writePrivateFileAtomically(path: string, contents: string)
   } catch (error) {
     await rm(temporary, { force: true });
     throw error;
+  }
+}
+
+/** Replace a generated file in an existing real directory without following the destination symlink. */
+export async function writeIsolatedHarnessFile(
+  path: string,
+  content: string,
+  kind: 'harness' | 'cursor' = 'harness',
+): Promise<void> {
+  const parent = dirname(path);
+  const parentStats = await lstat(parent);
+  if (!parentStats.isDirectory() || parentStats.isSymbolicLink()) {
+    throw new Error(`isolated ${kind} parent is not a real directory: ${parent}`);
+  }
+  const temporary = resolve(parent, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
+    await chmod(temporary, 0o600);
+    await rename(temporary, path);
+  } finally {
+    await unlink(temporary).catch(() => undefined);
   }
 }
 

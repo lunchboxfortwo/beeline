@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { AgentHomeSecurityError } from './agent-home.js';
+import { writeIsolatedHarnessFile } from './atomic-private-file.js';
 import { effectiveSessionMaskPaths } from './bwrap-argv.js';
 import { roomSessionTmpDir } from './local-socket.js';
 import {
@@ -522,30 +523,6 @@ export async function copySafeSkillTree(
       await chmod(destination, mode);
     },
   });
-}
-
-
-/**
- * Replace one generated harness file without ever following a symlink already
- * occupying the target. A session can write its isolated state directory, so
- * plain `writeFile(target)` would let a stale/malicious symlink redirect the
- * daemon's next regeneration into another file. The temporary file is private
- * from creation and `rename` replaces the directory entry itself.
- */
-export async function writeIsolatedHarnessFile(path: string, content: string): Promise<void> {
-  const parent = dirname(path);
-  const parentStats = await lstat(parent);
-  if (!parentStats.isDirectory() || parentStats.isSymbolicLink()) {
-    throw new Error(`isolated harness parent is not a real directory: ${parent}`);
-  }
-  const temporary = resolve(parent, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
-    await chmod(temporary, 0o600);
-    await rename(temporary, path);
-  } finally {
-    await unlink(temporary).catch(() => undefined);
-  }
 }
 
 
