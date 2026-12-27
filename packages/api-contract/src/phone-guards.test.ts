@@ -1,3 +1,4 @@
+import { readRoomLiveDelta } from './phone.js';
 import { m45_describe, m45_expect, m45_it, m45_ROOM_VIEW_MESSAGE_LIMIT, m45_readAgentDetailView, m45_readAgentGrantView, m45_readChatListView, m45_readConnectorOfferCardView, m45_readCornerListView, m45_readRoomHistoryView, m45_readRoomView, m45_readRoomViewMessage, mergedDescribe45, move9_describe, move9_expect, move9_it, move9_readRoomViewMessage, movedDescribe9, fixtureScope1, fixtureScope3, fixtureScope4, fixtureScope5 } from './test-support-phone-guards.test-support.js';
 
 mergedDescribe45("phone-guards.tolerance.test.ts", () => {
@@ -436,7 +437,7 @@ m45_describe('phone surface readers', () => {
   });
 
 
-  m45_it('keeps exact viewer-attention facts and ignores malformed reasons', () => {
+  m45_it('reads approval attention consistently in chat snapshots and live turns', () => {
     const latest = {
       id: 'a'.repeat(64),
       text: '@viewer please look',
@@ -444,22 +445,34 @@ m45_describe('phone surface readers', () => {
       author: scope1.identity,
       mentionsViewer: true,
     };
-    const view = m45_readChatListView({
-      workspace: scope1.workspace,
-      chats: [
-        {
-          room: scope1.header,
-          latestMessage: latest,
-          agentState: 'needs-you',
-          attentionReason: { kind: 'approval', actor: 'Hoots' },
-        },
-      ],
-      viewer: scope1.identity,
-      truncated: false,
-      watchFilters: [],
-    });
-    m45_expect(view?.chats[0]?.latestMessage?.mentionsViewer).toBe(true);
-    m45_expect(view?.chats[0]?.attentionReason).toEqual({ kind: 'approval', actor: 'Hoots' });
+    const chat = { room: scope1.header, latestMessage: latest, agentState: 'needs-you' };
+    const live = {
+      type: 'turn-delta',
+      roomId: scope1.roomId,
+      turn: { requestId: 'request', agentPubkey: scope1.agent.pubkey, status: 'complete', createdAt: 1 },
+      agentState: null,
+    };
+    const approval = { attentionReason: { kind: 'approval' } };
+    const cases = [
+      [undefined, {}],
+      ['approval', {}],
+      [{ kind: 'unknown', actor: 'Hoots' }, {}],
+      [{ kind: 'approval' }, approval],
+      [{ kind: 'approval', actor: 42 }, approval],
+      [{ kind: 'approval', actor: ' \t' }, approval],
+      [{ kind: 'approval', actor: ' Hoots ' }, { attentionReason: { kind: 'approval', actor: ' Hoots ' } }],
+    ] as const;
+    for (const [attentionReason, expected] of cases) {
+      const view = m45_readChatListView({
+        workspace: scope1.workspace,
+        chats: [{ ...chat, attentionReason }],
+        viewer: scope1.identity,
+        truncated: false,
+        watchFilters: [],
+      });
+      m45_expect(view?.chats[0]).toStrictEqual({ ...chat, ...expected });
+      m45_expect(readRoomLiveDelta({ ...live, attentionReason })).toStrictEqual({ ...live, ...expected });
+    }
   });
 
 
@@ -782,8 +795,7 @@ m45_it('keeps the message text when a preceding phone cannot recognize a newly r
   m45_expect(m45_readRoomViewMessage({...scope1.message,systemEvent:{...event,kind:'left'}})?.systemEvent?.kind).toBe('left');
 });
 
-m45_it('preserves attachment preview metadata without expiresAt and strips invalid thumbhash', async () => {
-  const { readRoomLiveDelta } = await import('./phone.js');
+m45_it('preserves attachment preview metadata without expiresAt and strips invalid thumbhash', () => {
   const thumbhash = 'IQgSLYZ4iHePh4iHh4iHh4eIeAiI+A==';
   const sha256 = 'a'.repeat(64);
   const attachment = {
