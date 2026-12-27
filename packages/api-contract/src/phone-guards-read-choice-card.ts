@@ -676,6 +676,17 @@ export function readCornerSummary(value: unknown): RoomCornerSummary | undefined
 }
 
 
+function readAttentionReason(value: unknown): ChatListItem['attentionReason'] {
+  const item = record(value);
+  if (item?.kind !== 'approval') return undefined;
+  const actor = item.actor;
+  return {
+    kind: 'approval',
+    ...field('actor', typeof actor === 'string' && actor.trim() ? actor : undefined),
+  };
+}
+
+
 export function readChat(value: unknown): ChatListItem | null {
   const item = record(value);
   const room = readHeader(item?.room);
@@ -690,19 +701,6 @@ export function readChat(value: unknown): ChatListItem | null {
           status: presenceStatus,
           observedAt: presence.observedAt,
           ...field('held', presence.held === true ? (true as const) : undefined),
-        }
-      : undefined;
-  const attentionReason = record(item.attentionReason);
-  const projectedAttentionReason =
-    attentionReason?.kind === 'approval'
-      ? {
-          kind: 'approval' as const,
-          ...field(
-            'actor',
-            typeof attentionReason.actor === 'string' && attentionReason.actor.trim()
-              ? attentionReason.actor
-              : undefined,
-          ),
         }
       : undefined;
   return {
@@ -738,7 +736,7 @@ export function readChat(value: unknown): ChatListItem | null {
       typeof item.repositoryName === 'string' ? item.repositoryName : undefined,
     ),
     ...field('agentState', oneOf(item.agentState, ['needs-you', 'working'])),
-    ...field('attentionReason', projectedAttentionReason),
+    ...field('attentionReason', readAttentionReason(item.attentionReason)),
     ...field('directMessage', peer ? { peer, ...field('presence', projectedPresence) } : undefined),
   };
 }
@@ -772,25 +770,12 @@ export function readRoomLiveDelta(value: unknown): RoomLiveDelta | null {
       item.agentState === null
         ? null
         : oneOf(item.agentState, ['needs-you', 'working']);
-    const attentionReason = record(item.attentionReason);
-    const projectedAttentionReason =
-      attentionReason?.kind === 'approval'
-        ? {
-            kind: 'approval' as const,
-            ...field(
-              'actor',
-              typeof attentionReason.actor === 'string' && attentionReason.actor.trim()
-                ? attentionReason.actor
-                : undefined,
-            ),
-          }
-        : undefined;
     return {
       type: 'turn-delta',
       roomId: item.roomId,
       turn,
       ...(agentState !== undefined ? { agentState } : {}),
-      ...field('attentionReason', projectedAttentionReason),
+      ...field('attentionReason', readAttentionReason(item.attentionReason)),
     };
   }
   return null;
