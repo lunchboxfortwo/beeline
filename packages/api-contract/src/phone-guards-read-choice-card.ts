@@ -678,12 +678,12 @@ export function readCornerSummary(value: unknown): RoomCornerSummary | undefined
 
 function readAttentionReason(value: unknown): ChatListItem['attentionReason'] {
   const item = record(value);
-  if (item?.kind !== 'approval') return undefined;
-  const actor = item.actor;
-  return {
-    kind: 'approval',
-    ...field('actor', typeof actor === 'string' && actor.trim() ? actor : undefined),
-  };
+  return item?.kind === 'approval'
+    ? {
+        kind: 'approval',
+        ...field('actor', typeof item.actor === 'string' && item.actor.trim() ? item.actor : undefined),
+      }
+    : undefined;
 }
 
 
