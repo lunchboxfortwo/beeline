@@ -4,8 +4,9 @@ import { taggedIdentityIdsSql } from '../message-mentions.js';
 import { collapsePermissionCards } from '../permission-cards.js';
 import { mediaIdFromUrl } from '../media-ttl.js';
 import type { PhoneContext } from './context.js';
-import { AttachmentFacts, MessageRow, AgentTurnRow } from './types.js';
+import type { AttachmentFacts, MessageRow, AgentTurnRow } from './types.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
+import { projectedMessage, messageOrder } from './read-projection.js';
 import { unix } from './values.js';
 
 export type AttachmentObjectRow = {
@@ -21,6 +22,22 @@ export type AttachmentObjectRow = {
   preview_object_id?: string | null;
   author: string;
 };
+
+export function readyAttachmentRowsSql(idsParam: '$1' | '$3' | '$6', roomParam: '$1' | null): string {
+  const handle = roomParam
+    ? `beeline_room_handle(i.id,${roomParam})`
+    : 'beeline_workspace_handle(i.id,NULL)';
+  return `SELECT o.id::text id,o.kind,COALESCE(o.title,'') title,o.mime,o.size::text size,
+                 o.sha256,o.width,o.height,o.thumbhash,
+                 CASE WHEN p.id IS NOT NULL AND p.state='ready' AND p.expires_at>now()
+                        AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=p.id)
+                      THEN p.id::text END preview_object_id,
+                 COALESCE(${handle},i.name) author
+          FROM objects o
+          JOIN identities i ON i.id=o.owner_id
+          LEFT JOIN objects p ON p.id=o.preview_object_id
+          WHERE o.state='ready' AND o.id=ANY(${idsParam}::uuid[])`;
+}
 
 export function artifactFacts(
   rows: readonly AttachmentObjectRow[],
@@ -43,7 +60,6 @@ export function artifactFacts(
       : {}),
   }]));
 }
-import { projectedMessage, messageOrder } from './read-projection.js';
 
 
   /**
@@ -68,16 +84,7 @@ import { projectedMessage, messageOrder } from './read-projection.js';
         [[...ids]], 'phone-room-media-0',
       ),
       ctx.database.query<AttachmentObjectRow>(
-        `SELECT o.id::text id,o.kind,COALESCE(o.title, '') title,o.mime mime,o.size::text size,
-                o.sha256 sha256,o.width width,o.height height,o.thumbhash thumbhash,
-                CASE WHEN p.id IS NOT NULL AND p.state='ready' AND p.expires_at>now()
-                       AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=p.id)
-                     THEN p.id::text END preview_object_id,
-                COALESCE(beeline_workspace_handle(i.id,NULL), i.name) author
-         FROM objects o
-         JOIN identities i ON i.id=o.owner_id
-         LEFT JOIN objects p ON p.id=o.preview_object_id
-         WHERE o.state='ready' AND o.id=ANY($1::uuid[])`,
+        readyAttachmentRowsSql('$1', null),
         [[...ids]], 'phone-room-media-1',
       ),
     ]);
@@ -120,18 +127,8 @@ import { projectedMessage, messageOrder } from './read-projection.js';
             FROM messages m WHERE m.id=ANY($1::text[])),'[]'::jsonb) decorations,
           COALESCE((SELECT jsonb_agg(expired.id::text) FROM object_expirations expired
             WHERE expired.id=ANY($3::uuid[])),'[]'::jsonb) expired,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',object.id::text,'kind',object.kind,
-            'title',COALESCE(object.title,''),'mime',object.mime,
-            'size',object.size::text,'sha256',object.sha256,'width',object.width,
-            'height',object.height,'thumbhash',object.thumbhash,
-            'preview_object_id',CASE WHEN preview.id IS NOT NULL AND preview.state='ready' AND preview.expires_at>now()
-              AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=preview.id)
-              THEN preview.id::text END,
-            'author',COALESCE(beeline_workspace_handle(author.id,NULL),author.name)))
-            FROM objects object
-            JOIN identities author ON author.id=object.owner_id
-            LEFT JOIN objects preview ON preview.id=object.preview_object_id
-            WHERE object.state='ready' AND object.id=ANY($3::uuid[])),'[]'::jsonb) artifacts`,
+          COALESCE((SELECT jsonb_agg(attachment)
+            FROM (${readyAttachmentRowsSql('$3', null)}) attachment),'[]'::jsonb) artifacts`,
         [rows.map((row) => row.id), viewerId, messageMediaIds(rows)],
       ),
     );

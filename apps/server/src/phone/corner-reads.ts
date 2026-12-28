@@ -19,7 +19,7 @@ import type { PhoneContext } from './context.js';
 import { ArchivedCornerCursor, ARCHIVED_CORNER_PAGE, OPEN_CORNER_PAGE, unix } from './values.js';
 import { deckCornerSummary, DeckCornerFacts, RoomRow, CornerRow, RoomReadRow, MemberRow, RoomReadEnrichment, mcpClientIdentitySql } from './types.js';
 import { reviveDates, roomHeader, reactionIdentitiesSql, replyPreviewSql } from './read-projection.js';
-import { artifactFacts, messageMediaIds } from './message-enrichment.js';
+import { artifactFacts, messageMediaIds, readyAttachmentRowsSql } from './message-enrichment.js';
 import { phoneOptionalEnrichment } from './optional-enrichment.js';
 
 
@@ -461,17 +461,8 @@ import { phoneOptionalEnrichment } from './optional-enrichment.js';
                AND trigger_message_id=ANY($5::text[])),'[]'::jsonb) reports,
            COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id::text))
              FROM object_expirations WHERE id=ANY($6::uuid[])),'[]'::jsonb) expired,
-           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',o.id::text,'kind',o.kind,
-             'title',COALESCE(o.title,''),'mime',o.mime,'size',o.size::text,
-             'sha256',o.sha256,'width',o.width,'height',o.height,'thumbhash',o.thumbhash,
-             'preview_object_id',CASE WHEN p.id IS NOT NULL AND p.state='ready' AND p.expires_at>now()
-               AND NOT EXISTS(SELECT 1 FROM object_expirations pe WHERE pe.id=p.id)
-               THEN p.id::text END,
-             'author',COALESCE(beeline_room_handle(i.id,$1),i.name)))
-             FROM objects o
-             JOIN identities i ON i.id=o.owner_id
-             LEFT JOIN objects p ON p.id=o.preview_object_id
-             WHERE o.state='ready' AND o.id=ANY($6::uuid[])),'[]'::jsonb) objects,
+           COALESCE((SELECT jsonb_agg(attachment)
+             FROM (${readyAttachmentRowsSql('$6', '$1')}) attachment),'[]'::jsonb) objects,
            (SELECT allow_auto_merge FROM github_repositories WHERE repository_id=$7) allow_auto_merge`,
         [
           room.id,

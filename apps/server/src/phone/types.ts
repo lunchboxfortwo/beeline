@@ -6,6 +6,7 @@ import { type PhoneOperationMap, type ArtifactAttachment } from '@beeline/api-co
 import { type AgentGrantStatus } from '@beeline/api-contract/agent-grants';
 import { chatCornerCounts, type ChatCornerSummary, type OpenCornerFactsRow } from '../chat-corner-counts.js';
 import { CORNER_ROW_ROOM_COLUMNS } from '../corner-row-projection.js';
+import type { AttachmentObjectRow } from './message-enrichment.js';
 import { reviveDates } from './read-projection.js';
 
 
@@ -194,19 +195,7 @@ export interface RoomReadEnrichment {
   bookmarks: Array<{ message_id: string }>;
   reports: Array<{ trigger_message_id: string }>;
   expired: Array<{ id: string }>;
-  objects: Array<{
-    id: string;
-    kind?: 'media' | 'artifact';
-    title: string;
-    mime: string;
-    size: string;
-    sha256?: string | null;
-    width?: number | null;
-    height?: number | null;
-    thumbhash?: string | null;
-    preview_object_id?: string | null;
-    author: string;
-  }>;
+  objects: AttachmentObjectRow[];
   allow_auto_merge: boolean | null;
 }
 
