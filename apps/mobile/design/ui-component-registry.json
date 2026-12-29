@@ -726,7 +726,6 @@
       "ChatLine",
       "DesktopChatList",
       "Dot",
-      "Row",
       "SectionLabel",
       "TRAIL",
       "WaitingRow"
@@ -743,6 +742,7 @@
       "StartEmpty"
     ],
     "ui/screens/chats/SidePlaces.tsx": [
+      "DesktopSidebarRow",
       "SidePlaceRow"
     ],
     "ui/screens/chats/use-join-chat.ts": [],

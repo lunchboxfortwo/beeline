@@ -4,21 +4,23 @@ import { AtSign, Settings, Users } from 'lucide-react-native';
 import { CountPill, Glyph, HEIGHT, T } from '@/ui/grammar';
 import { useFinePointer } from '@/utils/use-fine-pointer';
 
-/** The desktop sidebar's places above the chats (build spec → desktop sidebar). */
-export type SidePlace = { key: 'tray' | 'people' | 'settings'; label: string; icon: typeof AtSign };
-export const SIDE_PLACES: SidePlace[] = [
-  { key: 'tray', label: 'Tasks', icon: AtSign },
-  { key: 'people', label: 'Team', icon: Users },
-  { key: 'settings', label: 'Settings', icon: Settings },
-];
+type PressEvent = Parameters<NonNullable<React.ComponentProps<typeof ListItem>['onPress']>>[0];
 
-/** Tasks, Team or Settings in the sidebar: shared rail gutter, readable body type, and rounded selection pill. */
-export function SidePlaceRow({ place, selected, count, onPress }: { place: SidePlace; selected: boolean; count?: number; onPress: () => void }) {
-  // Under a mouse the places sit at the chat rows' scale; touch keeps the 44 pt control.
+type Props = {
+  label: string;
+  testID: string;
+  children: React.ReactNode;
+  selected?: boolean;
+  twoLine?: boolean;
+  accessibilityState?: { selected: boolean };
+  onPressIn?: (event: PressEvent) => void;
+  onPress: (event?: PressEvent) => void;
+};
+
+export function DesktopSidebarRow({ label, testID, children, selected, twoLine, accessibilityState, onPressIn, onPress }: Props) {
   const fine = useFinePointer();
   return (
-    // ListItem renders a list item and drops accessibilityRole on web; the role,
-    // tab stop and Enter/Space make the row a button keyboard users can reach and press.
+    // ListItem needs an explicit role and tab stop on web to be a focusable button.
     <ListItem
       role="button"
       tabIndex={0}
@@ -29,15 +31,40 @@ export function SidePlaceRow({ place, selected, count, onPress }: { place: SideP
       }}
       minHeight={fine ? undefined : HEIGHT.control}
       paddingHorizontal="2"
-      paddingVertical={fine ? '1' : '0'}
+      paddingVertical={twoLine || fine ? '1' : '0'}
       gap="2"
-      borderRadius="md"
+      alignItems={twoLine ? 'flex-start' : 'center'}
       justifyContent="flex-start"
       backgroundColor={selected ? 'highlight' : 'transparent'}
+      borderRadius="md"
+      onPressIn={onPressIn}
       onPress={onPress}
-      aria-label={place.label}
+      aria-label={label}
       aria-current={selected ? 'page' : undefined}
       accessibilityRole="button"
+      accessibilityState={accessibilityState}
+      testID={testID}
+    >
+      {children}
+    </ListItem>
+  );
+}
+
+/** The desktop sidebar's places above the chats (build spec → desktop sidebar). */
+export type SidePlace = { key: 'tray' | 'people' | 'settings'; label: string; icon: typeof AtSign };
+export const SIDE_PLACES: SidePlace[] = [
+  { key: 'tray', label: 'Tasks', icon: AtSign },
+  { key: 'people', label: 'Team', icon: Users },
+  { key: 'settings', label: 'Settings', icon: Settings },
+];
+
+/** Tasks, Team or Settings in the sidebar: shared rail gutter, readable body type, and rounded selection pill. */
+export function SidePlaceRow({ place, selected, count, onPress }: { place: SidePlace; selected: boolean; count?: number; onPress: () => void }) {
+  return (
+    <DesktopSidebarRow
+      label={place.label}
+      selected={selected}
+      onPress={onPress}
       accessibilityState={{ selected }}
       testID={`side-${place.key}`}
     >
@@ -48,6 +75,6 @@ export function SidePlaceRow({ place, selected, count, onPress }: { place: SideP
         <T v={selected ? 'heading' : 'body'} color={selected ? 'ink' : 'secondary'} numberOfLines={1}>{place.label}</T>
       </YStack>
       {count ? <CountPill n={count} /> : null}
-    </ListItem>
+    </DesktopSidebarRow>
   );
 }
