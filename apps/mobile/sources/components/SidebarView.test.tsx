@@ -680,13 +680,29 @@ describe('desktop Workspace navigation', () => {
     });
   });
 
-  it('opens a Room on a row click', () => {
-    act(() => control('room-room-a').props.onPress());
-    expect(routerNavigate).toHaveBeenCalledWith(
+  it.each(['click', 'Enter', ' ', 'ArrowDown'])('handles %j on Room and Settings rows', (input) => {
+    const activates = input !== 'ArrowDown';
+    const activate = (id: string) => {
+      const row = control(id);
+      if (input === 'click') {
+        act(() => row.props.onPress());
+        return;
+      }
+      expect(row.props).toMatchObject({ role: 'button', tabIndex: 0 });
+      const preventDefault = vi.fn();
+      act(() => row.props.onKeyDown({ key: input, preventDefault }));
+      expect(preventDefault).toHaveBeenCalledTimes(activates ? 1 : 0);
+    };
+    activate('room-room-a');
+    const roomCalls = activates ? [[
       { pathname: '/beeline/chat/[channelId]', params: { channelId: 'room-a', openToken: expect.any(String) } },
       { dangerouslySingular: true },
-    );
+    ]] : [];
+    expect(routerNavigate.mock.calls).toEqual(roomCalls);
     expect(routerPush).not.toHaveBeenCalled();
+    activate('side-settings');
+    expect(routerPush.mock.calls).toEqual(activates ? [['/beeline/settings']] : []);
+    expect(routerNavigate.mock.calls).toEqual(roomCalls);
   });
 
   it('joins a public chat with the viewer id and opens it', async () => {

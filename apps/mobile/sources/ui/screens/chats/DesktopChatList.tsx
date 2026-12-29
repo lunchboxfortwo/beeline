@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import equal from 'fast-deep-equal';
-import { ListItem, XStack, YStack } from 'tamagui';
+import { XStack, YStack } from 'tamagui';
 import { ChevronDown, ChevronUp, CornerDownRight, Hash, Pin } from 'lucide-react-native';
 import type { ChatListCorner } from '@beeline/api-contract/phone';
 import type { ChatListItem } from '@beeline/api-contract/phone';
@@ -8,10 +8,10 @@ import { compactRelativeTime } from '@/buzz/relative-time';
 import { roomRowName } from '@/buzz/room-list-row';
 import { IdentityMark } from '@/components/buzz/IdentityMark';
 import { RepositoryMark } from '@/components/buzz/RepositoryMark';
-import { AtMark, Glyph, HEIGHT, MARK, StatusMark, T, typeStyle, useTextSize } from '@/ui/grammar';
+import { AtMark, Glyph, MARK, StatusMark, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { threadWorkState } from '@beeline/api-contract/phone';
-import { useFinePointer } from '@/utils/use-fine-pointer';
 import { NEW_THREAD_HOLD_MS, PIN_HOLD_MS, useHold } from './ChatTree';
+import { DesktopSidebarRow } from './DesktopSidebarRow';
 import { chatTagged, chatTitle, threadTitle } from './chat-tree-model';
 
 /** Rows each section shows before its "Show all N" row; Waiting on you is never capped. */
@@ -47,47 +47,6 @@ function Dot({ unread, tagged }: { unread: boolean; tagged: boolean }) {
   );
 }
 
-/**
- * One list row. A fine pointer takes the row's natural height; touch keeps
- * the 44 pt control height. The open chat takes the rounded highlight pill,
- * matching SidePlaces and ChatListHeader gutters.
- */
-function Row({ selected = false, twoLine = false, label, onPressIn, onPress, testID, children }: {
-  selected?: boolean; twoLine?: boolean; label: string; testID: string; children: React.ReactNode;
-  onPressIn?: (event?: any) => void; onPress: (event?: any) => void;
-}) {
-  const fine = useFinePointer();
-  return (
-    // ListItem renders a list item and drops accessibilityRole on web; the role,
-    // tab stop and Enter/Space make the row a button keyboard users can reach and press.
-    <ListItem
-      role="button"
-      tabIndex={0}
-      onKeyDown={(event: { key: string; preventDefault: () => void }) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        onPress();
-      }}
-      minHeight={fine ? undefined : HEIGHT.control}
-      paddingHorizontal="2"
-      paddingVertical={twoLine ? '1' : fine ? '1' : '0'}
-      gap="2"
-      alignItems={twoLine ? 'flex-start' : 'center'}
-      justifyContent="flex-start"
-      backgroundColor={selected ? 'highlight' : 'transparent'}
-      borderRadius="md"
-      onPressIn={onPressIn}
-      onPress={onPress}
-      aria-label={label}
-      aria-current={selected ? 'page' : undefined}
-      accessibilityRole="button"
-      testID={testID}
-    >
-      {children}
-    </ListItem>
-  );
-}
-
 /** A section's quiet label and count, on the rows' left edge; a hairline above all but the first. */
 function SectionLabel({ title, count, rule }: { title: string; count: number; rule: boolean }) {
   return (
@@ -108,7 +67,7 @@ function WaitingRow({ item, corner, now, onOpenThread }: {
   // ↳ and the mark centre on the title's line.
   const line = typeStyle('heading', useTextSize()).lineHeight;
   return (
-    <Row twoLine label={`Thread ${title} in ${chatTitle(item)}, waiting on you`}
+    <DesktopSidebarRow twoLine label={`Thread ${title} in ${chatTitle(item)}, waiting on you`}
       onPress={() => onOpenThread(item.room.id, corner.id, corner.name)} testID={`thread-row-${corner.id}`}>
       <XStack width={LEAD} height={line} alignItems="center" justifyContent="center"><Glyph icon={CornerDownRight} size={16} alignTo="heading" /></XStack>
       <YStack flex={1} minWidth={0}>
@@ -119,7 +78,7 @@ function WaitingRow({ item, corner, now, onOpenThread }: {
         <T v="meta" color="secondary" numberOfLines={1}>{where}</T>
       </YStack>
       <XStack width={TRAIL} height={line} alignItems="center" justifyContent="center"><AtMark /></XStack>
-    </Row>
+    </DesktopSidebarRow>
   );
 }
 
@@ -138,7 +97,7 @@ const ChatLine = React.memo(function ChatLine({ item, now, selected, pinned, onO
   const pinHold = useHold(PIN_HOLD_MS, () => onPin(item.room.id), open);
   const threadHold = useHold(NEW_THREAD_HOLD_MS, onNewThread ? () => onNewThread(item.room.id) : undefined, open, true);
   return (
-    <Row selected={selected} onPressIn={pinHold.onPressIn} onPress={pinHold.onPress}
+    <DesktopSidebarRow selected={selected} onPressIn={pinHold.onPressIn} onPress={pinHold.onPress}
       label={`Open chat ${title}${unread ? ', unread' : ''}${tagged ? ', tagged you' : ''}${pinned ? ', pinned' : ''}`}
       testID={`room-${item.room.id}`}>
       <XStack width={LEAD} height={LEAD} alignItems="center" justifyContent="center" flexShrink={0}
@@ -154,7 +113,7 @@ const ChatLine = React.memo(function ChatLine({ item, now, selected, pinned, onO
       {pinned ? <Glyph icon={Pin} size={14} /> : null}
       <T v="meta" color="secondary" testID={`room-${item.room.id}-age`}>{chatAge(item, now)}</T>
       <Dot unread={unread} tagged={tagged} />
-    </Row>
+    </DesktopSidebarRow>
   );
 }, (previous, next) => {
   // Server snapshots can replace unchanged DTOs; compare values, keep every callback.
@@ -186,12 +145,12 @@ function CappedSection({ title, items, cap, rule, props }: {
           pinned={props.pinned.includes(item.room.id)} onOpen={props.onOpen} onPin={props.onPin} onNewThread={props.onNewThread} />
       ))}
       {hidden.length ? (
-        <Row onPress={() => setAll(!all)} testID={`show-all-${title}`}
+        <DesktopSidebarRow onPress={() => setAll(!all)} testID={`show-all-${title}`}
           label={all ? `Show fewer ${title.toLowerCase()}` : `Show all ${ordered.length} ${title.toLowerCase()}${hiddenTagged ? ', tagged you' : hiddenUnread ? ', unread' : ''}`}>
           <XStack width={LEAD} alignItems="center" justifyContent="center"><Glyph icon={all ? ChevronUp : ChevronDown} size={14} /></XStack>
           <T v="meta" color="secondary" flex={1}>{all ? 'Show fewer' : `Show all ${ordered.length}`}</T>
           {all ? <XStack width={TRAIL} /> : <Dot unread={hiddenUnread} tagged={hiddenTagged} />}
-        </Row>
+        </DesktopSidebarRow>
       ) : null}
     </YStack>
   );

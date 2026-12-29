@@ -726,10 +726,12 @@
       "ChatLine",
       "DesktopChatList",
       "Dot",
-      "Row",
       "SectionLabel",
       "TRAIL",
       "WaitingRow"
+    ],
+    "ui/screens/chats/DesktopSidebarRow.tsx": [
+      "DesktopSidebarRow"
     ],
     "ui/screens/chats/MessageMatches.tsx": [
       "MatchesBody",
