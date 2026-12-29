@@ -11,7 +11,7 @@ import { RepositoryMark } from '@/components/buzz/RepositoryMark';
 import { AtMark, Glyph, MARK, StatusMark, T, typeStyle, useTextSize } from '@/ui/grammar';
 import { threadWorkState } from '@beeline/api-contract/phone';
 import { NEW_THREAD_HOLD_MS, PIN_HOLD_MS, useHold } from './ChatTree';
-import { DesktopSidebarRow } from './DesktopSidebarRow';
+import { DesktopSidebarRow } from './SidePlaces';
 import { chatTagged, chatTitle, threadTitle } from './chat-tree-model';
 
 /** Rows each section shows before its "Show all N" row; Waiting on you is never capped. */
