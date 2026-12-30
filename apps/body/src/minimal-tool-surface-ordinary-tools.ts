@@ -1,10 +1,52 @@
-import { AGENT_TASK_READ_PROPERTIES, MESSAGE_ASK_SCHEMA, MESSAGE_ID_FIELD, MESSAGE_TEXT_FIELD, NATIVE_MESSAGE_ADDRESS_FIELD } from '@beeline/api-contract/daemon';
+import {
+  AGENT_TASK_READ_PROPERTIES,
+  ARTIFACT_MIME_TYPES,
+  INSTITUTIONAL_HISTORY_QUERY_SCHEMA,
+  INSTITUTIONAL_HISTORY_RESULT_MAX,
+  INSTITUTIONAL_HISTORY_RESULT_MIN,
+  INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS,
+  MESSAGE_ASK_SCHEMA,
+  MESSAGE_ID_FIELD,
+  MESSAGE_TEXT_FIELD,
+  NATIVE_MESSAGE_ADDRESS_FIELD,
+} from '@beeline/api-contract/daemon';
 import { APPROVAL_ACTION_SCHEMA, APPROVAL_PURPOSE_SCHEMA, SUBSCRIPTION_FILTER_SCHEMA } from '@beeline/api-contract/phone';
 import { COMMAND_SECRET_NAME } from '@beeline/api-contract/agent-grants';
-import { ARTIFACT_MIME_TYPES,INSTITUTIONAL_HISTORY_QUERY_SCHEMA,INSTITUTIONAL_HISTORY_RESULT_MAX,INSTITUTIONAL_HISTORY_RESULT_MIN,INSTITUTIONAL_SEARCH_QUERY_MAX_CHARACTERS } from '@beeline/api-contract/daemon';
 import { ToolDefinition } from './minimal-tool-surface.js';
 import { WORK_BOARD_ACTION_TOOLS } from './work-board-action-tools.js';
 
+const THREAD_BRIEF = {
+  fields: {
+    "repositoryWork": {
+      "type": "boolean",
+      "description": "Set false when no repository files are assigned or repository edits or pull requests are forbidden. Set true for assigned repository work. Attachments are not repository assignments."
+    },
+    "spec": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16000,
+      "description": "Markdown: plain-English goal, source-cited human decisions (message IDs), out of scope, failure modes/verification, and visual or reproduction proof when applicable (beeline-spec)."
+    }
+  },
+  attachments: (returnedMetadata: Record<string, unknown> = {}) => ({
+    "type": "array",
+    "maxItems": 16,
+    "description": "Files the worker receives. Name a posted file by objectId, or a file in your checkout or home by path; a path is uploaded and posted here, and an unreadable path refuses the call.",
+    "items": {
+      "type": "object",
+      "required": ["purpose", "required"],
+      "anyOf": [{"required": ["objectId"]}, {"required": ["path"]}],
+      "properties": {
+        "objectId": {"type": "string", "format": "uuid"},
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        ...returnedMetadata,
+        "purpose": {"type": "string", "maxLength": 500},
+        "required": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  }),
+};
 
 export const ORDINARY_TOOLS: ToolDefinition[] = [
   ...WORK_BOARD_ACTION_TOOLS,
@@ -203,16 +245,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
           "type": "object",
           "required": ["spec"],
           "properties": {
-            "repositoryWork": {
-              "type": "boolean",
-              "description": "Set false when no repository files are assigned or repository edits or pull requests are forbidden. Set true for assigned repository work. Attachments are not repository assignments."
-            },
-            "spec": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 16000,
-              "description": "Markdown: plain-English goal, source-cited human decisions (message IDs), out of scope, failure modes/verification, and visual or reproduction proof when applicable (beeline-spec)."
-            },
+            ...THREAD_BRIEF.fields,
             "approval": {
               "type": "object",
               "required": ["sourceMessageId"],
@@ -220,23 +253,7 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
               "additionalProperties": false,
               "description": "Optional message or active commander message dispatching this work. Without human or commander context, the server records the opening agent as agent-initiated."
             },
-            "attachments": {
-              "type": "array",
-              "maxItems": 16,
-              "description": "Files the worker receives. Name a posted file by objectId, or a file in your checkout or home by path; a path is uploaded and posted here, and an unreadable path refuses the call.",
-              "items": {
-                "type": "object",
-                "required": ["purpose", "required"],
-                "anyOf": [{"required": ["objectId"]}, {"required": ["path"]}],
-                "properties": {
-                  "objectId": {"type": "string", "format": "uuid"},
-                  "path": {"type": "string", "minLength": 1, "maxLength": 4096},
-                  "purpose": {"type": "string", "maxLength": 500},
-                  "required": {"type": "boolean"}
-                },
-                "additionalProperties": false
-              }
-            }
+            "attachments": THREAD_BRIEF.attachments()
           },
           "additionalProperties": false
         },
@@ -284,43 +301,19 @@ export const ORDINARY_TOOLS: ToolDefinition[] = [
             "sourceRoomId": {"type": "string"},
             "sourceMessageId": {"type": "string"},
             "change": {"type": "string"},
-            "repositoryWork": {
-              "type": "boolean",
-              "description": "Set false when no repository files are assigned or repository edits or pull requests are forbidden. Set true for assigned repository work. Attachments are not repository assignments."
-            },
-            "spec": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 16000,
-              "description": "Markdown: plain-English goal, source-cited human decisions (message IDs), out of scope, failure modes/verification, and visual or reproduction proof when applicable (beeline-spec)."
-            },
+            ...THREAD_BRIEF.fields,
             "approval": {
               "type": "object",
               "properties": {"sourceMessageId": {"type": "string"}, "text": {"type": "string"}, "approvedBy": {"type": "string"}, "approverName": {"type": "string"}},
               "additionalProperties": false,
               "description": "Optional for the thread commander revising directly. A copied approval with an empty or absent sourceMessageId is accepted only for that commander when the stored approval is commander-direct. Other agents must set approval.sourceMessageId to an approving human message or active message from this thread’s commander. A current commander delivery also accepts its message ID, resume ID, or forwarded root human message ID; unrelated citations do not authorize revisions. The server records the approver."
             },
-            "attachments": {
-              "type": "array",
-              "maxItems": 16,
-              "description": "Files the worker receives. Name a posted file by objectId, or a file in your checkout or home by path; a path is uploaded and posted here, and an unreadable path refuses the call.",
-              "items": {
-                "type": "object",
-                "required": ["purpose", "required"],
-                "anyOf": [{"required": ["objectId"]}, {"required": ["path"]}],
-                "properties": {
-                  "objectId": {"type": "string", "format": "uuid"},
-                  "path": {"type": "string", "minLength": 1, "maxLength": 4096},
-                  "title": {"type": "string"},
-                  "mime": {"type": "string"},
-                  "sha256": {"type": "string"},
-                  "size": {"type": "integer", "minimum": 0},
-                  "purpose": {"type": "string", "maxLength": 500},
-                  "required": {"type": "boolean"}
-                },
-                "additionalProperties": false
-              }
-            }
+            "attachments": THREAD_BRIEF.attachments({
+              "title": {"type": "string"},
+              "mime": {"type": "string"},
+              "sha256": {"type": "string"},
+              "size": {"type": "integer", "minimum": 0}
+            })
           },
           "additionalProperties": false
         },
