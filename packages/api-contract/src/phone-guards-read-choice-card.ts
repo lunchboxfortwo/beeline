@@ -6,7 +6,7 @@ import { readVaultSaveCard } from './vault-save.js';
 import { isSystemEvent } from './system-events.js';
 import { readVoiceCall } from './voice.js';
 import { readRoomChatLinks } from './chat-links.js';
-import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type RoomCornerSummary, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type MessageReactionView, type RoomLiveDelta, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
+import { MESSAGE_REACTION_EMOJIS, type ChatListCorner, type ChatListItem, type ChatListWorkspace, type ChoiceCardView, type MessageReactionView, type RoomLiveDelta, type RoomViewAgentTurn, type RoomViewPendingAgentCommand, type RoomViewMessage } from './phone-types.js';
 import { isChoiceMode, isChoiceStatus } from './room-choices.js';
 
 
@@ -168,20 +168,14 @@ function readWalletDelegation(
 }
 
 
+const OPEN_CORNER_STATES = ['working', 'waiting', 'idle', 'review'] as const;
+export const CORNER_STATES = [...OPEN_CORNER_STATES, 'archived'] as const;
+
 function readMessageCorner(value: unknown): NonNullable<RoomViewMessage['corner']> | null {
   const item = record(value);
-  if (
-    !item ||
-    !uuid(item.id) ||
-    (item.state !== 'working' &&
-      item.state !== 'waiting' &&
-      item.state !== 'idle' &&
-      item.state !== 'review' &&
-      item.state !== 'archived')
-  ) {
-    return null;
-  }
-  return { id: item.id, state: item.state };
+  const state = oneOf(item?.state, CORNER_STATES);
+  if (!item || !uuid(item.id) || !state) return null;
+  return { id: item.id, state };
 }
 
 
@@ -630,7 +624,7 @@ export function readLatest(value: unknown): NonNullable<ChatListItem['latestMess
 }
 
 
-export function readCornerBlocker(value: unknown): import('./phone-types.js').CornerBlocker | undefined {
+function readCornerBlocker(value: unknown): import('./phone-types.js').CornerBlocker | undefined {
   const item = record(value);
   const kind = oneOf(item?.kind, ['message', 'merge-hold', 'report', 'ci']);
   if (!item || !kind) return undefined;
@@ -641,37 +635,29 @@ export function readCornerBlocker(value: unknown): import('./phone-types.js').Co
 }
 
 
-function readChatCorner(value: unknown): ChatListCorner | null {
-  const item = record(value);
-  const state = oneOf(item?.state, ['working', 'waiting', 'idle', 'review']);
-  if (!item || !uuid(item.id) || typeof item.name !== 'string' || !state) return null;
+export function readCornerWaitingDetails(item: Record<string, unknown>) {
   return {
-    id: item.id,
-    name: item.name,
-    state,
     ...field('mine', item.mine === true ? (true as const) : undefined),
     ...field('reason', oneOf(item.reason, ['approve', 'connect', 'question', 'backlog'])),
     ...field('blocker', readCornerBlocker(item.blocker)),
     ...field('itemId', nonempty(item.itemId) ? item.itemId : undefined),
     ...field('workingAgentName', nonempty(item.workingAgentName) ? item.workingAgentName : undefined),
-    ...field('waitingSince', integer(item.waitingSince) ? item.waitingSince : undefined),
-    ...field('lastActivityAt', integer(item.lastActivityAt) ? item.lastActivityAt : undefined),
-    ...field('attention', item.attention === true ? (true as const) : undefined),
   };
 }
 
 
-export function readCornerSummary(value: unknown): RoomCornerSummary | undefined {
+export function readChatCorner(value: unknown): ChatListCorner | null {
   const item = record(value);
-  if (!item) return undefined;
-  const openCorners = readList(item.openCorners, readChatCorner);
-  const counts = [item.cornerCount, item.waitingCornerCount, item.mineCornerCount];
-  if (!openCorners || !counts.every(integer)) return undefined;
+  const state = oneOf(item?.state, OPEN_CORNER_STATES);
+  if (!item || !uuid(item.id) || typeof item.name !== 'string' || !state) return null;
   return {
-    cornerCount: item.cornerCount as number,
-    waitingCornerCount: item.waitingCornerCount as number,
-    mineCornerCount: item.mineCornerCount as number,
-    openCorners,
+    id: item.id,
+    name: item.name,
+    state,
+    ...readCornerWaitingDetails(item),
+    ...field('waitingSince', integer(item.waitingSince) ? item.waitingSince : undefined),
+    ...field('lastActivityAt', integer(item.lastActivityAt) ? item.lastActivityAt : undefined),
+    ...field('attention', item.attention === true ? (true as const) : undefined),
   };
 }
 

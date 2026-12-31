@@ -4,7 +4,7 @@ import { isAgentAccessPolicy } from './agent-access.js';
 import { ROOM_VIEW_AGENT_LIMIT, ROOM_VIEW_BRIEFING_LIMIT, ROOM_VIEW_CHAT_LIMIT, ROOM_VIEW_MEMBER_LIMIT, ROOM_VIEW_MESSAGE_LIMIT, ROOM_VIEW_TOOL_ROW_LIMIT, ROOM_VIEW_WORKSPACE_LIMIT, WORKSPACE_MEMBER_PAGE_SIZE, type AgentAccessView, type AgentComposerCommand, type AgentModelConfigOption, type AgentModelSelection, type AgentYoloView, type ChatListUnavailable, type ChatListView, type CornerLifecycleView, type CornerListItem, type CornerListView, type RoomRepositoryView, type RoomView, type WorkspaceListView, type WorkspaceManagedRoomView, type WorkspaceMemberListView, type WorkspaceView } from './phone-types.js';
 import { record, oneOf, integer, readList, githubUrl, nonempty, SHA1, field, readHeader, readIdentity, readIdentityOnly, hex64, uuid, requireList, httpUrl, readNewestList, readViewer, readMember, readWatchFilters, readPlan, readWorkspaceAgent, readCoverageWatermark } from './phone-guards.js';
 import { readWorkspaceMemberGrantView } from './agent-grant-views.js';
-import { readCornerBlocker, readLatest, readScopedMessage, readAgentTurn, readPendingAgentCommand, readRoomViewMessage, readWorkspace, readChat, readCornerSummary } from './phone-guards-read-choice-card.js';
+import { CORNER_STATES, readCornerWaitingDetails, readLatest, readScopedMessage, readAgentTurn, readPendingAgentCommand, readRoomViewMessage, readWorkspace, readChat, readChatCorner } from './phone-guards-read-choice-card.js';
 
 
 
@@ -96,21 +96,17 @@ function readCorner(value: unknown): CornerListItem | null {
     lifecycle: 'unknown' as const,
     checks: 'unknown' as const,
   };
-  const state = oneOf(item?.state, ['working', 'waiting', 'idle', 'review', 'archived']);
+  const state = oneOf(item?.state, CORNER_STATES);
   if (!item || !corner || !state) return null;
   const initiator = readIdentity(item.initiator);
   return {
     corner,
     lifecycle,
     state,
-    ...field('workingAgentName', nonempty(item.workingAgentName) ? item.workingAgentName : undefined),
+    ...readCornerWaitingDetails(item),
     ...field('stateAt', integer(item.stateAt) ? item.stateAt : undefined),
     ...field('closedAt', integer(item.closedAt) ? item.closedAt : undefined),
-    ...field('reason', oneOf(item.reason, ['approve', 'connect', 'question', 'backlog'])),
-    ...field('blocker', readCornerBlocker(item.blocker)),
-    ...field('itemId', nonempty(item.itemId) ? item.itemId : undefined),
     ...field('initiator', initiator && initiator.kind === 'human' ? initiator : undefined),
-    ...field('mine', item.mine === true ? (true as const) : undefined),
     ...field('agent', readIdentityOnly(item.agent)),
     ...field(
       'briefRevision',
@@ -507,6 +503,21 @@ function readJoinableChat(value: unknown): NonNullable<ChatListView['joinable']>
 /** @public The phone push-prefetch boundary consumes this guard through the client facade. */
 export function isChatListView(value: unknown): value is ChatListView {
   return readChatListView(value) !== null;
+}
+
+
+function readCornerSummary(value: unknown): CornerListView['summary'] {
+  const item = record(value);
+  if (!item) return undefined;
+  const openCorners = readList(item.openCorners, readChatCorner);
+  const counts = [item.cornerCount, item.waitingCornerCount, item.mineCornerCount];
+  if (!openCorners || !counts.every(integer)) return undefined;
+  return {
+    cornerCount: item.cornerCount as number,
+    waitingCornerCount: item.waitingCornerCount as number,
+    mineCornerCount: item.mineCornerCount as number,
+    openCorners,
+  };
 }
 
 
