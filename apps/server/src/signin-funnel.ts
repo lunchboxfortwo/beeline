@@ -12,7 +12,7 @@ import {
 } from '@beeline/api-contract/signin-funnel';
 import { createHash } from 'node:crypto';
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 import { typedMentionHandles } from './message-mentions.js';
 import { compactSigninAttempts } from './signin-attempts.js';
 

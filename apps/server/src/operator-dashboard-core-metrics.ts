@@ -1,6 +1,5 @@
 import type { SqlDatabase } from './database.js';
-import { EASTERN_TIME_ZONE as TIME_ZONE, easternDate, trailingDates } from './operator-dashboard-calendar.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, EASTERN_TIME_ZONE as TIME_ZONE, easternDate, trailingDates } from './operator-dashboard-shared.js';
 
 // Every core metric counts outside people only. The team is anyone with a
 // current membership in an internal workspace, the same flag that keeps

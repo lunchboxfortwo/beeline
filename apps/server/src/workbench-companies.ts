@@ -2,7 +2,7 @@ import { isAppApiCredential } from './app-api-credential.js';
 import type {
   CompanyItem, CompanySuggestion, ConnectorViewState, WorkbenchCompany, WorkbenchCompanyIndex, WorkbenchView, WorkbenchAppSearchResult,
 } from '@beeline/api-contract/workbench';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 import type { SqlDatabase } from './database.js';
 import { companyLogo } from './company-logos.js';
 import { COMPANY_APPS, COMPANY_REGISTRY, companyHost, resolveCompany, type CompanyProvider } from './company-registry.js';

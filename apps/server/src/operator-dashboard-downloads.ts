@@ -1,6 +1,5 @@
 import type { SqlDatabase } from './database.js';
-import { shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-calendar.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-shared.js';
 import {
   storeDownloadFetcher,
   type DownloadFetcher,

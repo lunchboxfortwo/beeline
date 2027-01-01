@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { migrate } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 import { PgliteDatabase, migratedDatabase } from './test-support.js';
 import { completeServiceReview, readServiceReviewPage, reserveServiceReviewWorkspaces } from './service-review.js';
 

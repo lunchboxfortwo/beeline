@@ -5,7 +5,7 @@ import { dashboardXSiteVisits } from './x-site-visits.js';
 import { createHash } from 'node:crypto';
 import { parseXAttribution, X_PIXEL_ID } from '@beeline/api-contract/x-attribution';
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 
 export function xSignupEventId(): string | undefined {
   const value = process.env.BEELINE_X_SIGNUP_EVENT_ID ?? 'tw-rhefr-rhym5';

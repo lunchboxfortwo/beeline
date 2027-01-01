@@ -1,8 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import type { SqlDatabase } from './database.js';
-import { EASTERN_TIME_ZONE as TIME_ZONE, easternDate, shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-calendar.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, EASTERN_TIME_ZONE as TIME_ZONE, easternDate, shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-shared.js';
 import { freeAgentLimitsFromEnv } from './free-agent-limits.js';
 
 // The same people cohort as the lifetime funnel. Device observations attribute

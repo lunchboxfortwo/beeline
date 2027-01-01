@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './database.js';
 import { dashboardOnboarding } from './signin-funnel.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 
 // Materialize human activity once, then aggregate the four windows. Never rescan
 // message history for each chart bucket or each signup's first reply.
