@@ -6,7 +6,7 @@ import { unavailableFinances } from './operator-finances-wire.js';
 import { dashboardSigninFunnel } from './signin-funnel.js';
 import { dashboardDownloads } from './operator-dashboard-downloads.js';
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL } from './operator-dashboard-shared.js';
 import { dashboardPeriods, dashboardPlatformBreakdown } from './operator-dashboard-periods.js';
 import { dashboardOverview } from './operator-dashboard-overview.js';
 import { dashboardCoreMetrics, unavailableCoreMetrics } from './operator-dashboard-core-metrics.js';

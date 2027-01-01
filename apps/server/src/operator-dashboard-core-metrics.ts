@@ -1,7 +1,6 @@
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, EASTERN_TIME_ZONE as TIME_ZONE, easternDate, trailingDates } from './operator-dashboard-shared.js';
 
-const TIME_ZONE = 'America/New_York';
 // Every core metric counts outside people only. The team is anyone with a
 // current membership in an internal workspace, the same flag that keeps
 // internal workspaces out of the cohort. A team person stays team in every
@@ -39,17 +38,6 @@ type SqlRow = {
   since: Date | string | null;
 };
 
-const dayMs = 86_400_000;
-function dates(today: string, length: number): string[] {
-  return Array.from({ length }, (_, i) =>
-    new Date(Date.parse(`${today}T00:00:00.000Z`) - (length - 1 - i) * dayMs).toISOString().slice(0, 10),
-  );
-}
-function easternDate(instant: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date(instant));
-}
 function asNumber(value: unknown): number {
   const n = Number(value ?? 0);
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -339,7 +327,7 @@ export async function dashboardCoreMetrics(
   measuredAt: string,
 ) {
   const today = easternDate(measuredAt);
-  const days = dates(today, 90);
+  const days = trailingDates(today, 90);
   const last7 = days.slice(-7);
   const prior7 = days.slice(-14, -7);
   const values = [platforms.length === 6, [...platforms], days[0], today];

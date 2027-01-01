@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, EASTERN_TIME_ZONE as TIME_ZONE, easternDate, shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-shared.js';
 import { freeAgentLimitsFromEnv } from './free-agent-limits.js';
 
 // The same people cohort as the lifetime funnel. Device observations attribute
@@ -14,7 +14,6 @@ const ELIGIBLE = `WITH ${COHORT_SQL}, eligible AS MATERIALIZED (
     OR EXISTS(SELECT 1 FROM device_update_receipts d WHERE d.identity_id=i.id
       AND d.receipt->>'platform'=ANY($2::text[])))
 )`;
-const TIME_ZONE = 'America/New_York';
 const DAY = (column: string) => `(${column} AT TIME ZONE '${TIME_ZONE}')::date::text`;
 // Each aggregate scans a bounded ledger once. In particular, do not put a
 // correlated first-reply scan inside a generated-day loop (production timeout).
@@ -62,39 +61,15 @@ const numeric = (value: unknown) =>
     : Number.isFinite(Number(value)) && Number(value) >= 0
       ? Number(value)
       : null;
-const dayMs = 86_400_000;
-function dates(today: string, length: number): string[] {
-  return Array.from({ length }, (_, i) =>
-    new Date(Date.parse(today) - (length - 1 - i) * dayMs).toISOString().slice(0, 10),
-  );
-}
-function weekly(points: Point[], metric: string): Point[] {
-  const result: Point[] = [];
-  // Trailing seven-day buckets, anchored at the measured date, not calendar weeks.
-  for (let end = points.length; end > 0; end -= 7) {
-    const group = points.slice(Math.max(0, end - 7), end);
-    result.unshift({
-      date: group.at(-1)!.date,
-      value:
-        metric === 'wau'
-          ? group.at(-1)!.value
-          : group.reduce((sum, p) => sum + p.value, 0) / (metric === 'dau' ? group.length : 1),
-    });
-  }
-  return result;
-}
-
 export async function dashboardOverview(
   database: SqlDatabase,
   platforms: readonly string[],
   measuredAt: string,
 ) {
   const utcToday = measuredAt.slice(0, 10);
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date(measuredAt));
-  const utcDays = dates(utcToday, 90);
-  const days = dates(today, 90);
+  const today = easternDate(measuredAt);
+  const utcDays = trailingDates(utcToday, 90);
+  const days = trailingDates(today, 90);
   const read = async <T>(
     sql: string,
     values: unknown[],
@@ -121,7 +96,12 @@ export async function dashboardOverview(
         date,
         value: counts.get(date) ?? 0,
       }));
-      return { daily, weekly: weekly(daily, metric) };
+      const weekly = trailingWeeks(daily, (group) =>
+        metric === 'wau'
+          ? group.at(-1)!.value
+          : group.reduce((sum, p) => sum + p.value, 0) / (metric === 'dau' ? group.length : 1),
+      );
+      return { daily, weekly };
     });
   }
   const retention = await read(
@@ -166,8 +146,8 @@ export async function dashboardOverview(
           noAgent: { cohort: Number(rows[0]?.none_cohort), retained: Number(rows[0]?.none_retained) },
         },
         day: 7,
-        from: dates(utcToday, 29)[0],
-        through: dates(utcToday, 9)[0],
+        from: shiftDate(utcToday, -28),
+        through: shiftDate(utcToday, -8),
       };
     },
   );

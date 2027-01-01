@@ -1,14 +1,11 @@
 import type { SqlDatabase } from './database.js';
-import { COHORT_SQL } from './operator-dashboard-cohort.js';
+import { COHORT_SQL, shiftDate, trailingDates, trailingWeeks } from './operator-dashboard-shared.js';
 import {
   storeDownloadFetcher,
   type DownloadFetcher,
   type StorePlatform,
 } from './store-download-reports.js';
 
-const DAY = 86_400_000;
-const shift = (day: string, n: number) =>
-  new Date(Date.parse(day) + n * DAY).toISOString().slice(0, 10);
 const sources = {
   android: 'Google Play Daily User Installs (overview CSV)',
   ios: 'App Store Connect SALES/SUMMARY/DAILY (1, 1F, 1T)',
@@ -22,29 +19,21 @@ type CachedDay = {
 };
 const sum = (values: (number | null)[]) =>
   values.some((v) => v === null) ? null : values.reduce<number>((a, b) => a + b!, 0);
-function weekly(daily: { date: string; value: number | null }[]) {
-  const result = [];
-  for (let end = daily.length; end > 0; end -= 7) {
-    const group = daily.slice(Math.max(0, end - 7), end);
-    result.unshift({ date: group.at(-1)!.date, value: sum(group.map((p) => p.value)) });
-  }
-  return result;
-}
+const weekly = (daily: { date: string; value: number | null }[]) =>
+  trailingWeeks(daily, (group) => sum(group.map((p) => p.value)));
 export async function dashboardDownloads(
   database: SqlDatabase,
   platforms: readonly string[],
   measuredAt: string,
   fetcher: DownloadFetcher = storeDownloadFetcher(process.env),
 ) {
-  const today = measuredAt.slice(0, 10),
-    from = shift(today, -89);
+  const today = measuredAt.slice(0, 10);
   const stores = platforms.filter((p): p is StorePlatform => p === 'ios' || p === 'android');
   // A common cutoff prevents comparing yesterday's iOS signups with older Play data.
-  const through = shift(today, stores.includes('android') ? -2 : -1);
-  const days = Array.from(
-    { length: Math.round((Date.parse(through) - Date.parse(from)) / DAY) + 1 },
-    (_, i) => shift(from, i),
-  );
+  const lagDays = stores.includes('android') ? 2 : 1;
+  const through = shiftDate(today, -lagDays);
+  const days = trailingDates(through, 90 - lagDays);
+  const from = days[0]!;
   const note =
     'Downloads count store installs, not people. Reinstalls and several devices per person mean the drop-off is an estimate. Platform slices can overlap; the total deduplicates signups.';
   const refresh = async (platform: StorePlatform) => {
@@ -81,7 +70,7 @@ export async function dashboardDownloads(
                 await database.query(
                   `UPDATE store_download_days SET installs=$3,fetched_at=$4::timestamptz,final=($2::date <= $5::date)
                 WHERE platform=$1 AND day=$2::date`,
-                  [platform, day, installs, measuredAt, shift(today, -3)],
+                  [platform, day, installs, measuredAt, shiftDate(today, -3)],
                 );
               }
             } catch {
