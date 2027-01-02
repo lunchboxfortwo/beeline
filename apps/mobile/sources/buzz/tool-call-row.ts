@@ -3,8 +3,11 @@ import {
   describeMcpCall,
   displayFileLocation,
   displayFilePath,
+  oneLine,
+  parsedJson as parsed,
   parseMcpTool,
   peelShellCommand,
+  readField as field,
   redactDisplayPaths,
   stripRecognizedDisplayPrefix,
 } from './tool-call-classify';
@@ -115,10 +118,6 @@ export type ToolRowStat =
 
 export type ToolSearchScope = 'web' | 'code' | 'history' | 'memory' | 'tools';
 
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, ' ').trim();
-}
-
 /** Format a possibly multiline shell command onto one readable row line without gluing lines together. */
 function singleLineCommand(command: string): string {
   return command
@@ -144,26 +143,6 @@ export function middleTruncate(value: string, limit = 56): string {
   const keep = Math.max(2, limit - 1);
   const head = Math.ceil(keep / 2);
   return `${clean.slice(0, head).trimEnd()}…${clean.slice(clean.length - (keep - head)).trimStart()}`;
-}
-
-function parsed(value: string | undefined): unknown {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-function field(value: unknown, keys: readonly string[]): string | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  for (const key of keys) {
-    const candidate = (value as Record<string, unknown>)[key];
-    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-  }
-  return undefined;
 }
 
 function searchPattern(step: TurnActivityAction): string | undefined {
