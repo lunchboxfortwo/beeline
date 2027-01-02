@@ -100,7 +100,7 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
 
 const GIT_WRITE_OR_EXEC_FLAG = /^(?:-o|--output(?:=|$)|--ext-diff$|--exec-path(?:=|$))/;
 
-function oneLine(value: string): string {
+export function oneLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
@@ -401,7 +401,7 @@ export function isReadOnlyShellCommand(rawCommand: string): boolean {
   return sawRead;
 }
 
-function parsedJson(value: string | undefined): unknown {
+export function parsedJson(value: string | undefined): unknown {
   if (!value) return undefined;
   const trimmed = value.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
@@ -412,7 +412,7 @@ function parsedJson(value: string | undefined): unknown {
   }
 }
 
-function readField(value: unknown, keys: readonly string[]): string | undefined {
+export function readField(value: unknown, keys: readonly string[]): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   for (const key of keys) {
     const candidate = (value as Record<string, unknown>)[key];
